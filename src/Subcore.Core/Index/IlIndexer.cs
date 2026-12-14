@@ -280,11 +280,8 @@ public static class IlIndexer
                     FormatAttributeArgumentsJson(attr)));
             }
 
-            foreach (var member in typeDef.Members)
+            foreach (var member in EnumerateMembersToIndex(typeDef))
             {
-                if (member.MetadataToken.IsNil || IsCompilerGeneratedHelperMember(member))
-                    continue;
-
                 var memberId = SymbolId.ForEntity(member);
                 var isCtor = member is IMethod { IsConstructor: true };
                 var returnTypeId = isCtor
@@ -413,7 +410,7 @@ public static class IlIndexer
         foreach (var typeDef in allTypeDefs)
         {
             var isGenType = IsCompilerGeneratedType(typeDef);
-            foreach (var method in typeDef.Methods)
+            foreach (var method in EnumerateAllMethodsWithAccessors(typeDef))
             {
                 allMethods.Add(method);
                 if (isGenType || IsCompilerGeneratedHelperMember(method))
@@ -561,9 +558,86 @@ public static class IlIndexer
         while (enclosing is not null && IsCompilerGeneratedType(enclosing))
             enclosing = enclosing.DeclaringTypeDefinition;
 
-        return enclosing?.Methods.FirstOrDefault(m =>
+        if (enclosing is null)
+            return null;
+
+        return EnumerateAllMethodsWithAccessors(enclosing).FirstOrDefault(m =>
             !IsCompilerGeneratedMethod(m) &&
             string.Equals(m.Name, candidateName, StringComparison.Ordinal));
+    }
+
+    private static IEnumerable<IMember> EnumerateMembersToIndex(ITypeDefinition typeDef)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in typeDef.Members)
+        {
+            if (member.MetadataToken.IsNil || IsCompilerGeneratedHelperMember(member))
+                continue;
+
+            if (seen.Add(SymbolId.ForEntity(member)))
+                yield return member;
+
+            if (member is IProperty prop)
+            {
+                if (prop.CanGet &&
+                    prop.Getter is { MetadataToken.IsNil: false } getter &&
+                    !IsCompilerGeneratedHelperMember(getter) &&
+                    seen.Add(SymbolId.ForEntity(getter)))
+                {
+                    yield return getter;
+                }
+
+                if (prop.CanSet &&
+                    prop.Setter is { MetadataToken.IsNil: false } setter &&
+                    !IsCompilerGeneratedHelperMember(setter) &&
+                    seen.Add(SymbolId.ForEntity(setter)))
+                {
+                    yield return setter;
+                }
+            }
+            else if (member is IEvent ev)
+            {
+                if (ev.AddAccessor is { MetadataToken.IsNil: false } addAccessor &&
+                    !IsCompilerGeneratedHelperMember(addAccessor) &&
+                    seen.Add(SymbolId.ForEntity(addAccessor)))
+                {
+                    yield return addAccessor;
+                }
+
+                if (ev.RemoveAccessor is { MetadataToken.IsNil: false } removeAccessor &&
+                    !IsCompilerGeneratedHelperMember(removeAccessor) &&
+                    seen.Add(SymbolId.ForEntity(removeAccessor)))
+                {
+                    yield return removeAccessor;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<IMethod> EnumerateAllMethodsWithAccessors(ITypeDefinition typeDef)
+    {
+        var seen = new HashSet<IMethod>();
+        foreach (var method in typeDef.Methods)
+        {
+            if (seen.Add(method))
+                yield return method;
+        }
+
+        foreach (var prop in typeDef.Properties)
+        {
+            if (prop.CanGet && prop.Getter is { MetadataToken.IsNil: false } getter && seen.Add(getter))
+                yield return getter;
+            if (prop.CanSet && prop.Setter is { MetadataToken.IsNil: false } setter && seen.Add(setter))
+                yield return setter;
+        }
+
+        foreach (var ev in typeDef.Events)
+        {
+            if (ev.AddAccessor is { MetadataToken.IsNil: false } addAccessor && seen.Add(addAccessor))
+                yield return addAccessor;
+            if (ev.RemoveAccessor is { MetadataToken.IsNil: false } removeAccessor && seen.Add(removeAccessor))
+                yield return removeAccessor;
+        }
     }
 
     private static string? ExtractAngleBracketOwnerName(string name)
@@ -802,7 +876,7 @@ public static class IlIndexer
                 {
                     var def = type.GetDefinition();
                     if (def is not null &&
-                        !def.IsKnownType(KnownTypeCode.Void) &&
+                        !IsSkippedPrimitiveTypeRef(def) &&
                         !IsCompilerGeneratedType(def))
                     {
                         AddEdge(edgeMap, sourceId, SymbolId.ForEntity(def), EdgeKinds.TypeRef, via);
@@ -811,6 +885,29 @@ public static class IlIndexer
                 }
         }
     }
+
+    private static bool IsSkippedPrimitiveTypeRef(ITypeDefinition def) =>
+        def.KnownTypeCode is
+            KnownTypeCode.Void or
+            KnownTypeCode.Object or
+            KnownTypeCode.Boolean or
+            KnownTypeCode.Byte or
+            KnownTypeCode.SByte or
+            KnownTypeCode.Int16 or
+            KnownTypeCode.UInt16 or
+            KnownTypeCode.Int32 or
+            KnownTypeCode.UInt32 or
+            KnownTypeCode.Int64 or
+            KnownTypeCode.UInt64 or
+            KnownTypeCode.IntPtr or
+            KnownTypeCode.UIntPtr or
+            KnownTypeCode.Single or
+            KnownTypeCode.Double or
+            KnownTypeCode.Decimal or
+            KnownTypeCode.Char or
+            KnownTypeCode.String or
+            KnownTypeCode.ValueType or
+            KnownTypeCode.Enum;
 
     private static void AddEdge(
         Dictionary<(string SourceId, string TargetId, string Kind), string?> edgeMap,

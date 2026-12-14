@@ -122,7 +122,7 @@ public class IlIndexerTests
             Assert.That(HasEdge(db, workId, "F:Synthetic.Core.HelperTarget.StaticField", EdgeKinds.FieldRead), Is.True);
             Assert.That(HasEdge(db, workId, "F:Synthetic.Core.HelperTarget.InstanceField", EdgeKinds.FieldWrite), Is.True);
             Assert.That(HasEdge(db, workId, "F:Synthetic.Core.HelperTarget.StaticField", EdgeKinds.FieldWrite), Is.True);
-            Assert.That(HasEdge(db, "M:Synthetic.Core.ConcreteWorker.Execute(System.Int32)", "T:System.Int32", EdgeKinds.TypeRef), Is.True);
+            Assert.That(HasEdge(db, workId, "T:System.Action", EdgeKinds.TypeRef), Is.True);
 
             var typeAttrArgs = ScalarString(db,
                 "SELECT arguments_json FROM attributes WHERE target_id = 'T:Synthetic.Core.ConcreteWorker' AND target_kind = 'type' AND attribute_type_id = 'T:Synthetic.Core.MarkerAttribute';");
@@ -418,6 +418,67 @@ public class IlIndexerTests
 
             var fnPtrHash = ScalarString(db, "SELECT il_hash FROM members WHERE name = 'InvokeFnPtr';");
             Assert.That(fnPtrHash, Is.Not.Null.And.Length.EqualTo(64));
+        }
+    }
+
+    [Test]
+    public void IndexAssembly_indexes_property_accessors_and_skips_primitive_type_refs()
+    {
+        var source = """
+            using System;
+
+            namespace Synthetic.Properties;
+
+            public static class Helper
+            {
+                public static int Compute() => 7;
+            }
+
+            public class Holder
+            {
+                private int _backing;
+
+                public int Value
+                {
+                    get => _backing + Helper.Compute();
+                    set => _backing = value;
+                }
+
+                public string Describe(object input) => input?.ToString() ?? string.Empty;
+            }
+            """;
+
+        var dllPath = CompileAssembly("SyntheticProperties", source);
+        var dbPath = Path.Combine(_tempDir, "props.db");
+        using var db = SymbolGraphSchema.Open(dbPath);
+        SymbolGraphSchema.Initialize(db);
+
+        IlIndexer.IndexAssembly(dllPath, db);
+
+        const string propId = "P:Synthetic.Properties.Holder.Value";
+        const string getterId = "M:Synthetic.Properties.Holder.get_Value";
+        const string setterId = "M:Synthetic.Properties.Holder.set_Value(System.Int32)";
+        const string backingFieldId = "F:Synthetic.Properties.Holder._backing";
+        const string computeId = "M:Synthetic.Properties.Helper.Compute";
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM members WHERE id = '{propId}';"), Is.EqualTo(1));
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM members WHERE id = '{getterId}';"), Is.EqualTo(1));
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM members WHERE id = '{setterId}';"), Is.EqualTo(1));
+
+            var getterHash = ScalarString(db, $"SELECT il_hash FROM members WHERE id = '{getterId}';");
+            var setterHash = ScalarString(db, $"SELECT il_hash FROM members WHERE id = '{setterId}';");
+            Assert.That(getterHash, Is.Not.Null.And.Length.EqualTo(64));
+            Assert.That(setterHash, Is.Not.Null.And.Length.EqualTo(64));
+
+            Assert.That(HasEdge(db, getterId, backingFieldId, EdgeKinds.FieldRead), Is.True);
+            Assert.That(HasEdge(db, getterId, computeId, EdgeKinds.Call), Is.True);
+            Assert.That(HasEdge(db, setterId, backingFieldId, EdgeKinds.FieldWrite), Is.True);
+
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.Int32';"), Is.EqualTo(0));
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.Object';"), Is.EqualTo(0));
+            Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.String';"), Is.EqualTo(0));
         }
     }
 
