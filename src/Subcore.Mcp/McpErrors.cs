@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Subcore.Core;
 
@@ -31,7 +32,7 @@ internal static partial class McpErrors
     ];
 
     public static bool IsExpected(Exception e) =>
-        e is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException;
+        e is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException or SocketException or TimeoutException;
 
     public static string OneLine(string message)
     {

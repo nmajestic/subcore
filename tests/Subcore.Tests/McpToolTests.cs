@@ -34,11 +34,17 @@ public class McpToolTests
         var tools = (await client.ListToolsAsync()).OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
         Assert.That(tools.Select(t => t.Name), Is.EqualTo(new[]
         {
+            "subcore_capture",
             "subcore_config",
             "subcore_def",
             "subcore_dev",
+            "subcore_diff",
             "subcore_harmony",
+            "subcore_link_act",
+            "subcore_link_read",
             "subcore_log",
+            "subcore_project",
+            "subcore_scenario",
             "subcore_src",
             "subcore_status",
             "subcore_verify",
@@ -57,19 +63,34 @@ public class McpToolTests
         var byName = tools.ToDictionary(t => t.Name);
         using (Assert.EnterMultipleScope())
         {
-            AssertAnnotations(byName["subcore_status"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_src"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_def"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_verify"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_harmony"], readOnly: true, destructive: false, idempotent: true);
-            AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: true, idempotent: false);
+            AssertAnnotations(byName["subcore_capture"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_config"], readOnly: false, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_def"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: true, idempotent: false);
+            AssertAnnotations(byName["subcore_diff"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_harmony"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_link_act"], readOnly: false, destructive: true, idempotent: false);
+            AssertAnnotations(byName["subcore_link_read"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_project"], readOnly: false, destructive: true, idempotent: false);
+            AssertAnnotations(byName["subcore_scenario"], readOnly: false, destructive: false, idempotent: false);
+            AssertAnnotations(byName["subcore_src"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_status"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_verify"], readOnly: true, destructive: false, idempotent: true);
         }
 
-        var prompts = await client.ListPromptsAsync();
-        var testPrompt = prompts.SingleOrDefault(p => p.Name == "test");
-        Assert.That(testPrompt, Is.Not.Null);
+        var prompts = (await client.ListPromptsAsync()).OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+        Assert.That(prompts.Select(p => p.Name), Is.EqualTo(new[]
+        {
+            "adopt",
+            "docs",
+            "migrate",
+            "new",
+            "publish",
+            "scenario",
+            "test",
+            "tutorial",
+        }));
         foreach (var prompt in prompts)
         {
             Assert.That(prompt.Name, Does.Not.Contain("-"));
@@ -115,8 +136,8 @@ public class McpToolTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(toolsArrayBytes, Is.LessThan(8192));
-            Assert.That(instructionsBytes, Is.LessThan(1024));
+            Assert.That(toolsArrayBytes, Is.LessThan(14500));
+            Assert.That(instructionsBytes, Is.LessThan(1400));
         }
     }
 

@@ -9,6 +9,7 @@ using Subcore.Core.Defs;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
 using Subcore.Core.Patching;
+using Subcore.Link;
 
 namespace Subcore.Mcp.Tools;
 
@@ -30,16 +31,19 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
     public async Task<string> Harmony(
         [Description("il|patch_new|patch_check|conflicts|transpile_match")] string action,
         [Description("Type.Method/DocID.")] string? target = null,
-        [Description("Mod path/ID/.dll.")] string? mod = null,
-        [Description("IL pattern.")] string? pattern = null,
+        string? mod = null,
+        string? pattern = null,
         [Description("prefix|postfix|transpiler|finalizer")] string? patch_kind = null,
         [Description("line N, s:e, or idx:s:e.")] string? range = null,
-        [Description("Context.")] int? context = null,
-        [Description("Max items.")] int? limit = null,
-        [Description("All mods.")] bool all = false,
-        [Description("Transpiler Type.Method.")] string? transpiler = null,
-        [Description("CSV private fields.")] string? private_fields = null,
-        [Description("Follow MoveNext.")] bool follow_state_machine = false,
+        int? context = null,
+        int? limit = null,
+        bool all = false,
+        string? transpiler = null,
+        string? private_fields = null,
+        bool follow_state_machine = false,
+        bool runtime = false,
+        string? profile = null,
+        string? socket = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -53,6 +57,9 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
         try
         {
+            if (normalized == "conflicts" && runtime)
+                return await RunRuntimeConflictsAsync(mod, all, limit, profile, socket, cancellationToken);
+
             var needsMods = normalized == "conflicts";
             if (!indexProvider.IsBuildIndexed(null))
             {
@@ -327,6 +334,55 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         {
             report.Ok,
             Action = "conflicts",
+            report.BuildKey,
+            report.AllMode,
+            report.TargetMod,
+            report.InstalledModsScanned,
+            report.ConflictingMethodCount,
+            report.HighRiskCount,
+            LeftOut = report.LeftOut > 0 ? report.LeftOut : (int?)null,
+            Text = HarmonyConflictDetector.FormatReport(report),
+            Conflicts = report.Conflicts.Count > 0 ? report.Conflicts : null,
+            HotMethods = report.HotMethods.Count > 0 ? report.HotMethods : null,
+            Warnings = report.Warnings.Count > 0 ? report.Warnings : null,
+            report.Hint,
+        });
+    }
+
+    private async Task<string> RunRuntimeConflictsAsync(
+        string? mod,
+        bool all,
+        int? limit,
+        string? profile,
+        string? socket,
+        CancellationToken ct)
+    {
+        var effectiveLimit = limit ?? HarmonyConflictDetector.DefaultLimit;
+        string? targetPackageId = null;
+        if (!all && !string.IsNullOrWhiteSpace(mod))
+        {
+            try
+            {
+                var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                var (pkg, _, _) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+                targetPackageId = pkg ?? mod.Trim();
+            }
+            catch (SubcoreException)
+            {
+                targetPackageId = mod.Trim();
+            }
+        }
+
+        await using var client = await LinkReadTool.ConnectAsync(host, profile, socket, ct: ct);
+        var raw = await client.CallAsync(LinkMethods.HarmonyPatches, new { limit = 500 }, ct: ct);
+        var snapshot = RuntimeHarmonyConflicts.ParseSnapshot(raw);
+        var report = RuntimeHarmonyConflicts.Analyze(snapshot, targetPackageId, allMode: all || targetPackageId is null, limit: effectiveLimit);
+
+        return SerializeCompact(new
+        {
+            report.Ok,
+            Action = "conflicts",
+            Runtime = true,
             report.BuildKey,
             report.AllMode,
             report.TargetMod,

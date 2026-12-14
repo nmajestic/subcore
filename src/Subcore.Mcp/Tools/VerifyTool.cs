@@ -2,8 +2,12 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
+using Subcore.Core.Docs;
+using Subcore.Core.Lint;
+using Subcore.Core.Mods;
 
 namespace Subcore.Mcp.Tools;
 
@@ -21,82 +25,208 @@ public sealed class VerifyTool(
     };
 
     [McpServerTool(Name = "subcore_verify", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Dry-run RimWorld XML patches against loaded defs (patch_test).")]
+    [Description("Verify XML patches, lint, or Starlight docs.")]
     public string Verify(
-        [Description("Action: patch_test.")] string action,
-        [Description("Mod path, packageId, or name.")] string? mod = null,
-        [Description("Single patch XML file path.")] string? patch_file = null,
-        [Description("Include active mods (default true).")] bool include_mods = true)
+        [Description("patch_test|lint|docs_check")] string action,
+        string? mod = null,
+        string? patch_file = null,
+        bool include_mods = true,
+        string? only = null,
+        string? skip = null,
+        string? site = null,
+        string? slug = null,
+        bool strict = false)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
-        if (normalized is not ("patch_test" or "patch"))
+        if (normalized is "patch")
+            normalized = "patch_test";
+
+        if (normalized is not ("patch_test" or "lint" or "docs_check"))
         {
             return McpErrors.Fail(
-                normalized.Length == 0 ? "patch_test" : normalized,
-                $"Unknown action '{action}'. Expected: patch_test.",
+                normalized.Length == 0 ? "verify" : normalized,
+                $"Unknown action '{action}'. Expected: patch_test, lint, docs_check.",
                 "patches");
         }
+
+        var skill = normalized switch
+        {
+            "lint" => "lint",
+            "docs_check" => "docs",
+            _ => "patches",
+        };
 
         try
         {
             var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-            var (targetPkg, targetName, targetRoot) = DefQueryService.ResolveTargetMod(
-                host,
-                config,
-                new PathOverrides(),
-                mod);
-
-            IReadOnlyList<string>? extraPaths = targetRoot is not null ? [targetRoot] : null;
-            var defHandle = defProvider.EnsureReady(includeMods: include_mods, extraModPaths: extraPaths);
-            var engine = patchApplicator as PatchEngine ?? new PatchEngine();
-
-            var report = DefQueryService.TestPatches(
-                defHandle,
-                engine,
-                targetPkg,
-                targetName,
-                targetRoot,
-                string.IsNullOrWhiteSpace(patch_file) ? null : patch_file.Trim(),
-                include_mods);
-
-            return JsonSerializer.Serialize(new
+            return normalized switch
             {
-                report.Ok,
-                Action = "patch_test",
-                report.TargetMod,
-                report.FilesTested,
-                report.TotalOperations,
-                Succeeded = report.SucceededOperations,
-                Failed = report.FailedOperations,
-                Skipped = report.SkippedOperations,
-                Unsupported = report.UnsupportedOperations,
-                Files = report.Files.Select(f => new
-                {
-                    f.SourceFile,
-                    f.Ok,
-                    Succeeded = f.SucceededCount,
-                    Failed = f.FailedCount,
-                    Skipped = f.SkippedCount,
-                    Unsupported = f.UnsupportedCount,
-                    Warnings = f.Warnings.Count > 0 ? f.Warnings : null,
-                    Operations = f.Operations.Select(o => new
-                    {
-                        o.OperationIndex,
-                        o.OperationType,
-                        o.XPath,
-                        Status = o.Status.ToString().ToLowerInvariant(),
-                        o.MatchedCount,
-                        BeforeSnippet = Cap(o.BeforeSnippet),
-                        AfterSnippet = Cap(o.AfterSnippet),
-                        Warnings = o.Warnings.Count > 0 ? o.Warnings : null,
-                    }),
-                }),
-            }, CompactJson);
+                "patch_test" => RunPatchTest(config, mod, patch_file, include_mods),
+                "lint" => RunLint(config, mod, include_mods, only, skip, strict),
+                "docs_check" => RunDocsCheck(mod, site, slug, strict),
+                _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
+            };
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail("patch_test", e.Message, "patches");
+            return McpErrors.Fail(normalized, e.Message, skill);
         }
+    }
+
+    private string RunPatchTest(SubcoreConfig config, string? mod, string? patchFile, bool includeMods)
+    {
+        var (targetPkg, targetName, targetRoot) = DefQueryService.ResolveTargetMod(
+            host,
+            config,
+            new PathOverrides(),
+            mod);
+
+        IReadOnlyList<string>? extraPaths = targetRoot is not null ? [targetRoot] : null;
+        var defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: extraPaths);
+        var engine = patchApplicator as PatchEngine ?? new PatchEngine();
+
+        var report = DefQueryService.TestPatches(
+            defHandle,
+            engine,
+            targetPkg,
+            targetName,
+            targetRoot,
+            string.IsNullOrWhiteSpace(patchFile) ? null : patchFile.Trim(),
+            includeMods);
+
+        return JsonSerializer.Serialize(new
+        {
+            report.Ok,
+            Action = "patch_test",
+            report.TargetMod,
+            report.FilesTested,
+            report.TotalOperations,
+            Succeeded = report.SucceededOperations,
+            Failed = report.FailedOperations,
+            Skipped = report.SkippedOperations,
+            Unsupported = report.UnsupportedOperations,
+            Files = report.Files.Select(f => new
+            {
+                f.SourceFile,
+                f.Ok,
+                Succeeded = f.SucceededCount,
+                Failed = f.FailedCount,
+                Skipped = f.SkippedCount,
+                Unsupported = f.UnsupportedCount,
+                Warnings = f.Warnings.Count > 0 ? f.Warnings : null,
+                Operations = f.Operations.Select(o => new
+                {
+                    o.OperationIndex,
+                    o.OperationType,
+                    o.XPath,
+                    Status = o.Status.ToString().ToLowerInvariant(),
+                    o.MatchedCount,
+                    BeforeSnippet = Cap(o.BeforeSnippet),
+                    AfterSnippet = Cap(o.AfterSnippet),
+                    Warnings = o.Warnings.Count > 0 ? o.Warnings : null,
+                }),
+            }),
+        }, CompactJson);
+    }
+
+    private string RunLint(
+        SubcoreConfig config,
+        string? mod,
+        bool includeMods,
+        string? only,
+        string? skip,
+        bool strict)
+    {
+        var modRoot = ResolveModRoot(mod);
+        var gameDir = TryGameDir(config);
+        var report = ModLinter.Lint(modRoot, new ModLintOptions(
+            GameDir: gameDir,
+            IncludeMods: includeMods));
+
+        var onlySet = ParseCsvSet(only);
+        var skipSet = ParseCsvSet(skip);
+        if (onlySet is not null || skipSet is not null)
+        {
+            var filtered = report.Issues
+                .Where(i => onlySet is null || onlySet.Contains(i.Area))
+                .Where(i => skipSet is null || !skipSet.Contains(i.Area))
+                .ToList();
+            var errors = filtered.Count(i => i.Severity == LintSeverity.Error);
+            var warnings = filtered.Count(i => i.Severity == LintSeverity.Warning);
+            var countsByArea = filtered
+                .GroupBy(i => i.Area, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            report = new ModLintReport(errors == 0, report.ModRoot, report.PackageId, errors, warnings, filtered, countsByArea);
+        }
+
+        var ok = report.Ok && (!strict || report.WarningCount == 0);
+        return JsonSerializer.Serialize(new
+        {
+            Ok = ok,
+            Action = "lint",
+            report.ModRoot,
+            report.PackageId,
+            report.ErrorCount,
+            report.WarningCount,
+            report.CountsByArea,
+            Text = ModLinter.FormatReport(report),
+            Issues = report.Issues.Count > 0 ? report.Issues : null,
+        }, CompactJson);
+    }
+
+    private string RunDocsCheck(string? mod, string? site, string? slug, bool strict)
+    {
+        var modRoot = ResolveModRoot(mod);
+        var result = ModDocsService.ProcessMod(
+            modRoot,
+            new ModDocsOptions(
+                CheckOnly: true,
+                DocsSitePath: string.IsNullOrWhiteSpace(site) ? null : host.FullPath(site.Trim(), Environment.CurrentDirectory),
+                DocsSlugOverride: string.IsNullOrWhiteSpace(slug) ? null : slug.Trim()));
+
+        var ok = result.Ok && (!strict || result.Issues.Count == 0);
+        return JsonSerializer.Serialize(new
+        {
+            Ok = ok,
+            Action = "docs_check",
+            result.ModRoot,
+            result.PackageId,
+            result.DocsSlug,
+            result.PagesChecked,
+            result.UpdatedPages,
+            result.Synced,
+            result.SyncTargetDir,
+            Issues = result.Issues.Count > 0 ? result.Issues : null,
+        }, CompactJson);
+    }
+
+    private string ResolveModRoot(string? mod)
+    {
+        var raw = string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod.Trim(), Environment.CurrentDirectory);
+        return ModRepo.Find(Path.GetFullPath(raw)).Root;
+    }
+
+    private string? TryGameDir(SubcoreConfig config)
+    {
+        try
+        {
+            return new PathResolver(host, config, new PathOverrides()).GameDir().Path;
+        }
+        catch (SubcoreException)
+        {
+            return null;
+        }
+    }
+
+    private static HashSet<string>? ParseCsvSet(string? csv)
+    {
+        if (string.IsNullOrWhiteSpace(csv))
+            return null;
+
+        var set = new HashSet<string>(
+            csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase);
+        return set.Count > 0 ? set : null;
     }
 
     private static string? Cap(string? text)
