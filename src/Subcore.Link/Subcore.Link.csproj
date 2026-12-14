@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The mod Subcore adds to the games it launches. This folder is a complete mod once built.
+    Subcore.Core copies it to its own output, so it ships in link/ next to the command line.
+  -->
+  <PropertyGroup>
+    <OutputPath>1.7/Assemblies/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Symbols do not ship, and a DLL built with them holds the path of the machine that built it. -->
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Krafs.Rimworld.Ref" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+</Project>

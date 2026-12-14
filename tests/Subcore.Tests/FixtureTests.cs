@@ -31,17 +31,19 @@ public class FixtureTests
     // Fixtures write their own versions, so nothing else keeps them in step with each other
     // or with Directory.Packages.props.
     [Test]
-    public void Fixtures_pin_one_game_version_and_the_same_harmony_as_subcore()
+    public void Fixtures_pin_the_same_game_and_harmony_versions_as_subcore()
     {
         var packages = Directory.GetFiles(Repo.Fixtures, "*.csproj", SearchOption.AllDirectories)
             .SelectMany(file => XDocument.Load(file).Descendants("PackageReference"))
             .ToLookup(p => p.Attribute("Include")!.Value, p => p.Attribute("Version")!.Value);
-        var harmony = XDocument.Load(Path.Combine(Repo.Root, "Directory.Packages.props"))
-            .Descendants("HarmonyVersion").Single().Value;
+        var versions = XDocument.Load(Path.Combine(Repo.Root, "Directory.Packages.props"));
+        var harmony = versions.Descendants("HarmonyVersion").Single().Value;
+        var game = versions.Descendants("PackageVersion")
+            .Single(p => p.Attribute("Include")!.Value == "Krafs.Rimworld.Ref").Attribute("Version")!.Value;
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(packages["Krafs.Rimworld.Ref"].Distinct().Count(), Is.EqualTo(1));
+            Assert.That(packages["Krafs.Rimworld.Ref"], Is.Not.Empty.And.All.EqualTo(game));
             Assert.That(packages["Lib.Harmony.Ref"], Is.Not.Empty.And.All.EqualTo(harmony));
         }
     }

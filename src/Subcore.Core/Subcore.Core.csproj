@@ -2,4 +2,20 @@
 
   <!-- The shared logic. The CLI and the MCP server are thin front ends over this project. -->
 
+  <ItemGroup>
+    <Compile Include="../Subcore.Link/LinkMarkers.cs" Link="Mods/LinkMarkers.cs" />
+  </ItemGroup>
+
+  <!--
+    Ships the Subcore Link mod in link/ next to every program that uses this project. The mod is
+    built first but not referenced, because it only works inside the game.
+    ExcludeFromSingleFile: a single-file publish would otherwise pack the DLL into the program.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../Subcore.Link/Subcore.Link.csproj" ReferenceOutputAssembly="false" />
+    <Content Include="../Subcore.Link/About/About.xml" Link="link/About/About.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Subcore.Link/LoadFolders.xml" Link="link/LoadFolders.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Subcore.Link/1.7/Assemblies/Subcore.Link.dll" Link="link/1.7/Assemblies/Subcore.Link.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
 </Project>

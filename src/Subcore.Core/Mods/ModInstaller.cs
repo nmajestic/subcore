@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace Subcore.Core.Mods;
 
@@ -28,23 +29,70 @@ public static class ModInstaller
     /// <param name="takeover">Whether to replace copies of the mod that Subcore did not make.</param>
     public static string Install(ModRepo mod, IEnumerable<PlayerFile> files, string modsDir, bool takeover)
     {
+        using var handle = Open(modsDir);
+        return Replace(mod, files, modsDir, takeover, "Pass --takeover to delete it and deploy.");
+    }
+
+    /// <summary>
+    /// Installs the mod unless the installed copy already has the same files. Never replaces a copy
+    /// that Subcore did not make. Returns whether it installed anything.
+    /// </summary>
+    public static bool Update(ModRepo mod, IReadOnlyList<PlayerFile> files, string modsDir)
+    {
+        // Compared under the lock, so a game that another run starts right after its own update
+        // does not have the folder swapped out from under it.
+        using var handle = Open(modsDir);
+        if (IsCurrent(mod, files, modsDir))
+            return false;
+
+        Replace(mod, files, modsDir, takeover: false, "Delete it or move it out of the mods folder, then try again.");
+        return true;
+    }
+
+    /// <summary>Locks the mods folder and repairs what a run that died left there.</summary>
+    private static SafeFileHandle Open(string modsDir)
+    {
         // The game only creates its Mods folder when it needs it.
         Directory.CreateDirectory(modsDir);
 
         // One deploy at a time per mods folder. Whoever has the lock knows that a work folder
         // was left by a run that died, because a run that is alive would still have the lock.
         // A lock on the folder itself leaves no lock file behind.
-        using var handle = FileLock.WaitForFolder(modsDir);
-        CleanUp(modsDir);
+        var handle = FileLock.WaitForFolder(modsDir);
+        try
+        {
+            CleanUp(modsDir);
+            return handle;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
 
+    private static bool IsCurrent(ModRepo mod, IReadOnlyList<PlayerFile> files, string modsDir)
+    {
         var target = Path.Combine(modsDir, mod.FolderName);
-        var duplicates = Directory.GetDirectories(modsDir)
-            .Where(folder => folder != target && PackageId(folder) is { } id && IsMod(id, mod))
-            .ToList();
+        if (ReadMarker(target) is not { } marker || !IsMod(marker.PackageId, mod) || Duplicates(mod, modsDir).Count > 0)
+            return false;
+
+        var installed = Directory.GetFiles(target, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(target, file))
+            .Where(path => path != MarkerName);
+        return installed.ToHashSet().SetEquals(files.Select(file => file.Path))
+            && files.All(file => File.ReadAllBytes(file.FullPath).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(target, file.Path))));
+    }
+
+    /// <param name="advice">What to do about a folder that is in the way.</param>
+    private static string Replace(ModRepo mod, IEnumerable<PlayerFile> files, string modsDir, bool takeover, string advice)
+    {
+        var target = Path.Combine(modsDir, mod.FolderName);
+        var duplicates = Duplicates(mod, modsDir);
         if (Exists(target))
-            RequireReplaceable(target, mod, takeover);
+            RequireReplaceable(target, mod, takeover, advice);
         foreach (var duplicate in duplicates)
-            RequireReplaceable(duplicate, mod, takeover);
+            RequireReplaceable(duplicate, mod, takeover, advice);
 
         var work = Path.Combine(modsDir, WorkName);
         try
@@ -66,6 +114,15 @@ public static class ModInstaller
         {
             CleanUp(modsDir);
         }
+    }
+
+    /// <summary>Copies of the mod under other folder names. The game would see the mod twice.</summary>
+    private static List<string> Duplicates(ModRepo mod, string modsDir)
+    {
+        var target = Path.Combine(modsDir, mod.FolderName);
+        return Directory.GetDirectories(modsDir)
+            .Where(folder => folder != target && PackageId(folder) is { } id && IsMod(id, mod))
+            .ToList();
     }
 
     private static void Copy(ModRepo mod, IEnumerable<PlayerFile> files, string folder)
@@ -105,7 +162,7 @@ public static class ModInstaller
     private static string OldFolder(string modsDir) =>
         Directory.CreateDirectory(Path.Combine(modsDir, WorkName, "old")).FullName;
 
-    private static void RequireReplaceable(string folder, ModRepo mod, bool takeover)
+    private static void RequireReplaceable(string folder, ModRepo mod, bool takeover, string advice)
     {
         // Not even with takeover: this would delete source code. A link to a repo is fine,
         // because only the link goes.
@@ -119,10 +176,10 @@ public static class ModInstaller
         var marker = ReadMarker(folder);
         if (marker is null)
             throw new SubcoreException(
-                $"{folder} is in the way of {mod.PackageId}, and Subcore did not make it. Pass --takeover to delete it and deploy.");
+                $"{folder} is in the way of {mod.PackageId}, and Subcore did not make it. {advice}");
         if (!IsMod(marker.PackageId, mod))
             throw new SubcoreException(
-                $"{folder} is a deploy of another mod, {marker.PackageId}. Pass --takeover to delete it and deploy {mod.PackageId}.");
+                $"{folder} is a deploy of another mod, {marker.PackageId}, and in the way of {mod.PackageId}. {advice}");
     }
 
     /// <summary>Null when Subcore did not make the folder. A link never counts, whatever it points to.</summary>
