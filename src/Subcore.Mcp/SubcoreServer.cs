@@ -18,6 +18,7 @@ public static class SubcoreServer
         - Build, test, deploy, launch, or diagnose mod errors: use the `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`).
         - Explore RimWorld C# code (how the game decides X, callers, refs, overrides, subtypes, source): use the `source` skill (`subcore_src`).
         - Create, inspect, or validate XML defs: use `defs` (`subcore_def`). Modify existing defs via XPath patches: use `patches` (`subcore_verify`).
+        - Write, check, conflict-scan, or inspect IL for Harmony 3.0 patches: use `harmony` (`subcore_harmony`).
         - Quick deploy + launch + error report: `/test` command or `test` prompt.
         - Inspect or update paths and profiles: `subcore_config` or `subcore_status`.
         Rules: Read `subcore_log` summary first; pass `entry_id` only when needed. Use `subcore_src` outline/queries instead of reading decompiled files. Poll long ops with `subcore_status(op_id, wait_seconds=15)`.

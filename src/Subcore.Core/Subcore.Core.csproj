@@ -27,6 +27,9 @@
     <EmbeddedResource Include="Hosts/Content/rules/AGENTS.md" LogicalName="Subcore.Plugin.rules.AGENTS.md" />
     <EmbeddedResource Include="Hosts/Content/skills/defs/body.md" LogicalName="Subcore.Plugin.skills.defs.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/defs/references/defs-guide.md" LogicalName="Subcore.Plugin.skills.defs.references.defs-guide.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/harmony/body.md" LogicalName="Subcore.Plugin.skills.harmony.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/harmony/references/harmony3-patterns.md" LogicalName="Subcore.Plugin.skills.harmony.references.harmony3-patterns.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/harmony/references/transpilers-and-perf.md" LogicalName="Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/body.md" LogicalName="Subcore.Plugin.skills.loop.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/references/dev-loop.md" LogicalName="Subcore.Plugin.skills.loop.references.dev-loop.md" />
     <EmbeddedResource Include="Hosts/Content/skills/patches/body.md" LogicalName="Subcore.Plugin.skills.patches.body.md" />

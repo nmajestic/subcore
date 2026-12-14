@@ -46,6 +46,9 @@ public class PluginSkillsTests
                 "rules/AGENTS.md",
                 "skills/defs/SKILL.md",
                 "skills/defs/references/defs-guide.md",
+                "skills/harmony/SKILL.md",
+                "skills/harmony/references/harmony3-patterns.md",
+                "skills/harmony/references/transpilers-and-perf.md",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
                 "skills/patches/SKILL.md",
@@ -62,6 +65,9 @@ public class PluginSkillsTests
                 ".mcp.json",
                 "skills/defs/SKILL.md",
                 "skills/defs/references/defs-guide.md",
+                "skills/harmony/SKILL.md",
+                "skills/harmony/references/harmony3-patterns.md",
+                "skills/harmony/references/transpilers-and-perf.md",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
                 "skills/patches/SKILL.md",
@@ -144,17 +150,42 @@ public class PluginSkillsTests
             Assert.That(ag.Files["skills/patches/references/xpath-patches.md"], Is.EqualTo(cc.Files["skills/patches/references/xpath-patches.md"]));
             Assert.That(ag.Files["skills/patches/references/xpath-patches.md"], Does.Contain("PatchOperationFindMod"));
 
+            var agHarmony = ag.Files["skills/harmony/SKILL.md"];
+            Assert.That(agHarmony, Does.StartWith("---\nname: harmony\n"));
+            Assert.That(agHarmony, Does.Contain("Harmony 3.0 C# patches"));
+            Assert.That(agHarmony, Does.Contain("disable-slash-command: true\n---"));
+            Assert.That(agHarmony, Does.Not.Contain("user-invocable:"));
+            Assert.That(agHarmony, Does.Contain("./references/harmony3-patterns.md"));
+            Assert.That(agHarmony, Does.Contain("./references/transpilers-and-perf.md"));
+            Assert.That(agHarmony, Does.Contain("subcore_harmony"));
+
+            var ccHarmony = cc.Files["skills/harmony/SKILL.md"];
+            Assert.That(ccHarmony, Does.StartWith("---\nname: harmony\n"));
+            Assert.That(ccHarmony, Does.Contain("Harmony 3.0 C# patches"));
+            Assert.That(ccHarmony, Does.Contain("user-invocable: false\n---"));
+            Assert.That(ccHarmony, Does.Not.Contain("disable-slash-command:"));
+            Assert.That(ccHarmony, Does.Contain("./references/harmony3-patterns.md"));
+            Assert.That(ccHarmony, Does.Contain("./references/transpilers-and-perf.md"));
+
+            Assert.That(ag.Files["skills/harmony/references/harmony3-patterns.md"], Is.EqualTo(cc.Files["skills/harmony/references/harmony3-patterns.md"]));
+            Assert.That(ag.Files["skills/harmony/references/harmony3-patterns.md"], Does.Contain("Lib.Harmony.Ref"));
+            Assert.That(ag.Files["skills/harmony/references/transpilers-and-perf.md"], Is.EqualTo(cc.Files["skills/harmony/references/transpilers-and-perf.md"]));
+            Assert.That(ag.Files["skills/harmony/references/transpilers-and-perf.md"], Does.Contain("CodeMatcher"));
+
             Assert.That(ag.Files["skills/test/SKILL.md"], Is.EqualTo(cc.Files["skills/test/SKILL.md"]));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("subcore_status(op_id, wait_seconds=15)"));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`source` skill (`subcore_src`)"));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`defs` skill (`subcore_def`)"));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`patches` skill (`subcore_verify`)"));
+            Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`harmony` skill (`subcore_harmony`)"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`source`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_src`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`defs`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_def`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`patches`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_verify`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`harmony`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_harmony`"));
             Assert.That(Encoding.UTF8.GetByteCount(SubcoreServer.Instructions), Is.LessThan(1024));
 
             var promptText = new SubcorePrompts().Test();
@@ -189,6 +220,9 @@ public class PluginSkillsTests
             Assert.That(File.Exists(Path.Combine(agDir, "rules", "AGENTS.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "defs", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "defs", "references", "defs-guide.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "harmony", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "harmony", "references", "harmony3-patterns.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "harmony", "references", "transpilers-and-perf.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "patches", "SKILL.md")), Is.True);
@@ -199,6 +233,9 @@ public class PluginSkillsTests
 
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "defs", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "defs", "references", "defs-guide.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "harmony", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "harmony", "references", "harmony3-patterns.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "harmony", "references", "transpilers-and-perf.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "patches", "SKILL.md")), Is.True);

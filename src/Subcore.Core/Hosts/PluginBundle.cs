@@ -104,6 +104,26 @@ public static class PluginBundle
         ---
         """;
 
+    private const string AntigravityHarmonyFrontmatter = """
+        ---
+        name: harmony
+        description: >-
+          Use when writing, reviewing, checking, or debugging Harmony 3.0 C# patches or transpilers
+          for RimWorld 1.7, inspecting method IL, generating patch skeletons, or checking mod patch conflicts.
+        disable-slash-command: true
+        ---
+        """;
+
+    private const string ClaudeCodeHarmonyFrontmatter = """
+        ---
+        name: harmony
+        description: >-
+          Use when writing, reviewing, checking, or debugging Harmony 3.0 C# patches or transpilers
+          for RimWorld 1.7, inspecting method IL, generating patch skeletons, or checking mod patch conflicts.
+        user-invocable: false
+        ---
+        """;
+
     public static PluginLayout Antigravity(McpServerCommand mcp)
     {
         var manifest = Serialize(new JsonObject
@@ -131,6 +151,9 @@ public static class PluginBundle
             ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
             ["skills/defs/SKILL.md"] = BuildSkill(AntigravityDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
             ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
+            ["skills/harmony/SKILL.md"] = BuildSkill(AntigravityHarmonyFrontmatter, ReadResource("Subcore.Plugin.skills.harmony.body.md")),
+            ["skills/harmony/references/harmony3-patterns.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.harmony3-patterns.md"),
+            ["skills/harmony/references/transpilers-and-perf.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md"),
             ["skills/loop/SKILL.md"] = BuildSkill(AntigravityLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
             ["skills/patches/SKILL.md"] = BuildSkill(AntigravityPatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
@@ -171,6 +194,9 @@ public static class PluginBundle
             [".mcp.json"] = mcpJson,
             ["skills/defs/SKILL.md"] = BuildSkill(ClaudeCodeDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
             ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
+            ["skills/harmony/SKILL.md"] = BuildSkill(ClaudeCodeHarmonyFrontmatter, ReadResource("Subcore.Plugin.skills.harmony.body.md")),
+            ["skills/harmony/references/harmony3-patterns.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.harmony3-patterns.md"),
+            ["skills/harmony/references/transpilers-and-perf.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md"),
             ["skills/loop/SKILL.md"] = BuildSkill(ClaudeCodeLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
             ["skills/patches/SKILL.md"] = BuildSkill(ClaudeCodePatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
