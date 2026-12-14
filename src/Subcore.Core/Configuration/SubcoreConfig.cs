@@ -1,3 +1,5 @@
+using Subcore.Core.Launch;
+
 namespace Subcore.Core.Configuration;
 
 /// <summary>The user config file. Every setting is optional.</summary>
@@ -15,7 +17,31 @@ public sealed record SubcoreConfig
     /// <summary>Names of folders in the projects folder that <c>deploy --all</c> leaves out.</summary>
     public IReadOnlyList<string> IgnoreProjects { get; init; } = [];
 
+    /// <summary>Test setups by name. Each one runs in a <see cref="TestProfile"/> of its own.</summary>
+    public IReadOnlyDictionary<string, ProfileConfig> Profiles { get; init; } = new Dictionary<string, ProfileConfig>();
+
+    /// <summary>
+    /// The setup with this name. An unknown name is an error, so a typo cannot silently run without
+    /// the extra mods. Only the default profile works without being in the file.
+    /// </summary>
+    public ProfileConfig Profile(string name)
+    {
+        if (Profiles.GetValueOrDefault(name) is { } profile)
+            return profile;
+        return name == TestProfile.DefaultName
+            ? new ProfileConfig()
+            : throw new SubcoreException(
+                $"There is no profile '{name}' in the config file. Add it under \"profiles\", or use one of: {string.Join(", ", Profiles.Keys.Append(TestProfile.DefaultName).Distinct())}.");
+    }
+
     public static string FilePath(HostEnvironment host) => Path.Combine(host.ConfigHome, "subcore", "config.json");
 
     public static SubcoreConfig Load(string path) => ConfigFile.Load<SubcoreConfig>(path);
+}
+
+/// <summary>A named test setup.</summary>
+public sealed record ProfileConfig
+{
+    /// <summary>Package ids of mods to load on top of the one under test.</summary>
+    public IReadOnlyList<string> Mods { get; init; } = [];
 }
