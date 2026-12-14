@@ -1,0 +1,12 @@
+<Project>
+
+  <!--
+    Stops fixtures from inheriting Subcore's own build settings, so each one builds the way
+    a separate mod repo does. The one setting here is needed only because this repo uses
+    SHA-256 commit ids, which the SDK cannot read.
+  -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
+</Project>

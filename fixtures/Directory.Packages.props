@@ -1,0 +1,8 @@
+<Project>
+
+  <!-- Fixtures write versions in their own csproj files, like most mods. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+</Project>

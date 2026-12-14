@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Source/MultiFixture.Api/MultiFixture.Api.csproj" />
+  <Project Path="Source/MultiFixture.Core/MultiFixture.Core.csproj" />
+  <Project Path="Source/MultiFixture.Tests/MultiFixture.Tests.csproj" />
+  <Project Path="Source/MultiFixture/MultiFixture.csproj" />
+</Solution>

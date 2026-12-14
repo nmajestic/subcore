@@ -4,6 +4,7 @@
     Output lands in ../1.7/Assemblies so the launchprobe folder is a complete mod.
     Builds against the local install (ENG-925 option B). The game assemblies
     are referenced, never copied.
+    The repo's Directory.Build.props turns off git queries, which fail on SHA-256 commit ids.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -15,9 +16,6 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
-    <!-- SourceLink rejects this repo's SHA-256 commit ids, which breaks any build
-         with symbols (-p:DebugType=portable, needed for debugger breakpoints). -->
-    <EnableSourceLink>false</EnableSourceLink>
     <RimWorldDir Condition="'$(RimWorldDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/RimWorld</RimWorldDir>
   </PropertyGroup>
   <ItemGroup>

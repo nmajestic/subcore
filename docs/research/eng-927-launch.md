@@ -363,7 +363,9 @@ default, and no root was used.
   until it was killed with `SIGKILL`. Interrupt first, then quit.
 - **This repository's commits use SHA-256 ids, which .NET's SourceLink rejects** (`…is not a
   valid commit hash`) whenever a project builds with symbols. The probe sets
-  `EnableSourceLink=false`; every Subcore project that builds with symbols needs the same.
+  `EnableSourceLink=false`. ENG-1009 found that this is not always enough: the SDK's git query
+  can fail first (`Unsupported repository extension 'objectformat'`). Subcore's projects set
+  `EnableSourceControlManagerQueries=false` instead, which avoids both errors.
 - The 1.7 modding notes say Rider can launch or attach to the game too. Not tested here.
 
 ## Consequences for Subcore

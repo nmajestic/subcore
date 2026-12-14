@@ -1,0 +1,24 @@
+# Build output
+bin/
+obj/
+TestResults/
+
+# Compiled mod assemblies (fixtures and research mods)
+**/1.7/Assemblies/
+
+# Never commit anything that comes from the game: assemblies, decompiled source,
+# indexes built from it, or logs.
+Assembly-CSharp*.dll
+UnityStubs.dll
+Waylith*.dll
+0Harmony.dll
+.subcore/
+decompiled/
+/index/
+*.log
+
+# Editors
+.idea/
+.vs/
+.vscode/
+*.user
