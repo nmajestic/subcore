@@ -523,7 +523,11 @@ def build_host_command(host: str, mode: str, prompt: str) -> list[str]:
             "--dangerously-skip-permissions",
             "--no-session-persistence",
         ]
-        if mode == "without-subcore":
+        if mode == "with-subcore":
+            plugin_dir = Path.home() / ".claude/skills/subcore"
+            if (plugin_dir / ".claude-plugin/plugin.json").exists():
+                cmd.extend(["--plugin-dir", str(plugin_dir)])
+        elif mode == "without-subcore":
             cmd.extend(
                 [
                     "--strict-mcp-config",
@@ -543,7 +547,11 @@ def build_host_command(host: str, mode: str, prompt: str) -> list[str]:
             "stream-json",
             "--dangerously-skip-permissions",
         ]
-        if mode == "without-subcore":
+        if mode == "with-subcore":
+            plugin_dir = Path.home() / ".claude/skills/subcore"
+            if (plugin_dir / ".claude-plugin/plugin.json").exists():
+                cmd.extend(["--plugin-dir", str(plugin_dir)])
+        elif mode == "without-subcore":
             cmd.extend(
                 [
                     "--disable-slash-commands",
@@ -592,7 +600,7 @@ def _run_verifier(
         "--json",
     ]
     if subcore_bin:
-        cmd.extend(["--subcore-bin", subcore_bin])
+        cmd.extend(["--subcore", subcore_bin])
 
     proc = subprocess.run(
         cmd,
@@ -946,6 +954,20 @@ def run_self_test() -> int:
             agy_cmd = build_host_command("antigravity-cli", "without-subcore", "hello")
             self.assertIn("--disable-slash-commands", agy_cmd)
             self.assertIn("--settings", agy_cmd)
+
+        def test_build_host_command_with_subcore_plugin_dir(self) -> None:
+            from unittest import mock
+
+            with tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                plugin_dir = home / ".claude/skills/subcore"
+                (plugin_dir / ".claude-plugin").mkdir(parents=True)
+                (plugin_dir / ".claude-plugin/plugin.json").write_text("{}", encoding="utf-8")
+                with mock.patch.object(Path, "home", return_value=home):
+                    claude_cmd = build_host_command("claude-code", "with-subcore", "hello")
+                self.assertIn("--plugin-dir", claude_cmd)
+                idx = claude_cmd.index("--plugin-dir")
+                self.assertEqual(claude_cmd[idx + 1], str(plugin_dir))
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(EvalHarnessTests)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
