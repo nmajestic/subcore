@@ -107,6 +107,27 @@ folders to leave out in the [config file](#configuration):
 }
 ```
 
+## Stopping test games
+
+`subcore stop` closes every test game that Subcore started, and never touches a game you started
+yourself. It prints one line per game, after the name of its profile:
+
+| Line | Meaning |
+| --- | --- |
+| `closed normally` | The game closed when it was asked to. |
+| `forced` | The game hung. It was killed after 15 seconds. |
+| `had already crashed` | The game crashed. The line ends with the path of the crash report, if there is one. |
+
+A crashed game is left alone until its crash report is complete, which takes a few seconds. If that
+does not finish, the game is killed, and the line says so. A game that crashed earlier and is gone
+does not count as running.
+
+The exit code is 0 when no test game is left, also when one had to be killed or had crashed, or when
+none was running. It is 1 when a game could not be stopped.
+
+Do not share a crash report as it is. Its `core` file is a dump of the game's memory, which can hold
+private data such as login tokens.
+
 ## Exit codes and JSON
 
 Every command uses the same exit codes:
@@ -141,6 +162,8 @@ The rest depends on the command:
 - `deploy --all` adds `mods`, with one such object per mod, and `ignored`.
 - `config` adds `config`, `game`, `version`, `steam_build`, `mods`, `projects` and `warnings`. A folder
   has a `path` and a `source`, and is null when there is a problem with it.
+- `stop` adds `games`. Each has a `profile`, an `outcome` (`normal`, `forced` or `crashed`), the path of
+  the `crash_report` or null, and `crash_killed`, which is true when a crashed game had to be killed.
 
 An error that comes before the command starts, such as a wrong command line, has only the first three
 keys.

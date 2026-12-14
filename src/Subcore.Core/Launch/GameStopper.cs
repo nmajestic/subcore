@@ -65,8 +65,8 @@ public static class GameStopper
         if (crashed)
         {
             // The crash handler holds the lock too, so once that is free the report is complete.
-            WaitUntil(() => HasEnded() || FindReport() is not null, crashTimeout ?? CrashTimeout);
-            WaitUntil(HasEnded, exitLimit);
+            if (WaitUntil(() => HasEnded() || FindReport() is not null, crashTimeout ?? CrashTimeout))
+                WaitUntil(HasEnded, exitLimit);
         }
 
         var killed = !HasEnded();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -6,7 +7,7 @@ namespace Subcore.Core.Launch;
 /// <summary>
 /// The live processes of the game in one profile: the game itself, and the crash handlers it starts.
 /// They are the ones that were started with the profile as <c>XDG_CONFIG_HOME</c> and that hold its
-/// lock. Process ids alone are not enough, because the system gives them out again.
+/// lock. A process id alone is not enough, because the system gives it out again.
 /// </summary>
 internal sealed class GameProcesses
 {
@@ -34,10 +35,13 @@ internal sealed class GameProcesses
         using var file = FileLock.OpenFile(profile.LockFile, out _);
         var lockFile = new FileInfo($"/proc/self/fd/{file.DangerousGetHandle()}").LinkTarget;
 
-        return new([.. Directory.EnumerateDirectories("/proc")
+        List<int> ids = [.. Directory.EnumerateDirectories("/proc")
             .Select(folder => int.TryParse(Path.GetFileName(folder), CultureInfo.InvariantCulture, out var id) ? id : 0)
             .Where(id => id > 1 && id != Environment.ProcessId)
-            .Where(id => Read(id, "environ").Split('\0').Contains($"XDG_CONFIG_HOME={profile.Root}") && HasOpen(id, lockFile))]);
+            .Where(id => Read(id, "environ").Split('\0').Contains($"XDG_CONFIG_HOME={profile.Root}") && HasOpen(id, lockFile))];
+        if (profile.GamePid is { } game && !ids.Contains(game) && IsSealed(game) && StartedBefore(game, File.GetLastWriteTimeUtc(profile.LockFile)))
+            ids.Add(game);
+        return new(ids);
     }
 
     /// <summary>Sends a signal to the process groups these processes are in.</summary>
@@ -45,6 +49,40 @@ internal sealed class GameProcesses
     {
         foreach (var group in _ids.Select(getpgid).Where(group => group > 1 && group != getpgid(0)).Distinct().ToList())
             _ = kill(-group, signal); // Fails when the group has just ended, which is fine.
+    }
+
+    /// <summary>
+    /// Whether the system hides what the process has open. It does that to the game once a crash dump
+    /// was made, and the game can survive that.
+    /// </summary>
+    private static bool IsSealed(int id)
+    {
+        try
+        {
+            File.OpenHandle($"/proc/{id}/environ").Dispose();
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return e is UnauthorizedAccessException;
+        }
+    }
+
+    /// <summary>
+    /// The lock file is written right after the game starts, so a process that got the game's id later
+    /// is younger than the file.
+    /// </summary>
+    private static bool StartedBefore(int id, DateTime written)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            return process.StartTime.ToUniversalTime() <= written.AddSeconds(1);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false; // It has ended.
+        }
     }
 
     private static bool HasOpen(int id, string? file)
