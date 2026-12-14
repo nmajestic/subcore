@@ -293,7 +293,8 @@ public static class HarmonyPatchChecker
                 ? PatchCheckStatus.Warning
                 : PatchCheckStatus.Ok;
 
-        return BuildItem(patch, status, targetRow.Id, targetRow.Signature, targetRow.Assembly, errors, warnings);
+        var resolvedSignature = QualifyTargetSignature(typeInfo.FullName, targetRow.Signature);
+        return BuildItem(patch, status, targetRow.Id, resolvedSignature, targetRow.Assembly, errors, warnings);
     }
 
     private static MethodDefinitionHandle ResolveBodyMethodHandle(IMethod targetMethod, HarmonyMethodKind methodKind)
@@ -877,6 +878,14 @@ public static class HarmonyPatchChecker
         {
             return null;
         }
+    }
+
+    private static string QualifyTargetSignature(string typeFullName, string signature)
+    {
+        if (string.IsNullOrWhiteSpace(typeFullName) || signature.StartsWith(typeFullName + ".", StringComparison.Ordinal))
+            return signature;
+
+        return $"{typeFullName}.{signature}";
     }
 
     private static PatchCheckItem BuildItem(

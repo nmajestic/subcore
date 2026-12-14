@@ -192,6 +192,13 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             ? null
             : privateFields.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+        if (handle.ModsSymbolsDbPath is null)
+        {
+            var modsDbPath = BuildCache.ModsSymbolsDbPath(host);
+            if (File.Exists(modsDbPath))
+                handle = handle with { ModsSymbolsDbPath = modsDbPath };
+        }
+
         var res = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest(

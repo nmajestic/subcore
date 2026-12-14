@@ -153,6 +153,13 @@ internal static class HarmonyCommand
 
             var (host, config, overrides) = ReadEnv(args);
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods);
+            if (handle.ModsSymbolsDbPath is null)
+            {
+                var modsDbPath = BuildCache.ModsSymbolsDbPath(host);
+                if (File.Exists(modsDbPath))
+                    handle = handle with { ModsSymbolsDbPath = modsDbPath };
+            }
+
             var (_, redirects) = TryLoadRedirects(host, config, overrides);
 
             var request = new PatchSkeletonRequest(

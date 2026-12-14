@@ -219,6 +219,7 @@ public class HarmonyConflictTests
         Assert.That(report.Conflicts.SelectMany(c => c.OtherPatches).Any(p => p.ModPackageId == "target.mod"), Is.False);
 
         var methodA = report.Conflicts.Single(c => c.TargetDisplay.Contains("MethodA", StringComparison.Ordinal));
+        Assert.That(methodA.TargetDisplay, Does.StartWith("RimWorld.Pawn.MethodA("));
         var otherA = methodA.OtherPatches.Single();
         using (Assert.EnterMultipleScope())
         {
@@ -342,6 +343,7 @@ public class HarmonyConflictTests
         var formatted = HarmonyConflictDetector.FormatReport(report);
 
         Assert.That(formatted, Does.Contain("Harmony conflicts for target.mod: 3 shared method(s), 2 high-risk"));
+        Assert.That(formatted, Does.Contain("RimWorld.Pawn.MethodA("));
         Assert.That(formatted, Does.Contain("[HIGH RISK:"));
         Assert.That(formatted, Does.Contain("other [conflict.mod.a]:"));
         Assert.That(formatted, Does.Contain("priority=600"));

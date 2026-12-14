@@ -294,6 +294,8 @@ public class HarmonyPatchCheckerTests
             var manualItem = report.Items.Single(i => i.Patch.IsManualPatch);
             Assert.That(manualItem.Status, Is.EqualTo(PatchCheckStatus.Ok));
             Assert.That(manualItem.Patch.TargetMethodName, Is.EqualTo("DoWork"));
+            Assert.That(manualItem.ResolvedTargetSignature, Does.StartWith("RimWorld.Pawn.DoWork("));
+            Assert.That(manualItem.SummaryLine, Does.Contain("-> RimWorld.Pawn.DoWork("));
         }
 
         // Also verify HarmonyPatchReader directly against fixtures/Harmony/1.7/Assemblies/HarmonyFixture.dll
@@ -477,7 +479,7 @@ public class HarmonyPatchCheckerTests
             // Problems first: NOT_FOUND before WARNING before OK, and OBSOLETE summary present.
             Assert.That(lines[0], Does.StartWith("[NOT_FOUND]"));
             Assert.That(lines.Any(l => l.StartsWith("[WARNING]", StringComparison.Ordinal)), Is.True);
-            Assert.That(lines.Any(l => l.StartsWith("[OK]", StringComparison.Ordinal)), Is.True);
+            Assert.That(lines.Any(l => l.StartsWith("[OK]", StringComparison.Ordinal) && l.Contains("-> RimWorld.Pawn.DoWork(", StringComparison.Ordinal)), Is.True);
             Assert.That(lines.Last(), Does.StartWith("[OBSOLETE]"));
         }
     }

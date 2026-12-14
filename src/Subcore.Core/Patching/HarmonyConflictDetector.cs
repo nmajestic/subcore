@@ -747,7 +747,8 @@ public static class HarmonyConflictDetector
             if (candidates.Count == 1)
             {
                 var c = candidates[0];
-                result = new ResolvedTarget(c.Id, c.Signature, c.Id, c.Assembly);
+                var qualifiedSignature = QualifyTargetSignature(typeInfo.FullName, c.Signature);
+                result = new ResolvedTarget(c.Id, qualifiedSignature, c.Id, c.Assembly);
                 cache[cacheKey] = result;
                 return result;
             }
@@ -769,7 +770,8 @@ public static class HarmonyConflictDetector
                     if (matched.Count == 1)
                     {
                         var c = matched[0];
-                        result = new ResolvedTarget(c.Id, c.Signature, c.Id, c.Assembly);
+                        var qualifiedSignature = QualifyTargetSignature(typeInfo.FullName, c.Signature);
+                        result = new ResolvedTarget(c.Id, qualifiedSignature, c.Id, c.Assembly);
                         cache[cacheKey] = result;
                         return result;
                     }
@@ -976,7 +978,15 @@ public static class HarmonyConflictDetector
         return map;
     }
 
-    private sealed record TypeRowInfo(string Id, string Assembly);
+    private static string QualifyTargetSignature(string typeFullName, string signature)
+    {
+        if (string.IsNullOrWhiteSpace(typeFullName) || signature.StartsWith(typeFullName + ".", StringComparison.Ordinal))
+            return signature;
+
+        return $"{typeFullName}.{signature}";
+    }
+
+    private sealed record TypeRowInfo(string Id, string Assembly, string FullName);
 
     private sealed record MemberRowInfo(string Id, string Assembly, string Signature, int MetadataToken);
 
@@ -985,7 +995,7 @@ public static class HarmonyConflictDetector
         var normalizedDot = rawFullName.Trim().Replace('+', '.').Replace('/', '.');
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT id, assembly
+            SELECT id, assembly, full_name
             FROM types
             WHERE full_name = $exact OR full_name = $dot
             ORDER BY CASE WHEN assembly = 'Assembly-CSharp' THEN 0 ELSE 1 END, id
@@ -995,7 +1005,7 @@ public static class HarmonyConflictDetector
         cmd.Parameters.AddWithValue("$dot", normalizedDot);
 
         using var reader = cmd.ExecuteReader();
-        return reader.Read() ? new TypeRowInfo(reader.GetString(0), reader.GetString(1)) : null;
+        return reader.Read() ? new TypeRowInfo(reader.GetString(0), reader.GetString(1), reader.GetString(2)) : null;
     }
 
     private static string? ResolveTargetMemberName(DiscoveredHarmonyPatch patch) =>
