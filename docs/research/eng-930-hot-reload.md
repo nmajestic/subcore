@@ -38,6 +38,11 @@ What ENG-980 must build, in order of value:
    [XML defs](#xml-defs).
 4. **Say what needs a restart.** Report removed defs, changed static initializers and rejected
    deltas as "restart required" instead of failing silently.
+5. **Report a paused game.** Updates are applied on the main thread, which freezes while the game
+   window is not visible. An update sent while the user is in the editor with the game window
+   hidden (common on a scrolling compositor like niri) waits until the window is visible again.
+   Link should report a queued update as waiting for the game window instead of timing out. See
+   [ENG-928](eng-928-game-loop-hooks.md#hazard-the-game-loop-freezes-when-its-window-is-not-visible).
 
 ## XML defs
 
@@ -81,6 +86,10 @@ editing session but means long sessions should restart now and then.
    frame and Architect entry, and save and load in the same session worked. Pick the `Add`
    overload by its parameter type: an ambiguous lookup in the test's first version threw
    mid-reload and broke the game until restart.
+   Link does not depend on the Harmony mod to reach the main thread
+   ([ENG-928](eng-928-game-loop-hooks.md#decision-for-subcore-link)), so it uses Harmony for this
+   fix only when the Harmony mod is loaded. Nearly every mod in development already depends on
+   it. Without it, Link reports a new def as "restart required" rather than ignoring it silently.
 2. **Textures.** Build a new `Texture2D` from the PNG, put it into
    `ModContentPack.GetContentHolder<Texture2D>().contentList` under the same path, then run the
    reload. Calling `LoadImage` on the existing texture is **not** enough: a pixel readback showed
@@ -114,6 +123,13 @@ Release builds took updates, with or without the variable.
 Pipeline used in the test:
 
 1. Build the mod. Keep the DLL and PDB that are deployed. That DLL is the **baseline**.
+   `subcore deploy` replaces files by writing a temporary file and renaming it, and the running
+   game keeps the old code
+   ([ENG-928](eng-928-game-loop-hooks.md#hazard-overwriting-a-loaded-mod-dll-breaks-the-running-game)).
+   So after a deploy, the DLL in the mod folder is no longer the one the game loaded. Subcore
+   must keep a copy of the DLL and PDB that each running game instance loaded, outside the mod
+   folder (for example next to the instance's socket, or in a per-launch cache). A new launch
+   starts a new baseline.
 2. On a change, rebuild the old `Compilation` with exactly the compiler inputs of that build:
    sources (including MSBuild's generated files in `obj/`), references and options (see
    below). Parse source with an explicit UTF-8 encoding, or emitting fails with `CS8055`.
@@ -205,6 +221,12 @@ current body. Tested in game on a Release build, on a method with a prefix and a
 
 After a regenerate, `UnpatchAll` and patching again both work. It returns `false` for a method it
 does not manage, so Link can call it for every updated method that `Harmony.GetPatchInfo` lists.
+
+The hook is set by the Harmony mod, not by the game. Link must check that
+`Injection.HarmonyRegenerate` is not null, and that it returns `true` for each patched method.
+If either check fails, Link reports that the method's patches are inactive and a restart is
+required. The in-game checks here used Harmony mod `3.0.5.0`. An older or newer Harmony mod may
+not set the hook.
 
 This only affects methods that are both edited and patched, which in practice means a mod that
 patches its own code, or two mods under development together. Link must look up
