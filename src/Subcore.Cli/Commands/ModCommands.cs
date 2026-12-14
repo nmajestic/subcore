@@ -47,6 +47,15 @@ internal static class ModCommands
         root.Subcommands.Add(Create(
             "package", "Build and test the mod, and write a release zip to its artifacts folder.", [GameRefs, NoBuild, NoTest],
             (args, tasks) => tasks.Package(build: !args.GetValue(NoBuild), test: !args.GetValue(NoTest))));
+
+        var takeover = Flag("--takeover", "Delete copies of the mod that Subcore did not make, and deploy in their place.");
+        root.Subcommands.Add(Create(
+            "deploy", "Build and test the mod, and install it in the game's mods folder.", [GameRefs, NoBuild, NoTest, takeover],
+            (args, tasks) => tasks.Deploy(
+                GlobalOptions.Paths(args).ModsDir().Path,
+                build: !args.GetValue(NoBuild),
+                test: !args.GetValue(NoTest),
+                takeover: args.GetValue(takeover))));
     }
 
     private static Command Create(

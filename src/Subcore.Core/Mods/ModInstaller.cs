@@ -1,0 +1,200 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+
+namespace Subcore.Core.Mods;
+
+/// <summary>
+/// Puts a mod's files in the game's mods folder as one complete copy. The old copy is swapped
+/// out, never written to, because a running game may have its DLLs loaded.
+/// </summary>
+public static class ModInstaller
+{
+    /// <summary>Marks the folders Subcore made, which it may replace without asking.</summary>
+    private const string MarkerName = ".subcore-deploy.json";
+
+    // Holds the copies that are on their way in or out, one level further down than the game
+    // looks for mods. So the game never sees a half-copied mod, or the same mod twice. If it
+    // starts during a deploy, it only logs two warnings about this folder.
+    private const string WorkName = ".subcore-deploy";
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        WriteIndented = true,
+    };
+
+    private sealed record Marker(string? PackageId, string Source, DateTimeOffset Time);
+
+    /// <summary>Returns the installed folder.</summary>
+    /// <param name="takeover">Whether to replace copies of the mod that Subcore did not make.</param>
+    public static string Install(ModRepo mod, IEnumerable<PlayerFile> files, string modsDir, bool takeover)
+    {
+        // The game only creates its Mods folder when it needs it.
+        Directory.CreateDirectory(modsDir);
+
+        // One deploy at a time per mods folder. Whoever has the lock knows that a work folder
+        // was left by a run that died, because a run that is alive would still have the lock.
+        using var handle = Lock(modsDir);
+        CleanUp(modsDir);
+
+        var target = Path.Combine(modsDir, mod.FolderName);
+        var duplicates = Directory.GetDirectories(modsDir)
+            .Where(folder => folder != target && PackageId(folder) is { } id && IsMod(id, mod))
+            .ToList();
+        if (Exists(target))
+            RequireReplaceable(target, mod, takeover);
+        foreach (var duplicate in duplicates)
+            RequireReplaceable(duplicate, mod, takeover);
+
+        var work = Path.Combine(modsDir, WorkName);
+        try
+        {
+            var copy = Path.Combine(work, "new");
+            Copy(mod, files, copy);
+
+            if (Exists(target))
+                Directory.Move(target, Path.Combine(OldFolder(modsDir), mod.FolderName));
+            Directory.Move(copy, target);
+
+            // Not into the old folder: these must not come back if the run dies here.
+            var removed = Directory.CreateDirectory(Path.Combine(work, "removed")).FullName;
+            foreach (var duplicate in duplicates)
+                Directory.Move(duplicate, Path.Combine(removed, Path.GetFileName(duplicate)));
+            return target;
+        }
+        finally
+        {
+            CleanUp(modsDir);
+        }
+    }
+
+    private static void Copy(ModRepo mod, IEnumerable<PlayerFile> files, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        foreach (var file in files)
+        {
+            var to = Path.Combine(folder, file.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file.FullPath, to);
+        }
+
+        var marker = new Marker(mod.PackageId, mod.Root, DateTimeOffset.UtcNow);
+        File.WriteAllText(Path.Combine(folder, MarkerName), JsonSerializer.Serialize(marker, Json));
+    }
+
+    /// <summary>
+    /// Removes the work folder, after this run or after one that died. An old copy that nothing
+    /// replaced goes back first: that run stopped between moving it out and moving the new one in.
+    /// </summary>
+    private static void CleanUp(string modsDir)
+    {
+        var work = Path.Combine(modsDir, WorkName);
+        if (!Directory.Exists(work))
+            return;
+
+        foreach (var old in Directory.GetFileSystemEntries(OldFolder(modsDir)))
+        {
+            var target = Path.Combine(modsDir, Path.GetFileName(old));
+            if (!Exists(target))
+                Directory.Move(old, target);
+        }
+
+        Directory.Delete(work, recursive: true);
+    }
+
+    private static string OldFolder(string modsDir) =>
+        Directory.CreateDirectory(Path.Combine(modsDir, WorkName, "old")).FullName;
+
+    private static void RequireReplaceable(string folder, ModRepo mod, bool takeover)
+    {
+        // Not even with takeover: this would delete source code. A link to a repo is fine,
+        // because only the link goes.
+        if (!IsLink(folder) && (Contains(folder, mod.Root) || Path.Exists(Path.Combine(folder, ".git"))))
+            throw new SubcoreException(
+                $"{folder} is a source repo, and deploying {mod.PackageId} would delete it. Move the repo out of the mods folder.");
+
+        if (takeover)
+            return;
+
+        var marker = ReadMarker(folder);
+        if (marker is null)
+            throw new SubcoreException(
+                $"{folder} is in the way of {mod.PackageId}, and Subcore did not make it. Pass --takeover to delete it and deploy.");
+        if (!IsMod(marker.PackageId, mod))
+            throw new SubcoreException(
+                $"{folder} is a deploy of another mod, {marker.PackageId}. Pass --takeover to delete it and deploy {mod.PackageId}.");
+    }
+
+    /// <summary>Null when Subcore did not make the folder. A link never counts, whatever it points to.</summary>
+    private static Marker? ReadMarker(string folder)
+    {
+        var file = Path.Combine(folder, MarkerName);
+        if (IsLink(folder) || !File.Exists(file))
+            return null;
+
+        try
+        {
+            return JsonSerializer.Deserialize<Marker>(File.ReadAllText(file), Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Null when the folder is not a mod, or is one whose About.xml cannot be read.</summary>
+    private static string? PackageId(string folder)
+    {
+        try
+        {
+            return ModRepo.IsRepo(folder)
+                ? ModRepo.ReadXml(Path.Combine(folder, "About", "About.xml")).Element("packageId")?.Value.Trim()
+                : null;
+        }
+        catch (SubcoreException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsMod(string? packageId, ModRepo mod) =>
+        mod.PackageId.Equals(packageId, StringComparison.OrdinalIgnoreCase);
+
+    // A link whose target is gone does not exist according to .NET, but it still takes the name.
+    private static bool Exists(string path) => Path.Exists(path) || IsLink(path);
+
+    private static bool IsLink(string path) => new DirectoryInfo(path).LinkTarget is not null;
+
+    private static bool Contains(string folder, string path) =>
+        (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(RealPath(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    /// <summary>The path with every link in it resolved. .NET only resolves the last part.</summary>
+    private static string RealPath(string path)
+    {
+        if (Path.GetDirectoryName(path) is not { } parent)
+            return path;
+        var full = Path.Combine(RealPath(parent), Path.GetFileName(path));
+        return new DirectoryInfo(full).ResolveLinkTarget(returnFinalTarget: true) is { } target ? RealPath(target.FullName) : full;
+    }
+
+    // A lock on the folder itself leaves no lock file behind, and the system releases it when the
+    // process dies. .NET can only lock files.
+    private static SafeFileHandle Lock(string folder)
+    {
+        const int closeOnExec = 0x80000, exclusive = 2;
+        var handle = open(folder, closeOnExec);
+        if (!handle.IsInvalid && flock(handle, exclusive) == 0)
+            return handle;
+
+        var error = Marshal.GetLastPInvokeErrorMessage();
+        handle.Dispose();
+        throw new IOException($"Could not lock {folder}: {error}");
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern SafeFileHandle open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int flock(SafeFileHandle handle, int operation);
+}
