@@ -45,8 +45,8 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
 | `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
 
-`subcore log` shows the errors of the last test game. See
-[Reading the game's log](#reading-the-games-log).
+`subcore log` shows the errors of the last test game, and `subcore stop` closes it. See
+[Reading the game's log](#reading-the-games-log) and [Stopping test games](#stopping-test-games).
 
 `--compact` prints one line plus the details of anything that fails. For scripts and agents there are
 also [exit codes and JSON output](#exit-codes-and-json).
@@ -146,6 +146,27 @@ out.
 | `--follow` | Shows each new problem while the game runs, and ends when the game does. Crashes and patches Harmony refused come at the end. |
 | `--profile <name>` | Looks in this profile. The default is the one with the newest run. |
 
+## Stopping test games
+
+`subcore stop` closes every test game that Subcore started, and never touches a game you started
+yourself. It prints one line per game, after the name of its profile:
+
+| Line | Meaning |
+| --- | --- |
+| `closed normally` | The game closed when it was asked to. |
+| `forced` | The game hung. It was killed after 15 seconds. |
+| `had already crashed` | The game crashed. The line ends with the path of the crash report, if there is one. |
+
+A crashed game is left alone until its crash report is complete, which takes a few seconds. If that
+does not finish, the game is killed, and the line says so. A game that crashed earlier and is gone
+does not count as running.
+
+The exit code is 0 when no test game is left, also when one had to be killed or had crashed, or when
+none was running. It is 1 when a game could not be stopped.
+
+Do not share a crash report as it is. Its `core` file is a dump of the game's memory, which can hold
+private data such as login tokens.
+
 ## Exit codes and JSON
 
 Every command uses the same exit codes:
@@ -187,6 +208,8 @@ The rest depends on the command:
   `started`, `counts`, `items`, `left_out` (how many items did not fit) and `engine` (how many messages
   each part of the engine logged). An item has a `number`, `count`, `severity`, `root_cause`, `mod`,
   `message` and `stack`. `--full` and `--follow` have one `item` instead.
+- `stop` adds `games`. Each has a `profile`, an `outcome` (`normal`, `forced` or `crashed`), the path of
+  the `crash_report` or null, and `crash_killed`, which is true when a crashed game had to be killed.
 
 An error that comes before the command starts, such as a wrong command line, has only the first three
 keys.

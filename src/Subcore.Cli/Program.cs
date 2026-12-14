@@ -7,6 +7,7 @@ var root = new RootCommand("Development kit for RimWorld 1.7 mods on Linux.");
 GlobalOptions.AddTo(root);
 ModCommands.AddTo(root);
 root.Subcommands.Add(LogCommand.Create());
+root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(ConfigCommand.Create());
 
 var command = root.Parse(args);

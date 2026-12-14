@@ -284,8 +284,27 @@ Until then, the launcher needs the probe installed in `<game>/Mods`.
   the game process ends ([ENG-926](eng-926-logs-and-config.md)). Wait for the process to exit,
   then for a new `<ROOT>/Crashes/*.zip` (not `.zip.tmp`). Signal only if the process is still
   alive after a grace period. The prototype does this, but no real crash was triggered in
-  these runs.
+  these runs. See [Real crashes](#real-crashes) for later tests.
 - Start the game in its own process group (`setsid`) so `SIGTERM` reaches any helper processes.
+
+### Real crashes
+
+Added by ENG-941, which crashed the game on purpose with `-NoWindow -NoCrashDialog`, on the same
+build and machine:
+
+| Crash | `[Crash]` line in the log | Crash report | Game ends by itself |
+|---|---|---|---|
+| Unhandled exception on a background thread | Yes | Yes | Yes |
+| Bad memory access in native code | **No** | Yes | Yes |
+| `abort()` in native code | **No** | Yes | Yes |
+| `kill -SEGV` from outside | **No** | Yes | **No**, it keeps running |
+
+- The report takes about 2 s, in two steps. First the game starts `createdump`, in its own process
+  group, so `SIGTERM` to the group would hit it too. Then the game ends, and
+  `Waylith.CrashHandler` writes the zip **in a session and process group of its own**.
+- Both inherit the profile's lock file. Once the lock is free, the zip is complete.
+- To notice a native crash, look for those two processes or for a new zip, not only at the log.
+- After the dump, `/proc/<pid>/environ` and `/proc/<pid>/fd` of the game belong to root.
 
 ## Load times
 
@@ -396,5 +415,6 @@ default, and no root was used.
 - Whether the picture rendered under software Vulkan is correct.
 - Workshop mods on disk with Steam closed (expected not to load).
 - Launching through Steam with test arguments (`steam -applaunch`).
-- A real game crash through the launcher (the crash path was checked against a fake game only).
+- A real game crash through the prototype (its crash path was checked against a fake game only).
+  ENG-941 tested [real crashes](#real-crashes) later.
 - The flags marked "No" in the [flag table](#flags).

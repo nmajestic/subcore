@@ -91,6 +91,21 @@ public class CliTests
         }
     }
 
+    [Test]
+    public void Stopping_when_no_game_is_running_is_not_an_error()
+    {
+        var (exitCode, output) = Run("stop");
+        var json = JsonDocument.Parse(Run("stop", "--json").Output).RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.Zero);
+            Assert.That(output, Is.EqualTo("No test game is running.\n"));
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("games").GetArrayLength(), Is.Zero);
+        }
+    }
+
     private (int ExitCode, string Output) Run(params string[] args)
     {
         var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "subcore.dll"), .. args])
