@@ -24,9 +24,11 @@ jobs:
         run: dotnet build --no-restore -c Release -warnaserror
       - name: Test
         run: dotnet test --no-build -c Release
-      - name: Check and package every fixture mod
+      - name: Check, package and deploy every fixture mod
         run: |
+          mkdir "$RUNNER_TEMP/Mods"
           for mod in fixtures/*/; do
             dotnet src/Subcore.Cli/bin/Release/net10.0/subcore.dll check --compact "$mod"
             dotnet src/Subcore.Cli/bin/Release/net10.0/subcore.dll package --no-build --no-test --compact "$mod"
+            dotnet src/Subcore.Cli/bin/Release/net10.0/subcore.dll deploy --no-build --no-test --compact --mods-dir "$RUNNER_TEMP/Mods" "$mod"
           done

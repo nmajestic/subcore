@@ -43,6 +43,7 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | `subcore format` | Formats the C# code. `--check` only reports. |
 | `subcore check` | Checks formatting, shaders, the build, the tests and the DLLs that ship. Use it as the CI gate. |
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
+| `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
 
 `--compact` prints one line plus the details of anything that fails, and `--json` prints one JSON
 object. A failure gives exit code 1.
@@ -54,7 +55,7 @@ installed game's folder as `RimWorldDir` and the Harmony mod's folder as `Harmon
 Shaders are checked with `glslangValidator`, from the `glslang` package. Without it the check is
 skipped, unless you pass `--require-shaders`.
 
-Only files that players need are packaged: `About`, `LoadFolders.xml`, the content folders
+Only files that players need are packaged and deployed: `About`, `LoadFolders.xml`, the content folders
 (`Assemblies`, `Defs`, `Languages`, `Patches`, `Shaders`, `Sounds`, `Textures`), and the load
 folders. An optional `subcore.json` in the repo root changes the defaults:
 
@@ -72,6 +73,25 @@ folders. An optional `subcore.json` in the repo root changes the defaults:
 | `solution` | The solution or project to build. | Found as above |
 | `extra_files` | Files and folders to ship on top of the standard ones. | None |
 
+## Deploying a mod
+
+`subcore deploy` builds and tests the mod in the current folder, then installs the files players
+need in the game's mods folder. Pass a path to deploy another mod, and `--no-build` or `--no-test`
+to skip a step.
+
+The mod goes in a folder named after its packageId, so every checkout of a mod deploys to the same
+place.
+
+Deploying replaces the whole folder: files you removed from the mod are gone from the game too.
+The new copy is swapped in only once it is complete, so a failed deploy leaves the old one as it
+was, and a running game keeps the files it has loaded.
+
+Subcore marks the folders it makes with a `.subcore-deploy.json` file, and only replaces those.
+It stops when something else is in the way: a folder it did not make, a deploy of a different mod
+under the same folder name, or another copy of the mod under any folder name, because the game
+would see the mod twice. Pass `--takeover` to delete what is in the way and deploy. If that is a
+link, only the link goes. Subcore never deletes a source repo that is inside the mods folder.
+
 ## Development
 
 Needs the .NET 10 SDK. Building and testing does not need RimWorld.
@@ -84,8 +104,8 @@ dotnet test -c Release
 
 Run the CLI from source with `dotnet run --project src/Subcore.Cli -- config`.
 
-CI runs the same three commands on every push and pull request, then checks and packages every
-fixture mod.
+CI runs the same three commands on every push and pull request, then checks, packages and
+deploys every fixture mod.
 
 | Folder | Contents |
 | --- | --- |

@@ -53,17 +53,13 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         yield return Hygiene();
     }
 
-    public IEnumerable<StepResult> Package(bool build, bool test)
-    {
-        foreach (var result in Prepare(build, test))
-        {
-            yield return result;
-            if (result.Failed)
-                yield break;
-        }
+    public IEnumerable<StepResult> Package(bool build, bool test) =>
+        WhenReady(build, test, "package", () => ModPackage.Create(mod, PlayerFiles.List(mod)));
 
-        yield return WriteFiles("package", () => ModPackage.Create(mod, PlayerFiles.List(mod)));
-    }
+    /// <summary>Installs the mod in the game's mods folder.</summary>
+    /// <param name="takeover">Whether to replace copies of the mod that Subcore did not make.</param>
+    public IEnumerable<StepResult> Deploy(string modsDir, bool build, bool test, bool takeover) =>
+        WhenReady(build, test, "deploy", () => ModInstaller.Install(mod, PlayerFiles.List(mod), modsDir, takeover));
 
     public StepResult Format(bool verifyOnly) =>
         Dotnet("format", target => verifyOnly ? ["format", target, "--verify-no-changes"] : ["format", target]);
@@ -104,6 +100,18 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         {
             Warnings = AssemblyHygiene.Warnings(mod, files),
         };
+    }
+
+    private IEnumerable<StepResult> WhenReady(bool build, bool test, string name, Func<string> write)
+    {
+        foreach (var result in Prepare(build, test))
+        {
+            yield return result;
+            if (result.Failed)
+                yield break;
+        }
+
+        yield return WriteFiles(name, write);
     }
 
     /// <summary>A step that only writes files. It returns what it wrote, and fails on a file error.</summary>
