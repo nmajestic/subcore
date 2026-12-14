@@ -56,13 +56,15 @@ internal static class ModCommands
     public static OutputMode Mode(ParseResult args) =>
         args.GetValue(Json) ? OutputMode.Json : args.GetValue(Compact) ? OutputMode.Compact : OutputMode.Full;
 
-    /// <param name="mod">The default is the mod given on the command line.</param>
-    public static ModTasks Tasks(ParseResult args, ModRepo? mod = null)
+    /// <summary>The mod given on the command line.</summary>
+    public static ModRepo FindMod(ParseResult args) => ModRepo.Find(Path.GetFullPath(args.GetValue(Folder)!));
+
+    /// <param name="capture">Whether to keep the tools' output back. The default follows the output mode.</param>
+    public static ModTasks Tasks(ParseResult args, ModRepo mod, bool? capture = null)
     {
-        mod ??= ModRepo.Find(Path.GetFullPath(args.GetValue(Folder)!));
         var paths = GlobalOptions.Paths(args);
         var references = args.GetValue(GameRefs) ? GameReferences.Find(paths) : null;
-        return new ModTasks(mod, new ToolRunner(capture: Mode(args) != OutputMode.Full), references, () => GameShaders(paths));
+        return new ModTasks(mod, new ToolRunner(capture ?? Mode(args) != OutputMode.Full), references, () => GameShaders(paths));
     }
 
     private static Command Create(
@@ -72,7 +74,7 @@ internal static class ModCommands
         foreach (var option in options.Append(Compact).Append(Json))
             command.Options.Add(option);
 
-        command.SetAction(args => new Reporter(name, Mode(args)).Run(() => Tasks(args), tasks => steps(args, tasks)));
+        command.SetAction(args => new Reporter(name, Mode(args)).Run(() => Tasks(args, FindMod(args)), tasks => steps(args, tasks)));
         return command;
     }
 

@@ -14,6 +14,9 @@ internal static class DeployCommand
     private static readonly Option<bool> All =
         ModCommands.Flag("--all", "Deploy every mod in the projects folder. One that fails does not stop the rest.");
 
+    private static readonly Option<bool> Watch =
+        ModCommands.Flag("--watch", "Keep running, and deploy again when the mod's files change. Prints like --compact.");
+
     private static readonly Option<bool> Takeover =
         ModCommands.Flag("--takeover", "Delete copies of the mod that Subcore did not make, and deploy in their place.");
 
@@ -21,20 +24,24 @@ internal static class DeployCommand
     {
         var command = new Command(Name, "Build and test the mod, and install it in the game's mods folder.")
         {
-            ModCommands.Folder, All, Takeover,
+            ModCommands.Folder, All, Watch, Takeover,
             ModCommands.GameRefs, ModCommands.NoBuild, ModCommands.NoTest, ModCommands.Compact, ModCommands.Json,
         };
         command.Validators.Add(result =>
         {
             if (result.GetValue(All) && result.GetResult(ModCommands.Folder) is { Implicit: false })
                 result.AddError("Pass a mod or --all, not both.");
+            if (result.GetValue(All) && result.GetValue(Watch))
+                result.AddError("--watch works on one mod, so it cannot be combined with --all.");
         });
         command.SetAction(args =>
         {
             if (args.GetValue(All))
                 return DeployAll(args);
+            if (args.GetValue(Watch))
+                return DeployOnChanges(args);
             return new Reporter(Name, ModCommands.Mode(args)).Run(
-                () => ModCommands.Tasks(args),
+                () => ModCommands.Tasks(args, ModCommands.FindMod(args)),
                 tasks => Steps(args, tasks, GlobalOptions.Paths(args).ModsDir().Path));
         });
         return command;
@@ -93,10 +100,41 @@ internal static class DeployCommand
         return ok ? 0 : 1;
     }
 
-    private static IEnumerable<StepResult> Steps(ParseResult args, ModTasks tasks, string modsDir) =>
+    private static int DeployOnChanges(ParseResult args)
+    {
+        var mode = args.GetValue(ModCommands.Json) ? OutputMode.Json : OutputMode.Compact;
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            // The terminal also sends Ctrl+C to a running build, which ends it. An install in progress
+            // gets to finish, unless Ctrl+C is pressed again.
+            e.Cancel = !stop.IsCancellationRequested;
+            stop.Cancel();
+        };
+
+        try
+        {
+            var root = ModCommands.FindMod(args).Root;
+            if (mode == OutputMode.Compact)
+                Console.WriteLine($"Watching {root}. Press Ctrl+C to stop.");
+
+            // The mod is opened again each time, because its config and load folders can change too.
+            new ModWatcher(root, batch => new Reporter(Name, mode).Run(
+                () => ModCommands.Tasks(args, ModRepo.Open(root), capture: true),
+                tasks => Steps(args, tasks, GlobalOptions.Paths(args).ModsDir().Path, batch.Rebuild)) == 0).Run(stop.Token);
+            return 0;
+        }
+        catch (Exception e) when (Reporter.IsExpected(e))
+        {
+            return new Reporter(Name, mode).Error(e.Message);
+        }
+    }
+
+    /// <param name="rebuild">False when no C# code changed, so the build and the tests have nothing new to do.</param>
+    private static IEnumerable<StepResult> Steps(ParseResult args, ModTasks tasks, string modsDir, bool rebuild = true) =>
         tasks.Deploy(
             modsDir,
-            build: !args.GetValue(ModCommands.NoBuild),
-            test: !args.GetValue(ModCommands.NoTest),
+            build: rebuild && !args.GetValue(ModCommands.NoBuild),
+            test: rebuild && !args.GetValue(ModCommands.NoTest),
             takeover: args.GetValue(Takeover));
 }
