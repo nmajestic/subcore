@@ -34,8 +34,8 @@ jobs:
         # rc.11: bundled by the RimWorld 1.7 Harmony mod. rc.5: oldest version the doc relies on.
         harmony: ["3.0.0-rc.11", "3.0.0-rc.5"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
       - name: Test
@@ -47,8 +47,8 @@ jobs:
     # Report only. A new release candidate that breaks a fact means the doc needs an update.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
       - name: Find the newest Lib.Harmony 3.x
