@@ -10,6 +10,9 @@ namespace Subcore.Core.Build;
 /// <param name="gameShaders">Finds Core's shader folder, or null without a game install.</param>
 public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? references = null, Func<string?>? gameShaders = null)
 {
+    /// <summary>The name of the step that builds the mod.</summary>
+    public const string BuildStep = "build";
+
     private readonly IReadOnlyList<string> _targets = mod.BuildTargets();
 
     /// <summary>Raised with the step's name before each step runs.</summary>
@@ -27,8 +30,17 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         yield return build;
         if (build.Failed)
             yield break;
-        yield return Test(build: false);
+        yield return Test();
         yield return Hygiene();
+    }
+
+    /// <summary>Two steps, so that code that does not build is not reported as a failed test.</summary>
+    public IEnumerable<StepResult> BuildAndTest()
+    {
+        var build = Build();
+        yield return build;
+        if (!build.Failed)
+            yield return Test();
     }
 
     /// <summary>What has to pass before a mod is deployed or packaged.</summary>
@@ -44,7 +56,7 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
 
         if (test)
         {
-            var result = Test(build: false);
+            var result = Test();
             yield return result;
             if (result.Failed)
                 yield break;
@@ -65,7 +77,7 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         Dotnet("format", target => verifyOnly ? ["format", target, "--verify-no-changes"] : ["format", target]);
 
     public StepResult Build(bool codeStyle = false) =>
-        Dotnet("build", target =>
+        Dotnet(BuildStep, target =>
         [
             // The compiler only reports warnings when it runs, so an incremental build would pass
             // the second time.
@@ -75,12 +87,10 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
             .. codeStyle ? ["-p:EnforceCodeStyleInBuild=true"] : Array.Empty<string>(),
         ]);
 
-    public StepResult Test(bool build = true) =>
+    /// <summary>Runs the tests as they were last built.</summary>
+    public StepResult Test() =>
         Dotnet("test", target =>
-        [
-            "test", target, "-c", "Release", .. Quiet("minimal"), .. Properties,
-            .. build ? [] : new[] { "--no-build" },
-        ]);
+            ["test", target, "-c", "Release", .. Quiet("minimal"), .. Properties, "--no-build"]);
 
     public StepResult Shaders(bool required)
     {
