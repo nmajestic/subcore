@@ -32,8 +32,8 @@ Metadata counts were read with `System.Reflection.Metadata`. "Refs" lists only n
 | `RimWorld.dll` | 0.3 MB | 1.7.5028.893 | 111 | 776 | The entry point and Waylith host glue. References almost everything else. |
 | `UnityStubs.dll` | 1.0 MB | 1.0.0.0 | 948 | 7,588 | Re-implements the `UnityEngine` API surface that game code and mods use (`Vector3`, `Rect`, `GUI`, `Mathf`, ...) on top of Waylith. |
 | `Waylith.dll` | 1.8 MB | 1.0.0.0 | 964 | 9,006 | The new engine: rendering, graphics and textures (Vulkan), math, input, profiling. |
-| `Waylith.*.dll` | 0.05 to 2.8 MB | 1.0.0.0 | | | `AssetBake`, `Injection`, `UnityCompat`, `VideoDecode`, `Windowing`. `Injection` (32 types) backs runtime field injection. |
-| `RimWorldWaylith.PrepatcherCompat.dll` | 56 KB | 1.0.0.0 | 40 | 141 | Compatibility shim for mods that add fields to game types at load time. References `0Harmony`, which the game does **not** ship. |
+| `Waylith.*.dll` | 0.05 to 2.8 MB | 1.0.0.0 | | | `AssetBake`, `Injection`, `UnityCompat`, `VideoDecode`, `Windowing`. `Injection` (32 types, including `InjectedFieldAttribute` and `InjectionProcessor`) implements runtime field injection. |
+| `RimWorldWaylith.PrepatcherCompat.dll` | 56 KB | 1.0.0.0 | 40 | 141 | Compatibility shim that implements the attributes a third-party prepatching mod uses (`PrepatcherField`, `InjectComponent`, `FreePatch`) on top of Waylith's field injection. References `0Harmony`, which the game does **not** ship. |
 | `Brutal.*.dll` | 22 files | | | | Third-party native-interop libraries (Vulkan, ImGui, FreeType, KTX, Slang, ...). Waylith's dependencies. Not game code. |
 
 `Assembly-CSharp` references `UnityStubs`, `Waylith`, `Waylith.Windowing`, `Waylith.AssetBake`,
@@ -56,7 +56,7 @@ The `WaylithClr.*` keys are switches in Ludeon's runtime fork. The ones that mat
 | `System.Reflection.Metadata.MetadataUpdater.IsSupported` | `false` | .NET Hot Reload / Edit and Continue is **off**. ENG-930 must plan around reloading assemblies, not metadata updates. |
 | `WaylithClr.FieldInjection` (+ `FieldInjectionGCDescReserve: 4`) | `true` | The runtime can add fields to loaded types. Fields that mods inject will not appear in the decompiled game and must be indexed from the mod side. |
 | `WaylithClr.LaxAssemblyBinding`, `LaxTypeRefResolution`, `LaxMemberSignatures`, `LaxCallvirt`, `LaxInterfaceDispatch`, `LaxPrivateFieldNames`, `LaxInheritedFieldRefs`, `SkipAccessChecks`, `MissingAssemblyTypeLoadException` | `true` | The runtime tolerates references that a stock CLR rejects, including access to private members. A mod that loads in-game can still fail `dotnet build`, and the other way round. Subcore's static checks (ENG-963, ENG-968) must not assume stock CLR rules. |
-| `WaylithClr.MonoStringHashCode`, `MonoFloatFormatPrecision` | `true` | Keeps Mono's string hashing and float formatting so saves and seeds match 1.6. Irrelevant to indexing. |
+| `WaylithClr.MonoStringHashCode`, `MonoFloatFormatPrecision` | `true` | Keeps Mono's string hashing and float formatting, presumably so seeds and saves behave as they did on 1.6. Irrelevant to indexing. |
 | `System.Runtime.DbgCrashHandler` / `DbgMiniDumpName` | `Waylith.CrashHandler`, `.../Ludeon Studios/RimWorld by Ludeon Studios/Crashes/.pending/%p/core` | Crash dumps go under the game's config folder. Useful to ENG-926 (logs) and ENG-938. |
 | `System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization` | `true` | Not relevant to Subcore. |
 
@@ -85,10 +85,12 @@ Readability of `Assembly-CSharp`:
 
 The one failure is `Waylith.Graphics.GraphicsDevice.CreateInstance` ("Specified method is not
 supported"), likely a function-pointer call into Vulkan. ILSpy replaces the body with the error
-text, so the indexer must tolerate partial output. The method is engine internals that mods do not call.
+text, so the indexer must tolerate partial output. It is engine setup code, not API that mods
+are expected to call.
 
 **Sizing for the symbol graph (ENG-952):** about 18,300 types and 109,000 methods across the
-five assemblies worth indexing, 92% of them in `Assembly-CSharp`. A full decompile fits in about
+five assemblies worth indexing. `Assembly-CSharp` holds 16,229 of the 18,292 types (89%) and
+91,659 of the 109,170 methods (84%). A full decompile fits in about
 60 MB of text and under a minute, so ENG-951 can decompile everything once per game build and cache
 it; there is no need to decompile lazily per type.
 
@@ -118,9 +120,11 @@ A 1.7 mod is an SDK-style class library targeting `net10.0`. The old `net472` / 
 `UnityEngine.dll` references are gone. The game redirects `UnityEngine*` to `UnityStubs` at
 load time, so old binaries still load. New builds should reference `UnityStubs` directly.
 
-Both projects assume the layout from the game's `ModUpdating.txt`: the project at `YourMod/Source/<Project>/<Project>.csproj`, building into `YourMod/Assemblies/`. Both were built successfully on 2026-12-14 with the .NET 10.0.116 SDK. The test
-mod subclasses `Verse.Mod`, overrides `DoSettingsWindowContents(UnityEngine.Rect)`, adds a
-`ThingComp`, and declares a Harmony postfix.
+Both projects assume the layout from the game's `ModUpdating.txt`: the project at
+`YourMod/Source/<Project>/<Project>.csproj`, building into `YourMod/Assemblies/`. Both were built
+successfully on 2026-12-14 with the .NET 10.0.116 SDK. The test mod subclasses `Verse.Mod`,
+overrides `DoSettingsWindowContents(UnityEngine.Rect)` and adds a `ThingComp`; the option A
+build also declared a Harmony postfix against `Lib.Harmony.Ref`.
 
 ### Option A: reference assemblies (no game install; use for CI, `subcore new` and `adopt`)
 
@@ -164,15 +168,17 @@ installed game.
 </Project>
 ```
 
-`Private="false"` (or `ExcludeAssets="runtime"` in option A) is required. Copying game DLLs
-into `Assemblies/` loads a second copy of the game and breaks the mod. It would also redistribute
-game code if the mod is published. If the compiler reports `CS0012` for a type in another game
+`Private="false"` (or `ExcludeAssets="runtime"` in option A) is required. Shipping game DLLs in
+`Assemblies/` redistributes game code, which the EULA forbids. On earlier versions a duplicate
+game assembly in a mod also broke loading. Whether the 1.7 runtime tolerates it is untested, and
+it should not be relied on. If the compiler reports `CS0012` for a type in another game
 assembly (for example `Waylith.Windowing`), add that DLL the same way.
 
 ### Harmony
 
-The game does not ship Harmony, yet `PrepatcherCompat` references `0Harmony`, so mods still
-get it from the separately installed Harmony mod at runtime. At build time, reference
+The game does not ship `0Harmony.dll`, yet `RimWorldWaylith.PrepatcherCompat` references it and
+contains a `HarmonyReapply` type. So the runtime expects Harmony to be supplied by a mod at
+runtime. This was not tested in game. At build time, reference
 `Lib.Harmony.Ref` and do not copy it to the output. The test mod built against
 `Lib.Harmony.Ref` `3.0.0-rc.11`; the latest stable `Lib.Harmony` is `2.4.3`. Which major version
 1.7 mods should target is ENG-929's question.
