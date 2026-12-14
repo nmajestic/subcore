@@ -21,6 +21,9 @@ internal enum OutputMode
     Json,
 }
 
+/// <summary>How the work after a command's steps went. See <see cref="Reporter.Finish"/>.</summary>
+internal sealed record NextResult(string? Text, int ExitCode, string? Error = null);
+
 /// <summary>
 /// Shows the result of one command. <see cref="Run"/> is for the steps on one mod, and
 /// <see cref="Finish"/> and <see cref="Error"/> are for everything else. All return the exit code.
@@ -37,6 +40,7 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
 
     private readonly List<(StepResult Result, double Seconds)> _steps = [];
     private readonly Stopwatch _total = Stopwatch.StartNew();
+    private readonly JsonObject _parts = [];
 
     /// <summary>The errors with a message for the user. Any other exception is a bug in Subcore.</summary>
     public static bool IsExpected(Exception e) => e is SubcoreException or IOException or UnauthorizedAccessException;
@@ -48,13 +52,17 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
         return new Reporter(command is RootCommand ? null : command.Name, ModCommands.Mode(args), showJson);
     }
 
+    /// <summary>Adds an object of its own to the end of the JSON object, or replaces it.</summary>
+    public void SetPart(string name, object? details) => _parts[name] = JsonSerializer.SerializeToNode(details, Json);
+
     /// <summary>Runs the steps and shows them.</summary>
-    public int Run(Func<ModTasks> prepare, Func<ModTasks, IEnumerable<StepResult>> steps)
+    /// <param name="next">What to do with the mod when every step passed. It decides the result then.</param>
+    public int Run(Func<ModTasks> prepare, Func<ModTasks, IEnumerable<StepResult>> steps, Func<ModRepo, NextResult>? next = null)
     {
         try
         {
             var tasks = prepare();
-            return Run(tasks, steps(tasks));
+            return Run(tasks, steps(tasks), next);
         }
         catch (Exception e) when (IsExpected(e))
         {
@@ -81,6 +89,8 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
             };
             foreach (var (name, value) in JsonSerializer.SerializeToNode(details ?? new { }, Json)!.AsObject())
                 result.Add(name, value?.DeepClone());
+            foreach (var (name, value) in _parts)
+                result.Add(name, value?.DeepClone());
             (showJson ?? (json => Console.WriteLine(json.ToJsonString(Json))))(result);
             return exitCode;
         }
@@ -92,7 +102,7 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
         return exitCode;
     }
 
-    private int Run(ModTasks tasks, IEnumerable<StepResult> steps)
+    private int Run(ModTasks tasks, IEnumerable<StepResult> steps, Func<ModRepo, NextResult>? next)
     {
         if (mode == OutputMode.Full)
             tasks.Starting += step => Console.WriteLine($"== {step}");
@@ -110,7 +120,15 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
         var exitCode = failed.Count == 0 ? ExitCodes.Success
             : failed.Contains(ModTasks.BuildStep) ? ExitCodes.BuildFailed
             : ExitCodes.Failure;
-        return Finish(Summary(tasks.Mod, ok: failed.Count == 0), Details(tasks.Mod), exitCode);
+        var summary = Summary(tasks.Mod, ok: failed.Count == 0);
+        if (next is null || failed.Count > 0)
+            return Finish(summary, Details(tasks.Mod), exitCode);
+
+        // Now, because what comes next can take a while.
+        if (mode != OutputMode.Json)
+            Console.WriteLine(summary);
+        var result = next(tasks.Mod);
+        return Finish(result.Text, Details(tasks.Mod), result.ExitCode, result.Error);
     }
 
     private static void ShowStep(StepResult step)

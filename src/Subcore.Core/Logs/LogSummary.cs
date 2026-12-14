@@ -49,7 +49,8 @@ public sealed record LogSummary(
                 RunState.Running => "is still running",
                 RunState.ClosedCleanly => "closed cleanly",
                 RunState.Crashed => "CRASHED",
-                _ => "was killed, or died without a crash report",
+                // Nobody can tell whether it died or was killed, for example by Subcore after a timeout.
+                _ => "did not close normally, and left no crash report",
             };
             var started = Started is { } time ? $" (started {time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)})" : "";
             return $"{string.Join("; ", counts)}. The game{started} {state}.";

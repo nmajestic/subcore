@@ -139,6 +139,21 @@ public class ModWatcherTests
     }
 
     [Test]
+    public void Without_builds_a_dll_that_changes_during_a_deploy_starts_one_more()
+    {
+        Start(batch =>
+        {
+            if (batch.Changes.Contains("Source/Mod/Mod.cs"))
+                Save("1.7/Assemblies/Mod.dll");
+            return true;
+        }, builds: false);
+
+        Save("Source/Mod/Mod.cs");
+        AssertNext(rebuild: true, "Source/Mod/Mod.cs");
+        AssertNext(rebuild: false, "1.7/Assemblies/Mod.dll");
+    }
+
+    [Test]
     public void Sees_whole_folders_come_and_go()
     {
         Start(_ => true);
@@ -156,7 +171,7 @@ public class ModWatcherTests
         AssertNext(rebuild: false, "Common/Patches/A.xml");
     }
 
-    private void Start(Func<WatchBatch, bool> deploy, TimeSpan? quiet = null)
+    private void Start(Func<WatchBatch, bool> deploy, TimeSpan? quiet = null, bool builds = true)
     {
         var watcher = new ModWatcher(
             _mod,
@@ -167,7 +182,8 @@ public class ModWatcherTests
                 _batches.Add(batch);
                 return ok;
             },
-            quiet ?? TimeSpan.FromMilliseconds(50));
+            quiet ?? TimeSpan.FromMilliseconds(50),
+            builds);
         _watch = Task.Factory.StartNew(() => watcher.Run(_cancel.Token), TaskCreationOptions.LongRunning);
         AssertNext(rebuild: true);
     }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Subcore.Core.Configuration;
 using Subcore.Core.Launch;
 
@@ -20,6 +21,7 @@ public enum RunState
 public sealed class RunLog
 {
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(1);
 
     private readonly TestProfile _profile;
     private readonly TestRun _run;
@@ -65,12 +67,34 @@ public sealed class RunLog
         ?? throw new SubcoreException(
             $"No mod called '{name}' was active in this run. Active: {string.Join(", ", _run.Mods.Select(mod => mod.PackageId))}");
 
+    /// <summary>
+    /// Like <see cref="Read()"/>, but first waits until the log stands still for a moment. Use this right
+    /// after the game got ready, when it can still be writing the errors of its first frames.
+    /// </summary>
+    public LogSummary ReadWhenQuiet()
+    {
+        var time = Stopwatch.StartNew();
+        var size = -1L;
+        while (_profile.InUse && LogSize() is var newSize && newSize != size)
+        {
+            // A mod that logs every tick never stops. Then the last entry may be half written, so leave it out.
+            if (time.Elapsed >= MaxWait)
+                return Read(flush: false);
+            size = newSize;
+            Thread.Sleep(Poll);
+        }
+
+        return Read();
+    }
+
     /// <summary>The run so far, or all of it when the game has ended.</summary>
-    public LogSummary Read()
+    public LogSummary Read() => Read(flush: true);
+
+    private LogSummary Read(bool flush)
     {
         // Asked first, so what the game writes just before it ends is not missed.
         var inUse = _profile.InUse;
-        foreach (var _ in ReadLog(flush: true))
+        foreach (var _ in ReadLog(flush || !inUse))
         {
         }
 
@@ -89,7 +113,7 @@ public sealed class RunLog
         {
             var inUse = _profile.InUse;
             // The last entry may still grow. When the log stood still for a while, it is complete.
-            var newSize = File.Exists(_profile.PlayerLog) ? new FileInfo(_profile.PlayerLog).Length : 0;
+            var newSize = LogSize();
             foreach (var item in ReadLog(flush: !inUse || newSize == size))
                 yield return item;
             if (!inUse)
@@ -102,6 +126,8 @@ public sealed class RunLog
         foreach (var item in AddReports())
             yield return item;
     }
+
+    private long LogSize() => File.Exists(_profile.PlayerLog) ? new FileInfo(_profile.PlayerLog).Length : 0;
 
     private IEnumerable<LogItem> ReadLog(bool flush)
     {

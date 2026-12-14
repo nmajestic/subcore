@@ -17,7 +17,8 @@ public sealed record WatchBatch(bool Rebuild, IReadOnlyList<string> Changes);
 /// each time, because <c>LoadFolders.xml</c> and <c>subcore.json</c> can change too.
 /// </param>
 /// <param name="quiet">How long the repo must be quiet before a deploy starts. The default is 300 ms.</param>
-public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, TimeSpan? quiet = null)
+/// <param name="builds">False when <paramref name="redeploy"/> never builds, so every changed DLL is someone else's and counts.</param>
+public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, TimeSpan? quiet = null, bool builds = true)
 {
     // Linux error codes, which .NET passes on as the HResult.
     private const int TooManyInstances = 24, TooManyWatches = 28;
@@ -48,7 +49,7 @@ public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, Tim
                 // Comparing with the state from before the deploy finds changes made during it. The
                 // DLLs are the exception: the build wrote them. If someone else did at the same time,
                 // they came from the same sources, or the sources changed and start a build anyway.
-                var deployed = batch.Rebuild ? current.WithAssembliesOf(RepoSnapshot.Take(_root)) : current;
+                var deployed = batch.Rebuild && builds ? current.WithAssembliesOf(RepoSnapshot.Take(_root)) : current;
                 (ChangeKind Kind, IReadOnlyList<string> Paths) changes;
                 do
                 {
