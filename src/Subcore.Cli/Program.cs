@@ -20,6 +20,7 @@ root.Subcommands.Add(IndexCommand.Create());
 root.Subcommands.Add(SrcCommand.Create());
 root.Subcommands.Add(DefCommand.Create());
 root.Subcommands.Add(PatchCommand.Create());
+root.Subcommands.Add(HarmonyCommand.Create());
 
 var command = root.Parse(args);
 try
