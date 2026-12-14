@@ -9,6 +9,29 @@ Agentic development kit for RimWorld 1.7 modding on Linux.
 - [Research docs](docs/research/) and [Harmony 3.0 notes](docs/harmony/harmony-3.md): the evidence
   behind the findings, one doc per research issue.
 
+## Configuration
+
+`subcore config` shows the folders Subcore uses and where each one comes from. It finds RimWorld
+through a native Steam install, so most setups need no configuration.
+
+To override a folder, use the first of these that fits:
+
+| Folder | Option | Environment variable | Key in the config file |
+| --- | --- | --- | --- |
+| RimWorld install | `--game-dir` | `SUBCORE_GAME_DIR` | `game_dir` |
+| Where mods are deployed (default: `Mods` in the game folder) | `--mods-dir` | `SUBCORE_MODS_DIR` | `mods_dir` |
+| Where your mod repos are (default: `~/Projects`) | `--projects-dir` | `SUBCORE_PROJECTS_DIR` | `projects_dir` |
+
+An option beats a variable, and a variable beats the config file. The config file is
+`~/.config/subcore/config.json`:
+
+```json
+{
+  "projects_dir": "~/Code/rimworld",
+  "game_dir": "/games/SteamLibrary/steamapps/common/RimWorld"
+}
+```
+
 ## Development
 
 Needs the .NET 10 SDK. Building and testing does not need RimWorld.
@@ -18,6 +41,8 @@ dotnet format --verify-no-changes
 dotnet build -c Release -warnaserror
 dotnet test -c Release
 ```
+
+Run the CLI from source with `dotnet run --project src/Subcore.Cli -- config`.
 
 CI runs the same three commands on every push and pull request.
 
