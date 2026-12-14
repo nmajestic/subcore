@@ -62,8 +62,7 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
                 yield break;
         }
 
-        Starting?.Invoke("package");
-        yield return new StepResult("package", StepStatus.Passed, ModPackage.Create(mod, PlayerFiles.List(mod)));
+        yield return WriteFiles("package", () => ModPackage.Create(mod, PlayerFiles.List(mod)));
     }
 
     public StepResult Format(bool verifyOnly) =>
@@ -72,7 +71,11 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
     public StepResult Build(bool codeStyle = false) =>
         Dotnet("build", target =>
         [
-            "build", target, "-c", "Release", "-warnaserror", .. Quiet("quiet"), .. Properties,
+            // The compiler only reports warnings when it runs, so an incremental build would pass
+            // the second time.
+            "build", target, "-c", "Release", "-warnaserror", "--no-incremental", .. Quiet("quiet"), .. Properties,
+            // Without this, the summary repeats every error.
+            .. tools.Captures ? ["-clp:ErrorsOnly"] : Array.Empty<string>(),
             .. codeStyle ? ["-p:EnforceCodeStyleInBuild=true"] : Array.Empty<string>(),
         ]);
 
@@ -101,6 +104,20 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         {
             Warnings = AssemblyHygiene.Warnings(mod, files),
         };
+    }
+
+    /// <summary>A step that only writes files. It returns what it wrote, and fails on a file error.</summary>
+    private StepResult WriteFiles(string name, Func<string> write)
+    {
+        Starting?.Invoke(name);
+        try
+        {
+            return new StepResult(name, StepStatus.Passed, write());
+        }
+        catch (Exception e) when (e is SubcoreException or IOException or UnauthorizedAccessException)
+        {
+            return new StepResult(name, StepStatus.Failed, Output: e.Message);
+        }
     }
 
     private IEnumerable<string> Properties => references?.Properties ?? [];

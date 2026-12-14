@@ -23,7 +23,7 @@ public sealed class ModRepo
         // Both end up in file names.
         foreach (var name in new[] { FolderName, Version }.OfType<string>())
         {
-            if (name.StartsWith('.') || name.AsSpan().ContainsAny('/', '\\'))
+            if (string.IsNullOrWhiteSpace(name) || name.StartsWith('.') || name.AsSpan().ContainsAny('/', '\\'))
                 throw new SubcoreException($"'{name}' in {root} cannot be used in a file name.");
         }
     }

@@ -54,8 +54,8 @@ public static partial class ShaderCheck
                 alwaysCapture: true);
             if (!result.Failed)
                 continue;
-            if (gameShaders is null && result.Output.Contains("Cannot find or open include file", StringComparison.OrdinalIgnoreCase))
-                warnings.Add($"{shader.Path} not checked: it includes a file from the game, and RimWorld was not found.");
+            if (gameShaders is null && MissingInclude().Match(result.Output) is { Success: true } missing)
+                warnings.Add($"{shader.Path} not checked: it includes {missing.Groups["file"].Value}, which is not in the mod, and RimWorld was not found.");
             else
                 errors.Add(result.Output);
         }
@@ -73,4 +73,7 @@ public static partial class ShaderCheck
 
     [GeneratedRegex("\\.(?<stage>frag|vert|comp)\\.glsl$")]
     private static partial Regex StageSuffix();
+
+    [GeneratedRegex("Could not process include directive for header name: (?<file>.+)")]
+    private static partial Regex MissingInclude();
 }

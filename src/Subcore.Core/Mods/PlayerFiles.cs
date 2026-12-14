@@ -26,14 +26,11 @@ public static partial class PlayerFiles
     private static readonly string[] SourceFolders = ["Source", "Tests", "obj", "bin", "artifacts", "docs"];
 
     private static readonly string[] ExcludedSuffixes =
-        [".pdb", ".deps.json", ".spv-cache", ".assetpack", ".log", ".tmp", ".bak", ".orig"];
+        [".pdb", ".deps.json", ".spv-cache", ".assetpack", ".log", ".tmp", ".bak", ".orig", "~"];
 
     // The game bakes Assets.zip and its side files. Packs left in a repo go stale.
     private static readonly string[] ExcludedNames =
-    [
-        "Assets.zip", "Assets.zip.fingerprint", "Assets.zip.roles", "Assets.zip.stamps",
-        ".gitkeep", ".DS_Store", "Thumbs.db",
-    ];
+        ["Assets.zip", "Assets.zip.fingerprint", "Assets.zip.roles", "Assets.zip.stamps", "Thumbs.db"];
 
     /// <summary>The files to ship, sorted by path.</summary>
     public static IReadOnlyList<PlayerFile> List(ModRepo mod)
@@ -110,7 +107,9 @@ public static partial class PlayerFiles
     private static bool IsExcluded(string path)
     {
         var name = Path.GetFileName(path);
-        return ExcludedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+        // Dotfiles are tool files, such as .gitkeep and the swap files of editors.
+        return name.StartsWith('.')
+            || ExcludedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
             || ExcludedSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             // Compiler documentation files. The game does not read XML from Assemblies.
             || (AssembliesFolder().IsMatch(path) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
