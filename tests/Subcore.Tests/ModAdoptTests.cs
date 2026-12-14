@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Xml.Linq;
 using NUnit.Framework;
+using Subcore.Core.Mods;
 using Subcore.Core.Scaffold;
 
 namespace Subcore.Tests;
@@ -173,7 +174,10 @@ public class ModAdoptTests
         Assert.That(File.Exists(Path.Combine(_root, "docs", "guides", "getting-started.md")), Is.True);
 
         using var subcoreDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(_root, "subcore.json")));
-        Assert.That(subcoreDoc.RootElement.GetProperty("docsSlug").GetString(), Is.EqualTo("example-mymod"));
+        Assert.That(subcoreDoc.RootElement.GetProperty("docs_slug").GetString(), Is.EqualTo("example-mymod"));
+
+        var repo = ModRepo.Open(_root);
+        Assert.That(repo.Config.DocsSlug, Is.EqualTo("example-mymod"));
 
         var report = ModAdoptService.FormatReport(result);
         Assert.That(report, Does.Contain("subcore/adopt"));

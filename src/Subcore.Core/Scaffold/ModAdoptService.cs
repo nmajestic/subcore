@@ -657,7 +657,7 @@ public static partial class ModAdoptService
         regeneratedFiles.Add("docs/guides/getting-started.md");
 
         var docsSlug = Slugify(metadata.PackageId);
-        var subcoreJson = JsonSerializer.Serialize(new { docsSlug }, JsonWriteOptions);
+        var subcoreJson = JsonSerializer.Serialize(new { docs_slug = docsSlug }, JsonWriteOptions);
         WriteTextFile(Path.Combine(repoRoot, "subcore.json"), subcoreJson + "\n");
         regeneratedFiles.Add("subcore.json");
 
