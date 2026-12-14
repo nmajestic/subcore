@@ -22,7 +22,7 @@ internal sealed class LoadProgress(string readyMarker, IReadOnlyList<string> mod
             return;
 
         if (FatalProblem(entry) is { } problem)
-            Problem = $"{problem}{(entry.Mods.Count == 0 ? "" : $" Most likely because of {entry.Mods[0]}.")} The log says:\n{entry.Message}";
+            Problem = $"{problem}{(entry.Mods.Count == 0 ? "" : $" Most likely because of {entry.Mods[0]}.")}{LaunchException.LogSays}{entry.Message}";
         else if (entry.RawMessage.StartsWith(LinkMarkers.ActiveMods, StringComparison.Ordinal))
             SetActive(entry.RawMessage[LinkMarkers.ActiveMods.Length..].Split(','));
         else if (entry.RawMessage.StartsWith(readyMarker, StringComparison.Ordinal))

@@ -105,6 +105,17 @@ public class CliTests
         }
     }
 
+    [Test]
+    public void Compact_warnings_are_not_written_to_standard_output()
+    {
+        Write("About/About.xml", "<ModMetaData><packageId>test.mod</packageId></ModMetaData>");
+
+        var (exitCode, output) = Run("check", _temp, "--compact");
+
+        Assert.That(exitCode, Is.Zero, output);
+        Assert.That(output, Does.Not.Contain("warning:"));
+    }
+
     private (int ExitCode, string Output) Run(params string[] args) => Cli.Run(_temp, args);
 
     private void Write(string path, string text)

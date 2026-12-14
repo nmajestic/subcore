@@ -150,7 +150,8 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
             {
                 if (step.Failed && step.Output is not null)
                     lines.Add(step.Output);
-                lines.AddRange(step.Warnings.Select(warning => $"warning: {warning}"));
+                foreach (var warning in step.Warnings)
+                    Console.Error.WriteLine($"warning: {warning}");
             }
         }
 

@@ -187,9 +187,9 @@ Each profile has its own game settings, saves and logs, in `~/.cache/subcore/pro
 ## Deploying and launching together
 
 `subcore deploy --launch` does what `subcore deploy`, `subcore launch --restart` and `subcore log` do,
-one after the other. The log is read when the game is ready and has stopped logging for a moment, or
-after a second when it never stops. For errors that come later, run `subcore log` again. The game stays
-open until the next launch or `subcore stop`, but Ctrl+C while it loads closes it.
+one after the other. The log is read five seconds after the map is ready, or one second after the menu
+is with `--no-map`. For errors that come later, run `subcore log` again. The game stays open until the
+next launch or `subcore stop`, but Ctrl+C before the log is shown closes it.
 
 It takes all options of `deploy` except `--all`, because it works on one mod. From
 [`launch`](#launching-a-test-game) it takes `--no-map`, `--profile`, `--strict`, `--window` and
@@ -239,7 +239,8 @@ other.mod:
 
 An item without `warning:` is an error. The line below it is the code to look at: the mod's own
 methods and the game method they called, where `<` means "called by". A crash, or the game dropping
-the mod list, comes first as the root cause.
+the mod list, comes first as the root cause. To see the file and line of your methods, set
+`<DebugType>embedded</DebugType>` in the mod's project, because a deploy leaves `.pdb` files out.
 
 Errors that differ only in numbers, ids or the names of things in the game are one item, marked
 `similar`. The output fits on about one screen. When there is more, the last line says what was left

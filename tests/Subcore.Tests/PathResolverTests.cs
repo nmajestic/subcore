@@ -67,6 +67,25 @@ public class PathResolverTests
     }
 
     [Test]
+    public void Null_collections_in_the_config_file_are_treated_as_empty()
+    {
+        var file = Path.Combine(_home, "config.json");
+        File.WriteAllText(file, """{ "ignore_projects": null, "profiles": null }""");
+        var nullProfiles = SubcoreConfig.Load(file);
+
+        File.WriteAllText(file, """{ "profiles": { "default": { "mods": null }, "extra": null } }""");
+        var nullMods = SubcoreConfig.Load(file);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nullProfiles.IgnoreProjects, Is.Empty);
+            Assert.That(nullProfiles.Profile("default").Mods, Is.Empty);
+            Assert.That(nullMods.Profile("default").Mods, Is.Empty);
+            Assert.That(nullMods.Profile("extra").Mods, Is.Empty);
+        }
+    }
+
+    [Test]
     public void Reads_the_game_version_from_the_assembly_version()
     {
         Assert.That(GameInstall.VersionFromAssembly(new Version(1, 7, 9833, 26819)), Is.EqualTo("1.7.5028 rev893"));

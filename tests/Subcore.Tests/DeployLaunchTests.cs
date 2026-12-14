@@ -50,8 +50,8 @@ public class DeployLaunchTests
         }
     }
 
-    // The launch sees that the map is ready as soon as the next entry starts, which is before the late error.
-    [TestCase("log 12.300 '[Subcore Link] map-ready'; log 12.310 'More'; sleep 0.25; log 12.560 '[test.mod] Late error' Verse ERROR", 4, "Late error")]
+    // The launch sees that the menu is ready as soon as the next entry starts, which is before the late error.
+    [TestCase("log 04.500 '[Subcore Link] menu-ready'; log 04.510 'More'; sleep 0.6; log 05.110 '[test.mod] Late error' Verse ERROR", 4, "Late error")]
     [TestCase("log 02.000 '[test.mod] Early error' Verse ERROR; exit 1", 3, "Early error")]
     public void Shows_the_errors_in_the_log(string script, int expected, string error)
     {
@@ -91,9 +91,46 @@ public class DeployLaunchTests
         static int Pid(string? line) => JsonDocument.Parse(line!).RootElement.GetProperty("launch").GetProperty("pid").GetInt32();
     }
 
+    [Test]
+    public void Closes_the_game_when_interrupted_before_the_log_is_read()
+    {
+        _game.Does(FakeGame.Ready);
+        using var deploy = Cli.Start(_game.Temp, ["deploy", _mod, "--launch", "--game-dir", _game.Folder]);
+        while (deploy.StandardOutput.ReadLine() is { } line && !line.StartsWith("PASS launch", StringComparison.Ordinal))
+        {
+        }
+
+        Process.Start("kill", ["-INT", $"{deploy.Id}"]).WaitForExit();
+
+        Assert.That(deploy.WaitForExit(30_000));
+        Assert.That(deploy.ExitCode, Is.EqualTo(3));
+        Assert.That(TestProfile.Running(_game.Host), Is.Empty);
+    }
+
+    [Test]
+    public void A_profile_that_cannot_be_used_fails_before_the_deploy()
+    {
+        _game.Write("subcore/config.json", """{ "profiles": { "Big Mods": {} } }""");
+
+        var (exitCode, output) = Cli.Run(_game.Temp, [.. Args, "--profile", "Big Mods"]);
+
+        Assert.That(exitCode, Is.EqualTo(1));
+        Assert.That(output, Does.Contain("not a valid profile name"));
+        Assert.That(Directory.Exists(Path.Combine(_game.Folder, "Mods/test.mod")), Is.False);
+    }
+
+    [Test]
+    public void The_error_leaves_out_only_what_the_log_shows()
+    {
+        var failure = new LaunchException("It failed. The log says:\nError: boo\n  at Foo.Bar ()\nIt could not be closed.", "Player.log");
+
+        Assert.That(failure.WithoutEntryIn("[1] Error: boo / at Foo.Bar ()"), Is.EqualTo("It failed.\nIt could not be closed.\nLog: Player.log"));
+        Assert.That(failure.WithoutEntryIn(""), Is.EqualTo(failure.Message));
+    }
+
     private int? RunningPid => TestProfile.Running(_game.Host).Single().GamePid;
 
-    private string[] Args => ["deploy", _mod, "--launch", "--game-dir", _game.Folder, "--json"];
+    private string[] Args => ["deploy", _mod, "--launch", "--no-map", "--game-dir", _game.Folder, "--json"];
 
     private (int ExitCode, JsonElement Json) Deploy()
     {

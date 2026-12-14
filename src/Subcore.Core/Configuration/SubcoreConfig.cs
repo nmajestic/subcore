@@ -15,10 +15,10 @@ public sealed record SubcoreConfig
     public string? ModsDir { get; init; }
 
     /// <summary>Names of folders in the projects folder that <c>deploy --all</c> leaves out.</summary>
-    public IReadOnlyList<string> IgnoreProjects { get; init; } = [];
+    public IReadOnlyList<string> IgnoreProjects { get; init => field = value ?? field; } = [];
 
     /// <summary>Test setups by name. Each one runs in a <see cref="TestProfile"/> of its own.</summary>
-    public IReadOnlyDictionary<string, ProfileConfig> Profiles { get; init; } = new Dictionary<string, ProfileConfig>();
+    public IReadOnlyDictionary<string, ProfileConfig> Profiles { get; init => field = value ?? field; } = new Dictionary<string, ProfileConfig>();
 
     /// <summary>
     /// The setup with this name. An unknown name is an error, so a typo cannot silently run without
@@ -26,8 +26,8 @@ public sealed record SubcoreConfig
     /// </summary>
     public ProfileConfig Profile(string name)
     {
-        if (Profiles.GetValueOrDefault(name) is { } profile)
-            return profile;
+        if (Profiles.TryGetValue(name, out var profile))
+            return profile ?? new ProfileConfig();
         return name == TestProfile.DefaultName
             ? new ProfileConfig()
             : throw new SubcoreException(
@@ -43,5 +43,5 @@ public sealed record SubcoreConfig
 public sealed record ProfileConfig
 {
     /// <summary>Package ids of mods to load on top of the one under test.</summary>
-    public IReadOnlyList<string> Mods { get; init; } = [];
+    public IReadOnlyList<string> Mods { get; init => field = value ?? field; } = [];
 }

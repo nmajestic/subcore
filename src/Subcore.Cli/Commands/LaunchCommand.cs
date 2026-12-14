@@ -50,6 +50,12 @@ internal static class LaunchCommand
     /// <summary>The options that <c>deploy --launch</c> takes too. It always restarts, and <c>--watch</c> is its way to keep running.</summary>
     public static IReadOnlyList<Option> Shared { get; } = [NoMap, Profile, Strict, Window, Timeout];
 
+    /// <summary>
+    /// How long <c>deploy --launch</c> lets the game run before it reads the log. Five seconds on a map are
+    /// about 300 ticks. Nothing ticks in the menu, so there it only has to write what it has logged.
+    /// </summary>
+    public static TimeSpan TimeBeforeLog(ParseResult args) => TimeSpan.FromSeconds(args.GetValue(NoMap) ? 1 : 5);
+
     public static Command Create()
     {
         var command = new Command("launch", "Start a test game with the deployed mod, and wait until it has loaded.")
@@ -70,7 +76,9 @@ internal static class LaunchCommand
     /// <summary>Finds mistakes in the setup that would stop a launch after a deploy, so they do not cost a build first.</summary>
     public static void CheckSetup(ParseResult args)
     {
-        _ = GlobalOptions.Config().Profile(args.GetValue(Profile)!);
+        var profile = args.GetValue(Profile)!;
+        _ = GlobalOptions.Config().Profile(profile);
+        _ = TestProfile.Open(HostEnvironment.Current, profile);
         _ = GameLauncher.GameModsDir(GlobalOptions.Paths(args));
     }
 

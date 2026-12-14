@@ -34,6 +34,23 @@ public sealed record LaunchedGame(TestProfile Profile, int Pid, double LoadSecon
 public sealed class LaunchException(string problem, string? log = null, string? crashReport = null)
     : SubcoreException($"{problem}{(log is null ? "" : $"\nLog: {log}")}{(crashReport is null ? "" : $"\nCrash report: {crashReport}")}")
 {
+    /// <summary>Comes before the log entry that a problem quotes.</summary>
+    internal const string LogSays = " The log says:\n";
+
+    /// <summary>The message without the lines of its log entry that this text already shows.</summary>
+    public string WithoutEntryIn(string shown)
+    {
+        var start = problem.IndexOf(LogSays, StringComparison.Ordinal);
+        if (start < 0 || string.IsNullOrEmpty(shown))
+            return Message;
+        // What follows the entry stays, for example that the game could not be closed.
+        var lines = problem[(start + LogSays.Length)..].Split('\n');
+        var rest = lines.SkipWhile(line => shown.Contains(line.Trim(), StringComparison.Ordinal)).ToList();
+        return rest.Count == lines.Length
+            ? Message
+            : string.Join('\n', [problem[..start], .. rest]) + Message[problem.Length..];
+    }
+
     public string? Log => log;
 
     public string? CrashReport => crashReport;

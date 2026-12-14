@@ -60,7 +60,7 @@ internal static class DeployCommand
             return DeployOne(args, Reporter.For(args), () => ModCommands.Tasks(args, ModCommands.FindMod(args)), rebuild: true, (reporter, mod) =>
             {
                 using var signals = new StopSignals();
-                return LaunchAndReadLog(args, reporter, mod, signals.Token).Result;
+                return LaunchAndReadLog(args, reporter, mod, signals.Token);
             });
         });
         return command;
@@ -85,18 +85,23 @@ internal static class DeployCommand
     }
 
     /// <summary>Closes the running test game, starts a new one, and shows what its log says once it has loaded.</summary>
-    private static (LaunchedGame? Game, NextResult Result) LaunchAndReadLog(
-        ParseResult args, Reporter reporter, ModRepo mod, CancellationToken stop)
+    /// <param name="started">Gets the game when it is ready, before its log is read, because reading that can fail.</param>
+    private static NextResult LaunchAndReadLog(
+        ParseResult args, Reporter reporter, ModRepo mod, CancellationToken stop, Action<LaunchedGame>? started = null)
     {
         var launch = LaunchCommand.Launch(args, mod, restart: true, stop);
+        if (launch.Game is { } game)
+            started?.Invoke(game);
         reporter.SetPart("launch", launch.Details);
 
         LogSummary? summary = null;
         try
         {
             // Without a path the game did not start, and the log is the one of an earlier run.
-            if (launch.Failure is null or LaunchException { Log: not null })
-                summary = RunLog.Open(TestProfile.Open(HostEnvironment.Current, launch.Profile)).ReadWhenQuiet();
+            if (launch.Failure is null)
+                summary = RunLog.Open(TestProfile.Open(HostEnvironment.Current, launch.Profile)).ReadAfter(LaunchCommand.TimeBeforeLog(args), stop);
+            else if (launch.Failure is LaunchException { Log: not null })
+                summary = RunLog.Open(TestProfile.Open(HostEnvironment.Current, launch.Profile)).Read();
         }
         catch (Exception e) when (launch.Failure is not null && Reporter.IsExpected(e))
         {
@@ -104,9 +109,21 @@ internal static class DeployCommand
         }
 
         reporter.SetPart("log", summary is null ? null : LogCommand.Details(summary));
-        return (launch.Game, launch.Failure is null
-            ? new NextResult(summary!.ToText(), LogCommand.ExitCode(summary))
-            : new NextResult($"FAIL launch {mod.FolderName}\n{summary?.ToText()}".TrimEnd(), launch.ExitCode, launch.Failure.Message));
+        if (launch.Failure is not null)
+        {
+            var text = summary?.ToText() ?? "";
+            var error = launch.Failure is LaunchException failure ? failure.WithoutEntryIn(text) : launch.Failure.Message;
+            return new NextResult($"FAIL launch {mod.FolderName}\n{text}".TrimEnd(), launch.ExitCode, error);
+        }
+
+        if (stop.IsCancellationRequested)
+        {
+            GameStopper.Stop(launch.Game!.Profile, launch.Game.Pid);
+            return new NextResult(
+                $"FAIL launch {mod.FolderName}", ExitCodes.LaunchFailed, "Interrupted before the log was complete, so the game was closed.");
+        }
+
+        return new NextResult(summary!.ToText(), LogCommand.ExitCode(summary));
     }
 
     private static int DeployAll(ParseResult args)
@@ -195,10 +212,8 @@ internal static class DeployCommand
                 () => ModCommands.Tasks(args, ModRepo.Open(root), capture: true), batch.Rebuild, (reporter, mod) =>
                 {
                     deployed = true;
-                    var (started, result) = LaunchAndReadLog(args, reporter, mod, stop.Token);
                     // A launch that fails early leaves the game from before running.
-                    game = started ?? game;
-                    return result;
+                    return LaunchAndReadLog(args, reporter, mod, stop.Token, started => game = started);
                 });
             return deployed || exitCode == ExitCodes.Success;
         }
