@@ -1,0 +1,623 @@
+using System.CommandLine;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Subcore.Core;
+using Subcore.Core.Configuration;
+using Subcore.Core.Link;
+using Subcore.Link;
+
+namespace Subcore.Cli.Commands;
+
+/// <summary>CLI command group for querying and acting on a running RimWorld 1.7 game via Subcore Link.</summary>
+public static class LinkCommand
+{
+    private static readonly Option<string?> ProfileOption = new("--profile")
+    {
+        Description = "Test profile name of the running game.",
+        HelpName = "name",
+        Recursive = true,
+    };
+
+    private static readonly Option<string?> SocketOption = new("--socket")
+    {
+        Description = "Direct Unix socket path to connect to.",
+        HelpName = "path",
+        Recursive = true,
+    };
+
+    private static readonly Option<int> TimeoutOption = new("--timeout")
+    {
+        Description = "RPC timeout in seconds.",
+        HelpName = "seconds",
+        DefaultValueFactory = _ => 30,
+        Recursive = true,
+    };
+
+    public static Command Create()
+    {
+        var command = new Command("link", "Query or act on a running RimWorld 1.7 test game through Subcore Link.");
+        command.Options.Add(ProfileOption);
+        command.Options.Add(SocketOption);
+        command.Options.Add(TimeoutOption);
+
+        command.Subcommands.Add(CreateSimple("ping", "Check connectivity and main-thread responsiveness.", LinkMethods.Ping));
+        command.Subcommands.Add(CreateSimple("status", "Show high-level game and Link server status.", LinkMethods.Status));
+        command.Subcommands.Add(CreateSimple("overview", "Summarize active map, pawns, wealth, and storyteller.", LinkMethods.StateOverview));
+        command.Subcommands.Add(CreatePawns());
+        command.Subcommands.Add(CreateThings());
+        command.Subcommands.Add(CreateDef());
+        command.Subcommands.Add(CreateSimple("storyteller", "Inspect storyteller, difficulty, queued, and recent incidents.", LinkMethods.StateStoryteller));
+        command.Subcommands.Add(CreateMessages());
+        command.Subcommands.Add(CreatePerf());
+        command.Subcommands.Add(CreateSpawn());
+        command.Subcommands.Add(CreateIncident());
+        command.Subcommands.Add(CreateTime());
+        command.Subcommands.Add(CreatePawn());
+        command.Subcommands.Add(CreateDevAction());
+        command.Subcommands.Add(CreateSaveReload());
+        command.Subcommands.Add(CreatePatches());
+        command.Subcommands.Add(CreateReloadXml());
+        command.Subcommands.Add(CreateSimple("capabilities", "Query runtime C# hot-reload capabilities and loaded assemblies.", LinkMethods.ReloadCapabilities));
+
+        return command;
+    }
+
+    private static Command CreateSimple(string name, string description, string method)
+    {
+        var sub = new Command(name, description);
+        sub.SetAction((args, ct) => ExecuteAsync(args, method, _ => null, ct));
+        return sub;
+    }
+
+    private static Command CreatePawns()
+    {
+        var filterOpt = new Option<string?>("--filter") { Description = "Pawn group: colonists, prisoners, animals, hostiles, or all.", HelpName = "group" };
+        var kindOpt = new Option<string?>("--kind") { Description = "Filter by PawnKindDef defName.", HelpName = "pawnKind" };
+        var idOpt = new Option<string?>("--id") { Description = "Inspect a specific pawn by thingIDNumber or name.", HelpName = "idOrName" };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum number of pawns to return.", HelpName = "n" };
+
+        var sub = new Command("pawns", "List or inspect pawns on the active map.")
+        {
+            filterOpt,
+            kindOpt,
+            idOpt,
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePawns, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "filter", a.GetValue(filterOpt));
+            AddIfNotNull(p, "kind", a.GetValue(kindOpt));
+            AddIfNotNull(p, "id", a.GetValue(idOpt));
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateThings()
+    {
+        var defOpt = new Option<string?>("--def") { Description = "Filter by ThingDef defName.", HelpName = "defName" };
+        var idOpt = new Option<int?>("--id") { Description = "Inspect a specific thing by thingIDNumber.", HelpName = "id" };
+        var xOpt = new Option<int?>("--x") { Description = "Map X coordinate.", HelpName = "x" };
+        var zOpt = new Option<int?>("--z") { Description = "Map Z coordinate.", HelpName = "z" };
+        var radiusOpt = new Option<int?>("--radius") { Description = "Search radius around (x, z).", HelpName = "r" };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum number of things to return.", HelpName = "n" };
+
+        var sub = new Command("things", "Query things on the active map.")
+        {
+            defOpt,
+            idOpt,
+            xOpt,
+            zOpt,
+            radiusOpt,
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateThings, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "def", a.GetValue(defOpt));
+            AddIfHasValue(p, "id", a.GetValue(idOpt));
+            AddIfHasValue(p, "x", a.GetValue(xOpt));
+            AddIfHasValue(p, "z", a.GetValue(zOpt));
+            AddIfHasValue(p, "radius", a.GetValue(radiusOpt));
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateDef()
+    {
+        var defNameArg = new Argument<string>("defName") { Description = "The defName to inspect." };
+        var typeOpt = new Option<string?>("--type") { Description = "Def type name (e.g. ThingDef, HediffDef).", HelpName = "defType" };
+        var fieldOpt = new Option<string?>("--field") { Description = "Dot-separated field or stat path to read.", HelpName = "fieldPath" };
+
+        var sub = new Command("def", "Inspect a loaded Def or a specific field path on it.")
+        {
+            defNameArg,
+            typeOpt,
+            fieldOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateDef, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["def_name"] = a.GetValue(defNameArg),
+            };
+            AddIfNotNull(p, "def_type", a.GetValue(typeOpt));
+            AddIfNotNull(p, "field", a.GetValue(fieldOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateMessages()
+    {
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum number of messages/letters to return.", HelpName = "n" };
+        var sub = new Command("messages", "Read recent in-game messages, letters, and archived notifications.")
+        {
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateMessages, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreatePerf()
+    {
+        var ticksOpt = new Option<int>("--ticks")
+        {
+            Description = "Number of ticks to sample.",
+            HelpName = "n",
+            DefaultValueFactory = _ => 60,
+        };
+
+        var sub = new Command("perf", "Sample live TPS, tick-list counts, and memory usage.")
+        {
+            ticksOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePerf, a => new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["sample_ticks"] = a.GetValue(ticksOpt),
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateSpawn()
+    {
+        var defArg = new Argument<string>("defOrKind") { Description = "ThingDef or PawnKindDef defName to spawn." };
+        var countOpt = new Option<int?>("--count") { Description = "Number to spawn.", HelpName = "n" };
+        var xOpt = new Option<int?>("--x") { Description = "Map X coordinate.", HelpName = "x" };
+        var zOpt = new Option<int?>("--z") { Description = "Map Z coordinate.", HelpName = "z" };
+        var stuffOpt = new Option<string?>("--stuff") { Description = "Stuff ThingDef defName.", HelpName = "def" };
+        var qualityOpt = new Option<string?>("--quality") { Description = "QualityCategory (e.g. Masterwork).", HelpName = "q" };
+        var factionOpt = new Option<string?>("--faction") { Description = "Faction (player, mechanoid, hostile, or FactionDef).", HelpName = "f" };
+
+        var sub = new Command("spawn", "Spawn a thing or pawn on the active map.")
+        {
+            defArg,
+            countOpt,
+            xOpt,
+            zOpt,
+            stuffOpt,
+            qualityOpt,
+            factionOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActSpawn, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["def"] = a.GetValue(defArg),
+            };
+            AddIfHasValue(p, "count", a.GetValue(countOpt));
+            AddIfHasValue(p, "x", a.GetValue(xOpt));
+            AddIfHasValue(p, "z", a.GetValue(zOpt));
+            AddIfNotNull(p, "stuff", a.GetValue(stuffOpt));
+            AddIfNotNull(p, "quality", a.GetValue(qualityOpt));
+            AddIfNotNull(p, "faction", a.GetValue(factionOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateIncident()
+    {
+        var defArg = new Argument<string>("defName") { Description = "IncidentDef defName to trigger." };
+        var pointsOpt = new Option<double?>("--points") { Description = "Threat points for the incident.", HelpName = "n" };
+        var forceOpt = new Option<bool>("--force") { Description = "Force incident execution." };
+
+        var sub = new Command("incident", "Trigger an IncidentDef on the active map.")
+        {
+            defArg,
+            pointsOpt,
+            forceOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActIncident, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["def"] = a.GetValue(defArg),
+            };
+            AddIfHasValue(p, "points", a.GetValue(pointsOpt));
+            if (a.GetValue(forceOpt))
+                p["forced"] = true;
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateTime()
+    {
+        var speedOpt = new Option<string?>("--speed") { Description = "Time speed: 0-4, paused, normal, fast, superfast, or ultrafast.", HelpName = "speed" };
+        var pauseOpt = new Option<bool>("--pause") { Description = "Pause the game." };
+        var unpauseOpt = new Option<bool>("--unpause") { Description = "Unpause the game." };
+        var ticksOpt = new Option<int?>("--ticks") { Description = "Advance simulation by N ticks.", HelpName = "n" };
+        var daysOpt = new Option<double?>("--days") { Description = "Advance simulation by D days.", HelpName = "d" };
+
+        var sub = new Command("time", "Control game speed/pause or advance simulation ticks.")
+        {
+            speedOpt,
+            pauseOpt,
+            unpauseOpt,
+            ticksOpt,
+            daysOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActTime, a =>
+        {
+            var pause = a.GetValue(pauseOpt);
+            var unpause = a.GetValue(unpauseOpt);
+            if (pause && unpause)
+                throw new SubcoreException("Cannot specify both --pause and --unpause.");
+
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "speed", a.GetValue(speedOpt));
+            if (pause)
+                p["paused"] = true;
+            else if (unpause)
+                p["paused"] = false;
+            AddIfHasValue(p, "ticks", a.GetValue(ticksOpt));
+            AddIfHasValue(p, "days", a.GetValue(daysOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreatePawn()
+    {
+        var targetArg = new Argument<string>("idOrName") { Description = "Target pawn thingIDNumber, name, or colonist index." };
+        var actionOpt = new Option<string?>("--action") { Description = "Pawn action (damage, heal, kill, add_hediff, remove_hediff).", HelpName = "op" };
+        var xOpt = new Option<int?>("--x") { Description = "Map X coordinate.", HelpName = "x" };
+        var zOpt = new Option<int?>("--z") { Description = "Map Z coordinate.", HelpName = "z" };
+        var hediffOpt = new Option<string?>("--hediff") { Description = "HediffDef defName.", HelpName = "def" };
+        var severityOpt = new Option<double?>("--severity") { Description = "Hediff severity.", HelpName = "f" };
+        var damageOpt = new Option<string?>("--damage") { Description = "DamageDef defName.", HelpName = "def" };
+        var amountOpt = new Option<double?>("--amount") { Description = "Damage amount.", HelpName = "f" };
+        var jobOpt = new Option<string?>("--job") { Description = "JobDef defName.", HelpName = "def" };
+        var draftOpt = new Option<bool>("--draft") { Description = "Draft the pawn." };
+        var undraftOpt = new Option<bool>("--undraft") { Description = "Undraft the pawn." };
+
+        var sub = new Command("pawn", "Perform an action on a pawn.")
+        {
+            targetArg,
+            actionOpt,
+            xOpt,
+            zOpt,
+            hediffOpt,
+            severityOpt,
+            damageOpt,
+            amountOpt,
+            jobOpt,
+            draftOpt,
+            undraftOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActPawn, a =>
+        {
+            var draft = a.GetValue(draftOpt);
+            var undraft = a.GetValue(undraftOpt);
+            if (draft && undraft)
+                throw new SubcoreException("Cannot specify both --draft and --undraft.");
+
+            var action = a.GetValue(actionOpt);
+            if (string.IsNullOrWhiteSpace(action))
+            {
+                if (draft)
+                    action = "draft";
+                else if (undraft)
+                    action = "undraft";
+            }
+
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["target"] = a.GetValue(targetArg),
+            };
+            AddIfNotNull(p, "action", action);
+            AddIfHasValue(p, "x", a.GetValue(xOpt));
+            AddIfHasValue(p, "z", a.GetValue(zOpt));
+            AddIfNotNull(p, "hediff", a.GetValue(hediffOpt));
+            AddIfHasValue(p, "severity", a.GetValue(severityOpt));
+            AddIfNotNull(p, "damage_def", a.GetValue(damageOpt));
+            AddIfHasValue(p, "amount", a.GetValue(amountOpt));
+            AddIfNotNull(p, "job", a.GetValue(jobOpt));
+            if (draft)
+                p["draft"] = true;
+            if (undraft)
+                p["undraft"] = true;
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateDevAction()
+    {
+        var nameArg = new Argument<string?>("name")
+        {
+            Description = "DebugAction name or Category/Name.",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
+        var listOpt = new Option<bool>("--list") { Description = "List available parameterless [DebugAction] entries." };
+        var searchOpt = new Option<string?>("--search") { Description = "Filter listed debug actions by substring.", HelpName = "q" };
+        var xOpt = new Option<int?>("--x") { Description = "Map X coordinate.", HelpName = "x" };
+        var zOpt = new Option<int?>("--z") { Description = "Map Z coordinate.", HelpName = "z" };
+
+        var sub = new Command("dev-action", "List or invoke a parameterless RimWorld [DebugAction].")
+        {
+            nameArg,
+            listOpt,
+            searchOpt,
+            xOpt,
+            zOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActDevAction, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var name = a.GetValue(nameArg) ?? a.GetValue(searchOpt);
+            AddIfNotNull(p, "name", name);
+            if (a.GetValue(listOpt))
+                p["list"] = true;
+            AddIfHasValue(p, "x", a.GetValue(xOpt));
+            AddIfHasValue(p, "z", a.GetValue(zOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateSaveReload()
+    {
+        var saveNameOpt = new Option<string?>("--save-name") { Description = "Save file name to write and reload.", HelpName = "name" };
+        var sub = new Command("save-reload", "Save the current game and reload it to verify round-trip serialization.")
+        {
+            saveNameOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActSaveReload, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "save_name", a.GetValue(saveNameOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreatePatches()
+    {
+        var modOpt = new Option<string?>("--mod") { Description = "Filter by mod packageId, Harmony owner, or assembly name.", HelpName = "packageId" };
+        var targetOpt = new Option<string?>("--target") { Description = "Filter by target method substring.", HelpName = "query" };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum number of patched methods to return.", HelpName = "n" };
+
+        var sub = new Command("patches", "Inspect active Harmony patches in the running game.")
+        {
+            modOpt,
+            targetOpt,
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.HarmonyPatches, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "mod", a.GetValue(modOpt));
+            AddIfNotNull(p, "target", a.GetValue(targetOpt));
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateReloadXml()
+    {
+        var modArg = new Argument<string?>("mod")
+        {
+            Description = "Optional mod packageId to scope XML validation and reload.",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
+        var fileOpt = new Option<string[]>("--file")
+        {
+            Description = "Changed XML file path (repeatable).",
+            HelpName = "path",
+        };
+        var noDefsOpt = new Option<bool>("--no-defs") { Description = "Disallow hot registration of newly added defs." };
+        var noTexturesOpt = new Option<bool>("--no-textures") { Description = "Skip texture replacement during reload." };
+
+        var sub = new Command("reload-xml", "Hot-reload XML defs and textures in the running game.")
+        {
+            modArg,
+            fileOpt,
+            noDefsOpt,
+            noTexturesOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ReloadXml, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "mod_package_id", a.GetValue(modArg));
+
+            var files = a.GetValue(fileOpt);
+            if (files is { Length: > 0 })
+            {
+                var xmlFiles = files.Where(f => !string.IsNullOrWhiteSpace(f)).ToArray();
+                if (xmlFiles.Length > 0)
+                    p["changed_xml_files"] = xmlFiles;
+            }
+
+            if (a.GetValue(noDefsOpt))
+                p["allow_new_defs"] = false;
+
+            if (a.GetValue(noTexturesOpt))
+                p["changed_textures"] = Array.Empty<object>();
+
+            return p.Count > 0 ? p : null;
+        }, ct));
+
+        return sub;
+    }
+
+    private static async Task<int> ExecuteAsync(
+        ParseResult args,
+        string method,
+        Func<ParseResult, object?> buildParams,
+        CancellationToken ct)
+    {
+        var wantsJson = WantsJson(args);
+        try
+        {
+            var parameters = buildParams(args);
+            var timeoutSeconds = args.GetValue(TimeoutOption);
+            var timeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : TimeSpan.FromSeconds(30);
+            var socketPath = args.GetValue(SocketOption);
+            var profile = args.GetValue(ProfileOption);
+
+            await using var client = !string.IsNullOrWhiteSpace(socketPath)
+                ? await LinkClient.ConnectAsync(socketPath, timeout, ct).ConfigureAwait(false)
+                : await LinkClient.ConnectActiveAsync(HostEnvironment.Current, profile, timeout, ct).ConfigureAwait(false);
+
+            var result = await client.CallAsync(method, parameters, timeout, ct).ConfigureAwait(false);
+
+            if (wantsJson)
+            {
+                Console.WriteLine(result.ValueKind == JsonValueKind.Undefined ? "{}" : result.GetRawText());
+            }
+            else
+            {
+                Console.WriteLine(FormatHumanReadable(result));
+            }
+
+            return ExitCodes.Success;
+        }
+        catch (Exception ex) when (ex is LinkRemoteException or SubcoreException or IOException or UnauthorizedAccessException or OperationCanceledException or TimeoutException)
+        {
+            if (wantsJson)
+            {
+                var err = new JsonObject
+                {
+                    ["ok"] = false,
+                    ["error"] = ex.Message,
+                };
+                if (ex is LinkRemoteException remote)
+                    err["code"] = remote.Code;
+                Console.WriteLine(err.ToJsonString());
+            }
+            else
+            {
+                Console.Error.WriteLine($"error: {ex.Message}");
+            }
+
+            return ExitCodes.Failure;
+        }
+    }
+
+    private static bool WantsJson(ParseResult args)
+    {
+        if (GlobalOptions.WantsJson(args))
+            return true;
+
+        try
+        {
+            return args.GetValue<bool>("--json");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string FormatHumanReadable(JsonElement result)
+    {
+        if (result.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            return "ok";
+
+        if (result.ValueKind != JsonValueKind.Object)
+            return result.ToString();
+
+        if (result.TryGetProperty("summary", out var summaryProp)
+            && summaryProp.ValueKind == JsonValueKind.String)
+        {
+            var summary = summaryProp.GetString();
+            if (!string.IsNullOrWhiteSpace(summary))
+                return summary;
+        }
+
+        var sb = new StringBuilder();
+        foreach (var prop in result.EnumerateObject())
+        {
+            if (sb.Length > 0)
+                sb.AppendLine();
+
+            var valueText = prop.Value.ValueKind switch
+            {
+                JsonValueKind.String => prop.Value.GetString() ?? string.Empty,
+                JsonValueKind.Number => prop.Value.GetRawText(),
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Null => "null",
+                JsonValueKind.Array => string.Format(CultureInfo.InvariantCulture, "[{0} item(s)]", prop.Value.GetArrayLength()),
+                JsonValueKind.Object => prop.Value.GetRawText(),
+                _ => prop.Value.GetRawText(),
+            };
+
+            sb.Append(prop.Name).Append(": ").Append(valueText);
+        }
+
+        return sb.Length > 0 ? sb.ToString() : "ok";
+    }
+
+    private static void AddIfNotNull(Dictionary<string, object?> dict, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+            dict[key] = value;
+    }
+
+    private static void AddIfHasValue<T>(Dictionary<string, object?> dict, string key, T? value)
+        where T : struct
+    {
+        if (value.HasValue)
+            dict[key] = value.Value;
+    }
+}
