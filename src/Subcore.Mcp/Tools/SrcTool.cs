@@ -16,19 +16,19 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
     };
 
     [McpServerTool(Name = "subcore_src", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Query RimWorld C# symbol graph: find, type, callers, callees, refs, overrides, subtypes, source.")]
+    [Description("C# symbols: find, type, callers, callees, refs, overrides, subtypes, source.")]
     public async Task<string> Src(
-        [Description("Action: find|type|callers|callees|refs|overrides|subtypes|source.")] string action,
-        [Description("Type, Type.Member, partial name, or DocID.")] string target,
-        [Description("Filter: type|method|field|property|event (find), read|write|type_ref (refs).")] string? kind = null,
-        [Description("Namespace prefix (e.g. Verse, RimWorld).")] string? namespace_filter = null,
-        [Description("Graph depth 1-4 (callers/callees, default 1).")] int? depth = null,
-        [Description("Max results 1-100 (default 30).")] int? limit = null,
-        [Description("1-based start line (source).")] int? start_line = null,
-        [Description("1-based end line (source).")] int? end_line = null,
-        [Description("Return whole type (source; default false).")] bool whole_type = false,
-        [Description("Indexed build key (default: current install).")] string? build = null,
-        [Description("Include indexed mod assemblies.")] bool include_mods = false,
+        [Description("find|type|callers|callees|refs|overrides|subtypes|source")] string action,
+        [Description("Type, Type.Member, or DocID.")] string target,
+        [Description("find/refs filter.")] string? kind = null,
+        [Description("NS prefix.")] string? namespace_filter = null,
+        [Description("Depth 1-4.")] int? depth = null,
+        [Description("Max 1-100.")] int? limit = null,
+        [Description("Start line.")] int? start_line = null,
+        [Description("End line.")] int? end_line = null,
+        [Description("Whole type.")] bool whole_type = false,
+        [Description("Build key.")] string? build = null,
+        [Description("Include mods.")] bool include_mods = false,
         CancellationToken cancellationToken = default)
     {
         var normalizedAction = action?.Trim().ToLowerInvariant() ?? string.Empty;

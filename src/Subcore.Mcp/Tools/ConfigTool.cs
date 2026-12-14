@@ -10,15 +10,15 @@ namespace Subcore.Mcp.Tools;
 public sealed class ConfigTool(HostEnvironment host)
 {
     [McpServerTool(Name = "subcore_config", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read or update Subcore paths and test profiles in config.json.")]
+    [Description("Get/set paths & profiles.")]
     public string Config(
-        [Description("Action: get or set (default: get).")] string action = "get",
-        [Description("For set: RimWorld folder path, or empty string to clear.")] string? game_dir = null,
-        [Description("For set: Mods folder path, or empty string to clear.")] string? mods_dir = null,
-        [Description("For set: Projects folder path, or empty string to clear.")] string? projects_dir = null,
-        [Description("For set: profile name to add, update, or remove.")] string? profile_name = null,
-        [Description("For set: mod package ids for profile_name.")] string[]? profile_mods = null,
-        [Description("For set: remove profile_name from config.")] bool remove_profile = false)
+        [Description("get|set")] string action = "get",
+        [Description("RimWorld dir ('' clears).")] string? game_dir = null,
+        [Description("Mods dir ('' clears).")] string? mods_dir = null,
+        [Description("Projects dir ('' clears).")] string? projects_dir = null,
+        [Description("Profile name.")] string? profile_name = null,
+        [Description("Profile mod IDs.")] string[]? profile_mods = null,
+        [Description("Remove profile.")] bool remove_profile = false)
     {
         var act = action.Trim().ToLowerInvariant();
         try

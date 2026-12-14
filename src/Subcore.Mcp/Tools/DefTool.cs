@@ -26,17 +26,17 @@ public sealed class DefTool(
     };
 
     [McpServerTool(Name = "subcore_def", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Query/check RimWorld XML defs: find, show, fields, usage, refs, check.")]
+    [Description("XML defs: find, show, fields, usage, refs, check.")]
     public string Def(
         [Description("find|show|fields|usage|refs|check")] string action,
-        [Description("Def name, DefType, Type.field, or search text.")] string? target = null,
-        [Description("Filter def type (e.g. ThingDef).")] string? def_type = null,
-        [Description("Mod path, packageId, or name.")] string? mod = null,
-        [Description("show: loaded|written|raw.")] string? mode = null,
-        [Description("show: include field origins.")] bool provenance = false,
-        [Description("usage: C# namespace prefix.")] string? namespace_filter = null,
-        [Description("Max items 1-100 (default 30).")] int? limit = null,
-        [Description("Include mods (default true).")] bool include_mods = true)
+        [Description("DefName, Type, or query.")] string? target = null,
+        [Description("Def type.")] string? def_type = null,
+        [Description("Mod path/ID/name.")] string? mod = null,
+        [Description("loaded|written|raw")] string? mode = null,
+        [Description("Field origins.")] bool provenance = false,
+        [Description("NS prefix.")] string? namespace_filter = null,
+        [Description("Max 1-100.")] int? limit = null,
+        [Description("Include mods.")] bool include_mods = true)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!ValidActions.Contains(normalized))

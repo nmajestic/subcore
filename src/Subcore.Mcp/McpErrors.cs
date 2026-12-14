@@ -25,6 +25,11 @@ internal static partial class McpErrors
         "patch", "patch_test", "verify",
     ];
 
+    private static readonly HashSet<string> HarmonyActions =
+    [
+        "harmony", "il", "patch_new", "patch_check", "conflicts", "transpile_match",
+    ];
+
     public static bool IsExpected(Exception e) =>
         e is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException;
 
@@ -42,6 +47,7 @@ internal static partial class McpErrors
     {
         var effectiveSkill = skill ?? (DefsActions.Contains(action) ? "defs"
             : PatchActions.Contains(action) ? "patches"
+            : HarmonyActions.Contains(action) ? "harmony"
             : SourceActions.Contains(action) ? "source"
             : LoopActions.Contains(action) ? "loop"
             : null);

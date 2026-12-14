@@ -11,12 +11,12 @@ namespace Subcore.Mcp.Tools;
 public sealed class LogTool(HostEnvironment host)
 {
     [McpServerTool(Name = "subcore_log", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read errors and warnings from the last test game. Summary by default; pass entry_id for full detail.")]
+    [Description("Read test game log errors/warnings (summary, or entry_id for detail).")]
     public string Log(
-        [Description("Profile name (default: newest run).")] string? profile = null,
-        [Description("Filter to one mod by package id or name.")] string? mod = null,
-        [Description("Item number from summary for full stack and variants.")] int? entry_id = null,
-        [Description("Include all mod/game items without limit.")] bool all = false)
+        [Description("Profile (default: newest).")] string? profile = null,
+        [Description("Mod packageId or name.")] string? mod = null,
+        [Description("Summary item # for detail.")] int? entry_id = null,
+        [Description("Return all items.")] bool all = false)
     {
         try
         {

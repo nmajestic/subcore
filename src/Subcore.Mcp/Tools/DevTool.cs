@@ -16,24 +16,24 @@ namespace Subcore.Mcp.Tools;
 public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
 {
     [McpServerTool(Name = "subcore_dev", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Run a mod dev action: build, test, format, check, deploy (optional launch), launch, stop, or modlist.")]
+    [Description("Mod dev: build, test, format, check, deploy, launch, stop, modlist.")]
     public string Dev(
-        [Description("Action: build, test, format, check, deploy, launch, stop, modlist.")] string action,
-        [Description("Mod folder path (default: cwd).")] string? mod = null,
-        [Description("Test profile name (default: default).")] string? profile = null,
-        [Description("For deploy: restart test game and read initial log.")] bool launch = false,
-        [Description("For deploy: skip build.")] bool no_build = false,
-        [Description("For deploy: skip tests.")] bool no_test = false,
-        [Description("For deploy: replace non-Subcore mod copies.")] bool takeover = false,
-        [Description("Build against installed game DLLs.")] bool game_refs = false,
-        [Description("For build: enforce code style rules.")] bool code_style = false,
-        [Description("For format: verify only without editing.")] bool check_only = false,
-        [Description("For check: fail if glslangValidator is missing.")] bool require_shaders = false,
-        [Description("For launch: stop at main menu instead of map.")] bool no_map = false,
-        [Description("For launch/modlist: fail if a mod lacks 1.7 support.")] bool strict = false,
-        [Description("For launch: close any running test game first.")] bool restart = false,
-        [Description("For launch: show the game window.")] bool show_window = false,
-        [Description("For launch: load timeout in seconds (>0).")] int timeout_seconds = 180)
+        [Description("build|test|format|check|deploy|launch|stop|modlist")] string action,
+        [Description("Mod dir.")] string? mod = null,
+        [Description("Profile.")] string? profile = null,
+        [Description("deploy: launch.")] bool launch = false,
+        [Description("deploy: no build.")] bool no_build = false,
+        [Description("deploy: no tests.")] bool no_test = false,
+        [Description("deploy: takeover.")] bool takeover = false,
+        [Description("Game DLL refs.")] bool game_refs = false,
+        [Description("build: style.")] bool code_style = false,
+        [Description("format: check.")] bool check_only = false,
+        [Description("check: require glslang.")] bool require_shaders = false,
+        [Description("launch: menu.")] bool no_map = false,
+        [Description("Require 1.7.")] bool strict = false,
+        [Description("launch: restart.")] bool restart = false,
+        [Description("launch: show window.")] bool show_window = false,
+        [Description("Timeout s.")] int timeout_seconds = 180)
     {
         var act = action.Trim().ToLowerInvariant();
         try
