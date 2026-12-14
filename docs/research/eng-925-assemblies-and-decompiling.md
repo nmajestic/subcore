@@ -120,8 +120,10 @@ A 1.7 mod is an SDK-style class library targeting `net10.0`. The old `net472` / 
 `UnityEngine.dll` references are gone. The game redirects `UnityEngine*` to `UnityStubs` at
 load time, so old binaries still load. New builds should reference `UnityStubs` directly.
 
-Both projects assume the layout from the game's `ModUpdating.txt`: the project at
-`YourMod/Source/<Project>/<Project>.csproj`, building into `YourMod/Assemblies/`. Both were built
+Both projects put the project at `YourMod/Source/<Project>/<Project>.csproj` and build into
+`YourMod/1.7/Assemblies/`. The game's `ModUpdating.txt` shows `YourMod/Assemblies/`, but a DLL there
+loads for every game version ([ENG-924](eng-924-install-and-mod-layout.md#where-assemblies-go)).
+The builds below were originally run with the `Assemblies/` output; only the path changed. Both were built
 successfully on 2026-12-14 with the .NET 10.0.116 SDK. The test mod subclasses `Verse.Mod`,
 overrides `DoSettingsWindowContents(UnityEngine.Rect)` and adds a `ThingComp`; the option A
 build also declared a Harmony postfix against `Lib.Harmony.Ref`.
@@ -133,7 +135,7 @@ build also declared a Harmony postfix against `Lib.Harmony.Ref`.
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <OutputPath>../../Assemblies</OutputPath>
+    <OutputPath>../../1.7/Assemblies</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
@@ -155,7 +157,7 @@ installed game.
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <OutputPath>../../Assemblies</OutputPath>
+    <OutputPath>../../1.7/Assemblies</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Default Steam path on Linux; override with -p:RimWorldDir=... -->
     <RimWorldDir Condition="'$(RimWorldDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/RimWorld</RimWorldDir>
@@ -189,7 +191,7 @@ runtime. This was not tested in game. At build time, reference
 2. **The package is a single-maintainer community project.** Built-in templates should fall back to option B when the package for the installed build is missing, not fail.
 3. **The runtime is a Ludeon fork** (`10.0.15-waylithclr.dev`) with lax binding and access checks. Static analysis that assumes stock CLR rules will report false errors. Tracked by ENG-963 and ENG-968.
 4. **Patchability is scoped to `Assembly-CSharp`.** Not yet tested in game: see ENG-928 and ENG-968.
-5. **No hot reload via metadata updates** (`MetadataUpdater.IsSupported: false`). This is input to ENG-930.
+5. ~~No hot reload via metadata updates (`MetadataUpdater.IsSupported: false`).~~ **Superseded:** ENG-930 found that the game's runtime ignores this switch and Edit-and-Continue updates apply in game. See [ENG-930](eng-930-hot-reload.md#edit-and-continue-works-in-the-game).
 6. **One Waylith method does not decompile.** The indexer must accept error bodies without failing the run (ENG-951).
 
 ## How to reproduce

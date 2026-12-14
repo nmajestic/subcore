@@ -2,7 +2,7 @@
 
 Research for ENG-929. Last checked on 2026-12-14.
 
-RimWorld 1.7 runs on .NET 10 and ships Harmony 3.0 through the official Harmony mod. This page lists what changed from Harmony 2.x and what Subcore's patch skeleton generator and conflict detector must do about it.
+RimWorld 1.7 runs on .NET 10. The game does not ship Harmony itself ([ENG-925](../research/eng-925-assemblies-and-decompiling.md#harmony)): mods get Harmony 3.0 at runtime from the community Harmony mod, which they depend on. This page lists what changed from Harmony 2.x and what Subcore's patch skeleton generator and conflict detector must do about it.
 
 > [!WARNING]
 > Harmony 3.0 is still a prerelease. The facts here were checked against **3.0.0-rc.11**, which is the latest on NuGet and what Harmony mod 3.0.5.0 (released 2026-12-12) bundles for RimWorld 1.7. The API can still change before 3.0.0. The tests in [`tests/Harmony3Facts`](../../tests/Harmony3Facts) check every fact marked ✅. CI runs them against rc.11 and against **rc.5**, the oldest release candidate that has every API this page relies on. When a new release candidate breaks a fact, a test fails.
