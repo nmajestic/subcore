@@ -1,13 +1,12 @@
-using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
 using NUnit.Framework;
 
 namespace Subcore.Harmony3Facts;
 
 // Fact: the runtime patch registry that a conflict detector reads is
-// Harmony.GetAllPatchedMethods() + Harmony.GetPatchInfo(method). It is shared by every
-// Harmony copy in the process, so it covers patches from all mods.
+// Harmony.GetAllPatchedMethods() + Harmony.GetPatchInfo(method). It lists the patches of
+// every Harmony instance (every mod ID). These tests use one Harmony copy; that the
+// registry is shared across copies comes from Harmony's docs, not from a test here.
 // Infix patches are registered on the OUTER method in Inner* lists, not on the member
 // they target. A detector that only indexes the target member misses them.
 [TestFixture, NonParallelizable]
@@ -24,6 +23,7 @@ public class PatchListing
     public void TearDown() { a.UnpatchAll(ModA); b.UnpatchAll(ModB); }
 
     static void PrefixA() { }
+    static void PrefixB() { }
     static void PostfixB() { }
     static Exception? FinalizerA(Exception? __exception) => __exception;
     static IEnumerable<CodeInstruction> TranspilerB(IEnumerable<CodeInstruction> instructions) => instructions;
@@ -36,6 +36,7 @@ public class PatchListing
             prefix: new HarmonyMethod(typeof(PatchListing), nameof(PrefixA)) { priority = Priority.High },
             finalizer: new HarmonyMethod(typeof(PatchListing), nameof(FinalizerA)));
         b.Patch(heal,
+            prefix: new HarmonyMethod(typeof(PatchListing), nameof(PrefixB)),
             postfix: new HarmonyMethod(typeof(PatchListing), nameof(PostfixB)) { before = [ModA] },
             transpiler: new HarmonyMethod(typeof(PatchListing), nameof(TranspilerB)));
 
@@ -45,12 +46,16 @@ public class PatchListing
         var info = Harmony.GetPatchInfo(heal)!;
         Assert.That(info.Owners, Is.EquivalentTo(new[] { ModA, ModB }));
 
-        var prefix = info.Prefixes.Single();
-        Assert.That((prefix.owner, prefix.priority, prefix.PatchMethod.Name), Is.EqualTo((ModA, Priority.High, nameof(PrefixA))));
+        var prefix = info.Prefixes.Single(p => p.owner == ModA);
+        Assert.That((prefix.priority, prefix.PatchMethod.Name), Is.EqualTo((Priority.High, nameof(PrefixA))));
+
+        // index is the order in which patches were added, counted per list.
+        Assert.That(info.Prefixes.Select(p => (p.owner, p.index)), Is.EqualTo(new[] { (ModA, 0), (ModB, 1) }));
 
         var postfix = info.Postfixes.Single();
         Assert.That(postfix.owner, Is.EqualTo(ModB));
         Assert.That(postfix.before, Is.EqualTo(new[] { ModA }));
+        Assert.That(postfix.index, Is.EqualTo(0), "First postfix, though the method already had a prefix");
 
         Assert.That(info.Transpilers.Single().owner, Is.EqualTo(ModB));
         Assert.That(info.Finalizers.Single().owner, Is.EqualTo(ModA));

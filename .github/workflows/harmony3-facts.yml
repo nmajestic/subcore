@@ -52,13 +52,15 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - name: Find the newest Lib.Harmony 3.x
+        # The flat container index is in SemVer order, so the last 3.x entry is the newest.
+        # sort -V would put a final 3.0.0 before 3.0.0-rc.N.
         id: latest
         env:
           REQUESTED: ${{ github.event.inputs.harmony-version }}
         run: |
           if [ -n "$REQUESTED" ]; then version="$REQUESTED"; else
             version=$(curl -fsSL https://api.nuget.org/v3-flatcontainer/lib.harmony/index.json \
-              | jq -r '.versions[] | select(startswith("3."))' | sort -V | tail -1)
+              | jq -r '[.versions[] | select(startswith("3."))] | last')
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Test

@@ -14,7 +14,7 @@ RimWorld 1.7 runs on .NET 10 and ships Harmony 3.0 through the official Harmony 
 1. **Target `net10.0`** in an SDK-style csproj, with `AppendTargetFrameworkToOutputPath=false` and `GenerateDependencyFile=false`. See [Referencing Harmony 3.0](#referencing-harmony-30-in-a-csproj).
 2. **Compile against `Lib.Harmony.Ref`, pinned to the version the Harmony mod bundles** (3.0.0-rc.11 today), with `PrivateAssets="all"`. Never ship `0Harmony.dll` with a mod. Compiling against a newer release candidate than the game loads can produce a mod that builds but fails with `MissingMethodException` in game. Keep the pin in one place so it can be bumped when the Harmony mod updates.
 3. **Add a load-after dependency on the Harmony mod** in `About.xml`.
-4. **Pass the assembly to `PatchAll`**: `new Harmony(id).PatchAll(typeof(ModEntry).Assembly)`. The overloads that infer the caller (`PatchAll()`, `PatchAllUncategorized()`, `PatchCategory(string)`, `UnpatchCategory(string)`) are `[Obsolete]` because .NET 10 inlining can make them pick the wrong assembly. ✅ Templates should also set `<WarningsAsErrors>CS0618</WarningsAsErrors>` so this cannot regress.
+4. **Pass the assembly to `PatchAll`**: `new Harmony(id).PatchAll(typeof(ModEntry).Assembly)`. The overloads that infer the caller (`PatchAll()`, `PatchAllUncategorized()`, `PatchCategory(string)`, `UnpatchCategory(string)`) are `[Obsolete]` because .NET 10 inlining can make them pick the wrong assembly. ✅ Generated code never calls them. Subcore's own checks should flag calls to them in mod code. Do not turn CS0618 into an error: that would also break the build on every `[Obsolete]` game API.
 5. **Type `__instance` as the original's declaring type** (or a base type of it) and **`__result` as the original's exact return type**. Harmony 3 rejects definite mismatches when the patch is applied. ✅ Use `ref` only on `__result`, `__state`, `__instance` of a struct and real arguments. Never use `ref` on value-only injections such as `__originalMethod` or `__args`. ✅
 6. **Name argument injections after the original's parameters.** Harmony matches them by name, and names come from the game assembly the user points Subcore at. Do not guess them.
 7. **Never emit `[HarmonyUncheckedReferenceBinding]`.** It switches off the new checks for a patch method. Treat it as something a person adds on purpose.
@@ -23,14 +23,14 @@ RimWorld 1.7 runs on .NET 10 and ships Harmony 3.0 through the official Harmony 
 
 ### The conflict detector must
 
-1. **Read the registry, not the mods.** `Harmony.GetAllPatchedMethods()` lists every patched method in the process, and `Harmony.GetPatchInfo(method)` returns its patches. The registry is shared by all Harmony copies, so it covers every mod. ✅ Read it once all mods have finished loading, because mods can patch later.
+1. **Read the registry, not the mods.** `Harmony.GetAllPatchedMethods()` lists every patched method in the process, and `Harmony.GetPatchInfo(method)` returns its patches, whichever Harmony instance applied them. ✅ The registry is also shared by all Harmony copies in the process, so it covers every mod. That part comes from Harmony's docs ("Mixed Harmony versions" on the Injection checks page), not from a test. Read it once all mods have finished loading, because mods can patch later.
 2. **Skip entries that have no patches.** A patch that Harmony rejected leaves an empty entry: `GetPatchInfo` is not null, `Owners` is empty, and `GetAllPatchedMethods()` still lists the method. ✅
 3. **Read all seven lists** on `Patches`: `Prefixes`, `Postfixes`, `Transpilers`, `Finalizers`, `InnerPrefixes`, `InnerPostfixes` and `InnerFinalizers`. `InnerFinalizers` is new in 3.0. ✅
 4. **Index Infix patches twice.** An Infix is registered on the *outer* method that contains the call, not on the member it targets. ✅ Record it under the outer method, and under its target:
    - a method target is in `patch.innerMethod.Method` (and `innerTarget` is null) ✅
    - a property, field, constructor or constant target is in `patch.innerTarget` (`Kind`, `Member`, `ConstantValue`) ✅
    - `positions` says which occurrences inside the outer method are patched (empty means all).
-5. **Report each patch with `owner`, `priority`, `before`, `after` and `index`**, which decide the run order. ✅ `owner` is the Harmony ID, which is free text. Map a patch to its mod through `patch.PatchMethod.DeclaringType.Assembly` instead.
+5. **Report each patch with `owner`, `priority`, `before`, `after` and `index`**, which decide the run order. ✅ `index` is the order in which patches were added, counted per list. ✅ `owner` is the Harmony ID, which is free text. Map a patch to its mod through `patch.PatchMethod.DeclaringType.Assembly` instead. `DeclaringType` can be null, for example for a `DynamicMethod` returned by a patch factory. Fall back to `owner` then.
 6. **Flag `patch.uncheckedReferenceBinding`** as a risk. Such a patch skipped the type checks and can still fail at runtime. ✅
 7. **Use only APIs that exist in the version the game loads.** Subcore Link runs inside the game against the Harmony mod's copy. Everything above exists since 3.0.0-rc.5, and the tests prove it on rc.5. `CodeMatch.GetsProperty` does not exist in rc.3.
 
@@ -113,7 +113,6 @@ This is checked: it builds on the .NET 10 SDK, and no `0Harmony.dll` ends up in 
     <OutputPath>1.7/Assemblies</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
-    <WarningsAsErrors>CS0618</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <!-- Match the version the Harmony mod bundles. Reference assembly only, never copied. -->
