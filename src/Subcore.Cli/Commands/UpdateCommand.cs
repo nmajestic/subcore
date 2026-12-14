@@ -1,0 +1,274 @@
+using System.CommandLine;
+using System.Security.Cryptography;
+using System.Text;
+using Subcore.Core;
+using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
+using Subcore.Core.Release;
+
+namespace Subcore.Cli.Commands;
+
+internal static class UpdateCommand
+{
+    private static readonly Option<bool> CheckOption = new("--check")
+    {
+        Description = "Check latest GitHub release without modifying installed binaries.",
+    };
+
+    private static readonly Option<string?> FromTarballOption = new("--from-tarball")
+    {
+        Description = "Apply update from a local .tar.gz tarball.",
+        HelpName = "path",
+    };
+
+    private static readonly Option<string?> ChecksumOption = new("--checksum")
+    {
+        Description = "Expected SHA-256 hex digest for --from-tarball.",
+        HelpName = "sha256",
+    };
+
+    private static readonly Option<string> RepoOption = new("--repo")
+    {
+        Description = "GitHub repository slug (owner/name).",
+        DefaultValueFactory = _ => ReleaseUpdater.DefaultRepo,
+        HelpName = "owner/name",
+    };
+
+    private static readonly Option<string?> InstallDirOption = new("--install-dir")
+    {
+        Description = "Override target install directory.",
+        HelpName = "path",
+    };
+
+    private static readonly Option<bool> SkipHostRefreshOption = new("--skip-host-refresh")
+    {
+        Description = "Skip re-running host plugin/MCP refresh after update.",
+    };
+
+    public static Command Create()
+    {
+        var command = new Command("update", "Check for or install a new Subcore release.");
+        command.Options.Add(CheckOption);
+        command.Options.Add(FromTarballOption);
+        command.Options.Add(ChecksumOption);
+        command.Options.Add(RepoOption);
+        command.Options.Add(InstallDirOption);
+        command.Options.Add(SkipHostRefreshOption);
+        command.SetAction(Run);
+        return command;
+    }
+
+    private static int Run(ParseResult args) => RunAsync(args, CancellationToken.None).GetAwaiter().GetResult();
+
+    private static async Task<int> RunAsync(ParseResult args, CancellationToken ct)
+    {
+        var reporter = Reporter.For(args);
+        bool checkOnly = args.GetValue(CheckOption);
+        string? fromTarball = args.GetValue(FromTarballOption);
+        string? checksum = args.GetValue(ChecksumOption);
+        string repo = args.GetValue(RepoOption) ?? ReleaseUpdater.DefaultRepo;
+        string? installDirOverride = args.GetValue(InstallDirOption);
+        bool skipHostRefresh = args.GetValue(SkipHostRefreshOption);
+
+        if (checkOnly)
+        {
+            var check = await ReleaseUpdater.CheckForUpdateAsync(SubcoreVersion.Current, repo, ct: ct);
+            if (!check.Ok)
+                return reporter.Finish(text: null, ToCheckDetails(check), ExitCodes.Failure, check.Error);
+
+            string checkText = check.UpdateAvailable
+                ? $"Update available: {check.CurrentVersion} -> {check.LatestVersion} ({check.Release?.TagName})"
+                : $"Subcore {check.CurrentVersion} is already up to date (latest: {check.LatestVersion}).";
+
+            return reporter.Finish(checkText, ToCheckDetails(check), ExitCodes.Success);
+        }
+
+        var (installDir, binDir) = ResolveTargetDirs(HostEnvironment.Current, installDirOverride);
+
+        if (!string.IsNullOrWhiteSpace(fromTarball))
+        {
+            string tarballPath = Path.GetFullPath(fromTarball);
+            string expectedSha = checksum is not null
+                ? checksum
+                : File.Exists(tarballPath)
+                    ? ComputeSha256Hex(tarballPath)
+                    : string.Empty;
+
+            var apply = await ReleaseUpdater.ApplyFromTarballAsync(
+                tarballPath,
+                expectedSha,
+                installDir,
+                binDir,
+                SubcoreVersion.Current,
+                newVersion: "local",
+                releaseNotes: null,
+                refreshHosts: skipHostRefresh ? null : _ => RefreshInstalledHosts(installDir),
+                ct: ct);
+
+            if (!apply.Ok)
+                return reporter.Finish(text: null, ToApplyDetails(apply), ExitCodes.Failure, apply.Error);
+
+            return reporter.Finish(FormatApplySummary(apply), ToApplyDetails(apply), ExitCodes.Success);
+        }
+
+        var latest = await ReleaseUpdater.CheckForUpdateAsync(SubcoreVersion.Current, repo, ct: ct);
+        if (!latest.Ok)
+            return reporter.Finish(text: null, ToCheckDetails(latest), ExitCodes.Failure, latest.Error);
+
+        if (!latest.UpdateAvailable || latest.Release is null)
+        {
+            var noUpdate = new UpdateApplyResult(
+                Ok: true,
+                CurrentVersion: latest.CurrentVersion,
+                NewVersion: latest.LatestVersion,
+                Updated: false,
+                InstallDir: installDir,
+                ReleaseNotes: latest.Release?.ReleaseNotes,
+                HostsRefreshed: false,
+                RestartMcpReminder: false,
+                Warnings: [],
+                Error: null);
+
+            return reporter.Finish(
+                $"Subcore {latest.CurrentVersion} is already up to date.",
+                ToApplyDetails(noUpdate),
+                ExitCodes.Success);
+        }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"subcore-update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using HttpClient http = new();
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("subcore");
+
+            string checksumsText = await http.GetStringAsync(latest.Release.ChecksumsUrl, ct);
+            string? expectedSha = ReleaseUpdater.ParseChecksumForAsset(checksumsText, ReleaseUpdater.LinuxTarballAssetName);
+            if (string.IsNullOrEmpty(expectedSha))
+            {
+                return reporter.Error(
+                    $"Checksum for '{ReleaseUpdater.LinuxTarballAssetName}' not found in '{ReleaseUpdater.ChecksumsAssetName}'.");
+            }
+
+            string tarballTempPath = Path.Combine(tempDir, ReleaseUpdater.LinuxTarballAssetName);
+            await DownloadFileAsync(http, latest.Release.TarballUrl, tarballTempPath, ct);
+
+            var apply = await ReleaseUpdater.ApplyFromTarballAsync(
+                tarballTempPath,
+                expectedSha,
+                installDir,
+                binDir,
+                SubcoreVersion.Current,
+                latest.Release.Version,
+                latest.Release.ReleaseNotes,
+                refreshHosts: skipHostRefresh ? null : _ => RefreshInstalledHosts(installDir),
+                ct: ct);
+
+            if (!apply.Ok)
+                return reporter.Finish(text: null, ToApplyDetails(apply), ExitCodes.Failure, apply.Error);
+
+            return reporter.Finish(FormatApplySummary(apply), ToApplyDetails(apply), ExitCodes.Success);
+        }
+        catch (HttpRequestException ex)
+        {
+            return reporter.Error($"Download failed: {ex.Message}");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup of temp download directory.
+            }
+        }
+    }
+
+    private static (string InstallDir, string BinDir) ResolveTargetDirs(HostEnvironment host, string? installDirOverride)
+    {
+        if (!string.IsNullOrWhiteSpace(installDirOverride))
+        {
+            string full = Path.GetFullPath(installDirOverride);
+            return (full, Path.Combine(full, "bin"));
+        }
+
+        string installDir = DefaultInstallDir(host);
+        string binDir = Path.Combine(host.Home, ".local", "bin");
+        return (installDir, binDir);
+    }
+
+    private static string DefaultInstallDir(HostEnvironment host)
+    {
+        string? processDir = Path.GetDirectoryName(Environment.ProcessPath);
+        if (!string.IsNullOrEmpty(processDir))
+        {
+            string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(processDir))
+                .Replace('\\', '/');
+            if (normalized.EndsWith("/.local/lib/subcore", StringComparison.Ordinal))
+                return Path.GetFullPath(processDir);
+        }
+
+        return Path.Combine(host.Home, ".local", "lib", "subcore");
+    }
+
+    private static bool RefreshInstalledHosts(string installDir)
+    {
+        var host = HostEnvironment.Current;
+        var config = GlobalOptions.Config();
+        var mcp = McpServerLocator.Resolve(host, config, baseDirectory: installDir);
+        var results = HostInstaller.InstallAll(host, config, mcp);
+        return results.Any(r => r.Found && r.Status is InstallStatus.Installed or InstallStatus.UpToDate);
+    }
+
+    private static string ComputeSha256Hex(string filePath)
+    {
+        using FileStream stream = File.OpenRead(filePath);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
+    }
+
+    private static async Task DownloadFileAsync(HttpClient http, string url, string destinationPath, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        await using Stream source = await response.Content.ReadAsStreamAsync(ct);
+        await using FileStream destination = File.Create(destinationPath);
+        await source.CopyToAsync(destination, ct);
+    }
+
+    private static string FormatApplySummary(UpdateApplyResult result)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Updated Subcore: {result.CurrentVersion} -> {result.NewVersion}");
+        sb.AppendLine($"Install dir: {result.InstallDir}");
+        if (result.HostsRefreshed)
+            sb.AppendLine("Host plugins/MCP configs refreshed.");
+        foreach (string warning in result.Warnings)
+            sb.AppendLine($"Warning: {warning}");
+        if (result.RestartMcpReminder)
+            sb.Append("Restart any running AI hosts / MCP servers to pick up the new version.");
+        return sb.ToString().TrimEnd();
+    }
+
+    private static object ToCheckDetails(UpdateCheckResult result) => new
+    {
+        result.CurrentVersion,
+        result.LatestVersion,
+        result.UpdateAvailable,
+        result.Release,
+    };
+
+    private static object ToApplyDetails(UpdateApplyResult result) => new
+    {
+        result.CurrentVersion,
+        result.NewVersion,
+        result.Updated,
+        result.InstallDir,
+        result.ReleaseNotes,
+        result.HostsRefreshed,
+        result.RestartMcpReminder,
+        result.Warnings,
+    };
+}

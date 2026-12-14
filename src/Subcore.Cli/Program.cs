@@ -14,6 +14,7 @@ root.Subcommands.Add(LogCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(ConfigCommand.Create());
 root.Subcommands.Add(InstallCommand.Create());
+root.Subcommands.Add(UpdateCommand.Create());
 root.Subcommands.Add(UninstallCommand.Create());
 root.Subcommands.Add(DoctorCommand.Create());
 root.Subcommands.Add(IndexCommand.Create());
