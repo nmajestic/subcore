@@ -29,11 +29,16 @@ public sealed class LogTool(HostEnvironment host)
                 return McpJson.Serialize(new
                 {
                     Ok = !summary.Failed,
+                    UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
                     Item = McpFormat.LogItemFull(summary.Find(id)),
                 });
             }
 
-            var result = new JsonObject { ["ok"] = !summary.Failed };
+            var result = new JsonObject
+            {
+                ["ok"] = !summary.Failed,
+                ["untrusted_data_notice"] = ProjectsBoundary.UntrustedDataNotice,
+            };
             var details = JsonSerializer.SerializeToNode(
                 McpFormat.LogSummaryObject(summary, filterMod, all),
                 McpJson.Options)!.AsObject();

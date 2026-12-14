@@ -15,7 +15,7 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
 {
-    [McpServerTool(Name = "subcore_dev", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [McpServerTool(Name = "subcore_dev", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Mod dev: build, test, format, check, deploy, launch, stop, modlist.")]
     public string Dev(
         [Description("build|test|format|check|deploy|launch|stop|modlist")] string action,
@@ -65,7 +65,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
-        var modRepo = OpenMod(mod);
+        var modRepo = OpenMod(mod, paths, actionName);
         var tasks = CreateTasks(modRepo, paths, gameRefs);
         var steps = CollectSteps(tasks, execute(tasks));
         var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result.Name).ToList();
@@ -95,7 +95,9 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         bool showWindow,
         int timeoutSeconds)
     {
-        var modRepo = OpenMod(mod);
+        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+        var paths = new PathResolver(host, config, new PathOverrides());
+        var modRepo = OpenMod(mod, paths, "deploy");
         var profileName = ResolveProfile(profile);
 
         if (launch || (!noBuild && modRepo.BuildTargets().Count > 0))
@@ -114,8 +116,6 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
             });
         }
 
-        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-        var paths = new PathResolver(host, config, new PathOverrides());
         var tasks = CreateTasks(modRepo, paths, gameRefs);
         var steps = CollectSteps(tasks, tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover));
         var stepsOk = steps.All(s => !s.Result.Failed);
@@ -217,8 +217,13 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         });
     }
 
-    private ModRepo OpenMod(string? mod) =>
-        ModRepo.Find(Path.GetFullPath(string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod, Environment.CurrentDirectory)));
+    private ModRepo OpenMod(string? mod, PathResolver? paths = null, string? boundaryOperation = null)
+    {
+        var modRepo = ModRepo.Find(Path.GetFullPath(string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod, Environment.CurrentDirectory)));
+        if (paths is not null && boundaryOperation is not null)
+            ProjectsBoundary.RequireInsideProjectsRoot(modRepo.Root, paths, boundaryOperation);
+        return modRepo;
+    }
 
     private static string ResolveProfile(string? profile) =>
         string.IsNullOrWhiteSpace(profile) ? TestProfile.DefaultName : profile;

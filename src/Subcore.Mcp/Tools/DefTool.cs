@@ -75,6 +75,7 @@ public sealed class DefTool(
         {
             Ok = true,
             Action = "find",
+            UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
             result.BuildKey,
             result.Results,
             result.Total,
@@ -113,6 +114,7 @@ public sealed class DefTool(
         {
             Ok = true,
             Action = "show",
+            UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
             result.BuildKey,
             result.Mode,
             result.DefType,
@@ -197,6 +199,7 @@ public sealed class DefTool(
         {
             Ok = true,
             Action = "refs",
+            UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
             result.BuildKey,
             result.Target,
             result.IncomingCount,
@@ -222,6 +225,7 @@ public sealed class DefTool(
         {
             report.Ok,
             Action = "check",
+            UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
             report.TargetMod,
             report.DefsChecked,
             report.ErrorCount,
