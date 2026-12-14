@@ -23,7 +23,7 @@ library that holds it.
 | Game version | `<game>/Version.txt` → `1.7.5028 rev893` | Read the file. Cross-check against the `Assembly-CSharp.dll` assembly version |
 | Steam build number | `buildid` in `appmanifest_294100.acf` → `27117547` | Read the manifest |
 | Installed DLCs | `Data/Royalty`, `Ideology`, `Biotech`, `Anomaly`, `Odyssey` all present | Official folder present with a `Ludeon.RimWorld.*` packageId. Cross-check `steamAppId` against the manifest's `dlcappid` list |
-| Save data and config | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/` | `$XDG_CONFIG_HOME` or `~/.config`, then the fixed suffix. `-savedatafolder=` overrides it |
+| Save data and config | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/` | `$XDG_CONFIG_HOME` or `~/.config`, then the fixed suffix. `-savedatafolder=` moves config and saves only, not logs or crashes (ENG-926) |
 | Mod layout | `About/About.xml`, optional `LoadFolders.xml`, content in load folders such as `Common/` and `1.7/`, assemblies in `<loadFolder>/Assemblies/` | Rules in [Mod layout](#mod-layout) |
 
 Three things here differ from what most modders expect, and Subcore must handle them:
@@ -282,11 +282,13 @@ handle a developer who has both the local and the published copy of a mod instal
 to `~/.config/...` when `XDG_CONFIG_HOME` is unset (`RimWorldWaylith.Bootstrap.ResolvePersistentDataRoot`).
 The game's `Readme.txt` gives `~/.config/unity3d/Ludeon Studios/RimWorld/`, which is wrong.
 
-The `-savedatafolder=<path>` switch moves all of it. The game uses the value as given, so a
-relative path depends on the working directory, not on the game folder as `Readme.txt` claims.
-Subcore must always pass an absolute path. Subcore's test launches (ENG-936, ENG-939) should
-use this switch to point the game at a throwaway folder, so they never touch the player's real
-mod list or saves.
+The `-savedatafolder=<path>` switch moves `Config` and `Saves`, but **not** `Logs` or
+`Crashes`: ENG-926 observed `Player.log` and crash dumps staying under `<config>` with the
+switch set (see [ENG-926](eng-926-logs-and-config.md#paths)). The game uses the value as given,
+so a relative path depends on the working directory, not on the game folder as `Readme.txt`
+claims. Subcore's test launches (ENG-936, ENG-939) should instead set `XDG_CONFIG_HOME` to a
+throwaway folder, which moves everything at once, so they never touch the player's real mod
+list, saves or log.
 
 Subfolders on the test machine: `Config` (`ModsConfig.xml`, `Prefs.xml` and others), `Saves`,
 `Scenarios`, `Xenotypes`, `Logs`, `Crashes`, `ShaderCache`, `TextureCache`, `HardwareProfile`,
