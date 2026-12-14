@@ -213,8 +213,15 @@ public static class SymbolQueryService
         var interfaces = QueryTypeInterfaces(conns, type.Id);
         var attributes = QueryTargetAttributes(conns, type.Id);
         var members = QueryTypeMembers(conns, type.Id);
+        var propertyNames = new HashSet<string>(
+            members.Where(m => m.Kind == MemberKinds.Property).Select(m => m.Name),
+            StringComparer.Ordinal);
+        var eventNames = new HashSet<string>(
+            members.Where(m => m.Kind == MemberKinds.Event).Select(m => m.Name),
+            StringComparer.Ordinal);
 
         var formattedMembers = members
+            .Where(m => !IsRedundantAccessor(m, propertyNames, eventNames))
             .OrderBy(m => MemberKindPriority(m.Kind))
             .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(m => m.Signature, StringComparer.OrdinalIgnoreCase)
@@ -270,19 +277,39 @@ public static class SymbolQueryService
         if (resolved.ErrorOrAmbiguous is not null)
             return resolved.ErrorOrAmbiguous;
 
-        var seedIds = resolved.Members.Select(m => m.Id).ToList();
-        var results = TraverseCallGraph(
-            conns, seedIds, incoming: true, depth, nsFilter,
-            out var resolvedTarget, resolved.Members);
+        var resolvedTarget = string.Join(",", resolved.Members.Select(m => m.Id));
+        var directSeedIds = ExpandAccessorSeedIds(conns, resolved.Members);
+        var ancestorLabels = DiscoverOverrideAncestors(conns, directSeedIds);
+        var ordered = TraverseCallGraph(
+            conns, directSeedIds, ancestorLabels, incoming: true, depth, nsFilter);
 
-        return CappedSuccess(
+        var lines = ordered.Select(x => x.Line).ToList();
+        var result = CappedSuccess(
             SourceQueryActions.Callers,
             target,
             handle.BuildKey,
             resolvedTarget,
-            results,
+            lines,
             limit,
             "Narrow with namespace_filter, lower depth, or target a specific overload ID.");
+
+        var usedAncestors = ordered
+            .Take(limit)
+            .Select(x => x.ViaBaseFull)
+            .Where(x => !string.IsNullOrEmpty(x))
+            .Cast<string>()
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (usedAncestors.Count > 0)
+        {
+            var polyHint = $"Includes polymorphic callers via overridden base method(s): {string.Join(", ", usedAncestors)}.";
+            var combinedHint = string.IsNullOrEmpty(result.Hint) ? polyHint : $"{result.Hint} {polyHint}";
+            result = result with { Hint = combinedHint };
+        }
+
+        return result;
     }
 
     private static SourceQueryResult ExecuteCallees(
@@ -299,10 +326,12 @@ public static class SymbolQueryService
         if (resolved.ErrorOrAmbiguous is not null)
             return resolved.ErrorOrAmbiguous;
 
+        var resolvedTarget = string.Join(",", resolved.Members.Select(m => m.Id));
         var seedIds = resolved.Members.Select(m => m.Id).ToList();
         var results = TraverseCallGraph(
-            conns, seedIds, incoming: false, depth, nsFilter,
-            out var resolvedTarget, resolved.Members);
+                conns, seedIds, ancestorLabels: null, incoming: false, depth, nsFilter)
+            .Select(x => x.Line)
+            .ToList();
 
         return CappedSuccess(
             SourceQueryActions.Callees,
@@ -737,20 +766,129 @@ public static class SymbolQueryService
             Source: sourceResult);
     }
 
-    private static List<string> TraverseCallGraph(
+    private static bool IsRedundantAccessor(
+        MemberInfo m,
+        HashSet<string> propertyNames,
+        HashSet<string> eventNames)
+    {
+        if (m.Kind != MemberKinds.Method)
+            return false;
+
+        if (m.Name.StartsWith("get_", StringComparison.Ordinal) ||
+            m.Name.StartsWith("set_", StringComparison.Ordinal))
+        {
+            return propertyNames.Contains(m.Name[4..]);
+        }
+
+        if (m.Name.StartsWith("add_", StringComparison.Ordinal))
+            return eventNames.Contains(m.Name[4..]);
+
+        if (m.Name.StartsWith("remove_", StringComparison.Ordinal))
+            return eventNames.Contains(m.Name[7..]);
+
+        return false;
+    }
+
+    private static List<string> ExpandAccessorSeedIds(
         IReadOnlyList<SqliteConnection> conns,
-        IReadOnlyList<string> seedIds,
+        IReadOnlyList<MemberInfo> resolvedMembers)
+    {
+        var seedSet = new HashSet<string>(resolvedMembers.Select(m => m.Id), StringComparer.Ordinal);
+        var accessorTargets = resolvedMembers
+            .Where(m => m.Kind is MemberKinds.Property or MemberKinds.Event)
+            .GroupBy(m => m.TypeId, StringComparer.Ordinal);
+
+        foreach (var group in accessorTargets)
+        {
+            var typeMembers = QueryTypeMembers(conns, group.Key);
+            foreach (var target in group)
+            {
+                foreach (var tm in typeMembers)
+                {
+                    if (tm.Kind != MemberKinds.Method)
+                        continue;
+
+                    var isAccessor = target.Kind == MemberKinds.Property
+                        ? tm.Name == $"get_{target.Name}" || tm.Name == $"set_{target.Name}"
+                        : tm.Name == $"add_{target.Name}" || tm.Name == $"remove_{target.Name}";
+
+                    if (isAccessor)
+                        seedSet.Add(tm.Id);
+                }
+            }
+        }
+
+        return seedSet.ToList();
+    }
+
+    private static Dictionary<string, (string ShortLabel, string FullLabel)> DiscoverOverrideAncestors(
+        IReadOnlyList<SqliteConnection> conns,
+        IReadOnlyList<string> directSeedIds)
+    {
+        var visited = new HashSet<string>(directSeedIds, StringComparer.Ordinal);
+        var frontier = new List<string>(directSeedIds);
+        var ancestorIds = new List<string>();
+
+        while (frontier.Count > 0)
+        {
+            var edges = QueryEdgesBySource(conns, frontier, OverrideEdgeKinds);
+            var nextFrontier = new List<string>();
+            foreach (var edge in edges)
+            {
+                if (visited.Add(edge.TargetId))
+                {
+                    ancestorIds.Add(edge.TargetId);
+                    nextFrontier.Add(edge.TargetId);
+                }
+            }
+            frontier = nextFrontier;
+        }
+
+        var result = new Dictionary<string, (string ShortLabel, string FullLabel)>(StringComparer.Ordinal);
+        if (ancestorIds.Count == 0)
+            return result;
+
+        var ancestorMembers = LoadMembersByIds(conns, ancestorIds);
+        foreach (var ancestorId in ancestorIds)
+        {
+            if (ancestorMembers.TryGetValue(ancestorId, out var am))
+            {
+                result[ancestorId] = ($"{StripArity(am.DeclaringName)}.{am.Name}", $"{am.DeclaringFullName}.{am.Name}");
+            }
+            else
+            {
+                var body = SymbolId.StripPrefix(ancestorId);
+                var paren = body.IndexOf('(');
+                if (paren >= 0)
+                    body = body[..paren];
+
+                var lastDot = body.LastIndexOf('.');
+                var prevDot = lastDot > 0 ? body.LastIndexOf('.', lastDot - 1) : -1;
+                var shortLabel = prevDot >= 0 ? body[(prevDot + 1)..] : body;
+                result[ancestorId] = (shortLabel, body);
+            }
+        }
+
+        return result;
+    }
+
+    private static List<(string Line, string? ViaBaseFull)> TraverseCallGraph(
+        IReadOnlyList<SqliteConnection> conns,
+        IReadOnlyList<string> directSeedIds,
+        IReadOnlyDictionary<string, (string ShortLabel, string FullLabel)>? ancestorLabels,
         bool incoming,
         int depth,
-        string? nsFilter,
-        out string resolvedTarget,
-        IReadOnlyList<MemberInfo> seedMembers)
+        string? nsFilter)
     {
-        resolvedTarget = string.Join(",", seedIds);
-        var frontier = new List<string>(seedIds);
+        var directSeedSet = new HashSet<string>(directSeedIds, StringComparer.Ordinal);
+        var frontier = new List<string>(directSeedIds);
+        if (ancestorLabels is not null)
+            frontier.AddRange(ancestorLabels.Keys);
+
         var expanded = new HashSet<string>(StringComparer.Ordinal);
         var seenEdges = new HashSet<(string NodeId, string Kind, string Via)>();
-        var rawHits = new List<(int Hop, string NodeId, string EdgeKind, string? Via)>();
+        var directHop1Nodes = new HashSet<string>(StringComparer.Ordinal);
+        var rawHits = new List<(int Hop, string NodeId, string EdgeKind, string? Via, string? ViaBaseShort, string? ViaBaseFull)>();
 
         for (var hop = 1; hop <= depth && frontier.Count > 0; hop++)
         {
@@ -758,13 +896,36 @@ public static class SymbolQueryService
                 ? QueryEdgesByTarget(conns, frontier, CallEdgeKinds)
                 : QueryEdgesBySource(conns, frontier, CallEdgeKinds);
 
+            IEnumerable<EdgeRow> orderedEdges = hop == 1 && incoming && ancestorLabels is { Count: > 0 }
+                ? edges.OrderBy(e => directSeedSet.Contains(e.TargetId) ? 0 : 1)
+                : edges;
+
             var nextFrontier = new List<string>();
-            foreach (var edge in edges)
+            foreach (var edge in orderedEdges)
             {
                 var nodeId = incoming ? edge.SourceId : edge.TargetId;
                 var via = edge.ViaCompilerGenerated ?? string.Empty;
+
+                string? viaBaseShort = null;
+                string? viaBaseFull = null;
+                if (hop == 1 && incoming && !directSeedSet.Contains(edge.TargetId))
+                {
+                    if (directHop1Nodes.Contains(nodeId))
+                        continue;
+
+                    if (ancestorLabels is not null && ancestorLabels.TryGetValue(edge.TargetId, out var anc))
+                    {
+                        viaBaseShort = anc.ShortLabel;
+                        viaBaseFull = anc.FullLabel;
+                    }
+                }
+                else if (hop == 1 && incoming)
+                {
+                    directHop1Nodes.Add(nodeId);
+                }
+
                 if (seenEdges.Add((nodeId, edge.Kind, via)))
-                    rawHits.Add((hop, nodeId, edge.Kind, edge.ViaCompilerGenerated));
+                    rawHits.Add((hop, nodeId, edge.Kind, edge.ViaCompilerGenerated, viaBaseShort, viaBaseFull));
 
                 if (expanded.Add(nodeId))
                     nextFrontier.Add(nodeId);
@@ -777,8 +938,8 @@ public static class SymbolQueryService
         var memberMap = LoadMembersByIds(conns, nodeIds);
         var typeMap = LoadTypesByIds(conns, nodeIds);
 
-        var formatted = new List<(int Hop, string Display, string Line)>();
-        foreach (var (hop, nodeId, edgeKind, via) in rawHits)
+        var formatted = new List<(int Hop, string Display, string Line, string? ViaBaseFull)>();
+        foreach (var (hop, nodeId, edgeKind, via, viaBaseShort, viaBaseFull) in rawHits)
         {
             string? ns;
             string display;
@@ -807,15 +968,21 @@ public static class SymbolQueryService
                 continue;
 
             var prefix = depth > 1 ? $"[d{hop}] " : string.Empty;
-            var viaSuffix = !string.IsNullOrEmpty(via) ? $" via {via}" : string.Empty;
+            var viaSuffix = (viaBaseShort, via) switch
+            {
+                ({ Length: > 0 }, { Length: > 0 }) => $" via base {viaBaseShort}, {via}",
+                ({ Length: > 0 }, _) => $" via base {viaBaseShort}",
+                (_, { Length: > 0 }) => $" via {via}",
+                _ => string.Empty
+            };
             var line = $"{prefix}{display} ({edgeKind}{viaSuffix}) — {loc}";
-            formatted.Add((hop, display, line));
+            formatted.Add((hop, display, line, viaBaseFull));
         }
 
         return formatted
             .OrderBy(f => f.Hop)
             .ThenBy(f => f.Display, StringComparer.OrdinalIgnoreCase)
-            .Select(f => f.Line)
+            .Select(f => (f.Line, f.ViaBaseFull))
             .ToList();
     }
 

@@ -179,10 +179,10 @@ internal static class IndexCommand
         if (bytes < 1024)
             return $"{bytes} B";
         if (bytes < 1024 * 1024)
-            return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.1} KB");
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KB");
         if (bytes < 1024 * 1024 * 1024)
-            return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.1} MB");
-        return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0 * 1024.0):0.2} GB");
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.0} MB");
+        return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0 * 1024.0):0.00} GB");
     }
 
     private static string FormatAge(TimeSpan age)

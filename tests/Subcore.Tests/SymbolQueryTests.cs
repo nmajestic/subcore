@@ -420,4 +420,81 @@ public class SymbolQueryTests
         Assert.That(withModsCapped.LeftOut, Is.EqualTo(1));
         Assert.That(withModsCapped.Hint, Does.Contain("1 omitted"));
     }
+
+    [Test]
+    public void Callers_on_override_method_includes_polymorphic_callers_of_base_virtual_method()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.Base", "GameAsm", "Verse", "Base", "Verse.Base", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 1, "Verse/Base.cs", 1, 30),
+                new TypeRow("T:Verse.Sub", "GameAsm", "Verse", "Sub", "Verse.Sub", TypeKinds.Class, "public", false, false, false, "T:Verse.Base", "[]", null, 2, "Verse/Sub.cs", 1, 30),
+                new TypeRow("T:Verse.Caller", "GameAsm", "Verse", "Caller", "Verse.Caller", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 3, "Verse/Caller.cs", 1, 30)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("M:Verse.Base.Kill", "T:Verse.Base", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, true, false, false, 10, null, "Verse/Base.cs", 10, 15),
+                new MemberRow("M:Verse.Sub.Kill", "T:Verse.Sub", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, false, true, false, 11, null, "Verse/Sub.cs", 10, 15),
+                new MemberRow("M:Verse.Caller.DoWork", "T:Verse.Caller", "GameAsm", MemberKinds.Method, "DoWork", "void DoWork()", "T:System.Void", "void", "public", false, false, false, false, 12, null, "Verse/Caller.cs", 10, 15)
+            };
+
+            var edges = new[]
+            {
+                new EdgeRow("M:Verse.Sub.Kill", "M:Verse.Base.Kill", EdgeKinds.Override, null),
+                new EdgeRow("M:Verse.Caller.DoWork", "M:Verse.Base.Kill", EdgeKinds.CallVirt, null)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, edges, []);
+        }
+
+        var handle = CreateHandle();
+        var callers = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Callers, "Verse.Sub.Kill"));
+
+        Assert.That(callers.Ok, Is.True);
+        Assert.That(callers.Total, Is.EqualTo(1));
+        Assert.That(callers.Results[0], Does.Contain("Verse.Caller.void DoWork() (callvirt via base Base.Kill)"));
+        Assert.That(callers.Hint, Does.Contain("Includes polymorphic callers via overridden base method(s): Verse.Base.Kill."));
+    }
+
+    [Test]
+    public void Type_outline_hides_redundant_property_accessors_while_keeping_standalone_methods()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.Pawn", "GameAsm", "Verse", "Pawn", "Verse.Pawn", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 1, "Verse/Pawn.cs", 1, 50)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("P:Verse.Pawn.IsPlayer", "T:Verse.Pawn", "GameAsm", MemberKinds.Property, "IsPlayer", "bool IsPlayer", "T:System.Boolean", "bool", "public", false, false, false, false, 10, null, "Verse/Pawn.cs", 5, 5),
+                new MemberRow("M:Verse.Pawn.get_IsPlayer", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "get_IsPlayer", "bool get_IsPlayer()", "T:System.Boolean", "bool", "public", false, false, false, false, 11, null, "Verse/Pawn.cs", 5, 5),
+                new MemberRow("M:Verse.Pawn.set_IsPlayer(System.Boolean)", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "set_IsPlayer", "void set_IsPlayer(bool value)", "T:System.Void", "void", "public", false, false, false, false, 12, null, "Verse/Pawn.cs", 5, 5),
+                new MemberRow("M:Verse.Pawn.get_Custom", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "get_Custom", "int get_Custom()", "T:System.Int32", "int", "public", false, false, false, false, 13, null, "Verse/Pawn.cs", 10, 15)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, [], []);
+        }
+
+        var handle = CreateHandle();
+        var result = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Type, "Verse.Pawn"));
+
+        Assert.That(result.Ok, Is.True);
+        Assert.That(result.Outline, Is.Not.Null);
+        Assert.That(result.Outline!.TotalMembers, Is.EqualTo(2));
+        Assert.That(result.Outline.Members, Has.Some.Matches<string>(m => m.Contains("public property bool IsPlayer")));
+        Assert.That(result.Outline.Members, Has.Some.Matches<string>(m => m.Contains("public method int get_Custom()")));
+        Assert.That(result.Outline.Members, Has.None.Matches<string>(m => m.Contains("get_IsPlayer") || m.Contains("set_IsPlayer")));
+    }
 }
