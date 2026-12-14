@@ -4,10 +4,11 @@ using Verse;
 namespace SubcoreLaunchProbe
 {
     // Log lines the launcher waits for. Keep these strings stable: the
-    // launcher matches them literally.
+    // launcher (research/launch/rwlaunch.py) matches them literally.
     internal static class Markers
     {
         public const string DefsLoaded = "[SubcoreLaunchProbe] defs-loaded";
+        public const string MenuReady = "[SubcoreLaunchProbe] menu-ready";
         public const string MapReady = "[SubcoreLaunchProbe] map-ready";
         public const string Quitting = "[SubcoreLaunchProbe] quitting";
 
@@ -16,19 +17,24 @@ namespace SubcoreLaunchProbe
         public const string QuitEnv = "SUBCORE_LAUNCHPROBE_QUIT";
     }
 
-    // Runs once after all defs are loaded and the main menu is about to show.
+    // Static constructors marked like this run near the end of startup
+    // loading, after all defs are loaded. The startup load still has work
+    // queued at that point, so "menu-ready" is logged from a callback that
+    // runs once that queued work has finished.
     [StaticConstructorOnStartup]
-    internal static class DefsLoaded
+    internal static class Startup
     {
-        static DefsLoaded()
+        static Startup()
         {
             Log.Message(Markers.DefsLoaded);
+            LongEventHandler.ExecuteWhenFinished(() => Log.Message(Markers.MenuReady));
         }
     }
 
-    // The game creates one instance per map. MapComponentUpdate runs every
-    // frame while the map is shown, paused or not, so the first call means the
-    // map has finished generating and is on screen.
+    // The game creates one instance per map and calls MapComponentUpdate every
+    // frame while the game is running, paused or not. The first call means the
+    // map has finished generating and the game is updating it. It does not
+    // prove anything was drawn: -Headless reaches it with no graphics device.
     public sealed class ProbeMapComponent : MapComponent
     {
         private bool reported;

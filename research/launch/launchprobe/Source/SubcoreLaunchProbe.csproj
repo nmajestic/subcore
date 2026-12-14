@@ -1,30 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Build: dotnet build -c Release -p:RimWorldDir=/path/to/RimWorld
-    Output lands in ../1.7/Assemblies so the probe folder is a complete mod.
-    The game assemblies are referenced from the local install and never copied.
+    Output lands in ../1.7/Assemblies so the launchprobe folder is a complete mod.
+    Builds against the local install (ENG-925 option B). The game assemblies
+    are referenced, never copied.
   -->
   <PropertyGroup>
-    <TargetFramework>net472</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AssemblyName>SubcoreLaunchProbe</AssemblyName>
     <RootNamespace>SubcoreLaunchProbe</RootNamespace>
     <OutputPath>../1.7/Assemblies/</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
     <RimWorldDir Condition="'$(RimWorldDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/RimWorld</RimWorldDir>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(RimWorldDir)/Assembly-CSharp.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="UnityStubs">
-      <HintPath>$(RimWorldDir)/UnityStubs.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="Assembly-CSharp" HintPath="$(RimWorldDir)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="UnityStubs" HintPath="$(RimWorldDir)/UnityStubs.dll" Private="false" />
+    <Reference Include="Waylith" HintPath="$(RimWorldDir)/Waylith.dll" Private="false" />
   </ItemGroup>
 </Project>
