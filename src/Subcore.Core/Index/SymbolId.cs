@@ -13,8 +13,46 @@ public static class SymbolId
     public static string ForEntity(IEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        return IdStringProvider.GetIdString(entity);
+        if (!entity.MetadataToken.IsNil)
+        {
+            try
+            {
+                return IdStringProvider.GetIdString(entity);
+            }
+            catch (NotSupportedException)
+            {
+                // Fall through to deterministic synthetic DocID formatting (e.g. methods with function-pointer params).
+            }
+        }
+
+        return FormatSyntheticEntityId(entity);
     }
+
+    private static string FormatSyntheticEntityId(IEntity entity) =>
+        entity switch
+        {
+            IType type => ForType(type),
+            IMethod method => FormatSyntheticMethodId(method),
+            IField field => $"F:{DeclaringPrefix(field)}{field.Name}",
+            IProperty prop =>
+                $"P:{DeclaringPrefix(prop)}{prop.Name}{(prop.Parameters.Count > 0 ? $"({string.Join(",", prop.Parameters.Select(p => FormatTypeBody(p.Type)))})" : "")}",
+            IEvent ev => $"E:{DeclaringPrefix(ev)}{ev.Name}",
+            _ => $"T:{entity.FullName}"
+        };
+
+    private static string FormatSyntheticMethodId(IMethod method)
+    {
+        var declaring = DeclaringPrefix(method);
+        var name = method.Name.Replace('.', '#');
+        var arity = method.TypeParameters.Count > 0 ? $"``{method.TypeParameters.Count}" : string.Empty;
+        var parms = method.Parameters.Count > 0
+            ? $"({string.Join(",", method.Parameters.Select(p => FormatTypeBody(p.Type)))})"
+            : string.Empty;
+        return $"M:{declaring}{name}{arity}{parms}";
+    }
+
+    private static string DeclaringPrefix(IMember member) =>
+        member.DeclaringType is not null ? FormatTypeBody(member.DeclaringType) + "." : string.Empty;
 
     /// <summary>Returns the canonical XML DocID for a type.</summary>
     public static string ForType(IType type)
@@ -25,8 +63,17 @@ public static class SymbolId
 
     private static string FormatTypeBody(IType type)
     {
-        if (type is IEntity entity)
-            return StripPrefix(IdStringProvider.GetIdString(entity));
+        if (type is IEntity entity && !entity.MetadataToken.IsNil)
+        {
+            try
+            {
+                return StripPrefix(IdStringProvider.GetIdString(entity));
+            }
+            catch (NotSupportedException)
+            {
+                // Fall through to deterministic formatting.
+            }
+        }
 
         return type switch
         {
@@ -38,6 +85,8 @@ public static class SymbolId
                     : $"{FormatTypeBody(at.ElementType)}[{new string(',', at.Dimensions - 1)}]",
             PointerType ptr => $"{FormatTypeBody(ptr.ElementType)}*",
             ByReferenceType byRef => $"{FormatTypeBody(byRef.ElementType)}@",
+            FunctionPointerType fp =>
+                $"fnptr({string.Join(",", fp.ParameterTypes.Select(FormatTypeBody))}=>{FormatTypeBody(fp.ReturnType)})",
             ITypeParameter tp => tp.OwnerType == SymbolKind.Method ? $"``{tp.Index}" : $"`{tp.Index}",
             _ => type.ReflectionName
         };

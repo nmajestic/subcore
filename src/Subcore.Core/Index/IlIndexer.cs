@@ -282,7 +282,7 @@ public static class IlIndexer
 
             foreach (var member in typeDef.Members)
             {
-                if (IsCompilerGeneratedHelperMember(member))
+                if (member.MetadataToken.IsNil || IsCompilerGeneratedHelperMember(member))
                     continue;
 
                 var memberId = SymbolId.ForEntity(member);
@@ -792,6 +792,12 @@ public static class IlIndexer
                     EmitTypeRefs(edgeMap, sourceId, arg, via);
                 return;
 
+            case FunctionPointerType fp:
+                EmitTypeRefs(edgeMap, sourceId, fp.ReturnType, via);
+                foreach (var paramType in fp.ParameterTypes)
+                    EmitTypeRefs(edgeMap, sourceId, paramType, via);
+                return;
+
             default:
                 {
                     var def = type.GetDefinition();
@@ -972,18 +978,25 @@ public static class IlIndexer
 
     private static string FormatAttributeArgumentsJson(IAttribute attr)
     {
-        if (attr.FixedArguments.Length == 0 && attr.NamedArguments.Length == 0)
-            return "{}";
-
-        var fixedList = attr.FixedArguments.Select(a => ConvertAttributeValue(a.Value)).ToList();
-        var namedDict = new Dictionary<string, object?>();
-        foreach (var named in attr.NamedArguments)
+        try
         {
-            if (named.Name is not null)
-                namedDict[named.Name] = ConvertAttributeValue(named.Value);
-        }
+            if (attr.FixedArguments.Length == 0 && attr.NamedArguments.Length == 0)
+                return "{}";
 
-        return JsonSerializer.Serialize(new { @fixed = fixedList, named = namedDict });
+            var fixedList = attr.FixedArguments.Select(a => ConvertAttributeValue(a.Value)).ToList();
+            var namedDict = new Dictionary<string, object?>();
+            foreach (var named in attr.NamedArguments)
+            {
+                if (named.Name is not null)
+                    namedDict[named.Name] = ConvertAttributeValue(named.Value);
+            }
+
+            return JsonSerializer.Serialize(new { @fixed = fixedList, named = namedDict });
+        }
+        catch
+        {
+            return "{}";
+        }
     }
 
     private static object? ConvertAttributeValue(object? value) =>

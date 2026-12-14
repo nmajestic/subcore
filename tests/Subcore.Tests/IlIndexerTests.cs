@@ -369,11 +369,64 @@ public class IlIndexerTests
         }
     }
 
+    [Test]
+    public void IndexAssembly_handles_structs_multidimensional_arrays_and_function_pointers()
+    {
+        var source = """
+            namespace Synthetic.EdgeCases;
+
+            public struct Point
+            {
+                public int X;
+                public int Y;
+            }
+
+            public static class Holder
+            {
+                public static int UsePointAndGrid()
+                {
+                    var p = new Point { X = 1, Y = 2 };
+                    int[,] grid = new int[2, 2];
+                    grid[0, 1] = p.X + p.Y;
+                    return grid[0, 1];
+                }
+
+                public static unsafe int InvokeFnPtr(delegate*<int, int> fn, int value)
+                {
+                    return fn(value);
+                }
+            }
+            """;
+
+        var dllPath = CompileAssembly("SyntheticEdgeCases", source, allowUnsafe: true);
+        var dbPath = Path.Combine(_tempDir, "edge-cases.db");
+        using var db = SymbolGraphSchema.Open(dbPath);
+        SymbolGraphSchema.Initialize(db);
+
+        var result = IlIndexer.IndexAssembly(dllPath, db);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.AssemblyName, Is.EqualTo("SyntheticEdgeCases"));
+            Assert.That(CountRows(db, "SELECT COUNT(*) FROM types WHERE id = 'T:Synthetic.EdgeCases.Point';"), Is.EqualTo(1));
+            Assert.That(CountRows(db, "SELECT COUNT(*) FROM members WHERE id = 'F:Synthetic.EdgeCases.Point.X';"), Is.EqualTo(1));
+            Assert.That(CountRows(db, "SELECT COUNT(*) FROM members WHERE id = 'F:Synthetic.EdgeCases.Point.Y';"), Is.EqualTo(1));
+            Assert.That(CountRows(db, "SELECT COUNT(*) FROM members WHERE metadata_token = 0;"), Is.EqualTo(0));
+
+            var gridHash = ScalarString(db, "SELECT il_hash FROM members WHERE id = 'M:Synthetic.EdgeCases.Holder.UsePointAndGrid';");
+            Assert.That(gridHash, Is.Not.Null.And.Length.EqualTo(64));
+
+            var fnPtrHash = ScalarString(db, "SELECT il_hash FROM members WHERE name = 'InvokeFnPtr';");
+            Assert.That(fnPtrHash, Is.Not.Null.And.Length.EqualTo(64));
+        }
+    }
+
     private string CompileAssembly(
         string assemblyName,
         string sourceCode,
         string? subDir = null,
-        IEnumerable<string>? references = null)
+        IEnumerable<string>? references = null,
+        bool allowUnsafe = false)
     {
         var projectDir = Path.Combine(_tempDir, subDir ?? assemblyName);
         Directory.CreateDirectory(projectDir);
@@ -387,13 +440,17 @@ public class IlIndexerTests
             refXml = $"  <ItemGroup>{Environment.NewLine}{items}{Environment.NewLine}  </ItemGroup>{Environment.NewLine}";
         }
 
+        var unsafeXml = allowUnsafe
+            ? $"{Environment.NewLine}    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>"
+            : string.Empty;
+
         var csproj = $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
                 <AssemblyName>{assemblyName}</AssemblyName>
                 <ImplicitUsings>disable</ImplicitUsings>
-                <Nullable>disable</Nullable>
+                <Nullable>disable</Nullable>{unsafeXml}
               </PropertyGroup>
             {refXml}</Project>
             """;
