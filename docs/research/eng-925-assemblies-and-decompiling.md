@@ -33,7 +33,7 @@ Metadata counts were read with `System.Reflection.Metadata`. "Refs" lists only n
 | `UnityStubs.dll` | 1.0 MB | 1.0.0.0 | 948 | 7,588 | Re-implements the `UnityEngine` API surface that game code and mods use (`Vector3`, `Rect`, `GUI`, `Mathf`, ...) on top of Waylith. |
 | `Waylith.dll` | 1.8 MB | 1.0.0.0 | 964 | 9,006 | The new engine: rendering, graphics and textures (Vulkan), math, input, profiling. |
 | `Waylith.*.dll` | 0.05 to 2.8 MB | 1.0.0.0 | | | `AssetBake`, `Injection`, `UnityCompat`, `VideoDecode`, `Windowing`. `Injection` (32 types, including `InjectedFieldAttribute` and `InjectionProcessor`) implements runtime field injection. |
-| `RimWorldWaylith.PrepatcherCompat.dll` | 56 KB | 1.0.0.0 | 40 | 141 | Compatibility shim that implements the attributes a third-party prepatching mod uses (`PrepatcherField`, `InjectComponent`, `FreePatch`) on top of Waylith's field injection. References `0Harmony`, which the game does **not** ship. |
+| `RimWorldWaylith.PrepatcherCompat.dll` | 56 KB | 1.0.0.0 | 40 | 141 | Compatibility shim that implements the attribute API of a third-party prepatching mod (injected fields, injected components, free patches) on top of Waylith's field injection. References `0Harmony`, which the game does **not** ship. |
 | `Brutal.*.dll` | 22 files | | | | Third-party native-interop libraries (Vulkan, ImGui, FreeType, KTX, Slang, ...). Waylith's dependencies. Not game code. |
 
 `Assembly-CSharp` references `UnityStubs`, `Waylith`, `Waylith.Windowing`, `Waylith.AssetBake`,
