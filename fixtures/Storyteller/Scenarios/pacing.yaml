@@ -1,13 +1,15 @@
+name: storyteller-pacing
 storyteller: SubcoreFixture_Storyteller
 seed: fixture-seed-1
 map_size: 75
-run:
-  days: 100
+storyteller_only_mode: true
+run_days: 100
 assertions:
-  ticks_elapsed:
-    min: 6000000
-    max: 6000000
-  incident_count:
+  - metric: ticks_elapsed
+    equals: 6000000
+  - metric: incident_count
+    target: VisitorGroup
     min: 1
     max: 30
-  log_errors: 0
+  - metric: log_errors
+    equals: 0
