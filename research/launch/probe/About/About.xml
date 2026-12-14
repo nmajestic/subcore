@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>subcore.probe</packageId>
+  <name>Subcore Probe</name>
+  <author>Subcore</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Research probe for Subcore. Logs when defs have loaded and when the first map is live, and can quit the game on request. Not for play.</description>
+</ModMetaData>
