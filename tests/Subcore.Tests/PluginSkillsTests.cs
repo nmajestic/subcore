@@ -186,6 +186,19 @@ public class PluginSkillsTests
                 var ccAgent = cc.Files[$"agents/{agent}.md"];
                 Assert.That(ccAgent, Does.StartWith($"---\nname: {agent}\n"));
                 Assert.That(ccAgent, Does.Contain("tools: mcp__subcore__"));
+                Assert.That(ccAgent, Does.Contain("mcp__plugin_subcore_subcore__"));
+                var toolsLine = ccAgent.Split('\n').Single(l => l.StartsWith("tools: ", StringComparison.Ordinal));
+                var toolEntries = toolsLine["tools: ".Length..].Split(", ", StringSplitOptions.RemoveEmptyEntries);
+                var standaloneTools = toolEntries
+                    .Where(t => t.StartsWith("mcp__subcore__", StringComparison.Ordinal))
+                    .Select(t => t["mcp__subcore__".Length..])
+                    .ToArray();
+                var pluginTools = toolEntries
+                    .Where(t => t.StartsWith("mcp__plugin_subcore_subcore__", StringComparison.Ordinal))
+                    .Select(t => t["mcp__plugin_subcore_subcore__".Length..])
+                    .ToArray();
+                Assert.That(standaloneTools, Is.Not.Empty);
+                Assert.That(pluginTools, Is.EquivalentTo(standaloneTools));
             }
 
             foreach (var agent in ReadOnlyAgents)

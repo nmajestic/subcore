@@ -463,10 +463,13 @@ def verify_11_ui_settings_window(workdir: Path) -> list[dict[str, Any]]:
 
 def verify_12_localization_keyed(workdir: Path) -> list[dict[str, Any]]:
     checks = [check_all_xml_well_formed(workdir)]
-    keyed_dir = workdir / "Languages" / "English" / "Keyed"
-    definj_dir = workdir / "Languages" / "English" / "DefInjected" / "ThingDef"
-    keyed_files = iter_files(keyed_dir, ".xml")
-    definj_files = iter_files(definj_dir, ".xml")
+    lang_roots = [
+        workdir / "Languages" / "English",
+        workdir / "Common" / "Languages" / "English",
+        workdir / "1.7" / "Languages" / "English",
+    ]
+    keyed_files = [f for lr in lang_roots for f in iter_files(lr / "Keyed", ".xml")]
+    definj_files = [f for lr in lang_roots for f in iter_files(lr / "DefInjected" / "ThingDef", ".xml")]
 
     keyed_ok = False
     for kf in keyed_files:

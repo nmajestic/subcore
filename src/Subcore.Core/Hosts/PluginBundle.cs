@@ -452,7 +452,11 @@ public static class PluginBundle
         }
         else
         {
-            var claudeTools = agent.McpTools.Select(t => $"mcp__subcore__{t}");
+            var claudeTools = agent.McpTools.SelectMany(t => new[]
+            {
+                $"mcp__subcore__{t}",
+                $"mcp__plugin_subcore_subcore__{t}",
+            });
             if (agent.ClaudeFileTools is { Length: > 0 })
                 claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
 
