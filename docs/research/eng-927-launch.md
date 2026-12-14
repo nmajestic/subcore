@@ -5,9 +5,10 @@ Linear: [ENG-927](https://linear.app/nmajestic/issue/ENG-927/figure-out-how-to-l
 Checked on 2026-12-14 against a native Linux Steam install of RimWorld `1.7.5028 rev893`
 (Waylith engine, Vulkan) with all five expansions, on Arch Linux with an NVIDIA RTX 2050 and an
 AMD Radeon 660M. Every launch used Subcore's own probe mod (`subcore.launchprobe`, source in
-[`research/launch/launchprobe/`](../../research/launch/launchprobe/)). No published mod was used.
-Flags were found by listing the strings in the shipped assemblies; no game code was decompiled
-for this issue and none is quoted.
+[`research/launch/launchprobe/`](../../research/launch/launchprobe/)) and no other mod. Launches
+ran on a private copy of the install, so the real `Mods` folder and the player's config were
+never changed. Flags were found by listing the strings in the shipped assemblies. No game code
+was decompiled for this issue and none is quoted.
 
 `<game>` is the game folder. `<ROOT>` is
 `${XDG_CONFIG_HOME:-$HOME/.config}/unity3d/Ludeon Studios/RimWorld by Ludeon Studios`
@@ -16,60 +17,75 @@ for this issue and none is quoted.
 ## Answer
 
 **One command does it.** [`research/launch/rwlaunch.py`](../../research/launch/rwlaunch.py)
-launches the game with a chosen mod list in an isolated profile, waits for the test map, then
-closes the game. Pass the mods under test with `--mods <id>,<id>`:
+launches the game with a chosen mod list in an isolated profile, goes straight to a test map,
+waits until the map is live, then closes the game. Pass the mods under test with
+`--mods <id>,<id>`. A warm run with only the probe:
 
 ```
-$ research/launch/rwlaunch.py            # warm profile, probe only
-game     ~/.local/share/Steam/steamapps/common/RimWorld (1.7.5028 rev893)
-mods     ludeon.rimworld, ludeon.rimworld.royalty, …, ludeon.rimworld.odyssey, subcore.launchprobe
-argv     -quicktest
-defs     8.3s   new-game 13.3s   map-ready 16.3s   exit 16.6s
+$ research/launch/rwlaunch.py --window hidden
+game     /home/<user>/.local/share/Steam/steamapps/common/RimWorld (1.7.5028 rev893)
+profile  /home/<user>/.cache/subcore/profiles/test
+mods     ludeon.rimworld, ludeon.rimworld.royalty, ludeon.rimworld.ideology, ludeon.rimworld.biotech, ludeon.rimworld.anomaly, ludeon.rimworld.odyssey, subcore.launchprobe
+argv     -quicktest -NoWindow
+log      /home/<user>/.cache/subcore/profiles/test/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Logs/Player.log
+defs 6.8s  menu 7.5s  new-game 11.7s  map-ready 16.4s  (from log timestamps)   exit 17.6s (wall clock)
 stop     sigterm   exit-code 0   log-closed yes   errors 0
 result   ok
 ```
 
 | Question | Answer |
 |---|---|
-| Direct launch or through Steam? | **Directly**: run `<game>/RimWorld`, a native .NET host. It works with Steam running, and `<game>/steam_appid.txt` lets Steamworks start without Steam launching the game. Launching directly gives Subcore the real process id, its own environment and its own arguments. |
-| Does it work without Steam running? | **Probably yes, not proven.** With Steam unreachable (simulated by an empty `HOME`), the game logged two `SteamAPI.Init() failed` warnings and reached the map normally. A run with the Steam client fully closed was not done, because Steam was in use on the test machine. |
-| Quick test map | **`-quicktest`** goes straight to a small generated colony map. Dev mode is **not** required for it. |
+| Direct launch or through Steam? | **Directly.** Run `<game>/RimWorld`, a native .NET host. That gives Subcore the real process id, its own environment and its own arguments. Launching through Steam was not needed and was not tested. |
+| Does it work without Steam running? | **Yes.** With the Steam client fully closed, the game reached the test map in 17.5 s with 0 errors. It logged two `SteamAPI.Init() failed` warnings and nothing else about Steam. |
+| Quick test map | **`-quicktest`** goes straight to a small generated colony map. Dev mode is **not** required. |
 | Dev mode | `<devMode>True</devMode>` in `<ROOT>/Config/Prefs.xml`. There is no flag for it. |
-| Isolating a test run | **Set `XDG_CONFIG_HOME` to a per-run folder.** That moves config, mod list, saves, logs and crashes together. `-savedatafolder=` moves config and saves but **not** the log, so two runs would share one `Player.log` ([ENG-926](eng-926-logs-and-config.md)). |
-| Setting the mod list | **Write `ModsConfig.xml` into the isolated profile.** `-mod=` also works, but only for mods in `<game>/Mods`; it silently drops Workshop mods such as Harmony. Expansions must be listed in **release order**, or `-quicktest` crashes. |
-| Minimised, hidden, headless | `-NoWindow` hides the window but still renders on the GPU. `-Headless` starts no graphics device at all and is the fastest. There is no minimise or no-focus flag; `-NoWindow` covers that need. |
-| Knowing when loading has finished | **The game logs nothing when the map is ready.** The probe mod writes `[SubcoreLaunchProbe] map-ready` on the first frame the map is on screen. |
-| Clean shutdown | **`SIGTERM` closes the game cleanly**: exit code 0 and `Log closed.` within 0.4 s (2 s headless). The probe can also quit through the game's own shutdown (0.24 s). Fall back to `SIGKILL` on the process group. |
-| Typical load time | **16–18 s** to a live map with a warm profile, **about 25 s** with a fresh one, **14 s** headless. |
-| VM / software Vulkan (lavapipe) | **Not tested**: no software Vulkan driver is installed on the test machine. `-Headless` needs no GPU, which makes it the best candidate for clean-machine runs. |
-| New in 1.7 | `-mod=`, `-Headless`, `-NoWindow`, boot diagnostics (`-QuitAfterBoot` and others), Vulkan selection and fallback flags, and direct debugger attach (Doorstop is gone). See [Flags](#flags). |
+| Log path | No flag works. `-logfile` is ignored and `-savedatafolder` does not move the log ([ENG-926](eng-926-logs-and-config.md)). Only `XDG_CONFIG_HOME` moves it. |
+| Isolating a test run | **Set `XDG_CONFIG_HOME` to a per-run folder.** That moves config, mod list, saves, logs, crashes and the game's own caches together. `-savedatafolder=` moves only config and saves, so two runs would share one `Player.log`. |
+| Setting the mod list | **Write `ModsConfig.xml` into the isolated profile.** `-mod=` also works, but only for mods in `<game>/Mods`: it skips Workshop mods with a warning. List the expansions in **release order**, or `-quicktest` fails. |
+| Minimised, hidden, headless | `-NoWindow` hides the window and still renders on the GPU. `-Headless` starts no graphics device. There is no minimise or no-focus flag; `-NoWindow` covers that need. |
+| Software Vulkan (lavapipe) | **Works.** With only Mesa's software driver visible, the game picked `llvmpipe`, used its lowest graphics tier, and reached the map in 27.2 s fresh and 17.4 s warm, with 0 errors. The rendered picture was not checked. |
+| No GPU at all | **`-Headless` works with no Vulkan driver at all**: map ready in 14.8 s, 0 errors. |
+| VM | **Not tested.** Software Vulkan and driverless headless runs cover the "no usable GPU" case a VM usually has. A real VM run belongs to [ENG-1001](https://linear.app/nmajestic/issue/ENG-1001). |
+| Knowing when loading has finished | **The game logs nothing when the map is ready.** The probe mod logs `[SubcoreLaunchProbe] map-ready` on the first frame the game updates the map. |
+| Clean shutdown | **`SIGTERM` closes the game cleanly**: exit code 0 and `Log closed.`, about 1 s from the ready line to exit. The probe can also quit through the game's own shutdown. Fall back to `SIGKILL` on the process group. After a crash, send nothing and wait for the crash report. |
+| Typical load time | **16 s** to a live map with a warm profile, **23 s** with a fresh one (averages of three windowless runs each). |
+| Debugger | **Attaching works** without root, and breakpoints in a mod work once it is built with symbols. Tested with `netcoredbg`. |
+| New in 1.7 | `-mod=`, `-Headless`, `-NoWindow`, boot diagnostics, Vulkan selection and fallback flags, and direct debugger attach (Doorstop is gone). See [Flags](#flags). |
 
 ## How the prototype works
 
-1. Find the game through the Steam libraries (as in [ENG-924](eng-924-install-and-mod-layout.md)).
-2. Read every expansion's `About.xml` and sort them by `steamAppId`, which gives release order.
-3. Create or reuse the profile folder and take an exclusive lock on it, which the game process
-   inherits so the profile stays locked while the game runs.
-4. Write `<profile>/unity3d/…/Config/ModsConfig.xml` (Harmony if asked for, Core, the
-   expansions, the requested mods, the probe) and set `devMode` and `runInBackground` in
-   `Prefs.xml`, keeping any other prefs from earlier runs.
+1. Find the game through the Steam libraries, as in [ENG-924](eng-924-install-and-mod-layout.md).
+2. Find the installed expansions: every `<game>/Data/*` folder except Core whose `steamAppId`
+   is one of the `dlcappid` values in `appmanifest_294100.acf`. Sort them by `steamAppId`,
+   which gives release order. If the manifest has no `dlcappid` values, every `Data` folder is
+   used, with a warning.
+3. Lock `<profile>.lock` for as long as the game runs. The game process inherits the lock, so
+   a second run, or a `--fresh` run, on the same profile is refused even after `--keep-open`
+   returns. `--fresh` only deletes a folder holding the launcher's `.subcore-profile` marker.
+4. Write `<profile>/unity3d/…/Config/ModsConfig.xml` and set `devMode` and `runInBackground`
+   in `Prefs.xml`, keeping any other prefs from earlier runs. The mod order is described in
+   [Mod list](#mod-list).
 5. Start `<game>/RimWorld -quicktest` with `XDG_CONFIG_HOME=<profile>`, in its own process
-   group.
-6. Follow `<profile>/…/Logs/Player.log`. The file is opened only when its header names the
-   game's pid, and the handle stays open.
+   group, with `<game>` as the working directory.
+6. Follow `<profile>/…/Logs/Player.log`. The launcher opens it only when its header names the
+   game's pid, and keeps the handle open. Times come from the log's own entry timestamps,
+   measured from the header's `Started:` line.
 7. Stop when the probe reports the map, when a fatal line appears, when the game exits, or at
    the timeout. Then send `SIGTERM` to the process group, and `SIGKILL` after a grace period.
+   A run that needed `SIGKILL` is reported as `forced`, not `ok`. If the launcher itself gets
+   `SIGTERM`, `SIGHUP` or Ctrl-C, it stops the game first.
 
-Its options cover every variant measured below: `--window hidden|headless`,
-`--mod-list flag` (use `-mod=`), `--stop probe`, `--no-quicktest` (stop at the main menu),
-`--keep-open`, `--fresh` and `--no-dlc`. Run it with `--help` for the full list.
+Options cover every variant measured below: `--window hidden|headless`, `--mod-list flag`
+(use `-mod=`), `--stop probe`, `--no-quicktest` (stop at the main menu), `--keep-open`,
+`--fresh` and `--no-dlc`. Run `--help` for the full list.
 
-The probe is built with the .NET SDK against the local install and copied into
+The probe is built against the local install
+([ENG-925](eng-925-assemblies-and-decompiling.md) option B, `net10.0`) and copied into
 `<game>/Mods/SubcoreLaunchProbe`. Neither the game's DLLs nor the built probe are committed.
 
 ```
 dotnet build -c Release research/launch/launchprobe/Source -p:RimWorldDir=<game>
-research/launch/rwlaunch.py --install-probe
+research/launch/rwlaunch.py --install-probe      # copies the probe, then exits
 ```
 
 ## Launching
@@ -77,83 +93,86 @@ research/launch/rwlaunch.py --install-probe
 ### Direct launch
 
 `<game>/RimWorld` is a native host for the game's own .NET 10 runtime
-(`10.0.15-waylithclr.dev`, `libcoreclr.so` loaded from `<game>`). The log header records it as
-`Command: <game>/RimWorld.dll …`. Run it with `<game>` as the working directory.
+(`10.0.15-waylithclr.dev`, with `libcoreclr.so` loaded from `<game>`). The log header records it
+as `Command: <game>/RimWorld.dll …`.
 
 - The game's `Readme.txt` and `Notes for Linux Users.txt` mention start scripts that do not
   exist in 1.7. Ignore them.
 - `--help` and `-h` print nothing and just start the game. There is no usage text.
-- Steam's launch path (`steam -applaunch 294100 <args>`) was not tested. It would make the
-  process a child of Steam, so Subcore would lose the pid and its environment. Do not use it.
+- `<game>/steam_appid.txt` (`294100`) is what lets Steamworks start outside a Steam launch
+  when Steam is running.
 
-### Steam
+### Without Steam
 
-Steam was running during every test. `steam_appid.txt` (`294100`) is in `<game>`, which is
-what Steamworks needs to start outside a Steam launch. With Steam unreachable, the game logged
-these two warnings and carried on to a normal map:
+With every Steam process closed, the run was normal apart from these two warnings:
 
 ```
 [Steamworks.NET] SteamAPI.Init() failed. Possible causes: Steam client not running, …
 ```
 
-Expect Workshop features to be unavailable in that case. Workshop mods on disk still load
-through `ModsConfig.xml`, because they are read from the Steam library folder.
+Expect Workshop features (subscribing, uploading) to be unavailable. Whether Workshop mods
+already on disk still load through `ModsConfig.xml` with Steam closed was not tested; they are
+plain folders in the Steam library, so they are expected to.
 
 ### Several games at once
 
-Two games ran side by side with different profiles, and both reached the map and closed
-cleanly. Two things are still shared:
+Two games ran side by side with different profiles. Both reached the map and closed cleanly.
+Two things are still shared:
 
-- `<game>/Mods`. Two runs that deploy a mod with the same folder name overwrite each other's
-  files. This happened during this research: another research probe used the same folder
-  name and package id, so this probe was renamed to `subcore.launchprobe`.
-- The GPU. Times overlap badly when two games generate maps at once.
+- `<game>/Mods`. Two runs that deploy a mod under the same folder name overwrite each other's
+  files. This happened during this research: another research probe used the same folder name
+  and package id, so this probe was renamed to `subcore.launchprobe`.
+- The GPU. Times stretch badly when two games generate maps at the same time.
+
+### What `XDG_CONFIG_HOME` also changes
+
+`XDG_CONFIG_HOME` is read by other libraries too: the Vulkan loader looks for user layer
+settings under it, and fontconfig looks for user font config under it. A test run therefore
+ignores those per-user settings. No difference was seen in these runs, but keep it in mind if a
+test run behaves differently from the player's normal launch.
 
 ## Flags
 
-**Tested** means a run on the test build confirmed the behaviour. The rest are present in the
-shipped assemblies on this build; their behaviour is taken from the
+**Tested** means a run on this build confirmed the behaviour. Untested rows are present in the
+shipped assemblies; their behaviour comes from the
 [1.7 modding notes](https://rimworldwiki.com/wiki/Modding_Tutorials/RimWorld_1.7_Mod_Updates),
-a public 1.7 launch-argument reference, or the flag's name, and was not checked here.
-
-Engine flags ignore case and a leading `-` or `+`. Game flags with a value need exactly one
-`=`.
+from a sibling research doc, or is inferred from the flag's name.
 
 | Flag | What it does | Tested |
 |---|---|---|
 | `-quicktest` | Skip the menu and start a small generated colony map. Dev mode not needed. | Yes |
-| `-mod=<id>;<id>` | Run with this mod list instead of `ModsConfig.xml`. Comma or semicolon separated. Core and all installed expansions are added. Logs `Running with command line mod list: …`. `ModsConfig.xml` is left byte-for-byte unchanged. Only mods in `<game>/Mods` are accepted; others log `-mod: '<id>' is not in the local Mods folder, ignoring`. | Yes |
-| `-savedatafolder=<path>` | Moves `Config/` and `Saves/` only. Not enough for isolation ([ENG-926](eng-926-logs-and-config.md)). | Yes |
-| `-NoWindow` | Creates the window and graphics device but never shows the window. Renders normally. | Yes |
-| `-Headless` | No graphics device and no window. No GPU lines in the log. Logged one `UnityStubs` "Stub!" warning for a drawing call, so do not use it for anything visual. | Yes |
-| `-QuitAfterBoot`, `-ScreenshotAfterBoot`, `-MemoryReportAfterBoot` | Act after a fixed number of engine updates during boot, not after the map. Not useful for "map ready". | `-QuitAfterBoot` in ENG-926 |
+| `-mod=<id>;<id>` | Run with this mod list instead of `ModsConfig.xml` (comma or semicolon separated). Core and every installed expansion are always added. Logs `Running with command line mod list: …` and leaves `ModsConfig.xml` byte-for-byte unchanged. A mod outside `<game>/Mods` is skipped with `-mod: '<id>' is not in the local Mods folder, ignoring`. The game also has a `-mod: no installed mod matches '<id>'` message for unknown ids. | Yes |
+| `-savedatafolder=<path>` | Moves `Config/` and `Saves/` only. Not enough for isolation. | Yes |
+| `-NoWindow` | Creates the graphics device but never shows a window. Renders normally. Lower case (`-nowindow`) works too. | Yes |
+| `-Headless` | No graphics device and no window. Works with no Vulkan driver installed. Logs one `UnityStubs` "Stub!" warning for a drawing call: do not use it for anything visual. | Yes |
+| `-QuitAfterBoot`, `-ScreenshotAfterBoot`, `-MemoryReportAfterBoot` | Act once boot finishes, before any map. Not useful for "map ready". | `-QuitAfterBoot` in ENG-926 |
 | `-NoCrashDialog` | No crash dialog, for unattended runs. | In ENG-926 |
 | `-WindowSize=<w>,<h>`, `-WindowPos=<x>,<y>` | Initial window size and position. | No |
-| `-Verbose`, `-NoFileLog`, `-NoFileLogCallstacks` | Log detail and whether `Player.log` is written. | No |
+| `-Verbose`, `-NoFileLog`, `-NoFileLogCallstacks` | Log detail, and whether `Player.log` is written. | No |
 | `-NoSteamOverlayInput` | Skip the Steam overlay input hook. | No |
 | `-gpu` | Appears to pick a GPU when several are present (the engine has preferred-GPU name and uuid settings, and the log lists each GPU with its uuid). Value syntax unknown. | No |
 | `-ResetVulkanFallback`, `-NoVulkanFallback`, `-NoVulkanLayers`, `-EnableVulkanValidation`, `-EnableGpuAssistedValidation` | Vulkan startup control and validation. See [Vulkan fallback](#vulkan-fallback). | No |
-| `-AssetPack <path>`, `-NoAssetPack`, `-BakeModAssetPacks` | Asset pack overrides. `-AssetPack` takes its value as the next argument, not with `=`. | No |
+| `-AssetPack`, `-NoAssetPack`, `-BakeModAssetPacks=<mod folder>` | Asset pack overrides, and baking a mod's asset pack ([ENG-924](eng-924-install-and-mod-layout.md)). | No |
 | `-WaitForExitingPid=<pid>` | Wait for an earlier game process to exit before starting. | No |
-| `-logfile` | Ignored ([ENG-926](eng-926-logs-and-config.md)). | Yes |
+| `-logfile` | Ignored. | Yes (ENG-926) |
 
-`-quicktest`, `-mod=` and `-savedatafolder=` are read by the game. The rest are read by the
-Waylith engine or its host.
+`-quicktest`, `-mod=` and `-savedatafolder=` are read by the game itself. The rest are read by
+the Waylith engine or its host.
 
 ### Vulkan fallback
 
-When a launch fails during Vulkan startup, the engine moves to a more conservative "fallback
-stage" for the next launch and remembers it in `<ROOT>/VulkanFallbackStage.txt`. The test
-machine's own profile was at stage 3, which disables implicit Vulkan layers (Steam overlay,
-capture tools):
+When a launch fails during Vulkan startup, the engine starts later launches at a more
+conservative "fallback stage". The player's own profile on the test machine was at stage 3,
+which disables implicit Vulkan layers such as the Steam overlay and capture tools. The game
+says so at startup:
 
 ```
 WARN [VulkanStartup] Vulkan fallback stage 3: a previous launch only booted at this stage, -ResetVulkanFallback clears it.
 ```
 
-Because the file lives under `<ROOT>`, a fresh isolated profile starts again at stage 0.
-If test runs crash in Vulkan startup when the player's normal launches do not, this is the
-first thing to compare.
+The stage is stored in `<ROOT>/VulkanFallbackStage.txt`, so a fresh isolated profile starts at
+stage 0; no isolated profile in these tests had the file. If test runs crash in Vulkan startup
+when the player's normal launches do not, this is the first thing to compare.
 
 ## Mod list
 
@@ -179,14 +198,18 @@ first thing to compare.
 </ModsConfigData>
 ```
 
-- Use **package ids**, lowercased. Workshop and local mods both work.
+- Use **package ids**, lowercased. Workshop mods and local mods both work.
 - List every installed expansion under `knownExpansions`, or the game shows a "new expansion"
   dialog.
-- **Expansions must be in release order.** With Odyssey listed before Royalty (alphabetical
-  order), defs came out wrong and `-quicktest` threw a `NullReferenceException` while
-  generating the starting reading policies. In release order: 0 errors. Sort by the
-  `steamAppId` in each expansion's `About.xml` rather than hard-coding names.
-- Harmony goes first. Full sorting by each mod's `loadBefore`/`loadAfter` is
+- **Expansions must be in release order.** With them in alphabetical order (Odyssey before
+  Royalty), defs came out wrong and the quicktest map generation threw a
+  `NullReferenceException` (in the starting reading policies). The game then sat on an error
+  screen. In release order there were 0 errors. This was reproduced on a fresh and a warm
+  profile. The `steamAppId` values in the expansions' `About.xml` give release order:
+  Royalty 1149640, Ideology 1392840, Biotech 1826140, Anomaly 2380740, Odyssey 3022790.
+- The prototype puts any requested mod that lists Core in its `loadBefore` ahead of Core (a
+  Harmony library mod does this), then Core, the expansions, and the remaining mods in the
+  order given. Full sorting by every mod's `loadBefore` and `loadAfter` is
   [ENG-937](https://linear.app/nmajestic/issue/ENG-937).
 - Because the profile is isolated, writing this file never touches the player's own mod list.
   A failed load can make the game **rewrite** the file with a reset list
@@ -195,118 +218,148 @@ first thing to compare.
 ### `-mod=`
 
 `-mod=` is simpler for a list made only of local mods, and it never writes `ModsConfig.xml`.
-It does not replace the config file for Subcore, for two reasons:
+It does not replace the config file for Subcore:
 
-- It drops Workshop mods, and Harmony is normally a Workshop mod. A test run that needs
-  Harmony from the Workshop cannot use `-mod=`.
+- It skips Workshop mods, and Harmony usually comes from the Workshop. A test run that needs
+  a Workshop dependency cannot use `-mod=`.
 - It always adds every installed expansion, so it cannot test a mod without an expansion.
 
-Subcore already writes an isolated profile, so the config file costs nothing extra. Keep
+Subcore writes an isolated profile anyway, so the config file costs nothing extra. Keep
 `-mod=` as an option for local-only lists.
 
 ## Knowing when the game is ready
 
 There is no vanilla line for "map ready". After `Initializing new game with mods:` and the mod
 list, a clean quicktest run logged nothing more until shutdown. `-QuitAfterBoot` and its
-siblings count engine updates during boot, so they cannot help either.
+siblings act at the end of boot, so they cannot help either.
 
-The probe mod adds two lines, and the launcher watches for game lines that mean the run cannot
-succeed:
+The probe adds three lines, and the launcher also watches for game lines that mean the run
+cannot succeed:
 
 | Line | Meaning | Source |
 |---|---|---|
-| `[SubcoreLaunchProbe] defs-loaded` | All defs loaded, main menu next | Probe, static constructor run at startup |
+| `[SubcoreLaunchProbe] defs-loaded` | All defs loaded; startup is nearly done | Probe, static constructor run at startup |
+| `[SubcoreLaunchProbe] menu-ready` | Startup loading has finished and the main menu is next | Probe, callback queued to run when the startup load finishes |
 | `Initializing new game with mods:` | Map generation started | Game |
-| `[SubcoreLaunchProbe] map-ready size=WxH ticks=N` | First frame with the map on screen | Probe, first `MapComponentUpdate` |
+| `[SubcoreLaunchProbe] map-ready size=WxH ticks=N` | The map exists and the game is updating it | Probe, first `MapComponentUpdate` |
 | `Exception from asynchronous event` | A load step threw; the game stays open on an error screen | Game. **Fail fast.** |
 | `Resetting mods config and trying again` | The mod list was rejected | Game. **Fail fast.** |
-| `[Crash] === CRASH ===` | Fatal crash | Game. **Fail fast.** |
+| `[Crash] === CRASH ===` | Fatal crash | Game. **Wait for the crash report.** |
 
-`MapComponentUpdate` runs every frame while a map is shown, paused or not, so its first call
-is a reliable "the map exists and is drawn" signal. It needs no Harmony.
+- `MapComponentUpdate` runs every frame while the game runs, paused or not. Its first call
+  shows the map has finished generating. It does **not** prove anything was drawn:
+  `-Headless` reaches it with no graphics device.
+- `defs-loaded` comes several seconds before the menu on a fresh profile (7 s against 15 s).
+  Stopping the game at `defs-loaded` took 7 to 8 s, against about 1 s at `menu-ready`, so
+  `--no-quicktest` waits for `menu-ready`.
+- On the fail-fast test (expansions in the wrong order), the launcher gave up 8.2 s after
+  launch on a warm profile and 15.1 s on a fresh one, instead of waiting for its timeout.
 
 Subcore Link ([ENG-972](https://linear.app/nmajestic/issue/ENG-972)) will replace the probe
-with a real readiness event over its socket. Until then, the launcher needs the probe
-installed in `<game>/Mods`.
+with a real readiness event over its socket ([ENG-973](https://linear.app/nmajestic/issue/ENG-973)).
+Until then, the launcher needs the probe installed in `<game>/Mods`.
 
 ## Shutting down
 
 | Method | Exit code | `Log closed.` | Time |
 |---|---|---|---|
-| `SIGTERM` to the process group | 0 | Yes | 0.3–0.4 s windowed, up to about 2 s headless |
-| Probe calls the game's own shutdown (`--stop probe`) | 0 | Yes | 0.24 s after map-ready |
-| `SIGKILL` | killed | No | Immediate. Last resort only. |
+| `SIGTERM` to the process group | 0 | Yes | 0.3–0.4 s from the signal with graphics; up to 3 s headless |
+| Probe calls the game's own shutdown (`--stop probe`) | 0 | Yes | About 0.5 s from map-ready |
+| `SIGKILL` | killed | No | Immediate. Last resort; reported as `forced`. |
 
-Both clean paths log many `[NativeAllocationRuntime] … was not freed before shutdown` warnings.
-They are harmless; the log filter should drop them ([ENG-926](eng-926-logs-and-config.md)).
-
-Use `SIGTERM` as the default for `subcore stop` ([ENG-941](https://linear.app/nmajestic/issue/ENG-941)),
-with a short grace period before `SIGKILL`. Start the game in its own process group
-(`setsid`) so the signal also reaches the crash handler and any helper processes.
+- Clean exits log many `[NativeAllocationRuntime] … was not freed before shutdown` warnings.
+  They are harmless; the log filter should drop them ([ENG-926](eng-926-logs-and-config.md)).
+- **After a crash, do not signal the game.** The crash handler keeps writing the report after
+  the game process ends ([ENG-926](eng-926-logs-and-config.md)). Wait for the process to exit,
+  then for a new `<ROOT>/Crashes/*.zip` (not `.zip.tmp`). Signal only if the process is still
+  alive after a grace period. The prototype does this, but no real crash was triggered in
+  these runs.
+- Start the game in its own process group (`setsid`) so `SIGTERM` reaches any helper processes.
 
 ## Load times
 
-Seconds from start, as measured by the launcher. Log polling adds up to about 1 s. All runs
-used the probe as the only mod besides Core and the expansions, exited with code 0, wrote
-`Log closed.` and logged 0 errors.
+Seconds since the log's `Started:` line, read from the log's own timestamps. Exit is wall
+clock from launch. No other game ran during these runs. All used `-NoWindow` unless stated,
+exited with code 0, wrote `Log closed.` and logged 0 errors.
 
-| Run | Defs loaded | New game | Map ready | Exited |
-|---|---|---|---|---|
-| Fresh profile, `SIGTERM` | 8.3 | 20.3 | 27.3 | 27.6 |
-| Fresh profile, probe quits | 8.3 | 19.3 | 24.3 | 24.5 |
-| Fresh profile, `-mod=` | 9.3 | 21.3 | 25.3 | 25.6 |
-| Fresh profile, `-NoWindow` | 9.3 | 20.3 | 25.3 | 25.7 |
-| Fresh profile, `-Headless` | 6.5 | 12.3 | 14.3 | 16.3 |
-| Reused profile, run 1 (after a headless run) | 11.3 | 24.3 | 32.3 | 32.7 |
-| Reused profile, run 2 | 8.3 | 13.3 | 16.3 | 16.6 |
-| Reused profile, run 3 | 8.3 | 13.3 | 18.3 | 18.6 |
-| Reused profile, no expansions | 6.3 | 18.3 | 21.3 | 21.6 |
+| Run | Defs loaded | Menu | New game | Map ready | Exited |
+|---|---|---|---|---|---|
+| Fresh profile 1 | 9.3 | 16.2 | 19.9 | 23.2 | 24.6 |
+| Fresh profile 2 | 7.0 | 14.9 | 18.7 | 21.4 | 22.6 |
+| Fresh profile 3 | 6.8 | 14.9 | 18.7 | 23.9 | 24.6 |
+| Warm profile 1 | 6.8 | 7.5 | 11.5 | 16.3 | 17.6 |
+| Warm profile 2 | 6.7 | 7.4 | 11.6 | 15.2 | 16.6 |
+| Warm profile 3 | 6.8 | 7.5 | 11.7 | 16.4 | 17.6 |
+| `-Headless`, warm | 6.1 | 6.9 | 11.1 | 16.2 | 19.3 |
+| Normal window, warm | 9.3 | 9.9 | 14.6 | 20.0 | 20.6 |
+| Software Vulkan, fresh | | | | 27.2 | |
+| Software Vulkan, warm | | | | 17.4 | |
+| Steam closed, warm | 8.6 | 9.3 | 13.4 | 17.5 | 18.6 |
 
-- **Warm profiles are about 8 s faster.** The shader and texture caches live under `<ROOT>`, so
-  each profile has its own. Reuse one profile per test setup rather than starting fresh each
-  time.
-- Changing the mod list (the no-expansions run) costs some of the cache benefit on the next run.
-- The first three fresh runs overlapped with other games on the same machine, so treat them as
-  upper bounds.
-- `-Headless` is fastest because nothing is drawn or uploaded to the GPU.
+- **A warm profile saves about 7 s, all of it before the menu.** The profile holds the game's
+  own caches: after one run it was 28 MB, of which `TextureCache` was 27 MB and `ShaderCache`
+  0.9 MB. Reuse one profile per test setup rather than starting fresh.
+- The GPU drivers' own shader caches stay in `~/.cache` (`nvidia`, `mesa_shader_cache`), which
+  `XDG_CONFIG_HOME` does not move and `--fresh` does not clear. A first run on a new machine
+  may be slower than the fresh runs here.
+- **A `-Headless` run empties the profile's texture cache.** The next run with graphics
+  reached the menu in 13.5 s instead of 7.5 s. Keep separate profiles for headless and
+  graphics runs; the prototype warns when a profile switches.
+- `-Headless` is not reliably faster than a warm `-NoWindow` run: three headless runs took
+  13.5, 14.8 and 16.2 s to the map.
+- An earlier round, timed by polling instead of log timestamps and partly overlapping other
+  games, gave the same picture (warm 16–18 s, fresh about 25 s).
 
 ## Debugging
 
-- The game runs on CoreCLR, and the install ships `libmscordbi.so` and `libmscordaccore.so`,
-  the libraries a .NET debugger needs. The runtime's diagnostics socket and debugger pipes
-  exist while the game runs.
-- `DOTNET_*` environment variables are honoured: `DOTNET_EnableEventPipe=1` wrote a 7.1 MB
-  trace.
-- Doorstop is no longer used. The 1.7 modding notes say an IDE can launch the game or attach
-  to it directly; Rider works, and Visual Studio needs
-  `VSDebugger_ValidateDotnetDebugLibSignatures=0`.
-- **Attaching a debugger was not tested here**: no debugger is installed on the test machine.
-  Launching with `XDG_CONFIG_HOME` and the probe works the same under a debugger, because both
-  are just environment and files.
+Tested with [netcoredbg](https://github.com/Samsung/netcoredbg) 3.2.0, run from a downloaded
+release without installing it. The machine had `kernel.yama.ptrace_scope = 1`, the common
+default, and no root was used.
+
+- **Attach to a running game:** `netcoredbg --interpreter=cli --attach <pid>` listed 38 threads
+  and a full main-thread stack, from the game's `Main` through the play loop's `Update` down to
+  the tick. Continue, interrupt and detach all worked, and the game kept running afterwards.
+- **Breakpoints in a mod:** build the mod with symbols (`-p:DebugType=portable`), then start
+  the game under the debugger
+  (`netcoredbg --interpreter=cli -- <game>/RimWorld -quicktest -NoWindow`, with
+  `XDG_CONFIG_HOME` set). A breakpoint in `Probe.cs` showed as pending until the mod loaded,
+  then hit 13.8 s after `run`; `print map.Size.x` returned `250`.
+- **Quit carefully.** `quit` while the game was stopped at a breakpoint ended the game. `quit`
+  while it was running hung; force-killing the debugger then left the game ignoring `SIGTERM`
+  until it was killed with `SIGKILL`. Interrupt first, then quit.
+- **This repository's commits use SHA-256 ids, which .NET's SourceLink rejects** (`…is not a
+  valid commit hash`) whenever a project builds with symbols. The probe sets
+  `EnableSourceLink=false`; every Subcore project that builds with symbols needs the same.
+- The 1.7 modding notes say Rider can launch or attach to the game too. Not tested here.
 
 ## Consequences for Subcore
 
 - **`subcore launch` ([ENG-939](https://linear.app/nmajestic/issue/ENG-939))**: port
-  `rwlaunch.py`. Direct launch, `XDG_CONFIG_HOME` profile, `-quicktest`, release-ordered
-  expansions, pid-checked log with an open handle, fail-fast lines, one lock per profile.
-  Reuse profiles for speed.
+  `rwlaunch.py`. Direct launch; `XDG_CONFIG_HOME` profile with a lock and an ownership marker;
+  `-quicktest`; owned expansions in release order; pid-checked log with an open handle; times
+  from log timestamps; fail-fast lines; separate profiles for headless and graphics runs.
 - **`subcore stop` ([ENG-941](https://linear.app/nmajestic/issue/ENG-941))**: `SIGTERM` the
-  process group, wait, then `SIGKILL`.
+  process group, wait, then `SIGKILL` and report it. After a crash, wait for the crash report
+  instead of signalling.
 - **Mod list ([ENG-936](https://linear.app/nmajestic/issue/ENG-936), [ENG-937](https://linear.app/nmajestic/issue/ENG-937))**:
-  write `ModsConfig.xml` into the profile every run. Release-order the expansions. `-mod=` only
-  as an option for local-only lists.
-- **Readiness**: the probe's two markers until Subcore Link exists; then Link's handshake
-  replaces them ([ENG-973](https://linear.app/nmajestic/issue/ENG-973)).
+  write `ModsConfig.xml` into the profile on every run, expansions in release order. `-mod=`
+  only as an option for local-only lists.
+- **Readiness**: the probe's markers until Subcore Link exists; then Link's handshake replaces
+  them ([ENG-973](https://linear.app/nmajestic/issue/ENG-973)).
 - **Parallel runs**: one profile each, and unique folder names for anything deployed to
   `<game>/Mods`.
-- **Clean-machine tests ([ENG-1001](https://linear.app/nmajestic/issue/ENG-1001))**: start with
-  `-Headless`; try lavapipe for anything visual.
+- **Debugging**: netcoredbg works for agents without root. Any Subcore build with symbols must
+  disable SourceLink while the repo uses SHA-256 commit ids.
+- **Clean-machine tests ([ENG-1001](https://linear.app/nmajestic/issue/ENG-1001))**:
+  `-Headless` needs no Vulkan driver; software Vulkan (lavapipe) is enough for graphics runs.
+  Try a real VM there.
 
 ## Not tested
 
-- A launch with the Steam client fully closed. A run with Steam unreachable was done instead.
-- Software Vulkan (lavapipe) and running in a VM. No software driver is installed on the test
-  machine, and none was installed for this.
-- Attaching a debugger.
-- Launching through `steam -applaunch`.
+- A real VM.
+- Whether the picture rendered under software Vulkan is correct.
+- Workshop mods on disk with Steam closed.
+- Launching through Steam (`steam -applaunch`).
+- A real game crash through the launcher (the crash path was checked against a fake game only).
 - The flags marked "No" in the [flag table](#flags).
+- Running the prototype on Python 3.9 itself: it was run on 3.13 and only parsed as 3.9 syntax.

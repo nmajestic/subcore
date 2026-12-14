@@ -445,6 +445,19 @@ def launch(args: argparse.Namespace) -> Result:
 
     profile = Path(args.profile).expanduser().resolve()
     lock = prepare_profile(profile, args.fresh)
+    # A -Headless run empties the profile's texture cache, so the next run with
+    # graphics starts cold (menu in ~13.5 s instead of ~7.5 s). Warn when a
+    # profile switches between the two; better, keep one profile for each.
+    kind = "headless" if args.window == "headless" else "graphics"
+    kind_file = profile / ".subcore-graphics"
+    try:
+        last = kind_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        last = None
+    if last and last != kind:
+        warn(f"profile was last used for {last} runs; this {kind} run starts with a cold texture cache. "
+             "Use a separate --profile for headless runs.")
+    kind_file.write_text(kind + "\n", encoding="utf-8")
     try:
         return _run(args, game, inv, active, argv, profile, lock, quit_by_probe)
     finally:
