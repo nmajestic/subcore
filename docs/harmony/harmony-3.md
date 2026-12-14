@@ -126,17 +126,17 @@ This is checked: it builds on the .NET 10 SDK, and no `0Harmony.dll` ends up in 
 
 `Lib.Harmony` with `ExcludeAssets="runtime"` also works. `Lib.Harmony.Ref` is the better choice because it has no runtime asset to leak. The 1.7 game references replace the Unity DLLs: `Assembly-CSharp.dll`, `UnityStubs.dll` and `Waylith.dll`. `using UnityEngine;` still compiles against the stubs.
 
-In `About.xml`, the mod depends on the Harmony mod and loads after it. The real packageId is left out until the project decides how Subcore may name it ([decision needed](../findings/v0.1.0.md#decisions-needed)):
+In `About.xml`, the mod depends on the Harmony mod and loads after it. Naming this one mod is an approved exception to the project's no-specific-mods rule ([decision](../findings/v0.1.0.md#decisions-made)):
 
 ```xml
 <modDependencies>
   <li>
-    <packageId><Harmony mod packageId></packageId>
+    <packageId>brrainz.harmony</packageId>
     <displayName>Harmony</displayName>
   </li>
 </modDependencies>
 <loadAfter>
-  <li><Harmony mod packageId></li>
+  <li>brrainz.harmony</li>
 </loadAfter>
 ```
 
