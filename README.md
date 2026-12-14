@@ -92,6 +92,10 @@ under the same folder name, or another copy of the mod under any folder name, be
 would see the mod twice. Pass `--takeover` to delete what is in the way and deploy. If that is a
 link, only the link goes. Subcore never deletes a source repo that is inside the mods folder.
 
+`subcore deploy --watch` keeps running and deploys again when you save a file. It prints one line
+per deploy, plus the errors when something fails. Only C# changes start a build and the tests, and
+other changes are just copied. Add `--no-test` when your tests are slow.
+
 `subcore deploy --all` deploys every mod in your projects folder, and ends with a line that lists
 what was deployed and what failed. A mod that fails does not stop the rest. Two folders with the
 same mod, such as a backup, both fail, because Subcore cannot tell which one you want. Name the
