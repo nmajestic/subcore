@@ -146,7 +146,14 @@ Regex (anchored, one capture each for level, category, message):
 
 - **Level is right-aligned to 5 characters.** ` INFO`, ` WARN` and ` CRIT` have a leading
   space, so there are two spaces after the timestamp for those. Trim the level after matching.
-- **Category is the logger, not the mod.** It is optional: ` INFO Log closed.` has none.
+- **Category is the logger, not the mod.** It is optional. Only two category-less entries
+  exist: ` INFO Log closed.`, and (from the code, not observed)
+  `N earlier log line(s) were dropped (pre-init backlog overflow).`
+- **Levels seen** across all sample logs: ` WARN`, `ERROR`, ` INFO`, ` CRIT`. `TRACE` and
+  `DEBUG` never appeared; from the code, `DEBUG` is on by default and `TRACE` needs
+  `-Verbose`. Keep both in the regex.
+- The regex was run over every line of all sample logs plus two normal-launch logs:
+  **no line starting with a timestamp failed to match.**
 
 | Category | Source |
 |---|---|
@@ -154,13 +161,17 @@ Regex (anchored, one capture each for level, category, message):
 | `[UnityDebug]` | `Debug.Log*` calls through the Unity compatibility layer. Older mods still use these. |
 | `[UnityWorld]` | Exceptions that escape a Unity-style callback (`Update`, etc.) without being caught by the game. |
 | `[Crash]` | The fatal-crash entry. |
-| `[Vulkan]`, `[UnityStubs]`, `[NativeAllocationRuntime]`, … | Engine internals. `[NativeAllocationRuntime]` alone produced over 1,800 warnings in each of two normal logs on the test machine; the filter should drop it by default. |
+| `[Vulkan]`, `[VulkanStartup]`, `[GraphicsDevice]`, `[TextureResidency]`, `[GpuCrashDiagnostics]`, `[UnityStubs]`, `[NativeAllocationRuntime]`, … | Engine internals. Treat the category list as open. `[NativeAllocationRuntime]` alone produced over 1,800 warnings in each of two normal logs on the test machine; the filter should drop it by default. |
 
 ### Multi-line entries
 
 - An entry runs **until the next line that matches the entry regex.** Messages are written
   raw: embedded newlines, blank lines and leading spaces all appear as is. Do not end an
   entry at a blank line.
+- Because messages are raw, a mod that logs text containing a line shaped exactly like an
+  entry header would split its own entry. No escape exists in the format, so the parser
+  cannot tell; it is rare enough to accept, but the parser must never drop a line it fails
+  to attach (append it to the previous entry instead).
 - There is **no end marker** for an entry or a stack trace. A clean exit ends the file with
   ` INFO Log closed.`; a log without it is from a run that crashed, was killed, or is still
   running.
@@ -183,17 +194,21 @@ Inside an exception stack:
 - When the Harmony mod is active, each exception stack is preceded by a `[Ref XXXXXXXX]` line
   (8 hex digits). It is a hash of the stack and makes a good **dedupe key**. Without the
   Harmony mod there is no such line, so the filter must not depend on it.
-- After the frames, Harmony adds one line per patch on each patched method in the stack:
-  ` - POSTFIX <harmony id>: <target method> <- <patch method>` (also `PREFIX`, and so on;
-  indented 4 spaces plus the dash).
+- After the frames, the Harmony mod adds one line per patch on each patched method in the
+  stack: `    - KIND <harmony id>: <Type.Method> <- <ReturnType> <PatchType>:<Method>(<args>)`
+  (4 spaces, then the dash). `KIND` is one of `PREFIX`, `POSTFIX`, `TRANSPILER`, `FINALIZER`,
+  `INNER PREFIX`, `INNER POSTFIX`, `INNER FINALIZER`. Only `POSTFIX` was observed; the rest
+  are from the Harmony mod's code. Match on `KIND`, not just the dash, because a mod's own
+  multi-line message can also contain `    - `.
 
 ### Repeats and limits
 
 - **Identical messages are not collapsed.** Three identical errors gave three full entries,
   stacks included. The server-side filter has to dedupe (key: level + message first line +
   `[Ref]` when present).
-- `Log.ErrorOnce` / `WarningOnce` log once per key per session, so their absence after the
-  first occurrence does not mean the problem went away.
+- `Log.ErrorOnce` / `WarningOnce` log once per integer key per game process (they share one
+  key set, and clearing the in-game log does not reset it). Their absence after the first
+  occurrence does not mean the problem went away.
 - **At 10,000 messages the game stops logging:**
   `Reached max messages limit. Stopping logging to avoid spam.` After that, `Log.*` and
   `Debug.*` write nothing, though the `[Crash]` entry still appeared. The filter must
@@ -212,7 +227,7 @@ the clues below, strongest first.
 | Unknown field, missing parent, unresolved cross-reference, missing texture | **No mod and no file.** Only defNames, XML snippets or texture paths. Look the defName or path up in the active mods' defs and textures. |
 | `Config error in <defName>` | DefName only, and only logged with dev mode on. |
 | Error in a mod class or static constructor | Mod type name in the message (`Error in static constructor of SubcoreProbe.ThrowingStaticCtor`), plus exception frames. |
-| Exception inside mod code | The **top exception frame** in a mod namespace/assembly. Without a `.pdb`, frames still end `in SubcoreProbe.dll:token …`, which gives the assembly. Map assembly → mod via each mod's `Assemblies/` folder. |
+| Exception inside mod code | The **top exception frame** in a mod namespace/assembly. Without a `.pdb`, frames still end `in SubcoreProbe.dll:token …`, which gives the assembly. Map assembly → mod by scanning each active mod's load folders (`Assemblies/`, and versioned ones such as `1.7/Assemblies/` or those listed in `LoadFolders.xml`). |
 | Harmony patch involvement | The ` - POSTFIX <harmony id>: …` lines. They list **every** patch on each method in the stack, so they show who was involved, not who is at fault. Prefer the top exception frame. |
 | `Log.Error` / `Log.Warning` from mod code | The first non-game frame in the log-call stack. A `[ModName]` text prefix is just the author's habit and is not reliable. |
 
@@ -361,7 +376,16 @@ or drop what follows it.
    until the next entry line as one entry.
 2. Split each entry into message, exception stack (3-space `at`, ` ---> `, `--- End of inner`,
    `[Ref]`), Harmony patch lines (` - PREFIX/POSTFIX/…`), and log-call stack (4-space `at`).
-3. Drop the log-call stack except frames outside the game's own namespaces.
+3. Drop the log-call stack except frames outside the game's own namespaces. Frames seen
+   there: game/engine `Verse`, `RimWorld`, `RimWorldWaylith`, `Waylith`, `Brutal`,
+   `UnityEngine`, `UnityStubs`; .NET `System`, `Microsoft`; the Harmony mod `HarmonyMod`
+   (and `HarmonyLib` in exception stacks). The game assembly also declares `LudeonTK`,
+   `KTrie`, `DelaunatorSharp`, `Gilzoide` and `Ionic`. Derive this list from the symbol
+   graph (ENG-925) rather than hard-coding it. Frames named
+   `.InvokeMessageMethod_<Full.Type>.<Method>(Closure , Object )` are Unity-style message
+   dispatch: strip the prefix and classify `<Full.Type>`, which can be a mod type.
+   A mod can declare types in a game namespace, so in exception frames prefer the
+   `in X.dll:token` assembly name over the namespace.
 4. Drop engine categories by default (`[NativeAllocationRuntime]` especially).
 5. Dedupe on level + first message line + `[Ref]`, and report counts.
 6. Attribute each entry to a mod using the [table above](#finding-the-responsible-mod),
