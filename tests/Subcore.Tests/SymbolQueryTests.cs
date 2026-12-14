@@ -1,0 +1,423 @@
+using NUnit.Framework;
+using Subcore.Core.Index;
+
+namespace Subcore.Tests;
+
+public class SymbolQueryTests
+{
+    private string _tempDir = null!;
+    private string _sourceDir = null!;
+    private string _symbolsDbPath = null!;
+    private string _modsDbPath = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _tempDir = Directory.CreateTempSubdirectory("subcore-query-test-").FullName;
+        _sourceDir = Path.Combine(_tempDir, "source");
+        Directory.CreateDirectory(_sourceDir);
+        _symbolsDbPath = Path.Combine(_tempDir, "symbols.db");
+        _modsDbPath = Path.Combine(_tempDir, "mods-symbols.db");
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        if (Directory.Exists(_tempDir))
+            Directory.Delete(_tempDir, recursive: true);
+    }
+
+    private SourceIndexHandle CreateHandle(Func<string, string?>? ensureDecompiled = null, bool withModsPath = false) =>
+        new("test-build-1", _symbolsDbPath, _sourceDir, withModsPath ? _modsDbPath : null, ensureDecompiled);
+
+    [Test]
+    public void Find_ranks_exact_matches_ahead_of_prefix_and_substring_and_filters_by_kind_and_namespace()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Alpha.Pawn", "GameAsm", "Alpha", "Pawn", "Alpha.Pawn", TypeKinds.Class, "public", false, false, false, null, "[]", null, 1, "Alpha/Pawn.cs", 1, 50),
+                new TypeRow("T:Alpha.PawnTracker", "GameAsm", "Alpha", "PawnTracker", "Alpha.PawnTracker", TypeKinds.Class, "public", false, false, false, null, "[]", null, 2, "Alpha/PawnTracker.cs", 1, 40),
+                new TypeRow("T:Beta.SubPawnManager", "GameAsm", "Beta", "SubPawnManager", "Beta.SubPawnManager", TypeKinds.Class, "public", false, false, false, null, "[]", null, 3, "Beta/SubPawnManager.cs", 1, 30)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("M:Alpha.Pawn.Kill", "T:Alpha.Pawn", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, true, false, false, 10, null, "Alpha/Pawn.cs", 12, 20),
+                new MemberRow("M:Alpha.Pawn.PawnHelper", "T:Alpha.Pawn", "GameAsm", MemberKinds.Method, "PawnHelper", "void PawnHelper()", "T:System.Void", "void", "public", false, false, false, false, 11, null, "Alpha/Pawn.cs", 22, 28),
+                new MemberRow("F:Alpha.Pawn.pawnId", "T:Alpha.Pawn", "GameAsm", MemberKinds.Field, "pawnId", "int pawnId", "T:System.Int32", "int", "public", false, false, false, false, 12, null, "Alpha/Pawn.cs", 5, 5)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, [], []);
+        }
+
+        var handle = CreateHandle();
+
+        var allPawn = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "Pawn"));
+        Assert.That(allPawn.Ok, Is.True);
+        Assert.That(allPawn.Total, Is.EqualTo(6));
+        // Exact short name match ("Pawn") ranks ahead of prefix ("pawnId", "Pawn.Kill", "PawnHelper", "PawnTracker") and substring ("SubPawnManager")
+        Assert.That(allPawn.Results[0], Does.Contain("class | Alpha.Pawn"));
+        Assert.That(allPawn.Results.Skip(1).Take(4), Has.Some.Matches<string>(r => r.Contains("PawnTracker")));
+        Assert.That(allPawn.Results.Skip(1).Take(4), Has.Some.Matches<string>(r => r.Contains("PawnHelper")));
+        Assert.That(allPawn.Results[^1], Does.Contain("Beta.SubPawnManager"));
+
+        var typesOnly = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "Pawn", Kind: "type", NamespaceFilter: "Alpha"));
+        Assert.That(typesOnly.Ok, Is.True);
+        Assert.That(typesOnly.Total, Is.EqualTo(2));
+        Assert.That(typesOnly.Results, Has.None.Matches<string>(r => r.Contains("Beta.SubPawnManager")));
+
+        var fieldsOnly = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "pawn", Kind: MemberKinds.Field));
+        Assert.That(fieldsOnly.Ok, Is.True);
+        Assert.That(fieldsOnly.Total, Is.EqualTo(1));
+        Assert.That(fieldsOnly.Results[0], Does.Contain("field | Alpha.Pawn.int pawnId"));
+    }
+
+    [Test]
+    public void Type_returns_compact_outline_with_base_interfaces_attributes_and_capped_members()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.Pawn", "GameAsm", "Verse", "Pawn", "Verse.Pawn", TypeKinds.Class, "public", false, false, false, "T:Verse.ThingWithComps", "[]", null, 1, "Verse/Pawn.cs", 1, 100)
+            };
+
+            var typeIfaces = new[]
+            {
+                ("T:Verse.Pawn", "T:Verse.IExposable"),
+                ("T:Verse.Pawn", "T:Verse.ISelectable")
+            };
+
+            var attrs = new[]
+            {
+                new AttributeRow("T:Verse.Pawn", "type", "T:Verse.StaticConstructorOnStartup", "[]")
+            };
+
+            var members = new[]
+            {
+                new MemberRow("F:Verse.Pawn.age", "T:Verse.Pawn", "GameAsm", MemberKinds.Field, "age", "int age", "T:System.Int32", "int", "public", false, false, false, false, 10, null, "Verse/Pawn.cs", 5, 5),
+                new MemberRow("P:Verse.Pawn.Dead", "T:Verse.Pawn", "GameAsm", MemberKinds.Property, "Dead", "bool Dead", "T:System.Boolean", "bool", "public", false, false, false, false, 11, null, "Verse/Pawn.cs", 10, 10),
+                new MemberRow("M:Verse.Pawn.#ctor", "T:Verse.Pawn", "GameAsm", MemberKinds.Constructor, ".ctor", "Pawn()", null, null, "public", false, false, false, false, 12, null, "Verse/Pawn.cs", 15, 18),
+                new MemberRow("M:Verse.Pawn.Tick", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "Tick", "void Tick()", "T:System.Void", "void", "public", false, false, true, false, 13, null, "Verse/Pawn.cs", 20, 30),
+                new MemberRow("M:Verse.Pawn.Kill", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, true, false, false, 14, null, "Verse/Pawn.cs", 32, 45)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, typeIfaces, members, [], attrs);
+        }
+
+        var handle = CreateHandle();
+        var result = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Type, "Verse.Pawn", Limit: 3));
+
+        Assert.That(result.Ok, Is.True);
+        Assert.That(result.Outline, Is.Not.Null);
+        Assert.That(result.Outline!.BaseType, Is.EqualTo("Verse.ThingWithComps"));
+        Assert.That(result.Outline.Interfaces, Is.EqualTo(new[] { "Verse.IExposable", "Verse.ISelectable" }));
+        Assert.That(result.Outline.Attributes, Is.EqualTo(new[] { "[StaticConstructorOnStartup]" }));
+        Assert.That(result.Outline.TotalMembers, Is.EqualTo(5));
+        Assert.That(result.Outline.LeftOut, Is.EqualTo(2));
+        Assert.That(result.Outline.Members, Has.Count.EqualTo(3));
+        Assert.That(result.Results, Is.EqualTo(result.Outline.Members));
+        Assert.That(result.Hint, Does.Contain("omitted"));
+        // Ordered by kind priority: field, property, constructor
+        Assert.That(result.Outline.Members[0], Does.Contain("public field int age"));
+        Assert.That(result.Outline.Members[1], Does.Contain("public property bool Dead"));
+        Assert.That(result.Outline.Members[2], Does.Contain("public constructor Pawn()"));
+    }
+
+    [Test]
+    public void Callers_and_callees_traverse_depth_preserve_via_compiler_generated_and_guard_cycles()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.A", "GameAsm", "Verse", "A", "Verse.A", TypeKinds.Class, "public", false, false, false, null, "[]", null, 1, "Verse/A.cs", 1, 50)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("M:Verse.A.Start", "T:Verse.A", "GameAsm", MemberKinds.Method, "Start", "void Start()", "T:System.Void", "void", "public", false, false, false, false, 10, null, "Verse/A.cs", 5, 10),
+                new MemberRow("M:Verse.A.Mid", "T:Verse.A", "GameAsm", MemberKinds.Method, "Mid", "void Mid()", "T:System.Void", "void", "public", false, false, false, false, 11, null, "Verse/A.cs", 12, 18),
+                new MemberRow("M:Verse.A.Target", "T:Verse.A", "GameAsm", MemberKinds.Method, "Target", "void Target()", "T:System.Void", "void", "public", false, false, false, false, 12, null, "Verse/A.cs", 20, 28)
+            };
+
+            // Cycle: Start -> Mid -> Target -> Start, plus external callee from Target
+            var edges = new[]
+            {
+                new EdgeRow("M:Verse.A.Start", "M:Verse.A.Mid", EdgeKinds.Call, "<Start>b__0"),
+                new EdgeRow("M:Verse.A.Mid", "M:Verse.A.Target", EdgeKinds.CallVirt, null),
+                new EdgeRow("M:Verse.A.Target", "M:Verse.A.Start", EdgeKinds.Delegate, null),
+                new EdgeRow("M:Verse.A.Target", "M:System.Console.WriteLine(System.String)", EdgeKinds.Call, null)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, edges, []);
+        }
+
+        var handle = CreateHandle();
+
+        var callers = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Callers, "Verse.A.Target", Depth: 3));
+        Assert.That(callers.Ok, Is.True);
+        Assert.That(callers.Results, Has.Some.Matches<string>(r => r.Contains("[d1] Verse.A.void Mid() (callvirt)")));
+        Assert.That(callers.Results, Has.Some.Matches<string>(r => r.Contains("[d2] Verse.A.void Start() (call via <Start>b__0)")));
+
+        var callees = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Callees, "Verse.A.Target", Depth: 2));
+        Assert.That(callees.Ok, Is.True);
+        Assert.That(callees.Results, Has.Some.Matches<string>(r => r.Contains("System.Console.WriteLine(System.String) (call) — external")));
+        Assert.That(callees.Results, Has.Some.Matches<string>(r => r.Contains("[d1] Verse.A.void Start() (delegate)")));
+        Assert.That(callees.Results, Has.Some.Matches<string>(r => r.Contains("[d2] Verse.A.void Mid() (call via <Start>b__0)")));
+    }
+
+    [Test]
+    public void Refs_filters_field_reads_writes_and_type_refs_including_attributes()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.ThingDef", "GameAsm", "Verse", "ThingDef", "Verse.ThingDef", TypeKinds.Class, "public", false, false, false, null, "[]", null, 1, "Verse/ThingDef.cs", 1, 30),
+                new TypeRow("T:Verse.MyAttr", "GameAsm", "Verse", "MyAttr", "Verse.MyAttr", TypeKinds.Class, "public", false, false, false, "T:System.Attribute", "[]", null, 2, "Verse/MyAttr.cs", 1, 10),
+                new TypeRow("T:RimWorld.TradeUtility", "GameAsm", "RimWorld", "TradeUtility", "RimWorld.TradeUtility", TypeKinds.Class, "public", false, false, true, null, "[]", null, 3, "RimWorld/TradeUtility.cs", 1, 40)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("F:Verse.ThingDef.tradeability", "T:Verse.ThingDef", "GameAsm", MemberKinds.Field, "tradeability", "int tradeability", "T:System.Int32", "int", "public", false, false, false, false, 10, null, "Verse/ThingDef.cs", 5, 5),
+                new MemberRow("M:RimWorld.TradeUtility.CanTrade", "T:RimWorld.TradeUtility", "GameAsm", MemberKinds.Method, "CanTrade", "bool CanTrade()", "T:System.Boolean", "bool", "public", true, false, false, false, 11, null, "RimWorld/TradeUtility.cs", 10, 20),
+                new MemberRow("M:RimWorld.TradeUtility.InitTrade", "T:RimWorld.TradeUtility", "GameAsm", MemberKinds.Method, "InitTrade", "void InitTrade()", "T:System.Void", "void", "public", true, false, false, false, 12, null, "RimWorld/TradeUtility.cs", 22, 30)
+            };
+
+            var edges = new[]
+            {
+                new EdgeRow("M:RimWorld.TradeUtility.CanTrade", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldRead, null),
+                new EdgeRow("M:RimWorld.TradeUtility.InitTrade", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldWrite, null),
+                new EdgeRow("M:RimWorld.TradeUtility.CanTrade", "T:Verse.MyAttr", EdgeKinds.TypeRef, null)
+            };
+
+            var attrs = new[]
+            {
+                new AttributeRow("T:RimWorld.TradeUtility", "type", "T:Verse.MyAttr", "[]")
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, edges, attrs);
+        }
+
+        var handle = CreateHandle();
+
+        var reads = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Refs, "Verse.ThingDef.tradeability", Kind: "read"));
+        Assert.That(reads.Ok, Is.True);
+        Assert.That(reads.Results, Is.EqualTo(new[] { "field_read | RimWorld.TradeUtility.bool CanTrade() — RimWorld/TradeUtility.cs:10" }));
+
+        var writes = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Refs, "Verse.ThingDef.tradeability", Kind: "write"));
+        Assert.That(writes.Ok, Is.True);
+        Assert.That(writes.Results, Is.EqualTo(new[] { "field_write | RimWorld.TradeUtility.void InitTrade() — RimWorld/TradeUtility.cs:22" }));
+
+        var typeRefs = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Refs, "Verse.MyAttr", Kind: "type_ref"));
+        Assert.That(typeRefs.Ok, Is.True);
+        Assert.That(typeRefs.Total, Is.EqualTo(2));
+        Assert.That(typeRefs.Results, Has.Some.Matches<string>(r => r.StartsWith("type_ref | RimWorld.TradeUtility.bool CanTrade()", StringComparison.Ordinal)));
+        Assert.That(typeRefs.Results, Has.Some.Matches<string>(r => r.StartsWith("attribute | RimWorld.TradeUtility", StringComparison.Ordinal)));
+    }
+
+    [Test]
+    public void Overrides_and_subtypes_traverse_inheritance_chains_and_interface_implementers_with_namespace_filter()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.IExposable", "GameAsm", "Verse", "IExposable", "Verse.IExposable", TypeKinds.Interface, "public", true, false, false, null, "[]", null, 1, null, null, null),
+                new TypeRow("T:Verse.Thing", "GameAsm", "Verse", "Thing", "Verse.Thing", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 2, null, null, null),
+                new TypeRow("T:RimWorld.Building", "GameAsm", "RimWorld", "Building", "RimWorld.Building", TypeKinds.Class, "public", false, false, false, "T:Verse.Thing", "[]", null, 3, null, null, null),
+                new TypeRow("T:RimWorld.Turret", "GameAsm", "RimWorld", "Turret", "RimWorld.Turret", TypeKinds.Class, "public", false, false, false, "T:RimWorld.Building", "[]", null, 4, null, null, null)
+            };
+
+            var typeIfaces = new[]
+            {
+                ("T:Verse.Thing", "T:Verse.IExposable")
+            };
+
+            var members = new[]
+            {
+                new MemberRow("M:Verse.IExposable.ExposeData", "T:Verse.IExposable", "GameAsm", MemberKinds.Method, "ExposeData", "void ExposeData()", "T:System.Void", "void", "public", false, true, false, true, 10, null, null, null, null),
+                new MemberRow("M:Verse.Thing.ExposeData", "T:Verse.Thing", "GameAsm", MemberKinds.Method, "ExposeData", "void ExposeData()", "T:System.Void", "void", "public", false, true, false, false, 11, null, null, null, null),
+                new MemberRow("M:RimWorld.Building.ExposeData", "T:RimWorld.Building", "GameAsm", MemberKinds.Method, "ExposeData", "void ExposeData()", "T:System.Void", "void", "public", false, true, true, false, 12, null, null, null, null),
+                new MemberRow("M:RimWorld.Turret.ExposeData", "T:RimWorld.Turret", "GameAsm", MemberKinds.Method, "ExposeData", "void ExposeData()", "T:System.Void", "void", "public", false, false, true, false, 13, null, null, null, null)
+            };
+
+            var edges = new[]
+            {
+                new EdgeRow("M:Verse.Thing.ExposeData", "M:Verse.IExposable.ExposeData", EdgeKinds.Implements, null),
+                new EdgeRow("M:RimWorld.Building.ExposeData", "M:Verse.Thing.ExposeData", EdgeKinds.Override, null),
+                new EdgeRow("M:RimWorld.Turret.ExposeData", "M:RimWorld.Building.ExposeData", EdgeKinds.Override, null)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, typeIfaces, members, edges, []);
+        }
+
+        var handle = CreateHandle();
+
+        var subtypesAll = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Subtypes, "Verse.IExposable"));
+        Assert.That(subtypesAll.Ok, Is.True);
+        Assert.That(subtypesAll.Total, Is.EqualTo(3));
+        Assert.That(subtypesAll.Results, Has.Some.Matches<string>(r => r.Contains("Verse.Thing")));
+        Assert.That(subtypesAll.Results, Has.Some.Matches<string>(r => r.Contains("RimWorld.Building")));
+        Assert.That(subtypesAll.Results, Has.Some.Matches<string>(r => r.Contains("RimWorld.Turret")));
+
+        var subtypesFiltered = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Subtypes, "Verse.IExposable", NamespaceFilter: "RimWorld"));
+        Assert.That(subtypesFiltered.Ok, Is.True);
+        Assert.That(subtypesFiltered.Total, Is.EqualTo(2));
+        Assert.That(subtypesFiltered.Results, Has.None.Matches<string>(r => r.Contains("Verse.Thing")));
+
+        var overrides = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Overrides, "Verse.IExposable.ExposeData"));
+        Assert.That(overrides.Ok, Is.True);
+        Assert.That(overrides.Total, Is.EqualTo(3));
+        Assert.That(overrides.Results, Has.Some.Matches<string>(r => r.StartsWith("implements | Verse.Thing.void ExposeData()", StringComparison.Ordinal)));
+        Assert.That(overrides.Results, Has.Some.Matches<string>(r => r.StartsWith("override | RimWorld.Building.void ExposeData()", StringComparison.Ordinal)));
+        Assert.That(overrides.Results, Has.Some.Matches<string>(r => r.StartsWith("override | RimWorld.Turret.void ExposeData()", StringComparison.Ordinal)));
+    }
+
+    [Test]
+    public void Source_triggers_on_demand_decompile_returns_member_slice_and_blocks_whole_type_unless_requested()
+    {
+        var relPath = "Verse/Pawn.cs";
+        var fullPath = Path.Combine(_sourceDir, relPath);
+
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.Pawn", "GameAsm", "Verse", "Pawn", "Verse.Pawn", TypeKinds.Class, "public", false, false, false, null, "[]", null, 1, null, null, null)
+            };
+
+            var members = new[]
+            {
+                new MemberRow("M:Verse.Pawn.Kill", "T:Verse.Pawn", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, true, false, false, 10, null, null, null, null)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], members, [], []);
+        }
+
+        var decompileCount = 0;
+        var handle = CreateHandle(typeId =>
+        {
+            decompileCount++;
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            File.WriteAllLines(fullPath,
+            [
+                "namespace Verse",
+                "{",
+                "    public class Pawn",
+                "    {",
+                "        public virtual void Kill()",
+                "        {",
+                "            Destroy();",
+                "        }",
+                "    }",
+                "}"
+            ]);
+
+            using var writeConn = SymbolGraphSchema.Open(_symbolsDbPath);
+            SymbolGraphSchema.UpdateSourceLocations(
+                writeConn,
+                [("T:Verse.Pawn", relPath, 3, 9)],
+                [("M:Verse.Pawn.Kill", relPath, 5, 8)],
+                []);
+
+            return relPath;
+        });
+
+        // Passing a type without whole_type=true or start_line is blocked.
+        var blocked = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn"));
+        Assert.That(blocked.Ok, Is.False);
+        Assert.That(blocked.Error, Does.Contain("whole_type=true"));
+        Assert.That(decompileCount, Is.EqualTo(0));
+
+        // Requesting member triggers on-demand decompile and returns only lines 5..8.
+        var memberSrc = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn.Kill"));
+        Assert.That(memberSrc.Ok, Is.True);
+        Assert.That(decompileCount, Is.EqualTo(1));
+        Assert.That(memberSrc.Source, Is.Not.Null);
+        Assert.That(memberSrc.Source!.StartLine, Is.EqualTo(5));
+        Assert.That(memberSrc.Source.EndLine, Is.EqualTo(8));
+        Assert.That(memberSrc.Source.TotalLines, Is.EqualTo(4));
+        Assert.That(memberSrc.Source.Code, Does.Contain("Destroy();"));
+        Assert.That(memberSrc.Source.Code, Does.Not.Contain("namespace Verse"));
+
+        // Explicit whole_type=true does not re-trigger decompile since file exists on disk.
+        var wholeType = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn", WholeType: true));
+        Assert.That(wholeType.Ok, Is.True);
+        Assert.That(decompileCount, Is.EqualTo(1));
+        Assert.That(wholeType.Source!.StartLine, Is.EqualTo(3));
+        Assert.That(wholeType.Source.EndLine, Is.EqualTo(9));
+    }
+
+    [Test]
+    public void Query_merges_mods_symbols_db_when_include_mods_is_true_and_reports_left_out_hints()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-1", "sha-1", "/game/GameAsm.dll", null, now);
+            var types = new[]
+            {
+                new TypeRow("T:Verse.ThingComp", "GameAsm", "Verse", "ThingComp", "Verse.ThingComp", TypeKinds.Class, "public", true, false, false, null, "[]", null, 1, null, null, null),
+                new TypeRow("T:RimWorld.CompPower", "GameAsm", "RimWorld", "CompPower", "RimWorld.CompPower", TypeKinds.Class, "public", false, false, false, "T:Verse.ThingComp", "[]", null, 2, null, null, null)
+            };
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], [], [], []);
+        }
+
+        using (var modConn = SymbolGraphSchema.Open(_modsDbPath))
+        {
+            SymbolGraphSchema.Initialize(modConn);
+            var now = DateTimeOffset.UtcNow;
+            var modAsm = new AssemblyRow("MyMod", "1.0.0.0", "mvid-2", "sha-2", "/mods/MyMod.dll", "author.mymod", now);
+            var modTypes = new[]
+            {
+                new TypeRow("T:MyMod.CompCustomA", "MyMod", "MyMod", "CompCustomA", "MyMod.CompCustomA", TypeKinds.Class, "public", false, false, false, "T:Verse.ThingComp", "[]", null, 1, null, null, null),
+                new TypeRow("T:MyMod.CompCustomB", "MyMod", "MyMod", "CompCustomB", "MyMod.CompCustomB", TypeKinds.Class, "public", false, false, false, "T:Verse.ThingComp", "[]", null, 2, null, null, null)
+            };
+            SymbolGraphSchema.InsertBatch(modConn, modAsm, modTypes, [], [], [], []);
+        }
+
+        var handle = CreateHandle(withModsPath: true);
+
+        var gameOnly = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Subtypes, "Verse.ThingComp", IncludeMods: false));
+        Assert.That(gameOnly.Ok, Is.True);
+        Assert.That(gameOnly.Total, Is.EqualTo(1));
+        Assert.That(gameOnly.LeftOut, Is.EqualTo(0));
+
+        var withModsCapped = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Subtypes, "Verse.ThingComp", Limit: 2, IncludeMods: true));
+        Assert.That(withModsCapped.Ok, Is.True);
+        Assert.That(withModsCapped.Total, Is.EqualTo(3));
+        Assert.That(withModsCapped.Results, Has.Count.EqualTo(2));
+        Assert.That(withModsCapped.LeftOut, Is.EqualTo(1));
+        Assert.That(withModsCapped.Hint, Does.Contain("1 omitted"));
+    }
+}
