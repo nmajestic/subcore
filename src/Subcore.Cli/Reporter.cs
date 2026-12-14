@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Mods;
 
@@ -18,7 +19,8 @@ internal enum OutputMode
 }
 
 /// <summary>Shows the steps of one command on one mod.</summary>
-internal sealed class Reporter(string command, OutputMode mode)
+/// <param name="showJson">Takes the JSON object instead of standard output, for a command that runs on several mods.</param>
+internal sealed class Reporter(string command, OutputMode mode, Action<object>? showJson = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -29,8 +31,36 @@ internal sealed class Reporter(string command, OutputMode mode)
     private readonly List<(StepResult Result, double Seconds)> _steps = [];
     private readonly Stopwatch _total = Stopwatch.StartNew();
 
+    /// <summary>The errors with a message for the user. Any other exception is a bug in Subcore.</summary>
+    public static bool IsExpected(Exception e) => e is SubcoreException or IOException or UnauthorizedAccessException;
+
+    public static void WriteJson(object result) => Console.WriteLine(JsonSerializer.Serialize(result, Json));
+
     /// <summary>Runs the steps and shows them. Returns the exit code.</summary>
-    public int Run(ModTasks tasks, IEnumerable<StepResult> steps)
+    public int Run(Func<ModTasks> prepare, Func<ModTasks, IEnumerable<StepResult>> steps)
+    {
+        try
+        {
+            var tasks = prepare();
+            return Run(tasks, steps(tasks));
+        }
+        catch (Exception e) when (IsExpected(e))
+        {
+            return Error(e.Message);
+        }
+    }
+
+    /// <summary>Reports a problem that stopped the command, so JSON output is JSON even then.</summary>
+    public int Error(string message)
+    {
+        if (mode == OutputMode.Json)
+            ShowJson(mod: null, ok: false, message);
+        else
+            Console.Error.WriteLine($"error: {message}");
+        return 1;
+    }
+
+    private int Run(ModTasks tasks, IEnumerable<StepResult> steps)
     {
         if (mode == OutputMode.Full)
             tasks.Starting += step => Console.WriteLine($"== {step}");
@@ -50,16 +80,6 @@ internal sealed class Reporter(string command, OutputMode mode)
         else
             ShowSummary(tasks.Mod, ok);
         return ok ? 0 : 1;
-    }
-
-    /// <summary>Reports a problem that stopped the command, so JSON output is JSON even then.</summary>
-    public int Error(string message)
-    {
-        if (mode == OutputMode.Json)
-            ShowJson(mod: null, ok: false, message);
-        else
-            Console.Error.WriteLine($"error: {message}");
-        return 1;
     }
 
     private static void ShowStep(StepResult step)
@@ -97,23 +117,21 @@ internal sealed class Reporter(string command, OutputMode mode)
 
     private void ShowJson(ModRepo? mod, bool ok, string? error)
     {
-        Console.WriteLine(JsonSerializer.Serialize(
-            new
+        (showJson ?? WriteJson)(new
+        {
+            Command = command,
+            Mod = mod is null ? null : new { mod.PackageId, mod.Version, Path = mod.Root },
+            Ok = ok,
+            Error = error,
+            Steps = _steps.Select(step => new
             {
-                Command = command,
-                Mod = mod is null ? null : new { mod.PackageId, mod.Version, Path = mod.Root },
-                Ok = ok,
-                Error = error,
-                Steps = _steps.Select(step => new
-                {
-                    step.Result.Name,
-                    Status = step.Result.Status.ToString().ToLowerInvariant(),
-                    step.Result.Detail,
-                    step.Result.Output,
-                    step.Result.Warnings,
-                    step.Seconds,
-                }),
-            },
-            Json));
+                step.Result.Name,
+                Status = step.Result.Status.ToString().ToLowerInvariant(),
+                step.Result.Detail,
+                step.Result.Output,
+                step.Result.Warnings,
+                step.Seconds,
+            }),
+        });
     }
 }
