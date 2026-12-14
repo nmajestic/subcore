@@ -195,23 +195,50 @@ internal static class UpdateCommand
             return (full, Path.Combine(full, "bin"));
         }
 
-        string installDir = DefaultInstallDir(host);
+        string installDir = ResolveInstallDir(host);
         string binDir = Path.Combine(host.Home, ".local", "bin");
         return (installDir, binDir);
     }
 
-    private static string DefaultInstallDir(HostEnvironment host)
+    private static string ResolveInstallDir(HostEnvironment host)
     {
-        string? processDir = Path.GetDirectoryName(Environment.ProcessPath);
-        if (!string.IsNullOrEmpty(processDir))
+        if (host.Variable("SUBCORE_INSTALL_DIR") is { } envInstallDir && !string.IsNullOrWhiteSpace(envInstallDir))
+            return host.FullPath(envInstallDir, Environment.CurrentDirectory);
+
+        string? processPath = Environment.ProcessPath;
+        if (!string.IsNullOrEmpty(processPath))
         {
-            string normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(processDir))
-                .Replace('\\', '/');
-            if (normalized.EndsWith("/.local/lib/subcore", StringComparison.Ordinal))
-                return Path.GetFullPath(processDir);
+            string resolvedProcessPath = processPath;
+            try
+            {
+                resolvedProcessPath = File.ResolveLinkTarget(processPath, returnFinalTarget: true)?.FullName ?? processPath;
+            }
+            catch
+            {
+                // Fall back to the raw process path if link resolution fails.
+            }
+
+            string? processDir = Path.GetDirectoryName(resolvedProcessPath);
+            if (!string.IsNullOrEmpty(processDir))
+            {
+                string fullProcessDir = Path.GetFullPath(processDir);
+                string normalized = Path.TrimEndingDirectorySeparator(fullProcessDir).Replace('\\', '/');
+                bool isDevBuildOutput = normalized.Contains("/bin/Debug/", StringComparison.OrdinalIgnoreCase)
+                    || normalized.Contains("/bin/Release/", StringComparison.OrdinalIgnoreCase);
+                bool hasMcpSibling = File.Exists(Path.Combine(fullProcessDir, "subcore-mcp"));
+                bool isKnownInstallLayout = normalized.EndsWith("/.local/share/subcore", StringComparison.Ordinal)
+                    || normalized.EndsWith("/.local/lib/subcore", StringComparison.Ordinal)
+                    || Directory.Exists(Path.Combine(fullProcessDir, "link"));
+
+                if (!isDevBuildOutput && hasMcpSibling && isKnownInstallLayout)
+                    return fullProcessDir;
+            }
         }
 
-        return Path.Combine(host.Home, ".local", "lib", "subcore");
+        string dataHome = host.Variable("XDG_DATA_HOME") is { } dir && Path.IsPathRooted(dir)
+            ? dir
+            : Path.Combine(host.Home, ".local", "share");
+        return Path.Combine(dataHome, "subcore");
     }
 
     private static bool RefreshInstalledHosts(string installDir)

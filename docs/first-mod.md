@@ -17,7 +17,7 @@ This walkthrough mirrors Subcore's `/tutorial` skill: you will create an XML mod
 Create a minimal RimWorld 1.7 XML mod:
 
 ```bash
-subcore new --template xml --name "My First Mod" --author "YourName"
+subcore new "My First Mod" --template xml --author "YourName"
 ```
 
 This creates:
@@ -30,8 +30,8 @@ This creates:
 Instead of writing XML fields from memory, query RimWorld's vanilla defs using Subcore's def database:
 
 ```bash
-subcore def search "MealSimple"
-subcore def get MealSimple
+subcore def find "MealSimple"
+subcore def show MealSimple
 ```
 
 Look at the key tags:

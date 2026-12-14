@@ -521,10 +521,7 @@ public static class HarmonyPatchReader
         }
 
         AddDir(AppContext.BaseDirectory);
-
-        var harmonyLocation = typeof(HarmonyLib.Harmony).Assembly.Location;
-        if (!string.IsNullOrEmpty(harmonyLocation))
-            AddDir(Path.GetDirectoryName(harmonyLocation));
+        AddDir(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
 
         return dirs;
     }
