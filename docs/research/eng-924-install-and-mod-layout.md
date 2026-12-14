@@ -81,7 +81,7 @@ same format:
 |---|---|---|
 | `installdir` | `RimWorld` | Game folder is `<library>/steamapps/common/<installdir>` |
 | `buildid` | `27117547` | Steam build number (see [Version](#version-and-build-number)) |
-| `StateFlags` | `4` | `4` means fully installed. Anything else means an update or download is in progress, so warn the user |
+| `StateFlags` | `4` | A bit field. `4` alone means fully installed and up to date. Any other value means Steam has an update, download or validation pending, so warn the user |
 | `InstalledDepots` | six depots, five with a `dlcappid` | DLC cross-check (see [DLCs](#installed-dlcs)) |
 | `UserConfig` / `BetaKey` | `public` | A beta branch means a different game build. Report it in `subcore doctor` |
 
@@ -156,7 +156,7 @@ What each folder holds and how Subcore should read it:
   `World/`) next to `*.spv-cache` files, which are compiled SPIR-V caches. ShaderDefs in
   `Defs/ShaderDefs` and `Defs/Misc/ShaderTypeDefs` refer to them. The game looks for a `Shaders/`
   folder in every load folder of every mod (`Verse.ShaderDefRegistry`), so mods can ship GLSL
-  too.
+  too. No DLC ships a `Shaders/` folder in 1.7.5028.
 - **`Assets.zip`** holds the packed textures and sounds. See below.
 
 ### Packed assets (`Assets.zip`)
@@ -170,7 +170,7 @@ folder and has `Textures/...` and `Sounds/...` at the top level, mirroring a mod
 The format matters to tooling:
 
 - It is a normal zip directory, but entries use **Zstandard compression (zip method 93)**.
-  Python's `zipfile` and .NET's `ZipArchive` can list entries but cannot read them. Reading
+  Python's `zipfile` before 3.14 and .NET's `ZipArchive` can list entries but cannot read them. Reading
   contents needs a Zstandard-aware zip reader. `ZstdSharp` ships with the game; Subcore should
   take its own copy from NuGet.
 - Textures are stored pre-baked as `<original name>.dds.split`, for example
@@ -273,7 +273,7 @@ never invent one.
 
 The game refuses two mods with the same packageId, with one exception. A local mod and a Workshop
 mod may share one. The Workshop copy is then known internally as `<packageId>_steam`, and
-`IfModActive` and dependency checks ignore that suffix. Subcore's deploy and test-launch code must
+`IfModActive`, `IfModActiveAll` and `IfModNotActive` ignore that suffix. Subcore's deploy and test-launch code must
 handle a developer who has both the local and the published copy of a mod installed.
 
 ## Save data and config
@@ -284,8 +284,9 @@ The game's `Readme.txt` gives `~/.config/unity3d/Ludeon Studios/RimWorld/`, whic
 
 The `-savedatafolder=<path>` switch moves all of it. The game uses the value as given, so a
 relative path depends on the working directory, not on the game folder as `Readme.txt` claims.
-Subcore must always pass an absolute path. Subcore's test launches (ENG-936, ENG-939) should use this switch to point the game at a
-throwaway folder, so they never touch the player's real mod list or saves.
+Subcore must always pass an absolute path. Subcore's test launches (ENG-936, ENG-939) should
+use this switch to point the game at a throwaway folder, so they never touch the player's real
+mod list or saves.
 
 Subfolders on the test machine: `Config` (`ModsConfig.xml`, `Prefs.xml` and others), `Saves`,
 `Scenarios`, `Xenotypes`, `Logs`, `Crashes`, `ShaderCache`, `TextureCache`, `HardwareProfile`,
@@ -404,8 +405,9 @@ folders containing DLLs, 304 are `<X.Y>/Assemblies/`, 47 are under some other lo
 (`Common`, compatibility folders, nested version folders), and only 7 are at the mod root.
 
 **Rule for Subcore:** build output goes to `<mod>/1.7/Assemblies/`. `subcore check` warns
-about DLLs in any other load folder's `Assemblies/` for the current version, and about any
-DLL name that appears in two active load folders.
+when the same assembly name is loaded from two active load folders, and when a DLL sits in the
+mod root or `Common/`, because it then loads for every game version. DLLs in `IfModActive`
+compatibility folders are fine.
 
 ### Recommended layout
 
@@ -442,8 +444,10 @@ Notes:
   `<loadFolder>/Assets.zip` (the "build asset pack" option in the upload dialog, on by default).
   It can also leave the loose source textures out. `-BakeModAssetPacks=<mod folder>` does the
   same bake from the command line. ENG-987 should use that switch instead of baking itself.
-  Delete the generated `Assets.zip` files from the source tree, or ignore them in git, so an
-  old pack never hides an edited texture.
+  When a load folder has a pack, the game looks a texture up in the pack before the loose file.
+  Mod packs record stamps of their sources, but Subcore should not rely on that during
+  development. Never keep a generated `Assets.zip` in the source tree. Git-ignore it and let
+  `subcore package` or the upload build it.
 
 ## Detection summary
 
