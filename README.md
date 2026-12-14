@@ -32,6 +32,25 @@ An option beats a variable, and a variable beats the config file. The config fil
 }
 ```
 
+## Edit, deploy, test
+
+Save your changes, then run this in the mod's repo:
+
+```
+$ subcore deploy --launch --compact
+PASS deploy my.mod: build, test, hygiene, deploy (/games/SteamLibrary/steamapps/common/RimWorld/Mods/my.mod) (4.2s)
+PASS launch my.mod: map ready in 16.4s (pid 12345, profile default)
+my.mod: 1 error. The game (started 2030-01-02 10:00) is still running.
+
+my.mod:
+[1] Exception ticking Ann (at (10, 0, 12)): System.NullReferenceException: Object reference not set to an instance of an object.
+    at Verse.Thing.Destroy < MyMod.Trap.Spring (Trap.cs:12) < MyMod.Trap.Tick (Trap.cs:7)
+```
+
+It builds, tests and deploys the mod, restarts the test game with it, and shows the errors in the
+game's log. Fix the error and run it again, or add `--watch` to do this each time you save a file. See
+[Deploying and launching together](#deploying-and-launching-together).
+
 ## Working on a mod
 
 Run these in a mod's repo, or pass its folder. A mod repo is any folder with `About/About.xml`.
@@ -43,7 +62,7 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | `subcore format` | Formats the C# code. `--check` only reports. |
 | `subcore check` | Checks formatting, shaders, the build, the tests and the DLLs that ship. Use it as the CI gate. |
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
-| `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
+| `subcore deploy` | Builds and tests, then installs the mod in the game. `--launch` also restarts the test game. See [Deploying a mod](#deploying-a-mod). |
 | `subcore launch` | Starts a test game with the deployed mod. See [Launching a test game](#launching-a-test-game). |
 
 `subcore log` shows the errors of the last test game, and `subcore stop` closes it. See
@@ -117,11 +136,12 @@ folders to leave out in the [config file](#configuration):
 loaded, and prints one line:
 
 ```
-PASS launch mymod: map ready in 16.4s (pid 12345, profile default)
+PASS launch my.mod: map ready in 16.4s (pid 12345, profile default)
 ```
 
-It launches the copy in the game's `Mods` folder, so run `subcore deploy` first. It refuses to launch
-when `mods_dir` points to another folder, because the game does not read that.
+It launches the copy in the game's `Mods` folder, so run `subcore deploy` first, or do both with
+[`subcore deploy --launch`](#deploying-and-launching-together). It refuses to launch when `mods_dir`
+points to another folder, because the game does not read that.
 
 The mods the mod depends on, its load order and the DLCs are worked out for you. Subcore adds one mod
 of its own, Subcore Link, which reports when the game is ready.
@@ -164,6 +184,39 @@ A profile is a named test setup with extra mods to load. Add profiles to the
 Each profile has its own game settings, saves and logs, in `~/.cache/subcore/profiles`. Without
 `--profile` the name is `default`, which you can also add to the file.
 
+## Deploying and launching together
+
+`subcore deploy --launch` does what `subcore deploy`, `subcore launch --restart` and `subcore log` do,
+one after the other. The log is read five seconds after the map is ready, or one second after the menu
+is with `--no-map`. For errors that come later, run `subcore log` again. The game stays open until the
+next launch or `subcore stop`, but Ctrl+C before the log is shown closes it.
+
+It takes all options of `deploy` except `--all`, because it works on one mod. From
+[`launch`](#launching-a-test-game) it takes `--no-map`, `--profile`, `--strict`, `--window` and
+`--timeout`, which only work together with `--launch`.
+
+The test game that is running is only closed when the new one can start:
+
+| What goes wrong | What happens to the games | Exit code |
+| --- | --- | --- |
+| The profile does not exist, or `mods_dir` is not the game's `Mods` folder | Nothing is built, and the running game stays open. | 1 |
+| The mod does not build | The running game stays open. | 2 |
+| The tests, the check of the DLLs or the install fails | The running game stays open. | 1 |
+| A mod that yours depends on is not installed, or `--strict` finds a mod that does not support 1.7 | The mod is deployed, but the running game stays open. | 1 |
+| The game does not start, crashes while it loads, or is not ready in time | The running game was closed, and the new one is closed too. | 3 |
+| The log has errors of your mod, or the game crashes just after it is ready | The new game stays open, unless it crashed. | 4 |
+
+When the game starts but does not get ready, Subcore shows what went wrong and also the errors in its
+log, which often say why.
+
+With `--watch` Subcore deploys and restarts the game each time you save a file:
+
+- A change you save while the game loads is not lost. The game finishes loading first, then Subcore
+  deploys the change and restarts the game.
+- After a failed build the game from before stays open, and Subcore waits for the next change. It also
+  keeps watching when something else fails, and the table says which game is open then.
+- Ctrl+C ends the watch and closes the game it started, also while that loads.
+
 ## Reading the game's log
 
 `subcore log` shows what went wrong in the last test game. It only prints errors and warnings, and
@@ -186,7 +239,8 @@ other.mod:
 
 An item without `warning:` is an error. The line below it is the code to look at: the mod's own
 methods and the game method they called, where `<` means "called by". A crash, or the game dropping
-the mod list, comes first as the root cause.
+the mod list, comes first as the root cause. To see the file and line of your methods, set
+`<DebugType>embedded</DebugType>` in the mod's project, because a deploy leaves `.pdb` files out.
 
 Errors that differ only in numbers, ids or the names of things in the game are one item, marked
 `similar`. The output fits on about one screen. When there is more, the last line says what was left
@@ -228,7 +282,7 @@ Every command uses the same exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder, or a wrong command line |
+| 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder or dependency, or a wrong command line |
 | 2 | The mod does not build |
 | 3 | The game did not start, did not finish loading, or crashed or was killed during `launch --wait` |
 | 4 | The game's log has errors of the mod under test, or the game crashed or dropped the mod list |
@@ -241,6 +295,9 @@ when it cannot start or keep watching.
 `log` gives 4 whichever items you ask for, and also while the game still runs. Errors of other mods,
 and errors that nothing connects to a mod, are only counted.
 
+`deploy --launch` uses the codes of all three commands it stands for. The
+[table above](#deploying-and-launching-together) says when it gives which.
+
 Every command takes `--json`. It then prints one JSON object on standard output and nothing else,
 even when the command line is wrong. `deploy --watch` prints one object per deploy, each on its own
 line, and `log --follow` prints one per new problem and then the result. Every object has these keys:
@@ -249,7 +306,7 @@ line, and `log --follow` prints one per new problem and then the result. Every o
 | --- | --- |
 | `command` | The command's name, or null when you did not name one that exists |
 | `ok` | Whether everything worked |
-| `error` | The problem that stopped the command, or null. A step that fails is not here but in `steps`. |
+| `error` | The problem that stopped the command, or null. A step that fails is not here but in `steps`, and errors in the game's log are in `log`. |
 
 The rest depends on the command:
 
@@ -265,11 +322,14 @@ The rest depends on the command:
   `started`, `counts`, `items`, `left_out` (how many items did not fit) and `engine` (how many messages
   each part of the engine logged). An item has a `number`, `count`, `severity`, `root_cause`, `mod`,
   `message` and `stack`. `--full` and `--follow` have one `item` instead.
+- `deploy --launch` adds `launch` and `log` next to `mod` and `steps`, with the keys that `launch` and
+  `log` add themselves. Both are null when the deploy failed. `log` is also null when the game did not
+  start or wrote no log. With `--watch` each object comes when its launch is done.
 - `stop` adds `games`. Each has a `profile`, an `outcome` (`normal`, `forced` or `crashed`), the path of
   the `crash_report` or null, and `crash_killed`, which is true when a crashed game had to be killed.
 
-An error that comes before the command starts, such as a wrong command line, has only the first three
-keys.
+An error that comes before the command starts, such as a wrong command line or a profile that does not
+exist, has only the first three keys.
 
 ## Development
 

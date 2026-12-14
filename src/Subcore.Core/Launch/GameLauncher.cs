@@ -36,6 +36,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         var run = new TestRun(mod.PackageId, [.. order.Mods.Select(active => new LogMod(active.PackageId, active.Name, active.Root))]);
 
         // Only now, so a mistake in what to launch does not cost the running game.
+        ThrowIfInterrupted(stop);
         if (options.Restart)
         {
             foreach (var running in TestProfile.Running(host))
@@ -97,15 +98,24 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             throw new LaunchException("The game did not close normally, so it crashed or was killed.", game.Profile.PlayerLog);
     }
 
+    /// <summary>The mods folder of the game.</summary>
+    /// <exception cref="SubcoreException">Mods are deployed to another one, which the game does not read.</exception>
+    public static string GameModsDir(PathResolver paths)
+    {
+        // Both can be the same folder through a link. One that does not exist yet has no links.
+        var modsDir = Path.Combine(paths.GameDir().Path, "Mods");
+        var (configured, source) = paths.ModsDir();
+        configured = Path.TrimEndingDirectorySeparator(configured);
+        var same = configured == modsDir || (Directory.Exists(modsDir) && ModInstaller.RealPath(configured) == ModInstaller.RealPath(modsDir));
+        if (!same)
+            throw new SubcoreException(
+                $"Mods are deployed to {configured} (from {source}), but the game only reads {modsDir}. Deploy there to launch a mod.");
+        return modsDir;
+    }
+
     private ResolvedOrder Resolve(ModRepo mod, string gameDir, IReadOnlyList<string> extraMods, bool strict)
     {
-        // The game only reads its own mods folder. A copy in there would be an old one when deploys go elsewhere.
-        var modsDir = Path.Combine(gameDir, "Mods");
-        if (paths.ModsDir() is var configured && ModInstaller.RealPath(Path.TrimEndingDirectorySeparator(configured.Path)) != ModInstaller.RealPath(modsDir))
-            throw new SubcoreException(
-                $"Mods are deployed to {configured.Path} (from {configured.Source}), but the game only reads {modsDir}. Deploy there to launch a mod.");
-
-        LinkMod.Install(modsDir);
+        LinkMod.Install(GameModsDir(paths));
         var catalog = ModCatalog.Load(gameDir);
         if (catalog.Find(mod.PackageId)?.Source != ModSource.Local)
             throw new SubcoreException(
@@ -128,8 +138,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
 
         profile.Write([.. order.Mods.Select(mod => mod.ActiveId)], order.KnownExpansions, game.Version);
         run.Save(profile);
-        if (stop.IsCancellationRequested)
-            throw new SubcoreException("Interrupted before the game was started.");
+        ThrowIfInterrupted(stop);
 
         // A crash dialog would keep a game that nobody looks at open.
         List<string> args = ["-NoCrashDialog"];
@@ -194,6 +203,12 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             if (stop.WaitHandle.WaitOne(PollInterval))
                 throw new SubcoreException("Interrupted while the game was loading, so the game was closed.");
         }
+    }
+
+    private static void ThrowIfInterrupted(CancellationToken stop)
+    {
+        if (stop.IsCancellationRequested)
+            throw new SubcoreException("Interrupted before the game was started.");
     }
 
     private void RequireNoGame(TestProfile? except = null)

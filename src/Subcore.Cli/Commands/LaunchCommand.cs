@@ -1,7 +1,7 @@
 using System.CommandLine;
-using System.Runtime.InteropServices;
 using Subcore.Core.Configuration;
 using Subcore.Core.Launch;
+using Subcore.Core.Mods;
 
 namespace Subcore.Cli.Commands;
 
@@ -47,78 +47,108 @@ internal static class LaunchCommand
         });
     }
 
+    /// <summary>The options that <c>deploy --launch</c> takes too. It always restarts, and <c>--watch</c> is its way to keep running.</summary>
+    public static IReadOnlyList<Option> Shared { get; } = [NoMap, Profile, Strict, Window, Timeout];
+
+    /// <summary>
+    /// How long <c>deploy --launch</c> lets the game run before it reads the log. Five seconds on a map are
+    /// about 300 ticks. Nothing ticks in the menu, so there it only has to write what it has logged.
+    /// </summary>
+    public static TimeSpan TimeBeforeLog(ParseResult args) => TimeSpan.FromSeconds(args.GetValue(NoMap) ? 1 : 5);
+
     public static Command Create()
     {
         var command = new Command("launch", "Start a test game with the deployed mod, and wait until it has loaded.")
         {
-            ModCommands.Folder, NoMap, Profile, Strict, Restart, Window, Timeout, Wait,
+            ModCommands.Folder,
         };
-        command.SetAction(Launch);
+        foreach (var option in Shared.Concat([Restart, Wait]))
+            command.Options.Add(option);
+        command.SetAction(args =>
+        {
+            using var signals = new StopSignals();
+            var result = Launch(args, ModCommands.FindMod(args), args.GetValue(Restart), signals.Token);
+            return Reporter.For(args).Finish(text: null, result.Details, result.ExitCode, result.Failure?.Message);
+        });
         return command;
     }
 
-    private static int Launch(ParseResult args)
+    /// <summary>Finds mistakes in the setup that would stop a launch after a deploy, so they do not cost a build first.</summary>
+    public static void CheckSetup(ParseResult args)
     {
-        var mod = ModCommands.FindMod(args);
+        var profile = args.GetValue(Profile)!;
+        _ = GlobalOptions.Config().Profile(profile);
+        _ = TestProfile.Open(HostEnvironment.Current, profile);
+        _ = GameLauncher.GameModsDir(GlobalOptions.Paths(args));
+    }
+
+    /// <summary>Launches the game as the command line says. Prints that it is ready, and any warnings, unless the output is JSON.</summary>
+    public static LaunchResult Launch(ParseResult args, ModRepo mod, bool restart, CancellationToken stop)
+    {
         var options = new LaunchOptions
         {
             Profile = args.GetValue(Profile)!,
             Map = !args.GetValue(NoMap),
             Strict = args.GetValue(Strict),
-            Restart = args.GetValue(Restart),
+            Restart = restart,
             ShowWindow = args.GetValue(Window) == "visible",
             Timeout = TimeSpan.FromSeconds(args.GetValue(Timeout)),
         };
 
         var json = GlobalOptions.WantsJson(args);
         var warnings = new List<string>();
-        var launcher = new GameLauncher(HostEnvironment.Current, GlobalOptions.Config(), GlobalOptions.Paths(args), warning =>
-        {
-            warnings.Add(warning);
-            if (!json)
-                Console.Error.WriteLine($"warning: {warning}");
-        });
-
-        // Nobody can see or hear a test game, so it must not stay behind when the launch is interrupted.
-        using var stop = new CancellationTokenSource();
-        using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
-        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-        using var hangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop);
-
         LaunchedGame? game = null;
         try
         {
-            game = launcher.Launch(mod, options, stop.Token);
+            var launcher = new GameLauncher(HostEnvironment.Current, GlobalOptions.Config(), GlobalOptions.Paths(args), warning =>
+            {
+                warnings.Add(warning);
+                if (!json)
+                    Console.Error.WriteLine($"warning: {warning}");
+            });
+            game = launcher.Launch(mod, options, stop);
             if (!json)
                 Console.WriteLine(
                     $"PASS launch {mod.FolderName}: {(options.Map ? "map" : "menu")} ready in {game.LoadSeconds:0.0}s (pid {game.Pid}, profile {options.Profile})");
             if (args.GetValue(Wait))
-                launcher.WaitForExit(game, stop.Token);
-            return Reporter.For(args).Finish(text: null, Details());
+                launcher.WaitForExit(game, stop);
+            return new LaunchResult(mod, options.Profile, warnings, game, Failure: null);
         }
         catch (Exception e) when (Reporter.IsExpected(e))
         {
-            var failure = e as LaunchException;
-            return Reporter.For(args).Finish(
-                text: null, Details(failure), failure is null ? ExitCodes.Failure : ExitCodes.LaunchFailed, e.Message);
+            return new LaunchResult(mod, options.Profile, warnings, game, e);
         }
+    }
+}
 
-        void Stop(PosixSignalContext signal)
+/// <param name="Game">The game that got ready. It may have crashed since then.</param>
+/// <param name="Failure">What went wrong, if something did.</param>
+internal sealed record LaunchResult(ModRepo Mod, string Profile, IReadOnlyList<string> Warnings, LaunchedGame? Game, Exception? Failure)
+{
+    public int ExitCode => Failure switch
+    {
+        null => ExitCodes.Success,
+        LaunchException => ExitCodes.LaunchFailed,
+        _ => ExitCodes.Failure,
+    };
+
+    /// <summary>The launch for JSON output.</summary>
+    public object Details
+    {
+        get
         {
-            signal.Cancel = true;
-            stop.Cancel();
+            var failure = Failure as LaunchException;
+            return new
+            {
+                Mod = new { Mod.PackageId, Mod.Version, Path = Mod.Root },
+                Profile,
+                Game?.Pid,
+                Game?.LoadSeconds,
+                Log = failure?.Log ?? Game?.Profile.PlayerLog,
+                failure?.CrashReport,
+                Game?.ActiveMods,
+                Warnings,
+            };
         }
-
-        object Details(LaunchException? failure = null) => new
-        {
-            Mod = new { mod.PackageId, mod.Version, Path = mod.Root },
-            options.Profile,
-            game?.Pid,
-            game?.LoadSeconds,
-            Log = failure?.Log ?? game?.Profile.PlayerLog,
-            failure?.CrashReport,
-            game?.ActiveMods,
-            Warnings = warnings,
-        };
     }
 }

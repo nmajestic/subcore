@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Subcore.Core.Configuration;
 using Subcore.Core.Launch;
 
@@ -64,6 +65,23 @@ public sealed class RunLog
             ?? _run.Mods.FirstOrDefault(mod => Same(mod.Name, name)))?.PackageId
         ?? throw new SubcoreException(
             $"No mod called '{name}' was active in this run. Active: {string.Join(", ", _run.Mods.Select(mod => mod.PackageId))}");
+
+    /// <summary>
+    /// Like <see cref="Read"/>, but first lets the game run for a while, or until it ends. Use this right
+    /// after the game got ready, when most errors of a mod's running code are still to come.
+    /// </summary>
+    public LogSummary ReadAfter(TimeSpan wait, CancellationToken stop)
+    {
+        var time = Stopwatch.StartNew();
+        while (_profile.InUse && time.Elapsed < wait)
+        {
+            var remaining = wait - time.Elapsed;
+            if (stop.WaitHandle.WaitOne(remaining < Poll ? remaining : Poll))
+                break;
+        }
+
+        return Read();
+    }
 
     /// <summary>The run so far, or all of it when the game has ended.</summary>
     public LogSummary Read()

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using NUnit.Framework;
 
@@ -106,20 +105,18 @@ public class CliTests
         }
     }
 
-    private (int ExitCode, string Output) Run(params string[] args)
+    [Test]
+    public void Compact_warnings_are_not_written_to_standard_output()
     {
-        var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "subcore.dll"), .. args])
-        {
-            RedirectStandardOutput = true,
-        };
-        // Keeps the user's own config file and test games out of the tests.
-        start.Environment["XDG_CONFIG_HOME"] = _temp;
-        start.Environment["XDG_CACHE_HOME"] = _temp;
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        return (process.ExitCode, output);
+        Write("About/About.xml", "<ModMetaData><packageId>test.mod</packageId></ModMetaData>");
+
+        var (exitCode, output) = Run("check", _temp, "--compact");
+
+        Assert.That(exitCode, Is.Zero, output);
+        Assert.That(output, Does.Not.Contain("warning:"));
     }
+
+    private (int ExitCode, string Output) Run(params string[] args) => Cli.Run(_temp, args);
 
     private void Write(string path, string text)
     {
