@@ -1,6 +1,4 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
-using Microsoft.Win32.SafeHandles;
 
 namespace Subcore.Core.Mods;
 
@@ -35,7 +33,8 @@ public static class ModInstaller
 
         // One deploy at a time per mods folder. Whoever has the lock knows that a work folder
         // was left by a run that died, because a run that is alive would still have the lock.
-        using var handle = Lock(modsDir);
+        // A lock on the folder itself leaves no lock file behind.
+        using var handle = FileLock.WaitForFolder(modsDir);
         CleanUp(modsDir);
 
         var target = Path.Combine(modsDir, mod.FolderName);
@@ -177,24 +176,4 @@ public static class ModInstaller
         var full = Path.Combine(RealPath(parent), Path.GetFileName(path));
         return new DirectoryInfo(full).ResolveLinkTarget(returnFinalTarget: true) is { } target ? RealPath(target.FullName) : full;
     }
-
-    // A lock on the folder itself leaves no lock file behind, and the system releases it when the
-    // process dies. .NET can only lock files.
-    private static SafeFileHandle Lock(string folder)
-    {
-        const int closeOnExec = 0x80000, exclusive = 2;
-        var handle = open(folder, closeOnExec);
-        if (!handle.IsInvalid && flock(handle, exclusive) == 0)
-            return handle;
-
-        var error = Marshal.GetLastPInvokeErrorMessage();
-        handle.Dispose();
-        throw new IOException($"Could not lock {folder}: {error}");
-    }
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern SafeFileHandle open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern int flock(SafeFileHandle handle, int operation);
 }
