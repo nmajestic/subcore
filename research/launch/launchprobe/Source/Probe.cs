@@ -1,19 +1,19 @@
 using System;
 using Verse;
 
-namespace SubcoreProbe
+namespace SubcoreLaunchProbe
 {
     // Log lines the launcher waits for. Keep these strings stable: the
     // launcher matches them literally.
     internal static class Markers
     {
-        public const string DefsLoaded = "[SubcoreProbe] defs-loaded";
-        public const string MapReady = "[SubcoreProbe] map-ready";
-        public const string Quitting = "[SubcoreProbe] quitting";
+        public const string DefsLoaded = "[SubcoreLaunchProbe] defs-loaded";
+        public const string MapReady = "[SubcoreLaunchProbe] map-ready";
+        public const string Quitting = "[SubcoreLaunchProbe] quitting";
 
         // Set by the launcher. When "1", the probe quits the game as soon as
         // the first map is live, through the game's own shutdown path.
-        public const string QuitEnv = "SUBCORE_PROBE_QUIT";
+        public const string QuitEnv = "SUBCORE_LAUNCHPROBE_QUIT";
     }
 
     // Runs once after all defs are loaded and the main menu is about to show.

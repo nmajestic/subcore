@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <packageId>subcore.probe</packageId>
-  <name>Subcore Probe</name>
+  <packageId>subcore.launchprobe</packageId>
+  <name>Subcore Launch Probe</name>
   <author>Subcore</author>
   <supportedVersions>
     <li>1.7</li>

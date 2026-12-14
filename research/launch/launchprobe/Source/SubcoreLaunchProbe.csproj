@@ -8,8 +8,8 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <AssemblyName>SubcoreProbe</AssemblyName>
-    <RootNamespace>SubcoreProbe</RootNamespace>
+    <AssemblyName>SubcoreLaunchProbe</AssemblyName>
+    <RootNamespace>SubcoreLaunchProbe</RootNamespace>
     <OutputPath>../1.7/Assemblies/</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
