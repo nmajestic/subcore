@@ -72,11 +72,34 @@ public class DefValidatorTests
                     [MustTranslate]
                     public string label = "defaultLabel";
 
+                    [MustTranslate]
+                    public string description;
+
                     [Unsaved]
                     public int shortHash;
                 }
 
-                public class ThingDef : Def
+                public class GraphicData
+                {
+                    public string texPath;
+                    public Type graphicClass;
+                }
+
+                public class ThingCategoryDef : Def
+                {
+                }
+
+                public abstract class BuildableDef : Def
+                {
+                    public GraphicData graphicData;
+                }
+
+                public class TerrainDef : BuildableDef
+                {
+                    public bool passable = true;
+                }
+
+                public class ThingDef : BuildableDef
                 {
                     [LoadAlias("oldMass")]
                     public float mass = 1.5f;
@@ -93,11 +116,22 @@ public class DefValidatorTests
 
                     public List<RimWorld.StatModifier> statBases = new List<RimWorld.StatModifier>();
 
+                    public List<ThingCategoryDef> thingCategories = new List<ThingCategoryDef>();
+
                     public List<CompProperties> comps = new List<CompProperties>();
 
                     public ThingDef linkedDef;
 
+                    public BuildableDef buildableRef;
+
+                    public List<BuildableDef> buildables = new List<BuildableDef>();
+
                     public Type thingClass;
+                }
+
+                public class SongDef : Def
+                {
+                    public string clipPath;
                 }
 
                 public class RecipeDef : Def
@@ -466,6 +500,261 @@ public class DefValidatorTests
 
         var warningsWithDep = reportWithDep.Files.SelectMany(f => f.Warnings).Where(w => w.Code == "undeclared_dlc_dep").ToList();
         Assert.That(warningsWithDep, Is.Empty);
+    }
+
+    [Test]
+    public void Validate_accepts_abstract_base_def_refs_implied_defs_and_songdef_clippath_while_still_catching_fake_implied_refs()
+    {
+        using var mapper = new DefFieldMapper(_handle);
+        var activePkgs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ludeon.rimworld",
+            "ludeon.rimworld.ideology",
+            "test.edgecases"
+        };
+
+        var loadOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ludeon.rimworld"] = 0,
+            ["ludeon.rimworld.ideology"] = 1,
+            ["test.edgecases"] = 2
+        };
+
+        var defs = new List<RawDefRow>
+        {
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                1,
+                """
+                <ThingDef>
+                  <defName>Human</defName>
+                  <label>human</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                10,
+                """
+                <ThingDef>
+                  <defName>Steel</defName>
+                  <label>steel</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                18,
+                """
+                <ThingDef>
+                  <defName>Granite</defName>
+                  <label>granite</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                26,
+                """
+                <TerrainDef>
+                  <defName>Bridge</defName>
+                  <label>bridge</label>
+                </TerrainDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                34,
+                """
+                <ThingDef>
+                  <defName>SharedOverrideDef</defName>
+                  <label>core version</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/CoreAbstract.xml",
+                1,
+                """
+                <ThingDef Name="CoreSharedBase" Abstract="True" ParentName="DlcBase">
+                  <linkedDef>DlcOnlyItem</linkedDef>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld.ideology",
+                "Defs/Ideology.xml",
+                1,
+                """
+                <ThingDef Name="DlcBase" Abstract="True">
+                  <stackable>false</stackable>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld.ideology",
+                "Defs/Ideology.xml",
+                8,
+                """
+                <ThingDef>
+                  <defName>DlcOnlyItem</defName>
+                  <label>dlc only</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld.ideology",
+                "Defs/Ideology.xml",
+                15,
+                """
+                <ThingDef>
+                  <defName>SharedOverrideDef</defName>
+                  <label>ideology override</label>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "test.edgecases",
+                "Defs/ValidEdgeCases.xml",
+                1,
+                """
+                <ThingDef>
+                  <defName>EdgeCase_Valid</defName>
+                  <label>valid edge cases</label>
+                  <buildableRef>Bridge</buildableRef>
+                  <buildables>
+                    <li>Steel</li>
+                    <li>Bridge</li>
+                    <li>Blueprint_Install_Steel</li>
+                    <li>FlagstoneGranite</li>
+                    <li>Granite_Rough</li>
+                  </buildables>
+                  <linkedDef>Meat_Human</linkedDef>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "test.edgecases",
+                "Defs/Songs.xml",
+                1,
+                """
+                <SongDef>
+                  <clipPath>Music/MainTheme</clipPath>
+                </SongDef>
+                """),
+            MakeRawDef(
+                "test.edgecases",
+                "Defs/InvalidEdgeCases.xml",
+                1,
+                """
+                <ThingDef>
+                  <label>missing defName on ThingDef</label>
+                  <linkedDef>Meat_NonExistent</linkedDef>
+                  <buildableRef>FlagstoneNonExistent</buildableRef>
+                </ThingDef>
+                """)
+        };
+
+        // Core should have zero errors and zero undeclared_dlc_dep warnings for CoreSharedBase or SharedOverrideDef
+        var coreReport = DefValidator.Validate(
+            defs,
+            mapper,
+            activePkgs,
+            targetModPackageId: "ludeon.rimworld",
+            loadOrderByPackageId: loadOrder);
+
+        Assert.That(coreReport.Ok, Is.True, DefValidator.FormatReport(coreReport));
+        Assert.That(coreReport.WarningCount, Is.EqualTo(0));
+
+        // Target mod should pass BuildableDef (ThingDef + TerrainDef), Meat_Human, FlagstoneGranite,
+        // Blueprint_Install_Steel, Granite_Rough, and SongDef with <clipPath>, while still catching
+        // Meat_NonExistent, FlagstoneNonExistent, and missing <defName> on ThingDef.
+        var modReport = DefValidator.Validate(
+            defs,
+            mapper,
+            activePkgs,
+            targetModPackageId: "test.edgecases",
+            loadOrderByPackageId: loadOrder);
+
+        Assert.That(modReport.Ok, Is.False);
+        var modErrors = modReport.Files.SelectMany(f => f.Errors).ToList();
+
+        Assert.That(modErrors.Any(e => e.File == "Defs/ValidEdgeCases.xml"), Is.False);
+        Assert.That(modErrors.Any(e => e.File == "Defs/Songs.xml"), Is.False);
+        Assert.That(modErrors.Any(e => e.Code == "missing_def_name" && e.File == "Defs/InvalidEdgeCases.xml"), Is.True);
+        Assert.That(modErrors.Any(e => e.Code == "missing_def_ref" && e.Message.Contains("Meat_NonExistent")), Is.True);
+        Assert.That(modErrors.Any(e => e.Code == "missing_def_ref" && e.Message.Contains("FlagstoneNonExistent")), Is.True);
+    }
+
+    [Test]
+    public void CheckDefs_and_TestPatches_load_explicit_target_mod_under_no_mods()
+    {
+        var xmlOnlyRoot = Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", "..", "fixtures", "XmlOnly"));
+        Assert.That(Directory.Exists(xmlOnlyRoot), Is.True, $"Expected XmlOnly fixture at {xmlOnlyRoot}");
+
+        var gameDbPath = Path.Combine(_tempDir, "game-defs-nomods.db");
+        var coreSource = new DefSourceRow(
+            "ludeon.rimworld",
+            "Core",
+            "core",
+            Path.Combine(_tempDir, "Core"),
+            0,
+            "hash",
+            DateTimeOffset.UtcNow);
+
+        var coreDefs = new List<RawDefRow>
+        {
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Core.xml",
+                1,
+                """
+                <ThingDef Name="ResourceBase" Abstract="True">
+                  <stackable>true</stackable>
+                </ThingDef>
+                """),
+            MakeRawDef(
+                "ludeon.rimworld",
+                "Defs/Categories.xml",
+                1,
+                """
+                <ThingCategoryDef>
+                  <defName>Manufactured</defName>
+                  <label>manufactured</label>
+                </ThingCategoryDef>
+                """)
+        };
+
+        using (var conn = DefDatabaseSchema.Open(gameDbPath))
+        {
+            DefDatabaseSchema.Initialize(conn);
+            DefDatabaseSchema.InsertSourceBatch(conn, coreSource, coreDefs, [], [], []);
+        }
+
+        var defHandle = new DefDatabaseHandle("synthetic-nomods", gameDbPath, null, [coreSource]);
+
+        var patchReport = DefQueryService.TestPatches(
+            defHandle,
+            new PatchEngine(),
+            targetModPackageId: "subcore.fixture.xmlonly",
+            targetModName: "Subcore Fixture: XML Only",
+            targetModRoot: xmlOnlyRoot,
+            singlePatchFilePath: null,
+            includeMods: false);
+
+        Assert.That(patchReport.Ok, Is.True);
+        Assert.That(patchReport.TotalOperations, Is.EqualTo(1));
+        Assert.That(patchReport.SucceededOperations, Is.EqualTo(1));
+        Assert.That(patchReport.Files, Has.Count.EqualTo(1));
+        Assert.That(patchReport.Files[0].Operations[0].BeforeSnippet, Does.Contain("<MarketValue>1</MarketValue>"));
+        Assert.That(patchReport.Files[0].Operations[0].AfterSnippet, Does.Contain("<MarketValue>2</MarketValue>"));
+
+        var checkReport = DefQueryService.CheckDefs(
+            defHandle,
+            _handle,
+            targetModPackageId: "subcore.fixture.xmlonly",
+            targetModRoot: xmlOnlyRoot,
+            includeMods: false);
+
+        Assert.That(checkReport.Ok, Is.True, DefValidator.FormatReport(checkReport));
+        Assert.That(checkReport.DefsChecked, Is.EqualTo(1));
+        Assert.That(checkReport.ErrorCount, Is.EqualTo(0));
     }
 
     private static RawDefRow MakeRawDef(string modPackageId, string sourceFile, int startLine, string rawXml)

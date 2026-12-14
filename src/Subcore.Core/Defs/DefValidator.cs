@@ -24,6 +24,11 @@ public static class DefValidator
         DefTypeSchema? Schema,
         string RootDefTypeKey);
 
+    private sealed record GlobalDefEntry(
+        string RootDefTypeKey,
+        string? ConcreteTypeId,
+        string ModPackageId);
+
     private sealed class ValidationUniverse
     {
         public required HashSet<string> ActivePackageIds { get; init; }
@@ -33,7 +38,10 @@ public static class DefValidator
         public required Dictionary<string, RawDefRow> ParentByInsensitiveName { get; init; }
         public required Dictionary<(string RootDefTypeKey, string DefName), List<RawDefRow>> DefsByRootTypeAndName { get; init; }
         public required Dictionary<string, HashSet<string>> DefNamesByRootType { get; init; }
-        public required Dictionary<string, List<(string RootDefTypeKey, string ModPackageId)>> DefsByNameGlobal { get; init; }
+        public required Dictionary<string, List<GlobalDefEntry>> DefsByNameGlobal { get; init; }
+        public required HashSet<string> AllActiveDefNames { get; init; }
+        public required Dictionary<string, int> LoadOrderByPackageId { get; init; }
+        public required Dictionary<(string ActualTypeId, string ExpectedTypeId), bool> AssignabilityCache { get; init; }
         public required HashSet<string> KnownDefTypeNames { get; init; }
         public required DefFieldMapper Mapper { get; init; }
     }
@@ -48,7 +56,8 @@ public static class DefValidator
         IReadOnlySet<string> activePackageIds,
         string? targetModPackageId = null,
         IReadOnlySet<string>? declaredDependencies = null,
-        IReadOnlySet<string>? dlcPackageIds = null)
+        IReadOnlySet<string>? dlcPackageIds = null,
+        IReadOnlyDictionary<string, int>? loadOrderByPackageId = null)
     {
         ArgumentNullException.ThrowIfNull(allActiveDefs);
         ArgumentNullException.ThrowIfNull(mapper);
@@ -80,11 +89,22 @@ public static class DefValidator
         var parentByInsensitiveName = new Dictionary<string, RawDefRow>(StringComparer.OrdinalIgnoreCase);
         var defsByRootTypeAndName = new Dictionary<(string RootDefTypeKey, string DefName), List<RawDefRow>>();
         var defNamesByRootType = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var defsByNameGlobal = new Dictionary<string, List<(string RootDefTypeKey, string ModPackageId)>>(StringComparer.Ordinal);
+        var defsByNameGlobal = new Dictionary<string, List<GlobalDefEntry>>(StringComparer.Ordinal);
+        var allActiveDefNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loadOrderMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var hasExplicitLoadOrder = loadOrderByPackageId is not null;
+        if (loadOrderByPackageId is not null)
+        {
+            foreach (var kvp in loadOrderByPackageId)
+                loadOrderMap[kvp.Key] = kvp.Value;
+        }
         var knownDefTypeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in allActiveDefs)
         {
+            if (!hasExplicitLoadOrder && !loadOrderMap.ContainsKey(row.ModPackageId))
+                loadOrderMap[row.ModPackageId] = loadOrderMap.Count;
+
             XElement root;
             try
             {
@@ -153,7 +173,8 @@ public static class DefValidator
                     globalList = [];
                     defsByNameGlobal[defName] = globalList;
                 }
-                globalList.Add((rootDefTypeKey, row.ModPackageId));
+                globalList.Add(new GlobalDefEntry(rootDefTypeKey, schema?.TypeId, row.ModPackageId));
+                allActiveDefNames.Add(defName);
             }
         }
 
@@ -167,6 +188,9 @@ public static class DefValidator
             DefsByRootTypeAndName = defsByRootTypeAndName,
             DefNamesByRootType = defNamesByRootType,
             DefsByNameGlobal = defsByNameGlobal,
+            AllActiveDefNames = allActiveDefNames,
+            LoadOrderByPackageId = loadOrderMap,
+            AssignabilityCache = new Dictionary<(string ActualTypeId, string ExpectedTypeId), bool>(),
             KnownDefTypeNames = knownDefTypeNames,
             Mapper = mapper
         };
@@ -224,10 +248,9 @@ public static class DefValidator
         for (var i = 0; i < relevantSources.Count; i++)
             loadOrderByPkg[relevantSources[i].ModPackageId] = i;
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a, b, loadOrderByPkg));
-
         HashSet<string>? declaredDependencies = null;
         var effectiveTargetPkg = targetModPackageId;
+        string? targetModName = null;
 
         if (!string.IsNullOrWhiteSpace(targetModRoot))
         {
@@ -240,6 +263,8 @@ public static class DefValidator
                     if (string.IsNullOrWhiteSpace(effectiveTargetPkg))
                         effectiveTargetPkg = TrimOrNull(aboutRoot.Element("packageId")?.Value);
 
+                    targetModName = TrimOrNull(aboutRoot.Element("name")?.Value);
+
                     var rules = ModRules.Read(aboutRoot);
                     declaredDependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var dep in rules.Dependencies)
@@ -250,10 +275,28 @@ public static class DefValidator
                     }
                 }
             }
+
+            if (!string.IsNullOrWhiteSpace(effectiveTargetPkg) &&
+                Directory.Exists(targetModRoot) &&
+                !activePackageIds.Contains(effectiveTargetPkg))
+            {
+                activePackageIds.Add(effectiveTargetPkg);
+                loadOrderByPkg[effectiveTargetPkg] = relevantSources.Count;
+                var loadedTarget = DefLoader.LoadMod(
+                    effectiveTargetPkg,
+                    targetModName ?? effectiveTargetPkg,
+                    "project",
+                    targetModRoot,
+                    relevantSources.Count,
+                    activePackageIds);
+                rawDefs.AddRange(loadedTarget.Defs);
+            }
         }
 
+        rawDefs.Sort((a, b) => CompareByLoadOrder(a, b, loadOrderByPkg));
+
         using var mapper = new DefFieldMapper(sourceHandle, includeMods);
-        return Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds);
+        return Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds, loadOrderByPkg);
     }
 
     /// <summary>Formats a <see cref="DefValidationReport"/> into concise 1-line-per-problem output grouped by file.</summary>
@@ -318,36 +361,54 @@ public static class DefValidator
         // Check B — Missing defName
         if (!def.EffectiveIsAbstract && string.IsNullOrWhiteSpace(def.EffectiveDefName))
         {
-            issues.Add(new DefValidationIssue(
-                DefIssueSeverity.Error,
-                "missing_def_name",
-                row.SourceFile,
-                rootLine,
-                null,
-                $"Non-abstract {row.DefType} is missing <defName>.",
-                "Add <defName>YourMod_UniqueName</defName> or mark Abstract=\"True\"."));
+            var isSongWithClipPath = string.Equals(row.DefType, "SongDef", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(def.Root.Element("clipPath")?.Value);
+
+            if (!isSongWithClipPath)
+            {
+                issues.Add(new DefValidationIssue(
+                    DefIssueSeverity.Error,
+                    "missing_def_name",
+                    row.SourceFile,
+                    rootLine,
+                    null,
+                    $"Non-abstract {row.DefType} is missing <defName>.",
+                    "Add <defName>YourMod_UniqueName</defName> or mark Abstract=\"True\"."));
+            }
         }
 
-        // Check C — Duplicate defName (scoped per root Def type)
+        // Check C — Duplicate defName (scoped per root Def type and load order)
         if (!def.EffectiveIsAbstract && !string.IsNullOrWhiteSpace(def.EffectiveDefName))
         {
             var key = (def.RootDefTypeKey, def.EffectiveDefName);
             if (universe.DefsByRootTypeAndName.TryGetValue(key, out var matches) && matches.Count > 1)
             {
-                var other = matches.FirstOrDefault(m => !string.Equals(m.Key, row.Key, StringComparison.Ordinal))
-                    ?? matches[0];
+                var hasMyOrder = universe.LoadOrderByPackageId.TryGetValue(row.ModPackageId, out var myOrder);
+                var other = matches.FirstOrDefault(m =>
+                {
+                    if (string.Equals(m.Key, row.Key, StringComparison.Ordinal))
+                        return false;
+                    if (string.Equals(m.ModPackageId, row.ModPackageId, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                    if (!hasMyOrder || !universe.LoadOrderByPackageId.TryGetValue(m.ModPackageId, out var otherOrder))
+                        return true;
+                    return otherOrder <= myOrder;
+                });
 
-                var defNameEl = def.Root.Element("defName");
-                var line = defNameEl is not null ? GetLine(defNameEl, row.StartLine) : rootLine;
+                if (other is not null)
+                {
+                    var defNameEl = def.Root.Element("defName");
+                    var line = defNameEl is not null ? GetLine(defNameEl, row.StartLine) : rootLine;
 
-                issues.Add(new DefValidationIssue(
-                    DefIssueSeverity.Error,
-                    "duplicate_def_name",
-                    row.SourceFile,
-                    line,
-                    def.EffectiveDefName,
-                    $"Duplicate defName '{def.EffectiveDefName}' for {row.DefType} (also defined in {other.SourceFile}:{other.StartLine}).",
-                    "Rename <defName> to a unique identifier."));
+                    issues.Add(new DefValidationIssue(
+                        DefIssueSeverity.Error,
+                        "duplicate_def_name",
+                        row.SourceFile,
+                        line,
+                        def.EffectiveDefName,
+                        $"Duplicate defName '{def.EffectiveDefName}' for {row.DefType} (also defined in {other.SourceFile}:{other.StartLine}).",
+                        "Rename <defName> to a unique identifier."));
+                }
             }
         }
 
@@ -376,6 +437,7 @@ public static class DefValidator
                 CheckDlcDependency(
                     parentRow.ModPackageId,
                     row.ModPackageId,
+                    def.EffectiveIsAbstract,
                     rootHasDlcGuard,
                     row.SourceFile,
                     rootLine,
@@ -497,6 +559,7 @@ public static class DefValidator
                             row,
                             line,
                             def.EffectiveDefName,
+                            def.EffectiveIsAbstract,
                             universe,
                             issues);
                     }
@@ -533,6 +596,7 @@ public static class DefValidator
                                     row,
                                     liLine,
                                     def.EffectiveDefName,
+                                    def.EffectiveIsAbstract,
                                     universe,
                                     issues);
                             }
@@ -661,6 +725,7 @@ public static class DefValidator
         RawDefRow sourceRow,
         int line,
         string? sourceDefName,
+        bool sourceIsAbstract,
         ValidationUniverse universe,
         List<DefValidationIssue> issues)
     {
@@ -680,6 +745,7 @@ public static class DefValidator
                     CheckDlcDependency(
                         owners[0].ModPackageId,
                         sourceRow.ModPackageId,
+                        sourceIsAbstract,
                         hasDlcGuard,
                         sourceRow.SourceFile,
                         line,
@@ -691,6 +757,39 @@ public static class DefValidator
 
                 return;
             }
+
+            if (universe.DefsByNameGlobal.TryGetValue(refName, out var globalCandidates))
+            {
+                var assignableMatches = globalCandidates
+                    .Where(entry =>
+                        string.Equals(entry.RootDefTypeKey, expectedRootKey, StringComparison.Ordinal) ||
+                        (entry.ConcreteTypeId is not null &&
+                         IsTypeAssignableTo(universe.Mapper, entry.ConcreteTypeId, expectedDefTypeId, universe.AssignabilityCache)))
+                    .ToList();
+
+                if (assignableMatches.Count > 0)
+                {
+                    if (assignableMatches.All(o => universe.DlcPackageIds.Contains(o.ModPackageId)))
+                    {
+                        CheckDlcDependency(
+                            assignableMatches[0].ModPackageId,
+                            sourceRow.ModPackageId,
+                            sourceIsAbstract,
+                            hasDlcGuard,
+                            sourceRow.SourceFile,
+                            line,
+                            sourceDefName,
+                            $"Def reference '{refName}'",
+                            universe,
+                            issues);
+                    }
+
+                    return;
+                }
+            }
+
+            if (IsImpliedRuntimeDef(refName, universe.AllActiveDefNames))
+                return;
 
             var best = namesInType is not null ? FindClosestMatch(refName, namesInType) : null;
             var shortType = SymbolId.ShortTypeName(expectedDefTypeId);
@@ -716,6 +815,7 @@ public static class DefValidator
                     CheckDlcDependency(
                         owners[0].ModPackageId,
                         sourceRow.ModPackageId,
+                        sourceIsAbstract,
                         hasDlcGuard,
                         sourceRow.SourceFile,
                         line,
@@ -727,6 +827,9 @@ public static class DefValidator
 
                 return;
             }
+
+            if (IsImpliedRuntimeDef(refName, universe.AllActiveDefNames))
+                return;
 
             var best = FindClosestMatch(refName, universe.DefsByNameGlobal.Keys);
             var fix = best is not null
@@ -744,9 +847,105 @@ public static class DefValidator
         }
     }
 
+    private static bool IsTypeAssignableTo(
+        DefFieldMapper mapper,
+        string actualTypeId,
+        string expectedTypeId,
+        Dictionary<(string ActualTypeId, string ExpectedTypeId), bool> cache)
+    {
+        if (string.Equals(actualTypeId, expectedTypeId, StringComparison.Ordinal))
+            return true;
+
+        if (cache.TryGetValue((actualTypeId, expectedTypeId), out var cached))
+            return cached;
+
+        var result = false;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var currentId = actualTypeId;
+
+        while (!string.IsNullOrEmpty(currentId) && visited.Add(currentId))
+        {
+            if (string.Equals(currentId, expectedTypeId, StringComparison.Ordinal))
+            {
+                result = true;
+                break;
+            }
+
+            var schema = mapper.ResolveByTypeId(currentId);
+            if (schema is null)
+                break;
+
+            currentId = schema.BaseTypeId;
+        }
+
+        cache[(actualTypeId, expectedTypeId)] = result;
+        return result;
+    }
+
+    private static bool IsImpliedRuntimeDef(string refName, IReadOnlySet<string> allActiveDefNames)
+    {
+        ReadOnlySpan<string> directPrefixes =
+        [
+            "Blueprint_Install_",
+            "Blueprint_",
+            "Frame_",
+            "Corpse_",
+            "Leather_",
+            "Meat_"
+        ];
+
+        foreach (var prefix in directPrefixes)
+        {
+            if (refName.StartsWith(prefix, StringComparison.Ordinal) && refName.Length > prefix.Length)
+            {
+                var baseName = refName[prefix.Length..];
+                if (allActiveDefNames.Contains(baseName))
+                    return true;
+            }
+        }
+
+        ReadOnlySpan<string> stonePrefixes =
+        [
+            "Flagstone",
+            "Blocks",
+            "Smoothed",
+            "Tile"
+        ];
+
+        foreach (var prefix in stonePrefixes)
+        {
+            if (refName.StartsWith(prefix, StringComparison.Ordinal) && refName.Length > prefix.Length)
+            {
+                var baseName = refName[prefix.Length..];
+                if (allActiveDefNames.Contains(baseName) || allActiveDefNames.Contains("Blocks" + baseName))
+                    return true;
+            }
+        }
+
+        ReadOnlySpan<string> stoneSuffixes =
+        [
+            "_RoughHewn",
+            "_Rough",
+            "_Smooth"
+        ];
+
+        foreach (var suffix in stoneSuffixes)
+        {
+            if (refName.EndsWith(suffix, StringComparison.Ordinal) && refName.Length > suffix.Length)
+            {
+                var baseName = refName[..^suffix.Length];
+                if (allActiveDefNames.Contains(baseName))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void CheckDlcDependency(
         string ownerPackageId,
         string sourcePackageId,
+        bool sourceIsAbstract,
         bool hasDlcGuard,
         string file,
         int line,
@@ -759,6 +958,9 @@ public static class DefValidator
             return;
 
         if (string.Equals(sourcePackageId, ownerPackageId, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (sourceIsAbstract && string.Equals(sourcePackageId, "ludeon.rimworld", StringComparison.OrdinalIgnoreCase))
             return;
 
         if (hasDlcGuard)

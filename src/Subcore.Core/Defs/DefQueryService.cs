@@ -501,14 +501,32 @@ public static class DefQueryService
         if (includeMods && !string.IsNullOrWhiteSpace(defHandle.ModsDefsDbPath) && File.Exists(defHandle.ModsDefsDbPath))
             ReadRawDefsAndPatches(defHandle.ModsDefsDbPath, activePackageIds, rawDefs, patchFiles);
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
-        patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
-
         var effectiveTargetPkg = string.IsNullOrWhiteSpace(targetModPackageId) ? "local.patch" : targetModPackageId.Trim();
         var effectiveTargetName = string.IsNullOrWhiteSpace(targetModName) ? effectiveTargetPkg : targetModName.Trim();
 
         activePackageIds.Add(effectiveTargetPkg);
         activeModNames.Add(effectiveTargetName);
+
+        LoadedModDefs? loadedTarget = null;
+        if (!string.IsNullOrWhiteSpace(targetModRoot) && Directory.Exists(targetModRoot))
+        {
+            loadedTarget = DefLoader.LoadMod(
+                effectiveTargetPkg,
+                effectiveTargetName,
+                "project",
+                targetModRoot,
+                relevantSources.Count,
+                activePackageIds);
+
+            if (!loadOrderByPkg.ContainsKey(effectiveTargetPkg))
+            {
+                loadOrderByPkg[effectiveTargetPkg] = relevantSources.Count;
+                rawDefs.AddRange(loadedTarget.Defs);
+            }
+        }
+
+        rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+        patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
         var rawDoc = DefInheritanceResolver.BuildRawDefsDocument(rawDefs, activePackageIds, out _);
 
@@ -549,24 +567,11 @@ public static class DefQueryService
         if (string.IsNullOrWhiteSpace(targetModPackageId) && string.IsNullOrWhiteSpace(targetModRoot))
             throw new SubcoreException("Specify a mod path, packageId, or --file <patch.xml> to test patches.");
 
-        IReadOnlyList<DefPatchFileRow> targetPatches;
-        if (!string.IsNullOrWhiteSpace(targetModRoot) && Directory.Exists(targetModRoot))
-        {
-            var loaded = DefLoader.LoadMod(
-                effectiveTargetPkg,
-                effectiveTargetName,
-                "project",
-                targetModRoot,
-                relevantSources.Count,
-                activePackageIds);
-            targetPatches = loaded.Patches;
-        }
-        else
-        {
-            targetPatches = patchFiles
+        IReadOnlyList<DefPatchFileRow> targetPatches = loadedTarget is not null
+            ? loadedTarget.Patches
+            : patchFiles
                 .Where(p => string.Equals(p.ModPackageId, effectiveTargetPkg, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-        }
 
         List<DefPatchFileRow> modEarlierPatches;
         if (loadOrderByPkg.TryGetValue(effectiveTargetPkg, out var modOrder))
