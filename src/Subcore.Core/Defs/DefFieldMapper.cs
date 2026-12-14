@@ -34,7 +34,9 @@ public sealed class DefFieldMapper : IDisposable
         "T:Verse.Pair`2",
         "T:System.Type",
         "T:Verse.TaggedString",
-        "T:Verse.XmlContainer"
+        "T:Verse.XmlContainer",
+        "T:RimWorld.QuestGen.SlateRef`1",
+        "T:RimWorld.QuestGen.ISlateRef"
     ];
 
     private static readonly string[] DefaultXmlNamespaces =
@@ -136,7 +138,8 @@ public sealed class DefFieldMapper : IDisposable
         string FullName,
         string Kind,
         bool IsAbstract,
-        string? BaseTypeId);
+        string? BaseTypeId,
+        string? DeclaringTypeId);
 
     private sealed record MemberFieldRow(
         string Id,
@@ -398,7 +401,7 @@ public sealed class DefFieldMapper : IDisposable
                 var fieldTypeId = raw.ReturnTypeId ?? string.Empty;
                 var fieldTypeName = raw.ReturnTypeName ?? SymbolId.ShortTypeName(fieldTypeId);
 
-                var classification = ClassifyFieldType(fieldTypeId, fieldTypeName);
+                var classification = ClassifyFieldType(fieldTypeId, fieldTypeName, typeInChain);
 
                 var defaultValue = attrInfo.DefaultValue;
                 if (ctorDefaults.TryGetValue(raw.Name, out var ctorDefault))
@@ -482,7 +485,7 @@ public sealed class DefFieldMapper : IDisposable
         bool ElementHasCustomXml,
         IReadOnlyList<string>? EnumValues);
 
-    private FieldClassification ClassifyFieldType(string fieldTypeId, string fieldTypeName)
+    private FieldClassification ClassifyFieldType(string fieldTypeId, string fieldTypeName, TypeRecord? declaringType = null)
     {
         // Unwrap Nullable<T>
         if (fieldTypeId == "T:System.Nullable`1")
@@ -490,8 +493,8 @@ public sealed class DefFieldMapper : IDisposable
             var innerName = fieldTypeName.EndsWith('?')
                 ? fieldTypeName[..^1]
                 : ExtractGenericArgs(fieldTypeName).FirstOrDefault() ?? fieldTypeName;
-            var innerId = ResolveTypeIdFromName(innerName) ?? string.Empty;
-            var inner = ClassifyNonNullable(innerId, innerName);
+            var innerId = ResolveTypeIdFromName(innerName, declaringType) ?? string.Empty;
+            var inner = ClassifyNonNullable(innerId, innerName, declaringType);
             return inner with
             {
                 ElementTypeId = string.IsNullOrEmpty(innerId) ? inner.ElementTypeId : innerId,
@@ -499,10 +502,10 @@ public sealed class DefFieldMapper : IDisposable
             };
         }
 
-        return ClassifyNonNullable(fieldTypeId, fieldTypeName);
+        return ClassifyNonNullable(fieldTypeId, fieldTypeName, declaringType);
     }
 
-    private FieldClassification ClassifyNonNullable(string typeId, string typeName)
+    private FieldClassification ClassifyNonNullable(string typeId, string typeName, TypeRecord? declaringType = null)
     {
         if (typeId == "T:System.Type")
             return new FieldClassification(XmlFieldKind.TypeRef, typeId, null, null, null, null, false, null);
@@ -523,7 +526,7 @@ public sealed class DefFieldMapper : IDisposable
             var elemName = typeName.EndsWith("[]", StringComparison.Ordinal) ? typeName[..^2] : typeName;
             var elemId = typeId.EndsWith("[]", StringComparison.Ordinal)
                 ? typeId[..^2]
-                : ResolveTypeIdFromName(elemName);
+                : ResolveTypeIdFromName(elemName, declaringType);
             var elemCustom = elemId is not null && HasCustomXmlLoader(elemId);
             return new FieldClassification(XmlFieldKind.List, typeId, elemId, elemName, null, null, elemCustom, null);
         }
@@ -531,7 +534,7 @@ public sealed class DefFieldMapper : IDisposable
         if (ListTypeIds.Contains(typeId))
         {
             var elemName = ExtractGenericArgs(typeName).FirstOrDefault();
-            var elemId = elemName is not null ? ResolveTypeIdFromName(elemName) : null;
+            var elemId = elemName is not null ? ResolveTypeIdFromName(elemName, declaringType) : null;
             var elemCustom = elemId is not null && HasCustomXmlLoader(elemId);
             return new FieldClassification(XmlFieldKind.List, typeId, elemId, elemName, null, null, elemCustom, null);
         }
@@ -541,8 +544,8 @@ public sealed class DefFieldMapper : IDisposable
             var args = ExtractGenericArgs(typeName);
             var keyName = args.Count > 0 ? args[0] : null;
             var valName = args.Count > 1 ? args[1] : null;
-            var keyId = keyName is not null ? ResolveTypeIdFromName(keyName) : null;
-            var valId = valName is not null ? ResolveTypeIdFromName(valName) : null;
+            var keyId = keyName is not null ? ResolveTypeIdFromName(keyName, declaringType) : null;
+            var valId = valName is not null ? ResolveTypeIdFromName(valName, declaringType) : null;
             var valCustom = valId is not null && HasCustomXmlLoader(valId);
             return new FieldClassification(XmlFieldKind.Dictionary, typeId, valId, valName, keyId, keyName, valCustom, null);
         }
@@ -559,16 +562,67 @@ public sealed class DefFieldMapper : IDisposable
         return new FieldClassification(XmlFieldKind.Unknown, typeId, null, null, null, null, false, null);
     }
 
-    private string? ResolveTypeIdFromName(string typeName)
+    private string? ResolveTypeIdFromName(string typeName, TypeRecord? declaringType = null)
     {
         if (string.IsNullOrWhiteSpace(typeName))
             return null;
 
         var trimmed = typeName.Trim();
+
+        if (!trimmed.Contains('.', StringComparison.Ordinal) && declaringType is not null)
+        {
+            var nestedId = ResolveNestedTypeId(trimmed, declaringType);
+            if (nestedId is not null)
+                return nestedId;
+        }
+
         if (WellKnownShortTypeIds.TryGetValue(trimmed, out var knownId))
             return knownId;
 
         return FindTypeRecord(trimmed)?.Id;
+    }
+
+    private string? ResolveNestedTypeId(string shortName, TypeRecord declaringType)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<TypeRecord>();
+        queue.Enqueue(declaringType);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!visited.Add(current.Id) ||
+                current.Id is "T:System.Object" or "T:System.ValueType")
+            {
+                continue;
+            }
+
+            var strippedId = SymbolId.StripPrefix(current.Id);
+            var candidate = FindTypeById($"T:{strippedId}.{shortName}")
+                ?? FindTypeByFullName($"{current.FullName}.{shortName}")
+                ?? (string.Equals(strippedId, current.FullName, StringComparison.Ordinal)
+                    ? null
+                    : FindTypeByFullName($"{strippedId}.{shortName}"));
+
+            if (candidate is not null)
+                return candidate.Id;
+
+            if (!string.IsNullOrEmpty(current.DeclaringTypeId))
+            {
+                var enclosing = FindTypeById(current.DeclaringTypeId);
+                if (enclosing is not null)
+                    queue.Enqueue(enclosing);
+            }
+
+            if (!string.IsNullOrEmpty(current.BaseTypeId))
+            {
+                var baseType = FindTypeById(current.BaseTypeId);
+                if (baseType is not null)
+                    queue.Enqueue(baseType);
+            }
+        }
+
+        return null;
     }
 
     private static List<string> ExtractGenericArgs(string typeName)
@@ -926,7 +980,7 @@ public sealed class DefFieldMapper : IDisposable
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id
+                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id, declaring_type_id
                 FROM types
                 WHERE id = $id
                 LIMIT 1;
@@ -950,7 +1004,7 @@ public sealed class DefFieldMapper : IDisposable
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id
+                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id, declaring_type_id
                 FROM types
                 WHERE full_name = $full_name COLLATE NOCASE
                 LIMIT 1;
@@ -975,7 +1029,7 @@ public sealed class DefFieldMapper : IDisposable
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id
+                SELECT id, assembly, namespace, name, full_name, kind, is_abstract, base_type_id, declaring_type_id
                 FROM types
                 WHERE name = $name COLLATE NOCASE;
                 """;
@@ -1019,7 +1073,8 @@ public sealed class DefFieldMapper : IDisposable
             reader.GetString(4),
             reader.GetString(5),
             reader.GetInt32(6) != 0,
-            reader.IsDBNull(7) ? null : reader.GetString(7));
+            reader.IsDBNull(7) ? null : reader.GetString(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8));
 
     private List<MemberFieldRow> QueryInstanceFields(string typeId)
     {

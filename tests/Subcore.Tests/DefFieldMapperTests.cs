@@ -118,6 +118,24 @@ public class DefFieldMapperTests
                 {
                     public float basePowerConsumption = 100f;
                 }
+
+                public class AlphaDialog
+                {
+                    public class Option
+                    {
+                        public string label;
+                    }
+                }
+
+                public class ZetaMaker
+                {
+                    public class Option
+                    {
+                        public float weight;
+                    }
+
+                    public List<Option> options;
+                }
             }
             """;
 
@@ -235,6 +253,9 @@ public class DefFieldMapperTests
 
         var countClass = mapper.ResolveType("ThingDefCountClass")!;
         Assert.That(countClass.HasCustomXmlLoader, Is.True);
+
+        Assert.That(mapper.HasCustomXmlLoader("T:RimWorld.QuestGen.SlateRef`1"), Is.True);
+        Assert.That(mapper.HasCustomXmlLoader("T:RimWorld.QuestGen.ISlateRef"), Is.True);
     }
 
     [Test]
@@ -259,6 +280,19 @@ public class DefFieldMapperTests
         var parentDefs = subProps!.FieldLookup["parentDefs"];
         Assert.That(parentDefs.Kind, Is.EqualTo(XmlFieldKind.List));
         Assert.That(parentDefs.ElementTypeId, Is.EqualTo("T:Verse.ThingDef"));
+    }
+
+    [Test]
+    public void ResolveType_resolves_nested_generic_element_types_on_declaring_type_before_global_short_names()
+    {
+        using var mapper = new DefFieldMapper(_handle);
+
+        var zetaMaker = mapper.ResolveType("ZetaMaker");
+        Assert.That(zetaMaker, Is.Not.Null);
+
+        var options = zetaMaker!.FieldLookup["options"];
+        Assert.That(options.Kind, Is.EqualTo(XmlFieldKind.List));
+        Assert.That(options.ElementTypeId, Is.EqualTo("T:RimWorld.ZetaMaker.Option"));
     }
 
     private string CompileAssembly(string assemblyName, string sourceCode)
