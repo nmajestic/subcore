@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>subcore.link</packageId>
+  <name>Subcore Link</name>
+  <author>Subcore</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Tells the Subcore command line when a game it launched is ready. Subcore installs and updates this mod by itself. It does nothing in a game you start yourself.</description>
+</ModMetaData>

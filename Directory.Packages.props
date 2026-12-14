@@ -10,6 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The same game version as the fixtures. Subcore.Tests checks that. -->
+    <PackageVersion Include="Krafs.Rimworld.Ref" Version="1.7.5028" />
     <PackageVersion Include="Lib.Harmony" Version="$(HarmonyVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="NUnit" Version="4.6.1" />
