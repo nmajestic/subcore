@@ -45,12 +45,13 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
         private Stopwatch? _elapsed;
         private bool _started;
+        private bool _hotReloadFinished;
         private int _texturesReplaced;
 
         public XmlHotReloadOperation(LinkCommandContext context)
         {
-            _modPackageId = context.GetString("mod_package_id");
-            _changedXmlFiles = ReadStringArray(context.Params, "changed_xml_files");
+            _modPackageId = context.GetString("mod_package_id") ?? context.GetString("mod_id");
+            _changedXmlFiles = ReadStringArray(context.Params, "changed_xml_files", "changed_files");
             _changedTextures = ReadTextureReplacements(context.Params, "changed_textures");
             _allowNewDefs = context.GetBool("allow_new_defs", defaultValue: true);
         }
@@ -135,13 +136,15 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                 _texturesReplaced = ReplaceChangedTextures(targetMod, _changedTextures);
 
                 // Step 5: Trigger RimWorld's own def hot reload and wait across Update() frames.
+                _hotReloadFinished = false;
                 PlayDataLoader.HotReloadDefs();
+                LongEventHandler.ExecuteWhenFinished(() => _hotReloadFinished = true);
                 _started = true;
                 result = null;
                 return false;
             }
 
-            if (LongEventHandler.AnyEventNowOrWaiting)
+            if (!_hotReloadFinished && LongEventHandler.AnyEventNowOrWaiting)
             {
                 result = null;
                 return false;
@@ -544,27 +547,31 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
         }
     }
 
-    private static IReadOnlyList<string> ReadStringArray(JsonElement? parameters, string propertyName)
+    private static IReadOnlyList<string> ReadStringArray(JsonElement? parameters, params string[] propertyNames)
     {
-        if (parameters is not { ValueKind: JsonValueKind.Object } obj
-            || !obj.TryGetProperty(propertyName, out var prop)
-            || prop.ValueKind != JsonValueKind.Array)
-        {
+        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
             return [];
-        }
 
-        var items = new List<string>();
-        foreach (var item in prop.EnumerateArray())
+        foreach (var propertyName in propertyNames)
         {
-            if (item.ValueKind == JsonValueKind.String)
+            if (!obj.TryGetProperty(propertyName, out var prop) || prop.ValueKind != JsonValueKind.Array)
+                continue;
+
+            var items = new List<string>();
+            foreach (var item in prop.EnumerateArray())
             {
-                var value = item.GetString();
-                if (!string.IsNullOrWhiteSpace(value))
-                    items.Add(value);
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var value = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(value))
+                        items.Add(value);
+                }
             }
+
+            return items;
         }
 
-        return items;
+        return [];
     }
 
     private static IReadOnlyList<TextureReplacement> ReadTextureReplacements(JsonElement? parameters, string propertyName)

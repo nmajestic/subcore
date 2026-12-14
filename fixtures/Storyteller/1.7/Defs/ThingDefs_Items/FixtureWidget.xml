@@ -6,7 +6,7 @@
     <description>Test item for Subcore Link.</description>
     <graphicData>
       <texPath>Things/Item/Resource/Steel</texPath>
-      <graphicClass>Graphic_Single</graphicClass>
+      <graphicClass>Graphic_StackCount</graphicClass>
     </graphicData>
     <statBases>
       <MarketValue>25</MarketValue>

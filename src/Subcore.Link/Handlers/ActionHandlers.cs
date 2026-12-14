@@ -579,12 +579,12 @@ internal sealed class ActionCommandModule : ILinkCommandModule
 
                 foreach (var method in methods)
                 {
-                    if (method.GetParameters().Length != 0)
-                        continue;
-
                     DebugActionAttribute? attr;
                     try
                     {
+                        if (method.GetParameters().Length != 0)
+                            continue;
+
                         attr = method.GetCustomAttribute<DebugActionAttribute>(inherit: false);
                     }
                     catch

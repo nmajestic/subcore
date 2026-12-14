@@ -494,7 +494,7 @@ public static class LinkCommand
                 p["changed_textures"] = Array.Empty<object>();
 
             return p.Count > 0 ? p : null;
-        }, ct));
+        }, ct, defaultTimeoutSeconds: 120));
 
         return sub;
     }
@@ -503,14 +503,18 @@ public static class LinkCommand
         ParseResult args,
         string method,
         Func<ParseResult, object?> buildParams,
-        CancellationToken ct)
+        CancellationToken ct,
+        int defaultTimeoutSeconds = 30)
     {
         var wantsJson = WantsJson(args);
         try
         {
             var parameters = buildParams(args);
-            var timeoutSeconds = args.GetValue(TimeoutOption);
-            var timeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : TimeSpan.FromSeconds(30);
+            var timeoutResult = args.GetResult(TimeoutOption);
+            var timeoutSeconds = timeoutResult is { Implicit: false }
+                ? args.GetValue(TimeoutOption)
+                : defaultTimeoutSeconds;
+            var timeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : TimeSpan.FromSeconds(defaultTimeoutSeconds);
             var socketPath = args.GetValue(SocketOption);
             var profile = args.GetValue(ProfileOption);
 

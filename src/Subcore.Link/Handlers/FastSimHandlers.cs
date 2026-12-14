@@ -25,7 +25,6 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
                 : "subcore");
 
         var seedHash = GenText.StableStringHash(seed);
-        Rand.Seed = seedHash;
 
         if (Find.World?.info is { } worldInfo)
             worldInfo.seedString = seed;
@@ -43,8 +42,17 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
 
             if (Find.Storyteller is not null)
             {
-                Find.Storyteller.def = storytellerDef;
-                Find.Storyteller.Notify_DefChanged();
+                try
+                {
+                    Find.Storyteller.def = storytellerDef;
+                    Find.Storyteller.Notify_DefChanged();
+                }
+                catch (Exception ex)
+                {
+                    throw new LinkCommandException(
+                        LinkErrorCodes.InternalError,
+                        $"Failed to apply StorytellerDef '{storytellerName}': {ex.Message}");
+                }
             }
         }
 
@@ -164,7 +172,6 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
             {
                 _seed = rawSeed;
                 _seedHash = GenText.StableStringHash(rawSeed);
-                Rand.Seed = _seedHash.Value;
             }
 
             SnapshotLastFireTicks();
@@ -212,7 +219,23 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
                 }
                 else
                 {
-                    tickManager.DoSingleTick();
+                    if (_seedHash.HasValue)
+                    {
+                        Rand.PushState(unchecked(_seedHash.Value + _ticksAdvanced));
+                        try
+                        {
+                            tickManager.DoSingleTick();
+                        }
+                        finally
+                        {
+                            Rand.PopState();
+                        }
+                    }
+                    else
+                    {
+                        tickManager.DoSingleTick();
+                    }
+
                     _ticksAdvanced++;
                     batchTicks++;
                     ObserveFiredIncidents();
