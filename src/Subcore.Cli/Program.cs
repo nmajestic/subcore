@@ -2,6 +2,10 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using Subcore.Cli;
 using Subcore.Cli.Commands;
+using Subcore.Core.Patching;
+
+if (args.Length == 1 && args[0] == TranspilerDryRunWorker.InternalFlag)
+    return TranspilerDryRunWorker.RunFromStdin();
 
 var root = new RootCommand("Development kit for RimWorld 1.7 mods on Linux.");
 GlobalOptions.AddTo(root);
