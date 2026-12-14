@@ -35,10 +35,12 @@ public class McpToolTests
         Assert.That(tools.Select(t => t.Name), Is.EqualTo(new[]
         {
             "subcore_config",
+            "subcore_def",
             "subcore_dev",
             "subcore_log",
             "subcore_src",
             "subcore_status",
+            "subcore_verify",
         }));
 
         foreach (var tool in tools)
@@ -57,6 +59,8 @@ public class McpToolTests
             AssertAnnotations(byName["subcore_status"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_src"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_def"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_verify"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_config"], readOnly: false, destructive: false, idempotent: true);
         }

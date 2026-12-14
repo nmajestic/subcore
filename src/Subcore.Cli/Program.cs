@@ -14,6 +14,8 @@ root.Subcommands.Add(UninstallCommand.Create());
 root.Subcommands.Add(DoctorCommand.Create());
 root.Subcommands.Add(IndexCommand.Create());
 root.Subcommands.Add(SrcCommand.Create());
+root.Subcommands.Add(DefCommand.Create());
+root.Subcommands.Add(PatchCommand.Create());
 
 var command = root.Parse(args);
 try

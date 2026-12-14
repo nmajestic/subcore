@@ -287,6 +287,8 @@ decompiled C# cache under `~/.cache/subcore/index/<build>/`.
 | --- | --- |
 | `subcore index` | Builds or inspects the current build's symbol graph and decompiled source (`--status`, `--prune`, `--lazy`, `--mods`). |
 | `subcore src <action> <target>` | Queries the symbol graph (`find`, `type`, `callers`, `callees`, `refs`, `overrides`, `subtypes`, `source`). |
+| `subcore def <action> [target]` | Queries, resolves, traces, and validates XML defs (`find`, `show`, `fields`, `usage`, `refs`, `check`). |
+| `subcore patch test [target]` | Dry-runs XML patch operations against loaded defs for a mod or single patch `.xml` file. |
 
 `subcore src` auto-indexes on first use (and decompiles types on demand when indexed with `--lazy`).
 `subcore src source` returns a single member by default; pass `--whole-type` (and optional
@@ -374,7 +376,7 @@ Claude Code, Claude Desktop's Code tab, Claude Desktop Chat, or Antigravity inst
 
 ### MCP tools, skills, and `/test`
 
-`subcore-mcp` exposes five tools over stdio:
+`subcore-mcp` exposes seven tools over stdio:
 
 | Tool | Purpose |
 | --- | --- |
@@ -382,6 +384,8 @@ Claude Code, Claude Desktop's Code tab, Claude Desktop Chat, or Antigravity inst
 | `subcore_dev` | Runs `build`, `test`, `format`, `check`, `deploy` (optional `launch=true`), `launch`, `stop`, or `modlist`. |
 | `subcore_log` | Returns the compact error/warning summary from the last test game; pass `entry_id` for one full stack trace. |
 | `subcore_src` | Queries the RimWorld C# symbol graph (`find`, `type`, `callers`, `callees`, `refs`, `overrides`, `subtypes`, `source`). |
+| `subcore_def` | Queries, resolves, and validates RimWorld XML defs (`find`, `show`, `fields`, `usage`, `refs`, `check`). |
+| `subcore_verify` | Dry-runs RimWorld XML XPath patches against loaded defs (`patch_test`). |
 | `subcore_config` | Inspects or updates `game_dir`, `mods_dir`, `projects_dir`, or named test `profiles`. |
 
 - **Background operations & shared state:** `launch`, `deploy(launch=true)`, C# `deploy`, and cold
@@ -392,6 +396,10 @@ Claude Code, Claude Desktop's Code tab, Claude Desktop Chat, or Antigravity inst
   references `references/dev-loop.md` on demand.
 - **`source` skill:** Teaches the agent to use `subcore_src` symbol-graph queries and member-scoped
   source slices instead of scanning decompiled files.
+- **`defs` skill:** Teaches the agent to use `subcore_def` (`find`, `show`, `fields`, `usage`, `refs`,
+  `check`) to inspect, author, and validate RimWorld XML defs.
+- **`patches` skill:** Teaches the agent to use `subcore_verify(action="patch_test")` to dry-run
+  XPath patch operations against loaded defs.
 - **`/test` command:** Runs one full `deploy(launch=true)` + log summary round (`/test` in
   Antigravity, `/subcore:test` in Claude Code, and the `test` MCP Prompt in Claude Desktop Chat).
 

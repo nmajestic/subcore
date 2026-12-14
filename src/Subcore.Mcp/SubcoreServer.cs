@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.Defs;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
 
@@ -38,6 +39,8 @@ public static class SubcoreServer
         builder.Services.AddSingleton(env);
         builder.Services.AddSingleton<RuntimeSessionStore>();
         builder.Services.AddSingleton<ISourceIndexProvider>(sp => new IndexManager(sp.GetRequiredService<HostEnvironment>()));
+        builder.Services.AddSingleton<IDefDatabaseProvider>(sp => new DefDatabaseManager(sp.GetRequiredService<HostEnvironment>()));
+        builder.Services.AddSingleton<IPatchApplicator, PatchEngine>();
         builder.Services.AddSingleton<BackgroundOperations>();
         builder.Services
             .AddMcpServer(options =>

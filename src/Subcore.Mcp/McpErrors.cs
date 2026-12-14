@@ -15,6 +15,16 @@ internal static partial class McpErrors
         "find", "type", "callers", "callees", "refs", "overrides", "subtypes", "source", "src", "index",
     ];
 
+    private static readonly HashSet<string> DefsActions =
+    [
+        "def", "find_def", "show", "fields", "usage", "check_def",
+    ];
+
+    private static readonly HashSet<string> PatchActions =
+    [
+        "patch", "patch_test", "verify",
+    ];
+
     public static bool IsExpected(Exception e) =>
         e is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException;
 
@@ -30,7 +40,11 @@ internal static partial class McpErrors
 
     public static string Fail(string action, string message, string? skill = null)
     {
-        var effectiveSkill = skill ?? (SourceActions.Contains(action) ? "source" : LoopActions.Contains(action) ? "loop" : null);
+        var effectiveSkill = skill ?? (DefsActions.Contains(action) ? "defs"
+            : PatchActions.Contains(action) ? "patches"
+            : SourceActions.Contains(action) ? "source"
+            : LoopActions.Contains(action) ? "loop"
+            : null);
         var error = OneLine(message);
 
         if ((error.Contains("not in", StringComparison.OrdinalIgnoreCase)

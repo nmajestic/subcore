@@ -31,13 +31,29 @@ Token estimate uses `ceil(utf8_bytes / 4)`.
 | **Server instructions** (`ServerInstructions`) | **666** | **167** | **< 1024 bytes** |
 | **Combined total** | **6855** | **1714** | - |
 
+## v0.6.0
+
+| Component | UTF-8 Bytes | Est. Tokens | Budget Limit |
+| --- | ---: | ---: | ---: |
+| `subcore_config` | 1110 | 278 | - |
+| `subcore_def` | 1149 | 288 | - |
+| `subcore_dev` | 1977 | 495 | - |
+| `subcore_log` | 722 | 181 | - |
+| `subcore_src` | 1499 | 375 | - |
+| `subcore_status` | 509 | 128 | - |
+| `subcore_verify` | 634 | 159 | - |
+| **Tools array total** (`ListToolsAsync`) | **7608** | **1902** | **< 8192 bytes** |
+| **Prompts array total** (`ListPromptsAsync`: `test`) | **366** | **92** | - |
+| **Server instructions** (`ServerInstructions`) | **809** | **203** | **< 1024 bytes** |
+| **Combined total** | **8783** | **2196** | - |
+
 ## Version Tracking
 
 | Version | Tools Bytes | Prompts Bytes | Instructions Bytes | Combined Bytes | Est. Tokens | Notes |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | v0.4.0 | 4308 | 366 | 507 | 5181 | 1296 | Initial 4-tool dev loop surface (`subcore_status`, `subcore_dev`, `subcore_log`, `subcore_config`) + `test` prompt |
 | v0.5.0 | 5823 | 366 | 666 | 6855 | 1714 | Added `subcore_src` read-only symbol graph & decompiled source tool + updated server instructions |
-| v0.6.0 | - | - | - | - | - | Pending |
+| v0.6.0 | 7608 | 366 | 809 | 8783 | 2196 | Added `subcore_def` and `subcore_verify` read-only XML def & patch verification tools + updated server instructions |
 | v0.7.0 | - | - | - | - | - | Pending |
 | v0.8.0 | - | - | - | - | - | Pending |
 | v0.9.0 | - | - | - | - | - | Pending |
