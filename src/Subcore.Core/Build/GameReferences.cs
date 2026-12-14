@@ -20,12 +20,9 @@ public sealed record GameReferences(string RimWorldDir, string? HarmonyDir)
     public static GameReferences Find(PathResolver paths)
     {
         var game = paths.GameDir().Path;
-
-        // <library>/steamapps/common/<game>, with Workshop mods in <library>/steamapps/workshop.
-        var workshop = Path.GetFullPath(Path.Combine(game, "../../workshop/content", Game.SteamLocator.RimWorldAppId));
-        var harmony = new[] { Path.Combine(game, "Mods"), workshop }
-            .Where(Directory.Exists)
-            .SelectMany(Directory.GetDirectories)
+        var mods = Path.Combine(game, "Mods");
+        var harmony = (Directory.Exists(mods) ? Directory.GetDirectories(mods) : [])
+            .Concat(Game.SteamLocator.WorkshopMods(game))
             .FirstOrDefault(mod => File.Exists(Path.Combine(mod, "1.7/Assemblies/0Harmony.dll")) && IsHarmony(mod));
         return new GameReferences(game, harmony);
     }

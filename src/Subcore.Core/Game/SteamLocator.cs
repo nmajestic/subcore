@@ -51,14 +51,31 @@ public static class SteamLocator
     /// <summary>Steam's app manifest for a game folder, or null when the game is not in a Steam library.</summary>
     public static KeyValues? ManifestFor(string gameDir)
     {
-        // <library>/steamapps/common/<installdir>
-        var library = Path.GetFullPath(Path.Combine(gameDir, "..", "..", ".."));
-        var path = ManifestPath(library);
+        var path = ManifestPath(LibraryOf(gameDir));
         if (!File.Exists(path))
             return null;
 
         var app = Read(path).Block("AppState");
         return app?.Value("installdir") == Path.GetFileName(gameDir) ? app : null;
+    }
+
+    /// <summary>
+    /// The folders of the Workshop mods Steam has installed for a game folder. Folders Steam no
+    /// longer lists are left out: they stay behind after unsubscribing, and the game skips them.
+    /// </summary>
+    public static IReadOnlyList<string> WorkshopMods(string gameDir)
+    {
+        var workshop = Path.Combine(LibraryOf(gameDir), "steamapps", "workshop");
+        var list = Path.Combine(workshop, $"appworkshop_{RimWorldAppId}.acf");
+        var content = Path.Combine(workshop, "content", RimWorldAppId);
+        if (!File.Exists(list) || !Directory.Exists(content))
+            return [];
+
+        var installed = Read(list).Block("AppWorkshop")?.Block("WorkshopItemsInstalled");
+        return Directory.GetDirectories(content)
+            .Where(folder => installed?.Block(Path.GetFileName(folder)) is not null)
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static IEnumerable<string> LibrariesWithRimWorld(string libraryFolders)
@@ -68,6 +85,9 @@ public static class SteamLocator
             .Select(library => library.Value("path"))
             .OfType<string>();
     }
+
+    // <library>/steamapps/common/<installdir>
+    private static string LibraryOf(string gameDir) => Path.GetFullPath(Path.Combine(gameDir, "..", "..", ".."));
 
     private static string ManifestPath(string library) =>
         Path.Combine(library, "steamapps", $"appmanifest_{RimWorldAppId}.acf");
