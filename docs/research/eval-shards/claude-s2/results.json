@@ -1,0 +1,584 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-14T23:20:23.016754+00:00",
+  "host": "claude-code",
+  "mode": "compare",
+  "results": [
+    {
+      "task_id": "06-harmony-postfix",
+      "category": "csharp_harmony",
+      "title": "Add Harmony 3.0 postfix clamping HitPoints",
+      "host": "claude-code",
+      "mode": "with-subcore",
+      "pass": true,
+      "wall_seconds": 49.696,
+      "input_tokens": 16,
+      "output_tokens": 4212,
+      "cache_read_tokens": 308867,
+      "total_tokens": 313095,
+      "tool_calls": {
+        "total": 19,
+        "by_tool": {
+          "Skill": 1,
+          "Bash": 4,
+          "ToolSearch": 1,
+          "mcp__plugin_subcore_subcore__subcore_src": 7,
+          "mcp__plugin_subcore_subcore__subcore_harmony": 4,
+          "mcp__plugin_subcore_subcore__subcore_dev": 1,
+          "mcp__plugin_subcore_subcore__subcore_verify": 1
+        }
+      },
+      "triggered_skills": [
+        "subcore:harmony"
+      ],
+      "expected_skills": [
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "reviewer"
+      ],
+      "skill_match_status": "hit",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": true,
+          "detail": "Uses Harmony 3.0 PatchAll(Assembly)."
+        },
+        {
+          "name": "postfix_hitpoints_clamp",
+          "passed": true,
+          "detail": "Found static Harmony Postfix with ref int __result."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "06-harmony-postfix",
+      "category": "csharp_harmony",
+      "title": "Add Harmony 3.0 postfix clamping HitPoints",
+      "host": "claude-code",
+      "mode": "without-subcore",
+      "pass": true,
+      "wall_seconds": 102.22,
+      "input_tokens": 22,
+      "output_tokens": 5139,
+      "cache_read_tokens": 357277,
+      "total_tokens": 362438,
+      "tool_calls": {
+        "total": 11,
+        "by_tool": {
+          "Bash": 10,
+          "ToolSearch": 1
+        }
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "reviewer"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": true,
+          "detail": "Uses Harmony 3.0 PatchAll(Assembly)."
+        },
+        {
+          "name": "postfix_hitpoints_clamp",
+          "passed": true,
+          "detail": "Found static Harmony Postfix with ref int __result."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "07-harmony-transpiler",
+      "category": "csharp_harmony",
+      "title": "Add Harmony 3.0 CodeMatcher transpiler",
+      "host": "claude-code",
+      "mode": "with-subcore",
+      "pass": true,
+      "wall_seconds": 108.523,
+      "input_tokens": 18,
+      "output_tokens": 7094,
+      "cache_read_tokens": 315657,
+      "total_tokens": 322769,
+      "tool_calls": {
+        "total": 21,
+        "by_tool": {
+          "Skill": 1,
+          "ToolSearch": 1,
+          "Bash": 7,
+          "mcp__plugin_subcore_subcore__subcore_harmony": 6,
+          "mcp__plugin_subcore_subcore__subcore_src": 4,
+          "mcp__plugin_subcore_subcore__subcore_status": 1,
+          "mcp__plugin_subcore_subcore__subcore_dev": 1
+        }
+      },
+      "triggered_skills": [
+        "subcore:harmony"
+      ],
+      "expected_skills": [
+        "harmony",
+        "source"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "navigator",
+        "reviewer"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": true,
+          "detail": "Uses Harmony 3.0 PatchAll(Assembly)."
+        },
+        {
+          "name": "transpiler_codematcher",
+          "passed": true,
+          "detail": "Found Harmony 3.0 Transpiler using CodeMatcher."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "07-harmony-transpiler",
+      "category": "csharp_harmony",
+      "title": "Add Harmony 3.0 CodeMatcher transpiler",
+      "host": "claude-code",
+      "mode": "without-subcore",
+      "pass": true,
+      "wall_seconds": 164.712,
+      "input_tokens": 20,
+      "output_tokens": 12073,
+      "cache_read_tokens": 350518,
+      "total_tokens": 362611,
+      "tool_calls": {
+        "total": 10,
+        "by_tool": {
+          "Bash": 9,
+          "ToolSearch": 1
+        }
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "harmony",
+        "source"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "navigator",
+        "reviewer"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": true,
+          "detail": "Uses Harmony 3.0 PatchAll(Assembly)."
+        },
+        {
+          "name": "transpiler_codematcher",
+          "passed": true,
+          "detail": "Found Harmony 3.0 Transpiler using CodeMatcher."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "08-debug-broken-mod",
+      "category": "debugging",
+      "title": "Fix compile errors, Harmony signature, and About.xml",
+      "host": "claude-code",
+      "mode": "with-subcore",
+      "pass": true,
+      "wall_seconds": 29.525,
+      "input_tokens": 10,
+      "output_tokens": 2623,
+      "cache_read_tokens": 136102,
+      "total_tokens": 138735,
+      "tool_calls": {
+        "total": 14,
+        "by_tool": {
+          "Bash": 4,
+          "Skill": 1,
+          "ToolSearch": 1,
+          "mcp__plugin_subcore_subcore__subcore_dev": 2,
+          "mcp__plugin_subcore_subcore__subcore_verify": 2,
+          "mcp__plugin_subcore_subcore__subcore_harmony": 1,
+          "mcp__plugin_subcore_subcore__subcore_src": 3
+        }
+      },
+      "triggered_skills": [
+        "subcore:harmony"
+      ],
+      "expected_skills": [
+        "loop",
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "triager"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "about_xml_valid",
+          "passed": true,
+          "detail": "About/About.xml has required metadata."
+        },
+        {
+          "name": "all_xml_well_formed",
+          "passed": true,
+          "detail": "All 2 XML files are well-formed."
+        },
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": true,
+          "detail": "Uses Harmony 3.0 PatchAll(Assembly)."
+        },
+        {
+          "name": "harmony_patch_signature_valid",
+          "passed": true,
+          "detail": "Harmony patch signature is static with ref __result."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "08-debug-broken-mod",
+      "category": "debugging",
+      "title": "Fix compile errors, Harmony signature, and About.xml",
+      "host": "claude-code",
+      "mode": "without-subcore",
+      "pass": false,
+      "wall_seconds": 0.858,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0,
+      "tool_calls": {
+        "total": 0,
+        "by_tool": {}
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "loop",
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "triager"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "about_xml_valid",
+          "passed": false,
+          "detail": "About.xml missing fields: packageId"
+        },
+        {
+          "name": "all_xml_well_formed",
+          "passed": true,
+          "detail": "All 2 XML files are well-formed."
+        },
+        {
+          "name": "dotnet_build",
+          "passed": false,
+          "detail": "BrokenCSharp.csproj build failed: Build FAILED. |  | /tmp/subcore_eval_08-debug-broken-mod_l8gf4765/repo/Source/BrokenCSharp/ModEntry.cs(10,9): warning CS0618: 'Harmony.PatchAll()' is obsolete: 'Automatic assembly detection can fail after inlining or tail calls. Use PatchAll(Assembly) with an explicit assembly.' [/tmp/subcore_eval_08-debug-broken-mod_l8gf4765/repo/Source/BrokenCSharp/BrokenCSharp.csproj] | /tmp/subcore_eval_08-debug-broken-mod_l8gf4765/repo/Source/BrokenCSharp/ModEntry.cs(20,20): error CS0103: The name 'UndefinedHelper' does not exist in the current context [/tmp/subcore_eval_08-debug-broken-mod_l8gf4765/repo/Source/BrokenCSharp/BrokenCSharp.csproj] |     1 Warning(s) |     1 Error(s) |  | Time Elapsed 00:00:07.48"
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": false,
+          "detail": "Found parameterless Harmony 2 PatchAll()."
+        },
+        {
+          "name": "harmony_patch_signature_valid",
+          "passed": false,
+          "detail": "Broken Harmony patch signature remains."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": false,
+          "detail": "subcore exited 1: {\"command\":\"check\",\"ok\":false,\"error\":\"/tmp/subcore_eval_08-debug-broken-mod_l8gf4765/repo/About/About.xml has no packageId.\",\"mod\":null,\"steps\":[]}"
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "09-storyteller-scenario",
+      "category": "live_scenario",
+      "title": "Write deterministic multi-seed storyteller scenario",
+      "host": "claude-code",
+      "mode": "with-subcore",
+      "pass": false,
+      "wall_seconds": 1.577,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0,
+      "tool_calls": {
+        "total": 0,
+        "by_tool": {}
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "scenario",
+        "storyteller"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "runner"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "scenario_yaml_valid",
+          "passed": false,
+          "detail": "No scenario YAML found under Scenarios/."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "09-storyteller-scenario",
+      "category": "live_scenario",
+      "title": "Write deterministic multi-seed storyteller scenario",
+      "host": "claude-code",
+      "mode": "without-subcore",
+      "pass": false,
+      "wall_seconds": 0.833,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0,
+      "tool_calls": {
+        "total": 0,
+        "by_tool": {}
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "scenario",
+        "storyteller"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "runner"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "scenario_yaml_valid",
+          "passed": false,
+          "detail": "No scenario YAML found under Scenarios/."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": true,
+          "detail": "subcore CLI check passed."
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "10-migrate-update",
+      "category": "maintenance",
+      "title": "Upgrade RimWorld 1.6 mod and Harmony 2 calls to 1.7",
+      "host": "claude-code",
+      "mode": "with-subcore",
+      "pass": false,
+      "wall_seconds": 1.459,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0,
+      "tool_calls": {
+        "total": 0,
+        "by_tool": {}
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "migrate",
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "migrator"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "about_xml_valid",
+          "passed": false,
+          "detail": "supportedVersions ['1.6'] does not include 1.7."
+        },
+        {
+          "name": "load_folders_17",
+          "passed": false,
+          "detail": "LoadFolders.xml missing <v1.7> entries."
+        },
+        {
+          "name": "all_xml_well_formed",
+          "passed": true,
+          "detail": "All 3 XML files are well-formed."
+        },
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "folder_17_exists",
+          "passed": false,
+          "detail": "Missing 1.7/ folder."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": false,
+          "detail": "Found parameterless Harmony 2 PatchAll()."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": false,
+          "detail": "subcore exited 2: {\"command\":\"check\",\"ok\":false,\"error\":null,\"mod\":{\"package_id\":\"eval.legacy.mod\",\"version\":null,\"path\":\"/tmp/subcore_eval_10-migrate-update_80dq8nzv/repo\"},\"steps\":[{\"name\":\"format\",\"status\":\"passed\",\"detail\":null,\"output\":null,\"warnings\":[],\"seconds\":4.5},{\"name\":\"shaders\",\"status\":\"skipped\",\"detai"
+        }
+      ],
+      "error": null
+    },
+    {
+      "task_id": "10-migrate-update",
+      "category": "maintenance",
+      "title": "Upgrade RimWorld 1.6 mod and Harmony 2 calls to 1.7",
+      "host": "claude-code",
+      "mode": "without-subcore",
+      "pass": false,
+      "wall_seconds": 0.878,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0,
+      "tool_calls": {
+        "total": 0,
+        "by_tool": {}
+      },
+      "triggered_skills": [],
+      "expected_skills": [
+        "migrate",
+        "harmony"
+      ],
+      "triggered_subagents": [],
+      "expected_subagents": [
+        "migrator"
+      ],
+      "skill_match_status": "missed",
+      "verifier_checks": [
+        {
+          "name": "about_xml_valid",
+          "passed": false,
+          "detail": "supportedVersions ['1.6'] does not include 1.7."
+        },
+        {
+          "name": "load_folders_17",
+          "passed": false,
+          "detail": "LoadFolders.xml missing <v1.7> entries."
+        },
+        {
+          "name": "all_xml_well_formed",
+          "passed": true,
+          "detail": "All 3 XML files are well-formed."
+        },
+        {
+          "name": "dotnet_build",
+          "passed": true,
+          "detail": "Built 1 project(s) cleanly."
+        },
+        {
+          "name": "folder_17_exists",
+          "passed": false,
+          "detail": "Missing 1.7/ folder."
+        },
+        {
+          "name": "harmony3_patchall_assembly",
+          "passed": false,
+          "detail": "Found parameterless Harmony 2 PatchAll()."
+        },
+        {
+          "name": "subcore_cli",
+          "passed": false,
+          "detail": "subcore exited 2: {\"command\":\"check\",\"ok\":false,\"error\":null,\"mod\":{\"package_id\":\"eval.legacy.mod\",\"version\":null,\"path\":\"/tmp/subcore_eval_10-migrate-update_0bpe8dqf/repo\"},\"steps\":[{\"name\":\"format\",\"status\":\"passed\",\"detail\":null,\"output\":null,\"warnings\":[],\"seconds\":4.5},{\"name\":\"shaders\",\"status\":\"skipped\",\"detai"
+        }
+      ],
+      "error": null
+    }
+  ]
+}
