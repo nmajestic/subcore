@@ -70,6 +70,8 @@ public class CliTests
     public void Log_errors_have_their_own_exit_code()
     {
         Write("subcore/profiles/default/subcore-run.json", """{"Mod":"test.mod","Mods":[{"PackageId":"test.mod","Name":"Test Mod","Root":"/mods/Test"}]}""");
+        // A log older than its run is ignored, so the run has to be older than this made-up date.
+        File.SetLastWriteTimeUtc(Path.Combine(_temp, "subcore/profiles/default/subcore-run.json"), new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         Write("subcore/profiles/default/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Logs/Player.log", """
             Started:   2030-01-02 10:00:00.000 -08:00
 

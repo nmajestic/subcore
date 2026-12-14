@@ -132,7 +132,7 @@ public class RunLogTests
         Assert.That(() => RunLog.OpenNewest(host, "other"), Throws.TypeOf<SubcoreException>().With.Message.Contain("subcore launch"));
 
         SaveRun(headless, mod: Xml);
-        File.SetLastWriteTimeUtc(TestRun.FilePath(_profile), DateTime.UtcNow.AddHours(-1));
+        File.SetLastWriteTimeUtc(TestRun.FilePath(_profile), new DateTime(2029, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         Directory.CreateDirectory(Path.GetDirectoryName(headless.PlayerLog)!);
         File.WriteAllText(headless.PlayerLog, Sample);
 
@@ -140,9 +140,14 @@ public class RunLogTests
         Assert.That(RunLog.OpenNewest(host, "other").Read().Run.Mod, Is.EqualTo(Xml));
     }
 
-    private static void SaveRun(TestProfile profile, string mod = Harmony) => new TestRun(mod,
-    [
-        new LogMod(Xml, "Subcore Fixture: XML Only", Path.Combine(Repo.Fixtures, "XmlOnly")),
-        new LogMod(Harmony, "Subcore Fixture: Harmony", Path.Combine(Repo.Fixtures, "Harmony")),
-    ]).Save(profile);
+    private static void SaveRun(TestProfile profile, string mod = Harmony)
+    {
+        new TestRun(mod,
+        [
+            new LogMod(Xml, "Subcore Fixture: XML Only", Path.Combine(Repo.Fixtures, "XmlOnly")),
+            new LogMod(Harmony, "Subcore Fixture: Harmony", Path.Combine(Repo.Fixtures, "Harmony")),
+        ]).Save(profile);
+        // A log older than its run is ignored, so the run has to be older than the sample's date.
+        File.SetLastWriteTimeUtc(TestRun.FilePath(profile), new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+    }
 }
