@@ -25,7 +25,7 @@ public sealed record LaunchOptions
 /// <param name="Pid">The process id, which is also the process group.</param>
 /// <param name="LoadSeconds">From the start of the game's log to the line that says it is ready.</param>
 /// <param name="ActiveMods">What the game itself reports, in load order.</param>
-public sealed record LaunchedGame(TestProfile Profile, int Pid, double LoadSeconds, IReadOnlyList<string> ActiveMods);
+public sealed record LaunchedGame(TestProfile Profile, int Pid, double LoadSeconds, IReadOnlyList<string> ActiveMods, string? SocketPath = null);
 
 /// <summary>The game did not start, did not finish loading, or crashed later. It is no longer running.</summary>
 /// <param name="problem">What went wrong. The message adds where to find the log and the crash report.</param>

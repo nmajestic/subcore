@@ -130,10 +130,12 @@ public sealed record HostDoctorItem(
 public sealed record DoctorReport(
     IReadOnlyList<HostDoctorItem> Hosts,
     IReadOnlyList<DoctorItem> Paths,
-    IReadOnlyList<DoctorItem> Prerequisites)
+    IReadOnlyList<DoctorItem> Prerequisites,
+    DoctorItem? Link = null)
 {
     public bool Ok =>
         Hosts.All(h => h.Status != CheckStatus.Fail) &&
         Paths.All(p => p.Status != CheckStatus.Fail) &&
-        Prerequisites.All(p => p.Status != CheckStatus.Fail);
+        Prerequisites.All(p => p.Status != CheckStatus.Fail) &&
+        (Link is null || Link.Status != CheckStatus.Fail);
 }

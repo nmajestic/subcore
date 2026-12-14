@@ -7,6 +7,8 @@ using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.Launch;
+using Subcore.Core.Mods;
+using Subcore.Link;
 
 namespace Subcore.Core.Hosts;
 
@@ -44,8 +46,9 @@ public static class DoctorChecker
         var hosts = CheckHosts(host, config, sys, probeMcp);
         var paths = CheckPaths(host, config, overrides);
         var prerequisites = CheckPrerequisites(host, runCommand, hasVulkanLoader, vulkanIcdDirs);
+        var link = CheckLink(host, config, overrides);
 
-        return new DoctorReport(hosts, paths, prerequisites);
+        return new DoctorReport(hosts, paths, prerequisites, link);
     }
 
     private static IReadOnlyList<HostDoctorItem> CheckHosts(
@@ -342,6 +345,47 @@ public static class DoctorChecker
         }
 
         return items;
+    }
+
+    private static DoctorItem CheckLink(
+        HostEnvironment host,
+        SubcoreConfig config,
+        PathOverrides overrides)
+    {
+        var aboutPath = Path.Combine(LinkMod.ShippedFolder, "About", "About.xml");
+        var dllPath = Path.Combine(LinkMod.ShippedFolder, "1.7", "Assemblies", "Subcore.Link.dll");
+        if (!File.Exists(aboutPath) || !File.Exists(dllPath))
+        {
+            return new DoctorItem(
+                "link",
+                CheckStatus.Fail,
+                $"Subcore Link mod missing or incomplete at {LinkMod.ShippedFolder}",
+                "Rebuild or reinstall Subcore so link/About/About.xml and link/1.7/Assemblies/Subcore.Link.dll exist.");
+        }
+
+        try
+        {
+            var resolver = new PathResolver(host, config, overrides);
+            var modsDir = GameLauncher.GameModsDir(resolver);
+            var installedDll = Path.Combine(modsDir, LinkMarkers.PackageId, "1.7", "Assemblies", "Subcore.Link.dll");
+            if (File.Exists(installedDll))
+            {
+                var matches = File.ReadAllBytes(dllPath).AsSpan().SequenceEqual(File.ReadAllBytes(installedDll));
+                return matches
+                    ? new DoctorItem("link", CheckStatus.Ok, $"v{LinkMarkers.LinkVersion} (shipped & installed in game Mods)")
+                    : new DoctorItem(
+                        "link",
+                        CheckStatus.Warn,
+                        $"v{LinkMarkers.LinkVersion} (shipped; game Mods copy differs)",
+                        "Launch a test game to update Subcore.Link in game Mods automatically.");
+            }
+
+            return new DoctorItem("link", CheckStatus.Ok, $"v{LinkMarkers.LinkVersion} (shipped; installed in game Mods on launch)");
+        }
+        catch (SubcoreException)
+        {
+            return new DoctorItem("link", CheckStatus.Ok, $"v{LinkMarkers.LinkVersion} (shipped at {LinkMod.ShippedFolder})");
+        }
     }
 
     private static string? FindLatestLog(HostEnvironment host)

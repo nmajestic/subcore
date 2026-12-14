@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
+using Subcore.Core.Link;
 using Subcore.Core.LoadOrder;
 using Subcore.Core.Logs;
 using Subcore.Core.Mods;
@@ -46,10 +47,10 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         }
 
         var before = DateTimeOffset.UtcNow;
-        var pid = Start(profile, game, order, run, mod, options, stop, onStarted);
+        var (pid, socketPath) = Start(profile, game, order, run, mod, options, stop, onStarted);
         try
         {
-            return WaitUntilReady(profile, pid, before, order, run, options, stop);
+            return WaitUntilReady(profile, pid, socketPath, before, order, run, options, stop);
         }
         catch (Exception e)
         {
@@ -62,6 +63,8 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             {
                 problem += $"\n{stopping.Message}";
             }
+
+            LinkClient.TryCleanupSocketFile(socketPath);
 
             if (e is SubcoreException or IOException)
                 throw new LaunchException(problem, profile.PlayerLog, GameStopper.FindReport(profile));
@@ -129,7 +132,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         return order;
     }
 
-    private int Start(
+    private (int Pid, string SocketPath) Start(
         TestProfile profile, GameInstall game, ResolvedOrder order, TestRun run, ModRepo mod, LaunchOptions options,
         CancellationToken stop, Action<int>? onStarted)
     {
@@ -149,22 +152,29 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             args.Add("-quicktest");
         if (!options.ShowWindow)
             args.Add("-NoWindow");
+
+        var socketPath = LinkSocketPaths.CreateSocketPath(host, profile.Name);
         try
         {
             var pid = held.Start(Path.Combine(game.Dir, "RimWorld"), args, game.Dir,
-                new Dictionary<string, string> { [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled });
-            _session.RecordGameStarted(profile, pid, mod.PackageId, mod.Root);
+                new Dictionary<string, string>
+                {
+                    [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled,
+                    [LinkMarkers.SocketEnvironmentVariable] = socketPath,
+                });
+            _session.RecordGameStarted(profile, pid, mod.PackageId, mod.Root, socketPath);
             onStarted?.Invoke(pid);
-            return pid;
+            return (pid, socketPath);
         }
         catch (SubcoreException e)
         {
+            LinkClient.TryCleanupSocketFile(socketPath);
             throw new LaunchException(e.Message);
         }
     }
 
     private LaunchedGame WaitUntilReady(
-        TestProfile profile, int pid, DateTimeOffset before, ResolvedOrder order, TestRun run, LaunchOptions options,
+        TestProfile profile, int pid, string socketPath, DateTimeOffset before, ResolvedOrder order, TestRun run, LaunchOptions options,
         CancellationToken stop)
     {
         var window = options.ShowWindow && GameWindow.CanShow ? new GameWindow(pid) : null;
@@ -172,42 +182,107 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             warn("Keep the game's window visible until it is ready, because the game stands still while it is hidden. Subcore can only do that for you on niri.");
 
         var log = new LogReader(profile.PlayerLog, new ModIndex(run.Mods));
+        var expectedEvent = options.Map ? LinkEvents.MapReady : LinkEvents.MenuReady;
+        var expectedMods = order.Mods.Select(mod => mod.ActiveId).ToList();
         var progress = new LoadProgress(
-            options.Map ? LinkMarkers.MapReady : LinkMarkers.MenuReady, [.. order.Mods.Select(mod => mod.ActiveId)]);
+            options.Map ? LinkMarkers.MapReady : LinkMarkers.MenuReady, expectedMods);
         var time = Stopwatch.StartNew();
         var quiet = false;
-        while (true)
+        LinkClient? linkClient = null;
+        Task<LinkClient>? connectTask = null;
+        var linkReady = false;
+
+        try
         {
-            // Asked before reading, so nothing the game logged before it closed is missed.
-            // By process, because another launch can have replaced the game with its own.
-            var running = profile.GamePid == pid;
+            while (true)
+            {
+                // Asked before reading, so nothing the game logged before it closed is missed.
+                // By process, because another launch can have replaced the game with its own.
+                var running = profile.GamePid == pid;
 
-            // The reader holds the last entry back, because more lines may follow. When the log
-            // has been quiet for a while there are none.
-            var entries = log.Read(flush: quiet || !running).ToList();
-            quiet = entries.Count == 0;
+                // The reader holds the last entry back, because more lines may follow. When the log
+                // has been quiet for a while there are none.
+                var entries = log.Read(flush: quiet || !running).ToList();
+                quiet = entries.Count == 0;
 
-            // Until the game has started its own log, this is the one of an earlier run, which can even
-            // have the same process id. When that is replaced, the reader still hands out its last entry.
-            if (log.Pid == pid && log.Started >= before)
-                entries.Where(entry => entry.Time >= log.Started).ToList().ForEach(progress.Add);
+                // Until the game has started its own log, this is the one of an earlier run, which can even
+                // have the same process id. When that is replaced, the reader still hands out its last entry.
+                if (log.Pid == pid && log.Started >= before)
+                    entries.Where(entry => entry.Time >= log.Started).ToList().ForEach(progress.Add);
 
-            if (progress.Problem is { } problem)
-                throw new SubcoreException(problem);
-            if (!running && profile.InUse)
-                throw new SubcoreException("Another launch replaced the game before it was ready.");
-            // A game that crashed in native code logs nothing, and does not always end.
-            if (GameStopper.FindReport(profile) is not null)
-                throw new SubcoreException("The game crashed before it was ready.");
-            if (!running)
-                throw new SubcoreException("The game closed before it was ready.");
-            if (progress.ReadyAt is { } ready)
-                return new LaunchedGame(profile, pid, Math.Round((ready - log.Started!.Value).TotalSeconds, 1), progress.ActiveMods);
-            if (time.Elapsed > options.Timeout)
-                throw new SubcoreException($"The game was not ready after {options.Timeout.TotalSeconds:0} seconds, so it probably hangs. Pass a longer --timeout if it only needs more time.");
-            window?.Show();
-            if (stop.WaitHandle.WaitOne(PollInterval))
-                throw new SubcoreException("Interrupted while the game was loading, so the game was closed.");
+                if (linkClient is null && connectTask is null && File.Exists(socketPath))
+                    connectTask = LinkClient.ConnectAsync(socketPath, TimeSpan.FromSeconds(2), stop);
+
+                if (connectTask is { IsCompleted: true })
+                {
+                    if (connectTask.IsCompletedSuccessfully)
+                    {
+                        linkClient = connectTask.Result;
+                        linkClient.EventReceived += evt =>
+                        {
+                            if (string.Equals(evt.Event, expectedEvent, StringComparison.Ordinal))
+                                Volatile.Write(ref linkReady, true);
+                        };
+                    }
+                    else
+                    {
+                        _ = connectTask.Exception;
+                    }
+
+                    connectTask = null;
+                }
+
+                if (progress.Problem is { } problem)
+                    throw new SubcoreException(problem);
+                if (!running && profile.InUse)
+                    throw new SubcoreException("Another launch replaced the game before it was ready.");
+                // A game that crashed in native code logs nothing, and does not always end.
+                if (GameStopper.FindReport(profile) is not null)
+                    throw new SubcoreException("The game crashed before it was ready.");
+                if (!running)
+                    throw new SubcoreException("The game closed before it was ready.");
+                if (progress.ReadyAt is { } ready)
+                    return new LaunchedGame(profile, pid, Math.Round((ready - log.Started!.Value).TotalSeconds, 1), progress.ActiveMods, socketPath);
+
+                if (Volatile.Read(ref linkReady) && linkClient is not null)
+                {
+                    var logActiveModsOk = progress.ActiveMods.Count > 0;
+                    var linkActiveMods = linkClient.HandshakeInfo?.ActiveMods;
+                    var linkActiveModsOk = linkActiveMods is { Count: > 0 }
+                        && !expectedMods.Except(linkActiveMods, StringComparer.OrdinalIgnoreCase).Any();
+
+                    if (logActiveModsOk || linkActiveModsOk)
+                    {
+                        var loadSeconds = log.Started is { } started
+                            ? Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds, 1)
+                            : Math.Round(time.Elapsed.TotalSeconds, 1);
+                        var activeMods = logActiveModsOk ? progress.ActiveMods : linkActiveMods!;
+                        return new LaunchedGame(profile, pid, loadSeconds, activeMods, socketPath);
+                    }
+                }
+
+                if (time.Elapsed > options.Timeout)
+                    throw new SubcoreException($"The game was not ready after {options.Timeout.TotalSeconds:0} seconds, so it probably hangs. Pass a longer --timeout if it only needs more time.");
+                window?.Show();
+                if (stop.WaitHandle.WaitOne(PollInterval))
+                    throw new SubcoreException("Interrupted while the game was loading, so the game was closed.");
+            }
+        }
+        finally
+        {
+            linkClient?.Dispose();
+            if (connectTask is not null)
+            {
+                _ = connectTask.ContinueWith(
+                    t =>
+                    {
+                        if (t.IsCompletedSuccessfully)
+                            t.Result.Dispose();
+                        else
+                            _ = t.Exception;
+                    },
+                    TaskScheduler.Default);
+            }
         }
     }
 
