@@ -244,8 +244,13 @@ internal static class SrcCommand
         if (result.Results.Count == 0)
             return result.Hint is null ? "No matches." : $"No matches.\n{result.Hint}";
 
-        var joined = string.Join('\n', result.Results);
-        return result.Hint is null ? joined : $"{joined}\n{result.Hint}";
+        var outputLines = new List<string>(result.Results);
+        if (result.Breakdown is not null)
+            outputLines.Add($"Breakdown: {result.Breakdown}");
+        if (result.Hint is not null)
+            outputLines.Add(result.Hint);
+
+        return string.Join('\n', outputLines);
     }
 
     private static object BuildJsonPayload(SourceQueryResult result) => new
@@ -258,6 +263,7 @@ internal static class SrcCommand
         result.Results,
         result.Total,
         result.LeftOut,
+        result.Breakdown,
         result.Hint,
         result.Outline,
         result.Source,

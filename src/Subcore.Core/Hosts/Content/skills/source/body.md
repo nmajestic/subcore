@@ -20,6 +20,7 @@ Use `subcore_src` to explore RimWorld 1.7's codebase. **Never** open, read, or g
 ## Token Rules
 
 - Respect capped output: if `left_out > 0`, narrow with `namespace_filter`, `kind`, or a more specific `target` instead of blindly cranking `limit`.
+- One call per question is usually enough: when `left_out > 0`, use `total` and `breakdown` instead of issuing repeated follow-up queries to recount by namespace or base class.
 - If a cold index build returns an `op_id`, wait via `subcore_status(op_id=..., wait_seconds=15)`.
 
 For common RimWorld 1.7 entry points (ticking, ThingComps, jobs and toils, UI windows, saving/exposing, storytellers), read [references/rimworld-entrypoints.md](./references/rimworld-entrypoints.md).

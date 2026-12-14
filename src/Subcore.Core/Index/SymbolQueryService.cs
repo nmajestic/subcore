@@ -98,7 +98,7 @@ public static class SymbolQueryService
 
         var escaped = EscapeLike(target);
         var likePattern = $"%{escaped}%";
-        var candidates = new List<(int Rank, string DisplayName, string Line)>();
+        var candidates = new List<(int Rank, string DisplayName, string Line, string Namespace, string Kind)>();
 
         if (searchTypes)
         {
@@ -133,7 +133,7 @@ public static class SymbolQueryService
                     var rank = RankTypeMatch(row, target);
                     var loc = FormatLocation(row.SourceFile, row.StartLine, row.Assembly);
                     var line = $"{row.Kind} | {row.FullName} — {loc}";
-                    candidates.Add((rank, row.FullName, line));
+                    candidates.Add((rank, row.FullName, line, row.Namespace, row.Kind));
                 }
             }
         }
@@ -177,7 +177,7 @@ public static class SymbolQueryService
                     var display = $"{row.DeclaringFullName}.{row.Signature}";
                     var loc = FormatLocation(row.SourceFile, row.StartLine, row.Assembly);
                     var line = $"{row.Kind} | {display} — {loc}";
-                    candidates.Add((rank, display, line));
+                    candidates.Add((rank, display, line, row.DeclaringNamespace, row.Kind));
                 }
             }
         }
@@ -185,17 +185,18 @@ public static class SymbolQueryService
         var ordered = candidates
             .OrderBy(c => c.Rank)
             .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .Select(c => c.Line)
             .ToList();
+        var lines = ordered.Select(c => c.Line).ToList();
 
         return CappedSuccess(
             SourceQueryActions.Find,
             target,
             handle.BuildKey,
             resolvedTarget: null,
-            ordered,
+            lines,
             limit,
-            "Narrow with kind, namespace_filter, or a more specific target.");
+            "Narrow with kind, namespace_filter, or a more specific target.",
+            () => FormatBreakdown(ordered.Select(c => c.Namespace), ordered.Select(c => c.Kind)));
     }
 
     private static SourceQueryResult ExecuteType(
@@ -291,7 +292,8 @@ public static class SymbolQueryService
             resolvedTarget,
             lines,
             limit,
-            "Narrow with namespace_filter, lower depth, or target a specific overload ID.");
+            "Narrow with namespace_filter, lower depth, or target a specific overload ID.",
+            () => FormatBreakdown(ordered.Select(x => x.Namespace), ordered.Select(x => x.EdgeKind)));
 
         var usedAncestors = ordered
             .Take(limit)
@@ -328,10 +330,9 @@ public static class SymbolQueryService
 
         var resolvedTarget = string.Join(",", resolved.Members.Select(m => m.Id));
         var seedIds = resolved.Members.Select(m => m.Id).ToList();
-        var results = TraverseCallGraph(
-                conns, seedIds, ancestorLabels: null, incoming: false, depth, nsFilter)
-            .Select(x => x.Line)
-            .ToList();
+        var ordered = TraverseCallGraph(
+            conns, seedIds, ancestorLabels: null, incoming: false, depth, nsFilter);
+        var results = ordered.Select(x => x.Line).ToList();
 
         return CappedSuccess(
             SourceQueryActions.Callees,
@@ -340,7 +341,8 @@ public static class SymbolQueryService
             resolvedTarget,
             results,
             limit,
-            "Narrow with namespace_filter or lower depth.");
+            "Narrow with namespace_filter or lower depth.",
+            () => FormatBreakdown(ordered.Select(x => x.Namespace), ordered.Select(x => x.EdgeKind)));
     }
 
     private static SourceQueryResult ExecuteRefs(
@@ -400,7 +402,7 @@ public static class SymbolQueryService
         var memberMap = LoadMembersByIds(conns, sourceIds);
         var typeMap = LoadTypesByIds(conns, sourceIds);
 
-        var items = new List<(string SortKey, string Line)>();
+        var items = new List<(string SortKey, string Line, string Namespace, string Kind)>();
 
         foreach (var edge in edges)
         {
@@ -414,7 +416,7 @@ public static class SymbolQueryService
                 ? $" via {edge.ViaCompilerGenerated}"
                 : string.Empty;
             var line = $"{edge.Kind} | {display}{viaSuffix} — {loc}";
-            items.Add(($"{edge.Kind}|{display}", line));
+            items.Add(($"{edge.Kind}|{display}", line, ns ?? string.Empty, edge.Kind));
         }
 
         if (isTypeTarget && (refKind is null or "" or "all" or "type" or EdgeKinds.TypeRef))
@@ -433,15 +435,16 @@ public static class SymbolQueryService
                     continue;
 
                 var line = $"attribute | {display} — {loc}";
-                items.Add(($"attribute|{display}", line));
+                items.Add(($"attribute|{display}", line, ns ?? string.Empty, "attribute"));
             }
         }
 
-        var ordered = items
+        var deduped = items
             .OrderBy(i => i.SortKey, StringComparer.OrdinalIgnoreCase)
-            .Select(i => i.Line)
-            .Distinct(StringComparer.Ordinal)
+            .GroupBy(i => i.Line, StringComparer.Ordinal)
+            .Select(g => g.First())
             .ToList();
+        var ordered = deduped.Select(i => i.Line).ToList();
 
         return CappedSuccess(
             SourceQueryActions.Refs,
@@ -450,7 +453,8 @@ public static class SymbolQueryService
             string.Join(",", targetIds),
             ordered,
             limit,
-            "Narrow with kind ('read', 'write', 'type_ref') or namespace_filter.");
+            "Narrow with kind ('read', 'write', 'type_ref') or namespace_filter.",
+            () => FormatBreakdown(deduped.Select(i => i.Namespace), deduped.Select(i => i.Kind)));
     }
 
     private static SourceQueryResult ExecuteOverrides(
@@ -486,7 +490,7 @@ public static class SymbolQueryService
         }
 
         var memberMap = LoadMembersByIds(conns, discovered.Select(d => d.SourceId).Distinct(StringComparer.Ordinal).ToList());
-        var items = new List<(string SortKey, string Line)>();
+        var items = new List<(string SortKey, string Line, string Namespace, string Kind)>();
 
         foreach (var (sourceId, edgeKind) in discovered)
         {
@@ -497,13 +501,13 @@ public static class SymbolQueryService
 
             var display = $"{m.DeclaringFullName}.{m.Signature}";
             var loc = FormatLocation(m.SourceFile, m.StartLine, m.Assembly);
-            items.Add((display, $"{edgeKind} | {display} — {loc}"));
+            items.Add((display, $"{edgeKind} | {display} — {loc}", m.DeclaringNamespace, edgeKind));
         }
 
-        var ordered = items
+        var sorted = items
             .OrderBy(i => i.SortKey, StringComparer.OrdinalIgnoreCase)
-            .Select(i => i.Line)
             .ToList();
+        var ordered = sorted.Select(i => i.Line).ToList();
 
         return CappedSuccess(
             SourceQueryActions.Overrides,
@@ -512,7 +516,8 @@ public static class SymbolQueryService
             string.Join(",", resolved.Members.Select(m => m.Id)),
             ordered,
             limit,
-            "Narrow with namespace_filter or target a specific overload.");
+            "Narrow with namespace_filter or target a specific overload.",
+            () => FormatBreakdown(sorted.Select(i => i.Namespace), sorted.Select(i => i.Kind)));
     }
 
     private static SourceQueryResult ExecuteSubtypes(
@@ -558,10 +563,13 @@ public static class SymbolQueryService
             frontier = nextFrontier;
         }
 
-        var ordered = subtypes
+        var filtered = subtypes
             .Where(t => MatchesNamespace(t.Namespace, nsFilter))
             .Where(t => kindFilter is null || t.Kind.Equals(kindFilter, StringComparison.OrdinalIgnoreCase))
             .OrderBy(t => t.FullName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var ordered = filtered
             .Select(t =>
             {
                 var baseSuffix = t.BaseTypeId is not null ? $" : {SymbolId.ShortTypeName(t.BaseTypeId)}" : string.Empty;
@@ -577,7 +585,11 @@ public static class SymbolQueryService
             root.Id,
             ordered,
             limit,
-            "Narrow with namespace_filter or kind.");
+            "Narrow with namespace_filter or kind.",
+            () => FormatBreakdown(
+                filtered.Select(t => t.Namespace),
+                filtered.Select(t => t.Kind),
+                filtered.Select(t => t.BaseTypeId).Where(b => b is not null)!));
     }
 
     private static SourceQueryResult ExecuteSource(
@@ -872,7 +884,7 @@ public static class SymbolQueryService
         return result;
     }
 
-    private static List<(string Line, string? ViaBaseFull)> TraverseCallGraph(
+    private static List<(string Line, string Namespace, string EdgeKind, string? ViaBaseFull)> TraverseCallGraph(
         IReadOnlyList<SqliteConnection> conns,
         IReadOnlyList<string> directSeedIds,
         IReadOnlyDictionary<string, (string ShortLabel, string FullLabel)>? ancestorLabels,
@@ -888,7 +900,7 @@ public static class SymbolQueryService
         var expanded = new HashSet<string>(StringComparer.Ordinal);
         var seenEdges = new HashSet<(string NodeId, string Kind, string Via)>();
         var directHop1Nodes = new HashSet<string>(StringComparer.Ordinal);
-        var rawHits = new List<(int Hop, string NodeId, string EdgeKind, string? Via, string? ViaBaseShort, string? ViaBaseFull)>();
+        var rawHits = new List<(int Hop, string NodeId, string EdgeKind, string? Via, string? ViaBaseFull)>();
 
         for (var hop = 1; hop <= depth && frontier.Count > 0; hop++)
         {
@@ -906,18 +918,15 @@ public static class SymbolQueryService
                 var nodeId = incoming ? edge.SourceId : edge.TargetId;
                 var via = edge.ViaCompilerGenerated ?? string.Empty;
 
-                string? viaBaseShort = null;
                 string? viaBaseFull = null;
                 if (hop == 1 && incoming && !directSeedSet.Contains(edge.TargetId))
                 {
-                    if (directHop1Nodes.Contains(nodeId))
+                    // Non-virtual 'call' to an overridden base method (e.g. sibling base.Method()) cannot dispatch polymorphically to this override.
+                    if (edge.Kind == EdgeKinds.Call || directHop1Nodes.Contains(nodeId))
                         continue;
 
                     if (ancestorLabels is not null && ancestorLabels.TryGetValue(edge.TargetId, out var anc))
-                    {
-                        viaBaseShort = anc.ShortLabel;
                         viaBaseFull = anc.FullLabel;
-                    }
                 }
                 else if (hop == 1 && incoming)
                 {
@@ -925,7 +934,7 @@ public static class SymbolQueryService
                 }
 
                 if (seenEdges.Add((nodeId, edge.Kind, via)))
-                    rawHits.Add((hop, nodeId, edge.Kind, edge.ViaCompilerGenerated, viaBaseShort, viaBaseFull));
+                    rawHits.Add((hop, nodeId, edge.Kind, edge.ViaCompilerGenerated, viaBaseFull));
 
                 if (expanded.Add(nodeId))
                     nextFrontier.Add(nodeId);
@@ -938,8 +947,8 @@ public static class SymbolQueryService
         var memberMap = LoadMembersByIds(conns, nodeIds);
         var typeMap = LoadTypesByIds(conns, nodeIds);
 
-        var formatted = new List<(int Hop, string Display, string Line, string? ViaBaseFull)>();
-        foreach (var (hop, nodeId, edgeKind, via, viaBaseShort, viaBaseFull) in rawHits)
+        var formatted = new List<(int Hop, string Display, string Line, string Namespace, string EdgeKind, string? ViaBaseFull)>();
+        foreach (var (hop, nodeId, edgeKind, via, viaBaseFull) in rawHits)
         {
             string? ns;
             string display;
@@ -968,21 +977,22 @@ public static class SymbolQueryService
                 continue;
 
             var prefix = depth > 1 ? $"[d{hop}] " : string.Empty;
-            var viaSuffix = (viaBaseShort, via) switch
+            var isViaBase = !string.IsNullOrEmpty(viaBaseFull);
+            var viaSuffix = (isViaBase, via) switch
             {
-                ({ Length: > 0 }, { Length: > 0 }) => $" via base {viaBaseShort}, {via}",
-                ({ Length: > 0 }, _) => $" via base {viaBaseShort}",
-                (_, { Length: > 0 }) => $" via {via}",
+                (true, { Length: > 0 }) => $" via base, {via}",
+                (true, _) => " via base",
+                (false, { Length: > 0 }) => $" via {via}",
                 _ => string.Empty
             };
             var line = $"{prefix}{display} ({edgeKind}{viaSuffix}) — {loc}";
-            formatted.Add((hop, display, line, viaBaseFull));
+            formatted.Add((hop, display, line, ns ?? string.Empty, edgeKind, viaBaseFull));
         }
 
         return formatted
             .OrderBy(f => f.Hop)
             .ThenBy(f => f.Display, StringComparer.OrdinalIgnoreCase)
-            .Select(f => (f.Line, f.ViaBaseFull))
+            .Select(f => (f.Line, f.Namespace, f.EdgeKind, f.ViaBaseFull))
             .ToList();
     }
 
@@ -1758,10 +1768,17 @@ public static class SymbolQueryService
 
     private static string FormatLocation(string? sourceFile, int? startLine, string assembly)
     {
-        if (!string.IsNullOrWhiteSpace(sourceFile) && startLine is > 0)
-            return $"{sourceFile}:{startLine.Value.ToString(CultureInfo.InvariantCulture)}";
         if (!string.IsNullOrWhiteSpace(sourceFile))
-            return sourceFile;
+        {
+            const string defaultPrefix = "Assembly-CSharp/";
+            var displayFile = sourceFile.StartsWith(defaultPrefix, StringComparison.Ordinal)
+                ? sourceFile[defaultPrefix.Length..]
+                : sourceFile;
+
+            return startLine is > 0
+                ? $"{displayFile}:{startLine.Value.ToString(CultureInfo.InvariantCulture)}"
+                : displayFile;
+        }
         return assembly;
     }
 
@@ -1871,7 +1888,8 @@ public static class SymbolQueryService
         string? resolvedTarget,
         IReadOnlyList<string> allResults,
         int limit,
-        string narrowingHint)
+        string narrowingHint,
+        Func<string?>? buildBreakdown = null)
     {
         var total = allResults.Count;
         var capped = total <= limit ? allResults : allResults.Take(limit).ToList();
@@ -1879,6 +1897,7 @@ public static class SymbolQueryService
         var hint = leftOut > 0
             ? $"Showing {capped.Count} of {total} results ({leftOut} omitted). {narrowingHint}"
             : null;
+        var breakdown = leftOut > 0 ? buildBreakdown?.Invoke() : null;
 
         return new SourceQueryResult(
             Ok: true,
@@ -1889,7 +1908,74 @@ public static class SymbolQueryService
             Results: capped,
             Total: total,
             LeftOut: leftOut,
-            Hint: hint);
+            Hint: hint,
+            Breakdown: breakdown);
+    }
+
+    private static string FormatBreakdown(
+        IEnumerable<string> namespaces,
+        IEnumerable<string>? kinds = null,
+        IEnumerable<string>? baseTypes = null)
+    {
+        var sb = new StringBuilder();
+
+        var nsGroups = namespaces
+            .Select(ns => string.IsNullOrWhiteSpace(ns) ? "_Global" : ns)
+            .GroupBy(ns => ns, StringComparer.Ordinal)
+            .Select(g => (Name: g.Key, Count: g.Count()))
+            .OrderByDescending(g => g.Count)
+            .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var topNs = nsGroups.Take(6).ToList();
+        sb.Append(string.Join(", ", topNs.Select(g => $"{g.Name}: {g.Count.ToString(CultureInfo.InvariantCulture)}")));
+        if (nsGroups.Count > 6)
+        {
+            var otherCount = nsGroups.Skip(6).Sum(g => g.Count);
+            sb.Append(", other: ").Append(otherCount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (kinds is not null)
+        {
+            var kindGroups = kinds
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .GroupBy(k => k, StringComparer.OrdinalIgnoreCase)
+                .Select(g => (Name: g.Key, Count: g.Count()))
+                .OrderByDescending(g => g.Count)
+                .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (kindGroups.Count > 1)
+            {
+                sb.Append(" | kinds: ")
+                  .Append(string.Join(", ", kindGroups.Select(g => $"{g.Name}: {g.Count.ToString(CultureInfo.InvariantCulture)}")));
+            }
+        }
+
+        if (baseTypes is not null)
+        {
+            var baseGroups = baseTypes
+                .Where(b => !string.IsNullOrWhiteSpace(b))
+                .Select(SymbolId.StripPrefix)
+                .Where(b => b is not ("System.Object" or "Object" or "System.ValueType" or "ValueType"))
+                .Select(SymbolId.ShortTypeName)
+                .Where(b => !string.IsNullOrWhiteSpace(b) && b is not ("Object" or "ValueType"))
+                .GroupBy(b => b, StringComparer.Ordinal)
+                .Select(g => (Name: g.Key, Count: g.Count()))
+                .Where(g => g.Count >= 2)
+                .OrderByDescending(g => g.Count)
+                .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(6)
+                .ToList();
+
+            if (baseGroups.Count > 0)
+            {
+                sb.Append(" | bases: ")
+                  .Append(string.Join(", ", baseGroups.Select(g => $"{g.Name}: {g.Count.ToString(CultureInfo.InvariantCulture)}")));
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static SourceQueryResult ErrorResult(

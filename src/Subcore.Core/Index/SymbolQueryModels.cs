@@ -69,4 +69,5 @@ public sealed record SourceQueryResult(
     string? Error = null,
     bool Ambiguous = false,
     TypeOutlineResult? Outline = null,
-    MemberSourceResult? Source = null);
+    MemberSourceResult? Source = null,
+    string? Breakdown = null);

@@ -434,19 +434,23 @@ public class SymbolQueryTests
             {
                 new TypeRow("T:Verse.Base", "GameAsm", "Verse", "Base", "Verse.Base", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 1, "Verse/Base.cs", 1, 30),
                 new TypeRow("T:Verse.Sub", "GameAsm", "Verse", "Sub", "Verse.Sub", TypeKinds.Class, "public", false, false, false, "T:Verse.Base", "[]", null, 2, "Verse/Sub.cs", 1, 30),
-                new TypeRow("T:Verse.Caller", "GameAsm", "Verse", "Caller", "Verse.Caller", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 3, "Verse/Caller.cs", 1, 30)
+                new TypeRow("T:Verse.Sibling", "GameAsm", "Verse", "Sibling", "Verse.Sibling", TypeKinds.Class, "public", false, false, false, "T:Verse.Base", "[]", null, 3, "Verse/Sibling.cs", 1, 30),
+                new TypeRow("T:Verse.Caller", "GameAsm", "Verse", "Caller", "Verse.Caller", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 4, "Verse/Caller.cs", 1, 30)
             };
 
             var members = new[]
             {
                 new MemberRow("M:Verse.Base.Kill", "T:Verse.Base", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, true, false, false, 10, null, "Verse/Base.cs", 10, 15),
                 new MemberRow("M:Verse.Sub.Kill", "T:Verse.Sub", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, false, true, false, 11, null, "Verse/Sub.cs", 10, 15),
-                new MemberRow("M:Verse.Caller.DoWork", "T:Verse.Caller", "GameAsm", MemberKinds.Method, "DoWork", "void DoWork()", "T:System.Void", "void", "public", false, false, false, false, 12, null, "Verse/Caller.cs", 10, 15)
+                new MemberRow("M:Verse.Sibling.Kill", "T:Verse.Sibling", "GameAsm", MemberKinds.Method, "Kill", "void Kill()", "T:System.Void", "void", "public", false, false, true, false, 12, null, "Verse/Sibling.cs", 10, 15),
+                new MemberRow("M:Verse.Caller.DoWork", "T:Verse.Caller", "GameAsm", MemberKinds.Method, "DoWork", "void DoWork()", "T:System.Void", "void", "public", false, false, false, false, 13, null, "Verse/Caller.cs", 10, 15)
             };
 
             var edges = new[]
             {
                 new EdgeRow("M:Verse.Sub.Kill", "M:Verse.Base.Kill", EdgeKinds.Override, null),
+                new EdgeRow("M:Verse.Sibling.Kill", "M:Verse.Base.Kill", EdgeKinds.Override, null),
+                new EdgeRow("M:Verse.Sibling.Kill", "M:Verse.Base.Kill", EdgeKinds.Call, null),
                 new EdgeRow("M:Verse.Caller.DoWork", "M:Verse.Base.Kill", EdgeKinds.CallVirt, null)
             };
 
@@ -458,7 +462,8 @@ public class SymbolQueryTests
 
         Assert.That(callers.Ok, Is.True);
         Assert.That(callers.Total, Is.EqualTo(1));
-        Assert.That(callers.Results[0], Does.Contain("Verse.Caller.void DoWork() (callvirt via base Base.Kill)"));
+        Assert.That(callers.Results[0], Does.Contain("Verse.Caller.void DoWork() (callvirt via base)"));
+        Assert.That(callers.Results, Has.None.Matches<string>(r => r.Contains("Verse.Sibling")));
         Assert.That(callers.Hint, Does.Contain("Includes polymorphic callers via overridden base method(s): Verse.Base.Kill."));
     }
 
@@ -496,5 +501,44 @@ public class SymbolQueryTests
         Assert.That(result.Outline.Members, Has.Some.Matches<string>(m => m.Contains("public property bool IsPlayer")));
         Assert.That(result.Outline.Members, Has.Some.Matches<string>(m => m.Contains("public method int get_Custom()")));
         Assert.That(result.Outline.Members, Has.None.Matches<string>(m => m.Contains("get_IsPlayer") || m.Contains("set_IsPlayer")));
+    }
+
+    [Test]
+    public void Capped_list_queries_emit_compact_breakdown_and_strip_default_assembly_prefix()
+    {
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("Assembly-CSharp", "1.0.0.0", "mvid-1", "sha-1", "/game/Assembly-CSharp.dll", null, now);
+
+            var types = new[]
+            {
+                new TypeRow("T:Verse.Foo", "Assembly-CSharp", "Verse", "Foo", "Verse.Foo", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 1, "Assembly-CSharp/Verse/Foo.cs", 10, 30),
+                new TypeRow("T:RimWorld.FooData", "Assembly-CSharp", "RimWorld", "FooData", "RimWorld.FooData", TypeKinds.Struct, "public", false, true, false, "T:System.ValueType", "[]", null, 2, "Assembly-CSharp/RimWorld/FooData.cs", 5, 20),
+                new TypeRow("T:RimWorld.FooHelper", "Assembly-CSharp", "RimWorld", "FooHelper", "RimWorld.FooHelper", TypeKinds.Class, "public", false, false, true, "T:System.Object", "[]", null, 3, "Assembly-CSharp/RimWorld/FooHelper.cs", 1, 25)
+            };
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, [], [], [], []);
+        }
+
+        var handle = CreateHandle();
+        var result = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "Foo", Limit: 1));
+
+        Assert.That(result.Ok, Is.True);
+        Assert.That(result.Total, Is.EqualTo(3));
+        Assert.That(result.LeftOut, Is.EqualTo(2));
+        Assert.That(result.Results, Has.Count.EqualTo(1));
+        Assert.That(result.Results[0], Does.Contain("Verse/Foo.cs:10"));
+        Assert.That(result.Results[0], Does.Not.Contain("Assembly-CSharp/"));
+        Assert.That(result.Breakdown, Is.Not.Null);
+        Assert.That(result.Breakdown, Does.Contain("RimWorld: 2"));
+        Assert.That(result.Breakdown, Does.Contain("Verse: 1"));
+        Assert.That(result.Breakdown, Does.Contain("kinds: class: 2, struct: 1"));
+
+        var uncapped = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "Foo", Limit: 10));
+        Assert.That(uncapped.Ok, Is.True);
+        Assert.That(uncapped.LeftOut, Is.EqualTo(0));
+        Assert.That(uncapped.Breakdown, Is.Null);
     }
 }

@@ -153,6 +153,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                 result.Results,
                 result.Total,
                 LeftOut = result.LeftOut > 0 ? result.LeftOut : (int?)null,
+                result.Breakdown,
                 result.Hint,
             });
         }
