@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 
@@ -14,44 +13,60 @@ internal static class ConfigCommand
         return command;
     }
 
-    private static int Run(ParseResult result)
+    private static int Run(ParseResult args)
     {
-        var paths = GlobalOptions.Paths(result);
+        var paths = GlobalOptions.Paths(args);
         var file = SubcoreConfig.FilePath(HostEnvironment.Current);
-        Show("config", File.Exists(file) ? file : $"{file} (not created, using defaults)");
+        var exists = File.Exists(file);
 
         // Show every folder even when one fails, so one run lists everything there is to fix.
         var problems = new List<string>();
-        if (Resolve("game", paths.GameDir) is { } game)
+        var game = Try(paths.GameDir);
+        var install = game is null ? null : Try(() => GameInstall.Read(game.Path));
+        var mods = Try(paths.ModsDir);
+        var projects = Try(paths.ProjectsDir);
+
+        List<string> lines = [Line("config", exists ? file : $"{file} (not created, using defaults)"), Line("game", Describe(game))];
+        if (install is not null)
         {
-            var install = GameInstall.Read(game.Path);
-            Show("version", install.SteamBuild is null ? install.Version : $"{install.Version} (Steam build {install.SteamBuild})");
-            foreach (var warning in install.Warnings)
-                Console.Error.WriteLine($"warning: {warning}");
+            lines.Add(Line("version", install.SteamBuild is null ? install.Version : $"{install.Version} (Steam build {install.SteamBuild})"));
+            lines.AddRange(install.Warnings.Select(warning => $"warning: {warning}"));
         }
 
-        Resolve("mods", paths.ModsDir);
-        Resolve("projects", paths.ProjectsDir);
-        foreach (var problem in problems.Distinct())
-            Console.Error.WriteLine($"error: {problem}");
-        return problems.Count == 0 ? 0 : 1;
+        lines.Add(Line("mods", Describe(mods)));
+        lines.Add(Line("projects", Describe(projects)));
 
-        ResolvedPath? Resolve(string name, Func<ResolvedPath> resolve)
+        return Reporter.For(args).Finish(
+            string.Join('\n', lines),
+            new
+            {
+                Config = new { Path = file, Exists = exists },
+                Game = game,
+                install?.Version,
+                install?.SteamBuild,
+                Mods = mods,
+                Projects = projects,
+                Warnings = install?.Warnings ?? [],
+            },
+            problems.Count == 0 ? ExitCodes.Success : ExitCodes.Failure,
+            problems.Count == 0 ? null : string.Join('\n', problems.Distinct()));
+
+        T? Try<T>(Func<T> read)
+            where T : class
         {
             try
             {
-                var path = resolve();
-                Show(name, $"{path.Path} ({path.Source})");
-                return path;
+                return read();
             }
-            catch (SubcoreException e)
+            catch (Exception e) when (Reporter.IsExpected(e))
             {
-                Show(name, "not found");
                 problems.Add(e.Message);
                 return null;
             }
         }
     }
 
-    private static void Show(string name, string value) => Console.WriteLine($"{name,-9}{value}");
+    private static string Describe(ResolvedPath? path) => path is null ? "not found" : $"{path.Path} ({path.Source})";
+
+    private static string Line(string name, string value) => $"{name,-9}{value}";
 }

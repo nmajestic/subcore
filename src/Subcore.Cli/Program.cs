@@ -1,19 +1,22 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using Subcore.Cli;
 using Subcore.Cli.Commands;
-using Subcore.Core;
 
 var root = new RootCommand("Development kit for RimWorld 1.7 mods on Linux.");
 GlobalOptions.AddTo(root);
 ModCommands.AddTo(root);
 root.Subcommands.Add(ConfigCommand.Create());
 
+var command = root.Parse(args);
 try
 {
-    return root.Parse(args).Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+    // Without --json, System.CommandLine shows the errors along with the command's help.
+    if (command.Action is ParseErrorAction && GlobalOptions.WantsJson(command))
+        return Reporter.For(command).Error(string.Join(" ", command.Errors.Select(error => error.Message)));
+    return command.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }
-catch (SubcoreException e)
+catch (Exception e) when (Reporter.IsExpected(e))
 {
-    Console.Error.WriteLine($"error: {e.Message}");
-    return 1;
+    return Reporter.For(command).Error(e.Message);
 }

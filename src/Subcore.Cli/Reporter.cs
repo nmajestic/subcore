@@ -1,5 +1,8 @@
+using System.CommandLine;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Subcore.Cli.Commands;
 using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Mods;
@@ -18,9 +21,13 @@ internal enum OutputMode
     Json,
 }
 
-/// <summary>Shows the steps of one command on one mod.</summary>
+/// <summary>
+/// Shows the result of one command. <see cref="Run"/> is for the steps on one mod, and
+/// <see cref="Finish"/> and <see cref="Error"/> are for everything else. All return the exit code.
+/// </summary>
+/// <param name="command">The command's name, or null when the command line does not name one.</param>
 /// <param name="showJson">Takes the JSON object instead of standard output, for a command that runs on several mods.</param>
-internal sealed class Reporter(string command, OutputMode mode, Action<object>? showJson = null)
+internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObject>? showJson = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -34,9 +41,14 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
     /// <summary>The errors with a message for the user. Any other exception is a bug in Subcore.</summary>
     public static bool IsExpected(Exception e) => e is SubcoreException or IOException or UnauthorizedAccessException;
 
-    public static void WriteJson(object result) => Console.WriteLine(JsonSerializer.Serialize(result, Json));
+    /// <summary>A reporter for the command that was given, in the output mode that was asked for.</summary>
+    public static Reporter For(ParseResult args, Action<JsonObject>? showJson = null)
+    {
+        var command = args.CommandResult.Command;
+        return new Reporter(command is RootCommand ? null : command.Name, ModCommands.Mode(args), showJson);
+    }
 
-    /// <summary>Runs the steps and shows them. Returns the exit code.</summary>
+    /// <summary>Runs the steps and shows them.</summary>
     public int Run(Func<ModTasks> prepare, Func<ModTasks, IEnumerable<StepResult>> steps)
     {
         try
@@ -46,18 +58,38 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
         }
         catch (Exception e) when (IsExpected(e))
         {
-            return Error(e.Message);
+            return Finish(text: null, Details(mod: null), ExitCodes.Failure, e.Message);
         }
     }
 
     /// <summary>Reports a problem that stopped the command, so JSON output is JSON even then.</summary>
-    public int Error(string message)
+    public int Error(string message, int exitCode = ExitCodes.Failure) => Finish(text: null, details: null, exitCode, message);
+
+    /// <summary>Shows the result as text, or as one JSON object with the command, whether it worked, and the details.</summary>
+    /// <param name="text">What to print when the output is not JSON.</param>
+    /// <param name="details">An object whose properties are added to the JSON object.</param>
+    /// <param name="error">The problem that stopped the command, if one did.</param>
+    public int Finish(string? text, object? details, int exitCode = ExitCodes.Success, string? error = null)
     {
         if (mode == OutputMode.Json)
-            ShowJson(mod: null, ok: false, message);
-        else
-            Console.Error.WriteLine($"error: {message}");
-        return 1;
+        {
+            var result = new JsonObject
+            {
+                ["command"] = command,
+                ["ok"] = exitCode == ExitCodes.Success,
+                ["error"] = error,
+            };
+            foreach (var (name, value) in JsonSerializer.SerializeToNode(details ?? new { }, Json)!.AsObject())
+                result.Add(name, value?.DeepClone());
+            (showJson ?? (json => Console.WriteLine(json.ToJsonString(Json))))(result);
+            return exitCode;
+        }
+
+        if (text is not null)
+            Console.WriteLine(text);
+        if (error is not null)
+            Console.Error.WriteLine($"error: {error}");
+        return exitCode;
     }
 
     private int Run(ModTasks tasks, IEnumerable<StepResult> steps)
@@ -74,12 +106,11 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
             watch.Restart();
         }
 
-        var ok = !_steps.Exists(step => step.Result.Failed);
-        if (mode == OutputMode.Json)
-            ShowJson(tasks.Mod, ok, error: null);
-        else
-            ShowSummary(tasks.Mod, ok);
-        return ok ? 0 : 1;
+        var failed = _steps.Where(step => step.Result.Failed).Select(step => step.Result.Name).ToList();
+        var exitCode = failed.Count == 0 ? ExitCodes.Success
+            : failed.Contains(ModTasks.BuildStep) ? ExitCodes.BuildFailed
+            : ExitCodes.Failure;
+        return Finish(Summary(tasks.Mod, ok: failed.Count == 0), Details(tasks.Mod), exitCode);
     }
 
     private static void ShowStep(StepResult step)
@@ -92,21 +123,22 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
             Console.Error.WriteLine($"warning: {warning}");
     }
 
-    private void ShowSummary(ModRepo mod, bool ok)
+    private string Summary(ModRepo mod, bool ok)
     {
+        var lines = new List<string>();
         if (mode == OutputMode.Compact)
         {
             foreach (var (step, _) in _steps)
             {
                 if (step.Failed && step.Output is not null)
-                    Console.WriteLine(step.Output);
-                foreach (var warning in step.Warnings)
-                    Console.WriteLine($"warning: {warning}");
+                    lines.Add(step.Output);
+                lines.AddRange(step.Warnings.Select(warning => $"warning: {warning}"));
             }
         }
 
         var steps = string.Join(", ", _steps.Where(step => ok || step.Result.Failed).Select(step => Describe(step.Result)));
-        Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {command} {mod.FolderName}: {steps} ({_total.Elapsed.TotalSeconds:0.0}s)");
+        lines.Add($"{(ok ? "PASS" : "FAIL")} {command} {mod.FolderName}: {steps} ({_total.Elapsed.TotalSeconds:0.0}s)");
+        return string.Join('\n', lines);
     }
 
     private static string Describe(StepResult step)
@@ -115,14 +147,11 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
         return step.Detail is null ? name : $"{name} ({step.Detail})";
     }
 
-    private void ShowJson(ModRepo? mod, bool ok, string? error)
+    private object Details(ModRepo? mod)
     {
-        (showJson ?? WriteJson)(new
+        return new
         {
-            Command = command,
             Mod = mod is null ? null : new { mod.PackageId, mod.Version, Path = mod.Root },
-            Ok = ok,
-            Error = error,
             Steps = _steps.Select(step => new
             {
                 step.Result.Name,
@@ -132,6 +161,6 @@ internal sealed class Reporter(string command, OutputMode mode, Action<object>? 
                 step.Result.Warnings,
                 step.Seconds,
             }),
-        });
+        };
     }
 }

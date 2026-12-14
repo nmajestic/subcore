@@ -39,14 +39,14 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | Command | What it does |
 | --- | --- |
 | `subcore build` | Builds the mod in Release. Warnings are errors. |
-| `subcore test` | Builds the mod and runs its tests. |
+| `subcore test` | Builds the mod like `subcore build`, and runs its tests. |
 | `subcore format` | Formats the C# code. `--check` only reports. |
 | `subcore check` | Checks formatting, shaders, the build, the tests and the DLLs that ship. Use it as the CI gate. |
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
 | `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
 
-`--compact` prints one line plus the details of anything that fails, and `--json` prints one JSON
-object. A failure gives exit code 1.
+`--compact` prints one line plus the details of anything that fails. For scripts and agents there are
+also [exit codes and JSON output](#exit-codes-and-json).
 
 Subcore builds the solution in the repo root or in `Source/`, or every project when there is none.
 Builds use whatever the mod's projects reference. With `--game-refs` Subcore passes them the
@@ -106,6 +106,44 @@ folders to leave out in the [config file](#configuration):
   "ignore_projects": ["mymod-backup"]
 }
 ```
+
+## Exit codes and JSON
+
+Every command uses the same exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder, or a wrong command line |
+| 2 | The mod does not build |
+| 3 | The game did not start or did not finish loading (reserved, no command returns it yet) |
+| 4 | The game's log has errors (reserved, no command returns it yet) |
+
+A mod that does not build gives 2 from every command that builds it. `check` also gives 2 when
+something else is wrong as well, and `deploy --all` gives 2 when at least one mod does not build.
+`deploy --watch` keeps running after a failed deploy. It gives 0 when you stop it with Ctrl+C, and 1
+when it cannot start or keep watching.
+
+Every command takes `--json`. It then prints one JSON object on standard output and nothing else,
+even when the command line is wrong. `deploy --watch` prints one object per deploy, each on its own
+line. Every object has these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `command` | The command's name, or null when you did not name one that exists |
+| `ok` | Whether everything worked |
+| `error` | The problem that stopped the command, or null. A step that fails is not here but in `steps`. |
+
+The rest depends on the command:
+
+- The commands that work on one mod add `mod` and `steps`. Each step has a `name`, a `status`
+  (`passed`, `skipped` or `failed`), a `detail`, the `output` of a failure, `warnings` and `seconds`.
+- `deploy --all` adds `mods`, with one such object per mod, and `ignored`.
+- `config` adds `config`, `game`, `version`, `steam_build`, `mods`, `projects` and `warnings`. A folder
+  has a `path` and a `source`, and is null when there is a problem with it.
+
+An error that comes before the command starts, such as a wrong command line, has only the first three
+keys.
 
 ## Development
 

@@ -1,0 +1,22 @@
+namespace Subcore.Cli;
+
+/// <summary>What a command's exit code means. The README lists them too.</summary>
+internal static class ExitCodes
+{
+    public const int Success = 0;
+
+    /// <summary>
+    /// Everything without a code of its own: failed tests, checks or installs, a missing folder, or a wrong
+    /// command line. System.CommandLine returns 1 for that last one as well.
+    /// </summary>
+    public const int Failure = 1;
+
+    /// <summary>The mod does not build.</summary>
+    public const int BuildFailed = 2;
+
+    /// <summary>The game did not start, or did not finish loading. Reserved for the commands that launch it.</summary>
+    public const int LaunchFailed = 3;
+
+    /// <summary>The game ran, and its log has errors. Reserved for the commands that read the log.</summary>
+    public const int LogErrors = 4;
+}

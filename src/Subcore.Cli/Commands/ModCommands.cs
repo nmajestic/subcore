@@ -16,7 +16,6 @@ internal static class ModCommands
     };
 
     public static readonly Option<bool> Compact = Flag("--compact", "Print one line, plus the details of anything that fails.");
-    public static readonly Option<bool> Json = Flag("--json", "Print the result as one JSON object.");
     public static readonly Option<bool> GameRefs =
         Flag("--game-refs", "Build against the installed game: passes RimWorldDir and HarmonyDir to the mod's projects.");
 
@@ -32,7 +31,7 @@ internal static class ModCommands
 
         root.Subcommands.Add(Create(
             "test", "Build the mod and run its tests.", [GameRefs],
-            (_, tasks) => [tasks.Test()]));
+            (_, tasks) => tasks.BuildAndTest()));
 
         var verifyOnly = Flag("--check", "Only report what is not formatted, and change nothing.");
         root.Subcommands.Add(Create(
@@ -54,7 +53,7 @@ internal static class ModCommands
     public static Option<bool> Flag(string name, string description) => new(name) { Description = description };
 
     public static OutputMode Mode(ParseResult args) =>
-        args.GetValue(Json) ? OutputMode.Json : args.GetValue(Compact) ? OutputMode.Compact : OutputMode.Full;
+        GlobalOptions.WantsJson(args) ? OutputMode.Json : args.GetValue(Compact) ? OutputMode.Compact : OutputMode.Full;
 
     /// <summary>The mod given on the command line.</summary>
     public static ModRepo FindMod(ParseResult args) => ModRepo.Find(Path.GetFullPath(args.GetValue(Folder)!));
@@ -71,10 +70,10 @@ internal static class ModCommands
         string name, string description, Option[] options, Func<ParseResult, ModTasks, IEnumerable<StepResult>> steps)
     {
         var command = new Command(name, description) { Folder };
-        foreach (var option in options.Append(Compact).Append(Json))
+        foreach (var option in options.Append(Compact))
             command.Options.Add(option);
 
-        command.SetAction(args => new Reporter(name, Mode(args)).Run(() => Tasks(args, FindMod(args)), tasks => steps(args, tasks)));
+        command.SetAction(args => Reporter.For(args).Run(() => Tasks(args, FindMod(args)), tasks => steps(args, tasks)));
         return command;
     }
 
