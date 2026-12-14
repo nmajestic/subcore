@@ -16,7 +16,13 @@ internal sealed class MapWatcher : MonoBehaviour
         if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting || Find.CurrentMap is not { } map)
             return;
 
-        Log.Message($"{LinkMarkers.MapReady} size={map.Size.x}x{map.Size.z} ticks={Find.TickManager.TicksGame}");
+        var ticks = Find.TickManager.TicksGame;
+        Log.Message($"{LinkMarkers.MapReady} size={map.Size.x}x{map.Size.z} ticks={ticks}");
+        LinkSocketServer.TryBroadcastEvent(LinkEvents.MapReady, new
+        {
+            size = $"{map.Size.x}x{map.Size.z}",
+            ticks,
+        });
         Destroy(gameObject);
     }
 }

@@ -29,4 +29,13 @@ public static class LinkMarkers
 
     /// <summary>The first map is being played. Followed by its size and the game's ticks, as in <c> size=250x250 ticks=1</c>.</summary>
     public const string MapReady = "[Subcore Link] map-ready";
+
+    /// <summary>Path to the Unix domain socket for Subcore Link JSON-RPC communication.</summary>
+    public const string SocketEnvironmentVariable = "SUBCORE_LINK_SOCKET";
+
+    /// <summary>Current Subcore Link JSON-RPC protocol version.</summary>
+    public const int ProtocolVersion = 1;
+
+    /// <summary>Version string of the Subcore Link mod.</summary>
+    public const string LinkVersion = "0.8.0-dev";
 }
