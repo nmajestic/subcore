@@ -107,7 +107,8 @@ Findings that Link must design for:
 2. **More than one game can run at once.** During this spike, other test runs launched their own
    game instances on the same machine. A fixed socket path would collide. Put the PID in the path,
    for example `$XDG_RUNTIME_DIR/subcore/link-<pid>.sock`, and let the CLI pick the instance it
-   launched.
+   launched. *Later decision:* the CLI chooses the full path per launch and passes it in
+   `SUBCORE_LINK_SOCKET` ([findings](../findings/v0.1.0.md#8-socket-path)).
 3. **An unhandled exception on a background thread kills the game.** It is a normal .NET process.
    The socket thread must catch everything, and so must every handler.
 4. Use `$XDG_RUNTIME_DIR` (it was `/run/user/1000`) and fall back to `/tmp` if it is unset.
@@ -213,7 +214,8 @@ Rules for Subcore:
    completes each request. Everything is caught and returned as a JSON-RPC error.
 4. No Harmony patch is needed for the pump, and none was used in this test. Link does not depend
    on the Harmony mod to reach the main thread.
-5. Socket at `$XDG_RUNTIME_DIR/subcore/link-<pid>.sock`, mode `0600`, stale file removed before
+5. Socket under `$XDG_RUNTIME_DIR/subcore/`, at the path the CLI passes in `SUBCORE_LINK_SOCKET`
+   ([findings](../findings/v0.1.0.md#8-socket-path)), mode `0600`, stale file removed before
    bind, removed again on `AppDomain.ProcessExit`.
 6. The socket thread tracks the last `Update()` frame and time, and fails slow requests with a
    clear "main loop paused" error instead of hanging (see the window visibility hazard).
@@ -225,8 +227,9 @@ Rules for Subcore:
 ## Open questions for later issues
 
 - Whether patches on `UnityStubs` or `Waylith` methods can miss inlined call sites (raised in
-  ENG-925) is a Harmony question. It was not tested here because the pump needs no patch. It
-  belongs to [ENG-929](https://linear.app/nmajestic/issue/ENG-929).
+  ENG-925) is a Harmony question. It was not tested here because the pump needs no patch.
+  ENG-929 could not answer it without running the game, so it now belongs to
+  [ENG-968](https://linear.app/nmajestic/issue/ENG-968).
 - ~~Whether a nested headless compositor (`gamescope`, `weston`) lets the game run with no visible
   window.~~ Answered differently by ENG-927: `-NoWindow` runs the loop with no window at all.
   Whether screenshots work under `-NoWindow` is now ENG-979's question.
