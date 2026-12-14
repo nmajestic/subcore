@@ -44,6 +44,7 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | `subcore check` | Checks formatting, shaders, the build, the tests and the DLLs that ship. Use it as the CI gate. |
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
 | `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
+| `subcore launch` | Starts a test game with the deployed mod. See [Launching a test game](#launching-a-test-game). |
 
 `subcore log` shows the errors of the last test game, and `subcore stop` closes it. See
 [Reading the game's log](#reading-the-games-log) and [Stopping test games](#stopping-test-games).
@@ -109,6 +110,57 @@ folders to leave out in the [config file](#configuration):
   "ignore_projects": ["mymod-backup"]
 }
 ```
+
+## Launching a test game
+
+`subcore launch` starts the game with the mod in the current folder, waits until a test map has
+loaded, and prints one line:
+
+```
+PASS launch mymod: map ready in 16.4s (pid 12345, profile default)
+```
+
+It launches the copy in the game's `Mods` folder, so run `subcore deploy` first. The mods the mod
+depends on, its load order and the DLCs are worked out for you. Subcore adds one mod of its own,
+Subcore Link, which reports when the game is ready.
+
+| Option | What it does |
+| --- | --- |
+| `--no-map` | Stops at the main menu, which is faster. |
+| `--profile <name>` | Uses another test setup, see below. |
+| `--strict` | Fails when a mod does not list 1.7 as supported. Otherwise that is a warning. |
+| `--restart` | Closes the test game that is running first. |
+| `--window visible` | Gives the game a window. |
+| `--timeout <seconds>` | How long loading may take. The default is 180. |
+| `--wait` | Keeps running until the game closes. |
+
+Test games are silent, have no window, and never touch your own saves, settings or mod list. Only
+one can run at a time. A game you started yourself does not count and is left alone.
+
+The game stays open in the background when Subcore is done, until you run `subcore stop`. With
+`--wait` Subcore stays too, until the game closes. Ctrl+C closes the game, both while it loads and
+during `--wait`, so no hidden game is left behind.
+
+A launch fails when the game crashes, closes early, hangs, drops its mods, or does not load a mod
+that was asked for. Subcore then says what went wrong and where the log is, and closes the game.
+
+The game does not load while its window is hidden or on another workspace. With `--window visible`
+Subcore brings the window to the front on the niri compositor. Elsewhere, keep it visible yourself
+until the game is ready.
+
+A profile is a named test setup with extra mods to load. Add profiles to the
+[config file](#configuration):
+
+```json
+{
+  "profiles": {
+    "with-library": { "mods": ["author.library", "author.othermod"] }
+  }
+}
+```
+
+Each profile has its own game settings, saves and logs, in `~/.cache/subcore/profiles`. Without
+`--profile` the name is `default`, which you can also add to the file.
 
 ## Reading the game's log
 
@@ -176,7 +228,7 @@ Every command uses the same exit codes:
 | 0 | Success |
 | 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder, or a wrong command line |
 | 2 | The mod does not build |
-| 3 | The game did not start or did not finish loading (reserved, no command returns it yet) |
+| 3 | The game did not start, did not finish loading, or crashed during `launch --wait` |
 | 4 | The game's log has errors of the mod under test, or the game crashed or dropped the mod list |
 
 A mod that does not build gives 2 from every command that builds it. `check` also gives 2 when
@@ -202,6 +254,9 @@ The rest depends on the command:
 - The commands that work on one mod add `mod` and `steps`. Each step has a `name`, a `status`
   (`passed`, `skipped` or `failed`), a `detail`, the `output` of a failure, `warnings` and `seconds`.
 - `deploy --all` adds `mods`, with one such object per mod, and `ignored`.
+- `launch` adds `mod`, `profile`, `pid`, `load_seconds`, `log`, `crash_report`, `active_mods` and
+  `warnings`. What is not known after a failure is null. With `--wait` the object comes when the game
+  has closed.
 - `config` adds `config`, `game`, `version`, `steam_build`, `mods`, `projects` and `warnings`. A folder
   has a `path` and a `source`, and is null when there is a problem with it.
 - `log` adds `tested_mod`, `state` (`starting`, `running`, `closed_cleanly`, `crashed` or `killed`),

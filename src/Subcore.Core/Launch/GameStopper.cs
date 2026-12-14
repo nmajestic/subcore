@@ -50,8 +50,6 @@ public static class GameStopper
         if (WaitForGame(profile, startTimeout ?? StartTimeout) is not { } pid)
             return new StopResult(StopOutcome.NotRunning, null);
 
-        // The lock file was last written when the game started.
-        var started = File.GetLastWriteTimeUtc(profile.LockFile);
         var exitLimit = exitTimeout ?? ExitTimeout;
 
         var crashed = HasCrashed();
@@ -65,7 +63,7 @@ public static class GameStopper
         if (crashed)
         {
             // The crash handler holds the lock too, so once that is free the report is complete.
-            if (WaitUntil(() => HasEnded() || FindReport() is not null, crashTimeout ?? CrashTimeout))
+            if (WaitUntil(() => HasEnded() || FindReport(profile) is not null, crashTimeout ?? CrashTimeout))
                 WaitUntil(HasEnded, exitLimit);
         }
 
@@ -79,23 +77,26 @@ public static class GameStopper
         }
 
         return crashed
-            ? new StopResult(StopOutcome.Crashed, FindReport(), killed)
+            ? new StopResult(StopOutcome.Crashed, FindReport(profile), killed)
             : new StopResult(killed ? StopOutcome.Forced : StopOutcome.Normal, null);
 
         // Asks for the lock, not for the process. An ended game is a zombie while its starter runs.
         bool HasEnded() => profile.GamePid != pid;
 
         // Only an unhandled exception is logged. A crash in native code just starts the handler.
-        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || LogHasCrash(profile.PlayerLog, pid) || FindReport() is not null;
+        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || LogHasCrash(profile.PlayerLog, pid) || FindReport(profile) is not null;
+    }
 
-        string? FindReport()
-        {
-            // An unfinished report ends in .zip.tmp.
-            var folder = new DirectoryInfo(Path.Combine(profile.DataFolder, "Crashes"));
-            return !folder.Exists ? null : folder.GetFiles("*.zip")
-                .Where(file => file.LastWriteTimeUtc >= started)
-                .MaxBy(file => file.LastWriteTimeUtc)?.FullName;
-        }
+    /// <summary>The report of a crash since a game was last started in this profile, if there is one.</summary>
+    internal static string? FindReport(TestProfile profile)
+    {
+        // The lock file was last written when the game started.
+        var started = File.GetLastWriteTimeUtc(profile.LockFile);
+        // An unfinished report ends in .zip.tmp.
+        var folder = new DirectoryInfo(Path.Combine(profile.DataFolder, "Crashes"));
+        return !folder.Exists ? null : folder.GetFiles("*.zip")
+            .Where(file => file.LastWriteTimeUtc >= started)
+            .MaxBy(file => file.LastWriteTimeUtc)?.FullName;
     }
 
     /// <summary>The game's process id, or null when the profile is free.</summary>
