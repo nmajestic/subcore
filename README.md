@@ -92,6 +92,17 @@ under the same folder name, or another copy of the mod under any folder name, be
 would see the mod twice. Pass `--takeover` to delete what is in the way and deploy. If that is a
 link, only the link goes. Subcore never deletes a source repo that is inside the mods folder.
 
+`subcore deploy --all` deploys every mod in your projects folder, and ends with a line that lists
+what was deployed and what failed. A mod that fails does not stop the rest. Two folders with the
+same mod, such as a backup, both fail, because Subcore cannot tell which one you want. Name the
+folders to leave out in the [config file](#configuration):
+
+```json
+{
+  "ignore_projects": ["mymod-backup"]
+}
+```
+
 ## Development
 
 Needs the .NET 10 SDK. Building and testing does not need RimWorld.

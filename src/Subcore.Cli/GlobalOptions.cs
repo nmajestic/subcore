@@ -19,12 +19,13 @@ internal static class GlobalOptions
 
     public static PathResolver Paths(ParseResult result)
     {
-        var host = HostEnvironment.Current;
         return new PathResolver(
-            host,
-            SubcoreConfig.Load(SubcoreConfig.FilePath(host)),
+            HostEnvironment.Current,
+            Config(),
             new PathOverrides(result.GetValue(ProjectsDir), result.GetValue(GameDir), result.GetValue(ModsDir)));
     }
+
+    public static SubcoreConfig Config() => SubcoreConfig.Load(SubcoreConfig.FilePath(HostEnvironment.Current));
 
     private static Option<string?> Folder(string name, string description)
     {
