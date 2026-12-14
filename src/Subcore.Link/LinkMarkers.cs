@@ -37,5 +37,5 @@ public static class LinkMarkers
     public const int ProtocolVersion = 1;
 
     /// <summary>Version string of the Subcore Link mod.</summary>
-    public const string LinkVersion = "0.8.0-dev";
+    public const string LinkVersion = "1.0.0";
 }
