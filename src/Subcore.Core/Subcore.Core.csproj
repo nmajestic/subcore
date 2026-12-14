@@ -3,6 +3,11 @@
   <!-- The shared logic. The CLI and the MCP server are thin front ends over this project. -->
 
   <ItemGroup>
+    <PackageReference Include="ICSharpCode.Decompiler" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="../Subcore.Link/LinkMarkers.cs" Link="Mods/LinkMarkers.cs" />
   </ItemGroup>
 
