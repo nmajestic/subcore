@@ -27,19 +27,50 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Hosts/Content/agents/migrator/body.md" LogicalName="Subcore.Plugin.agents.migrator.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/navigator/body.md" LogicalName="Subcore.Plugin.agents.navigator.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/publisher/body.md" LogicalName="Subcore.Plugin.agents.publisher.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/researcher/body.md" LogicalName="Subcore.Plugin.agents.researcher.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/reviewer/body.md" LogicalName="Subcore.Plugin.agents.reviewer.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/runner/body.md" LogicalName="Subcore.Plugin.agents.runner.body.md" />
+    <EmbeddedResource Include="Hosts/Content/agents/triager/body.md" LogicalName="Subcore.Plugin.agents.triager.body.md" />
     <EmbeddedResource Include="Hosts/Content/rules/AGENTS.md" LogicalName="Subcore.Plugin.rules.AGENTS.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/adopt/body.md" LogicalName="Subcore.Plugin.skills.adopt.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/comps/body.md" LogicalName="Subcore.Plugin.skills.comps.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/defs/body.md" LogicalName="Subcore.Plugin.skills.defs.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/defs/references/defs-guide.md" LogicalName="Subcore.Plugin.skills.defs.references.defs-guide.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/docs/body.md" LogicalName="Subcore.Plugin.skills.docs.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/docs/references/starlight-docs-spec.md" LogicalName="Subcore.Plugin.skills.docs.references.starlight-docs-spec.md" />
     <EmbeddedResource Include="Hosts/Content/skills/harmony/body.md" LogicalName="Subcore.Plugin.skills.harmony.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/harmony/references/harmony3-patterns.md" LogicalName="Subcore.Plugin.skills.harmony.references.harmony3-patterns.md" />
     <EmbeddedResource Include="Hosts/Content/skills/harmony/references/transpilers-and-perf.md" LogicalName="Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/jobs/body.md" LogicalName="Subcore.Plugin.skills.jobs.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/live/body.md" LogicalName="Subcore.Plugin.skills.live.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/localization/body.md" LogicalName="Subcore.Plugin.skills.localization.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/body.md" LogicalName="Subcore.Plugin.skills.loop.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/references/dev-loop.md" LogicalName="Subcore.Plugin.skills.loop.references.dev-loop.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/migrate/body.md" LogicalName="Subcore.Plugin.skills.migrate.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/new/body.md" LogicalName="Subcore.Plugin.skills.new.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/patches/body.md" LogicalName="Subcore.Plugin.skills.patches.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/patches/references/xpath-patches.md" LogicalName="Subcore.Plugin.skills.patches.references.xpath-patches.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/performance/body.md" LogicalName="Subcore.Plugin.skills.performance.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/publish/body.md" LogicalName="Subcore.Plugin.skills.publish.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/quests/body.md" LogicalName="Subcore.Plugin.skills.quests.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/rendering/body.md" LogicalName="Subcore.Plugin.skills.rendering.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/rendering/references/waylith-rendering.md" LogicalName="Subcore.Plugin.skills.rendering.references.waylith-rendering.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/saving/body.md" LogicalName="Subcore.Plugin.skills.saving.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/scenario/body.md" LogicalName="Subcore.Plugin.skills.scenario.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/scenario/references/scenario-format.md" LogicalName="Subcore.Plugin.skills.scenario.references.scenario-format.md" />
     <EmbeddedResource Include="Hosts/Content/skills/source/body.md" LogicalName="Subcore.Plugin.skills.source.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/source/references/rimworld-entrypoints.md" LogicalName="Subcore.Plugin.skills.source.references.rimworld-entrypoints.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/storyteller/body.md" LogicalName="Subcore.Plugin.skills.storyteller.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/storyteller/references/storyteller-comps.md" LogicalName="Subcore.Plugin.skills.storyteller.references.storyteller-comps.md" />
     <EmbeddedResource Include="Hosts/Content/skills/test/SKILL.md" LogicalName="Subcore.Plugin.skills.test.SKILL.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/tutorial/body.md" LogicalName="Subcore.Plugin.skills.tutorial.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/tutorial/references/first-mod-walkthrough.md" LogicalName="Subcore.Plugin.skills.tutorial.references.first-mod-walkthrough.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/ui/body.md" LogicalName="Subcore.Plugin.skills.ui.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/ui/references/ui-patterns.md" LogicalName="Subcore.Plugin.skills.ui.references.ui-patterns.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/world/body.md" LogicalName="Subcore.Plugin.skills.world.body.md" />
   </ItemGroup>
 
 </Project>

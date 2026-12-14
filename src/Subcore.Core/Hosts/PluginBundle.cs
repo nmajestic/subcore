@@ -18,111 +18,187 @@ public static class PluginBundle
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    private const string AntigravityLoopFrontmatter = """
-        ---
-        name: loop
-        description: >-
-          Use when testing a RimWorld 1.7 mod, building, deploying, launching RimWorld,
-          or when a mod throws errors, fails to load, or crashes in a test game.
-        disable-slash-command: true
-        ---
-        """;
+    private enum SkillMode
+    {
+        AgentOnly,
+        Unified,
+        UserOnly,
+    }
 
-    private const string ClaudeCodeLoopFrontmatter = """
-        ---
-        name: loop
-        description: >-
-          Use when testing a RimWorld 1.7 mod, building, deploying, launching RimWorld,
-          or when a mod throws errors, fails to load, or crashes in a test game.
-        user-invocable: false
-        ---
-        """;
+    private sealed record SkillSpec(
+        string Name,
+        string Description,
+        SkillMode Mode,
+        string[] References,
+        bool StandaloneSkillFile = false);
 
-    private const string AntigravitySourceFrontmatter = """
-        ---
-        name: source
-        description: >-
-          Use when exploring RimWorld 1.7 C# code, asking how RimWorld decides or implements
-          a mechanic, tracing callers, field reads/writes, overrides, subtypes, or inspecting
-          a vanilla method or def field's C# usage.
-        disable-slash-command: true
-        ---
-        """;
+    private sealed record AgentSpec(
+        string Name,
+        string Description,
+        string[] McpTools,
+        string[]? ClaudeFileTools = null,
+        bool ReadOnly = true);
 
-    private const string ClaudeCodeSourceFrontmatter = """
-        ---
-        name: source
-        description: >-
-          Use when exploring RimWorld 1.7 C# code, asking how RimWorld decides or implements
-          a mechanic, tracing callers, field reads/writes, overrides, subtypes, or inspecting
-          a vanilla method or def field's C# usage.
-        user-invocable: false
-        ---
-        """;
+    private static readonly SkillSpec[] Skills =
+    [
+        new(
+            "loop",
+            "Use when testing a RimWorld 1.7 mod, building, deploying, launching RimWorld, or when a mod throws errors, fails to load, or crashes in a test game.",
+            SkillMode.AgentOnly,
+            ["dev-loop.md"]),
+        new(
+            "source",
+            "Use when exploring RimWorld 1.7 C# code, asking how RimWorld decides or implements a mechanic, tracing callers, field reads/writes, overrides, subtypes, or inspecting a vanilla method or def field's C# usage.",
+            SkillMode.AgentOnly,
+            ["rimworld-entrypoints.md"]),
+        new(
+            "defs",
+            "Use when creating, inspecting, explaining, or validating RimWorld 1.7 XML defs, checking valid def fields or C# field usage, finding vanilla def templates, or checking def references.",
+            SkillMode.AgentOnly,
+            ["defs-guide.md"]),
+        new(
+            "patches",
+            "Use when modifying existing vanilla, DLC, or mod RimWorld 1.7 XML defs using XPath PatchOperations, writing Patches/*.xml files, or dry-running and testing XML patches before deployment.",
+            SkillMode.AgentOnly,
+            ["xpath-patches.md"]),
+        new(
+            "harmony",
+            "Use when writing, reviewing, checking, or debugging Harmony 3.0 C# patches or transpilers for RimWorld 1.7, inspecting method IL, generating patch skeletons, or checking mod patch conflicts.",
+            SkillMode.AgentOnly,
+            ["harmony3-patterns.md", "transpilers-and-perf.md"]),
+        new(
+            "live",
+            "Use when inspecting or manipulating a running RimWorld 1.7 instance via Subcore Link, reading live game state, triggering in-game actions, or capturing live screenshots.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "ui",
+            "Use when building RimWorld 1.7 IMGUI windows, MainTabWindow tabs, Mod.DoSettingsWindowContents settings dialogs, or inspecting UI layout and scroll views.",
+            SkillMode.AgentOnly,
+            ["ui-patterns.md"]),
+        new(
+            "rendering",
+            "Use when working with RimWorld 1.7 Waylith and Vulkan rendering, PawnRenderNode, Graphic subclasses, shaders, materials, or visual render captures.",
+            SkillMode.AgentOnly,
+            ["waylith-rendering.md"]),
+        new(
+            "storyteller",
+            "Use when creating or tuning RimWorld 1.7 StorytellerDef, StorytellerCompProperties, IncidentDef, IncidentWorker, threat points, or colony event pacing.",
+            SkillMode.AgentOnly,
+            ["storyteller-comps.md"]),
+        new(
+            "world",
+            "Use when building RimWorld 1.7 WorldGenStep, GenStep map generation, FactionDef, WorldObject, or seeded world-level generation.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "quests",
+            "Use when authoring RimWorld 1.7 QuestScriptDef, QuestNode, Slate variables, QuestPart, or LordJob/LordToil group AI state machines.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "comps",
+            "Use when implementing RimWorld 1.7 ThingComp, HediffComp, MapComponent, GameComponent, or WorldComponent lifecycle hooks and CompProperties.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "jobs",
+            "Use when writing RimWorld 1.7 JobDef, WorkGiver, JobDriver, Toil sequences, ThinkNode, or pawn reservation and haul/work behaviors.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "localization",
+            "Use when adding or validating RimWorld 1.7 translations under Languages/, Keyed strings, DefInjected XML, or GrammarResolver rules.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "saving",
+            "Use when persisting RimWorld 1.7 mod state with IExposable, ExposeData, Scribe_Values, Scribe_References, Scribe_Collections, or debugging save/load errors.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "performance",
+            "Use when profiling or optimizing RimWorld 1.7 mod TPS, tick budgets, per-tick allocations, caching, or diagnosing colony lag.",
+            SkillMode.AgentOnly,
+            []),
+        new(
+            "test",
+            "Deploy and launch the current RimWorld 1.7 mod in an isolated test game and report its errors. Use when asked to test a mod, run /test, or verify mod changes in-game.",
+            SkillMode.Unified,
+            [],
+            StandaloneSkillFile: true),
+        new(
+            "scenario",
+            "Use when creating, running, or debugging deterministic seeded RimWorld 1.7 YAML/JSON test scenarios under Scenarios/ or running /scenario.",
+            SkillMode.Unified,
+            ["scenario-format.md"]),
+        new(
+            "new",
+            "Use when scaffolding a new RimWorld 1.7 mod repository from a template or running /new.",
+            SkillMode.Unified,
+            []),
+        new(
+            "docs",
+            "Use when authoring, checking, or syncing Starlight mod documentation under docs/ or running /docs.",
+            SkillMode.Unified,
+            ["starlight-docs-spec.md"]),
+        new(
+            "migrate",
+            "Use when analyzing or migrating a RimWorld mod across game builds and version updates or running /migrate.",
+            SkillMode.Unified,
+            []),
+        new(
+            "tutorial",
+            "Use when guiding a beginner through building, validating, and spawning their first RimWorld 1.7 mod or running /tutorial.",
+            SkillMode.Unified,
+            ["first-mod-walkthrough.md"]),
+        new(
+            "adopt",
+            "Standardize an existing RimWorld mod repository onto RimWorld 1.7 and Subcore conventions on a subcore/adopt branch. Invoke explicitly via /adopt.",
+            SkillMode.UserOnly,
+            []),
+        new(
+            "publish",
+            "Run pre-flight checks, dry-run release packaging, and prepare a Steam Workshop release. Invoke explicitly via /publish.",
+            SkillMode.UserOnly,
+            []),
+    ];
 
-    private const string AntigravityDefsFrontmatter = """
-        ---
-        name: defs
-        description: >-
-          Use when creating, inspecting, explaining, or validating RimWorld 1.7 XML defs,
-          checking valid def fields or C# field usage, finding vanilla def templates, or
-          checking def references.
-        disable-slash-command: true
-        ---
-        """;
-
-    private const string ClaudeCodeDefsFrontmatter = """
-        ---
-        name: defs
-        description: >-
-          Use when creating, inspecting, explaining, or validating RimWorld 1.7 XML defs,
-          checking valid def fields or C# field usage, finding vanilla def templates, or
-          checking def references.
-        user-invocable: false
-        ---
-        """;
-
-    private const string AntigravityPatchesFrontmatter = """
-        ---
-        name: patches
-        description: >-
-          Use when modifying existing vanilla, DLC, or mod RimWorld 1.7 XML defs using
-          XPath PatchOperations, writing Patches/*.xml files, or dry-running and testing
-          XML patches before deployment.
-        disable-slash-command: true
-        ---
-        """;
-
-    private const string ClaudeCodePatchesFrontmatter = """
-        ---
-        name: patches
-        description: >-
-          Use when modifying existing vanilla, DLC, or mod RimWorld 1.7 XML defs using
-          XPath PatchOperations, writing Patches/*.xml files, or dry-running and testing
-          XML patches before deployment.
-        user-invocable: false
-        ---
-        """;
-
-    private const string AntigravityHarmonyFrontmatter = """
-        ---
-        name: harmony
-        description: >-
-          Use when writing, reviewing, checking, or debugging Harmony 3.0 C# patches or transpilers
-          for RimWorld 1.7, inspecting method IL, generating patch skeletons, or checking mod patch conflicts.
-        disable-slash-command: true
-        ---
-        """;
-
-    private const string ClaudeCodeHarmonyFrontmatter = """
-        ---
-        name: harmony
-        description: >-
-          Use when writing, reviewing, checking, or debugging Harmony 3.0 C# patches or transpilers
-          for RimWorld 1.7, inspecting method IL, generating patch skeletons, or checking mod patch conflicts.
-        user-invocable: false
-        ---
-        """;
+    private static readonly AgentSpec[] Agents =
+    [
+        new(
+            "navigator",
+            "Read-only RimWorld 1.7 C# codebase navigator. Use to answer how vanilla implements a mechanic, trace callers/overrides, or inspect target IL.",
+            ["subcore_src", "subcore_harmony"]),
+        new(
+            "researcher",
+            "Read-only RimWorld 1.7 XML def and field researcher. Use to find vanilla def templates, check ParentName inheritance, or trace how C# reads def fields.",
+            ["subcore_def", "subcore_src"]),
+        new(
+            "reviewer",
+            "Read-only RimWorld 1.7 Harmony 3.0 patch and cross-mod conflict reviewer. Use to audit Harmony patches, transpilers, and installed mod conflicts.",
+            ["subcore_harmony", "subcore_src", "subcore_link_read"]),
+        new(
+            "triager",
+            "Read-only RimWorld 1.7 test, log, and live crash triager. Use to pinpoint root causes and failing symbols from failed runs, logs, or live status.",
+            ["subcore_log", "subcore_status", "subcore_src", "subcore_link_read"]),
+        new(
+            "runner",
+            "Scenario-scoped RimWorld 1.7 test author and runner. Use to write and execute deterministic seeded scenarios and report pass/fail and metrics.",
+            ["subcore_scenario", "subcore_link_read", "subcore_log"],
+            ["Read", "Write", "Edit"],
+            ReadOnly: false),
+        new(
+            "migrator",
+            "RimWorld update impact analyst and optional single-mod migration fixer. Use to run cross-build impact reports and optional scoped migration fixes.",
+            ["subcore_diff", "subcore_verify", "subcore_harmony"],
+            ["Read", "Edit"],
+            ReadOnly: false),
+        new(
+            "publisher",
+            "Read-only RimWorld 1.7 release pre-flight auditor. Use to verify mod lint, About.xml, Preview.png, and docs readiness before release.",
+            ["subcore_verify"]),
+    ];
 
     public static PluginLayout Antigravity(McpServerCommand mcp)
     {
@@ -149,21 +225,11 @@ public static class PluginBundle
             ["plugin.json"] = manifest,
             ["mcp_config.json"] = mcpConfig,
             ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
-            ["skills/defs/SKILL.md"] = BuildSkill(AntigravityDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
-            ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
-            ["skills/harmony/SKILL.md"] = BuildSkill(AntigravityHarmonyFrontmatter, ReadResource("Subcore.Plugin.skills.harmony.body.md")),
-            ["skills/harmony/references/harmony3-patterns.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.harmony3-patterns.md"),
-            ["skills/harmony/references/transpilers-and-perf.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md"),
-            ["skills/loop/SKILL.md"] = BuildSkill(AntigravityLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
-            ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
-            ["skills/patches/SKILL.md"] = BuildSkill(AntigravityPatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
-            ["skills/patches/references/xpath-patches.md"] = ReadResource("Subcore.Plugin.skills.patches.references.xpath-patches.md"),
-            ["skills/source/SKILL.md"] = BuildSkill(AntigravitySourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
-            ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
-            ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
 
-        return new PluginLayout(files, ["agents"]);
+        AddSkillsAndAgents(files, isAntigravity: true);
+
+        return new PluginLayout(files, []);
     }
 
     public static PluginLayout ClaudeCode(McpServerCommand mcp)
@@ -192,19 +258,9 @@ public static class PluginBundle
         {
             [".claude-plugin/plugin.json"] = manifest,
             [".mcp.json"] = mcpJson,
-            ["skills/defs/SKILL.md"] = BuildSkill(ClaudeCodeDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
-            ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
-            ["skills/harmony/SKILL.md"] = BuildSkill(ClaudeCodeHarmonyFrontmatter, ReadResource("Subcore.Plugin.skills.harmony.body.md")),
-            ["skills/harmony/references/harmony3-patterns.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.harmony3-patterns.md"),
-            ["skills/harmony/references/transpilers-and-perf.md"] = ReadResource("Subcore.Plugin.skills.harmony.references.transpilers-and-perf.md"),
-            ["skills/loop/SKILL.md"] = BuildSkill(ClaudeCodeLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
-            ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
-            ["skills/patches/SKILL.md"] = BuildSkill(ClaudeCodePatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
-            ["skills/patches/references/xpath-patches.md"] = ReadResource("Subcore.Plugin.skills.patches.references.xpath-patches.md"),
-            ["skills/source/SKILL.md"] = BuildSkill(ClaudeCodeSourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
-            ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
-            ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
+
+        AddSkillsAndAgents(files, isAntigravity: false);
 
         return new PluginLayout(files, []);
     }
@@ -323,6 +379,94 @@ public static class PluginBundle
     }
 
     internal static string Serialize(JsonNode node) => node.ToJsonString(WriteJson).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+
+    private static void AddSkillsAndAgents(Dictionary<string, string> files, bool isAntigravity)
+    {
+        foreach (var skill in Skills)
+        {
+            if (skill.StandaloneSkillFile)
+            {
+                files[$"skills/{skill.Name}/SKILL.md"] = ReadResource($"Subcore.Plugin.skills.{skill.Name}.SKILL.md");
+            }
+            else
+            {
+                var frontmatter = BuildSkillFrontmatter(skill, isAntigravity);
+                var body = ReadResource($"Subcore.Plugin.skills.{skill.Name}.body.md");
+                files[$"skills/{skill.Name}/SKILL.md"] = BuildSkill(frontmatter, body);
+            }
+
+            foreach (var reference in skill.References)
+            {
+                files[$"skills/{skill.Name}/references/{reference}"] =
+                    ReadResource($"Subcore.Plugin.skills.{skill.Name}.references.{reference}");
+            }
+        }
+
+        foreach (var agent in Agents)
+        {
+            var frontmatter = BuildAgentFrontmatter(agent, isAntigravity);
+            var body = ReadResource($"Subcore.Plugin.agents.{agent.Name}.body.md");
+            files[$"agents/{agent.Name}.md"] = BuildSkill(frontmatter, body);
+        }
+    }
+
+    private static string BuildSkillFrontmatter(SkillSpec skill, bool isAntigravity)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("---");
+        sb.Append("name: ").AppendLine(skill.Name);
+        sb.AppendLine("description: >-");
+        sb.Append("  ").AppendLine(skill.Description);
+
+        switch (skill.Mode)
+        {
+            case SkillMode.AgentOnly:
+                sb.AppendLine(isAntigravity ? "disable-slash-command: true" : "user-invocable: false");
+                break;
+            case SkillMode.UserOnly:
+                sb.AppendLine("disable-model-invocation: true");
+                break;
+            case SkillMode.Unified:
+                break;
+        }
+
+        sb.Append("---");
+        return sb.ToString();
+    }
+
+    private static string BuildAgentFrontmatter(AgentSpec agent, bool isAntigravity)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("---");
+        sb.Append("name: ").AppendLine(agent.Name);
+        sb.AppendLine("description: >-");
+        sb.Append("  ").AppendLine(agent.Description);
+
+        if (isAntigravity)
+        {
+            sb.AppendLine("subagent: true");
+            sb.AppendLine("mainAgent: false");
+            sb.AppendLine("tools:");
+            foreach (var tool in agent.McpTools)
+                sb.Append("  - ").AppendLine(tool);
+        }
+        else
+        {
+            var claudeTools = agent.McpTools.Select(t => $"mcp__subcore__{t}");
+            if (agent.ClaudeFileTools is { Length: > 0 })
+                claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
+
+            sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
+            if (agent.ReadOnly)
+            {
+                sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
+                sb.AppendLine("permissionMode: plan");
+            }
+        }
+
+        sb.Append("---");
+        return sb.ToString();
+    }
 
     private static string BuildSkill(string frontmatter, string body) =>
         frontmatter.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n') + "\n\n" + body;

@@ -2,14 +2,24 @@
 
 Subcore RimWorld 1.7 modding tools.
 
-## Routing
+## Skills & Slash Commands
 
-- Build, test, deploy, launch, or diagnose mod errors ("my mod is throwing errors"): use the `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`).
-- Explore RimWorld C# code ("how does RimWorld decide X", callers, field reads, overrides, subtypes, method source): use the `source` skill (`subcore_src`).
-- Create, inspect, explain, or validate XML defs: use the `defs` skill (`subcore_def`). Modify existing defs with XPath patches: use the `patches` skill (`subcore_verify`).
-- Write, check, conflict-scan, or inspect IL for Harmony 3.0 patches: use the `harmony` skill (`subcore_harmony`).
-- Quick deploy + launch + error report: `/test` command.
-- Inspect or update game, mods, projects paths, or test profiles: `subcore_config` or `subcore_status`.
+- Core loop & live: `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`), `live` skill (`subcore_link_read`, `subcore_link_act`).
+- Code & defs: `source` skill (`subcore_src`), `defs` skill (`subcore_def`), `patches` skill (`subcore_verify`), `harmony` skill (`subcore_harmony`).
+- Systems & quality: `comps`, `jobs`, `ui`, `rendering`, `storyteller`, `world`, `quests`, `localization`, `saving`, `performance`.
+- Slash commands: `/test` (deploy & launch), `/scenario` (seeded tests), `/new` (scaffold), `/adopt` (standardize mod), `/docs` (Starlight docs), `/migrate` (build update), `/publish` (Workshop pre-flight), `/tutorial` (first mod).
+
+## Specialist Subagents
+
+Delegate heavy multi-file exploration, log triage, or parallel checks to subagents; run quick single lookups directly:
+
+- `navigator`: trace vanilla C# mechanics, callers, overrides, and IL (`subcore_src`, `subcore_harmony`).
+- `researcher`: find vanilla XML def templates, fields, and C# field usage (`subcore_def`, `subcore_src`).
+- `reviewer`: audit Harmony patches, transpilers, and mod conflicts (`subcore_harmony`, `subcore_src`, `subcore_link_read`).
+- `triager`: isolate root causes from failed tests, logs, and live state (`subcore_log`, `subcore_status`, `subcore_src`).
+- `runner`: author and run seeded scenarios (`subcore_scenario`, `subcore_link_read`, `subcore_log`).
+- `migrator`: assess RimWorld build-update breakages (`subcore_diff`, `subcore_verify`, `subcore_harmony`).
+- `publisher`: run release lint, docs, and Workshop pre-flight checks (`subcore_verify`).
 
 ## Rules
 
