@@ -22,13 +22,16 @@ public sealed partial class TestProfile
     /// <summary>The folder to use as <c>XDG_CONFIG_HOME</c>.</summary>
     public string Root { get; }
 
+    /// <summary>The profile's name, which ends in <c>.headless</c> for headless runs.</summary>
+    public string Name => Path.GetFileName(Root);
+
     /// <summary>The folder the game keeps its files in.</summary>
     public string DataFolder => Path.Combine(Root, "unity3d", "Ludeon Studios", "RimWorld by Ludeon Studios");
 
     public string PlayerLog => Path.Combine(DataFolder, "Logs", "Player.log");
 
     // Next to the folder, so deleting the folder does not free a profile that is in use.
-    private string LockFile => Root + LockExtension;
+    internal string LockFile => Root + LockExtension;
 
     /// <param name="headless">
     /// Headless runs get a folder of their own, because they empty the texture cache that runs with
