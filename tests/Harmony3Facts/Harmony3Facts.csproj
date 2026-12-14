@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Executable checks for the Harmony 3 facts in docs/harmony/harmony-3.md.
+    RimWorld 1.7 runs on .NET 10, so these run on net10.0 as well.
+
+    HarmonyVersion is pinned on purpose. Harmony 3.0 is still a prerelease and its API
+    can change between release candidates. The default is the version the RimWorld 1.7
+    Harmony mod bundles. CI also runs the tests against the oldest release candidate the
+    findings doc relies on. Override it with: dotnet test -c Release -p:HarmonyVersion=3.0.0-rc.N
+    Run in Release: the inlining test needs JIT optimization and is ignored in Debug.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <HarmonyVersion Condition="'$(HarmonyVersion)' == ''">3.0.0-rc.11</HarmonyVersion>
+    <!-- The tests call the deprecated parameterless PatchAll() on purpose. -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="$(HarmonyVersion)" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="NUnit" Version="4.6.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.4.0" />
+  </ItemGroup>
+
+</Project>

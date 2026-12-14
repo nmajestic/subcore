@@ -1,0 +1,65 @@
+name: Harmony 3 facts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tests/Harmony3Facts/**"
+      - "docs/harmony/**"
+      - ".github/workflows/harmony3-facts.yml"
+  pull_request:
+    paths:
+      - "tests/Harmony3Facts/**"
+      - "docs/harmony/**"
+      - ".github/workflows/harmony3-facts.yml"
+  schedule:
+    # Weekly, to notice when a new Harmony release candidate breaks a documented fact.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      harmony-version:
+        description: "Extra Lib.Harmony version to test, for example 3.0.0-rc.12"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  facts:
+    name: Harmony ${{ matrix.harmony }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # rc.11: bundled by the RimWorld 1.7 Harmony mod. rc.5: oldest version the doc relies on.
+        harmony: ["3.0.0-rc.11", "3.0.0-rc.5"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test
+        run: dotnet test tests/Harmony3Facts -c Release -p:HarmonyVersion=${{ matrix.harmony }}
+
+  latest:
+    name: Harmony latest on NuGet
+    runs-on: ubuntu-latest
+    # Report only. A new release candidate that breaks a fact means the doc needs an update.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Find the newest Lib.Harmony 3.x
+        id: latest
+        env:
+          REQUESTED: ${{ github.event.inputs.harmony-version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then version="$REQUESTED"; else
+            version=$(curl -fsSL https://api.nuget.org/v3-flatcontainer/lib.harmony/index.json \
+              | jq -r '.versions[] | select(startswith("3."))' | sort -V | tail -1)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Test
+        run: dotnet test tests/Harmony3Facts -c Release -p:HarmonyVersion=${{ steps.latest.outputs.version }}
