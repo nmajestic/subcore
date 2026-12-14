@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Xml;
@@ -46,8 +47,9 @@ public static class HarmonyPatchReader
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyPath);
 
         var fullPath = Path.GetFullPath(assemblyPath);
+        var effectiveSearchDirs = BuildEffectiveSearchDirs(additionalSearchDirs);
         using var peFile = new PEFile(fullPath);
-        using var resolver = new IndexAssemblyResolver(fullPath, redirects, additionalSearchDirs);
+        using var resolver = new IndexAssemblyResolver(fullPath, redirects, effectiveSearchDirs);
         var typeSystem = new DecompilerTypeSystem(peFile, resolver);
         var mainModule = typeSystem.MainModule;
         var assemblyName = peFile.Name;
@@ -497,23 +499,48 @@ public static class HarmonyPatchReader
         }
     }
 
-    private static bool IsMethodTypeArg(CustomAttributeNamedArgument<IType> arg, out HarmonyMethodKind kind)
+    private static List<string> BuildEffectiveSearchDirs(IEnumerable<string>? additionalSearchDirs)
     {
-        if (arg.Type.FullName == "HarmonyLib.MethodType" && arg.Value is int intVal)
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddDir(string? dir)
         {
-            kind = MapMethodType(intVal);
-            return true;
+            if (string.IsNullOrWhiteSpace(dir))
+                return;
+
+            var full = Path.GetFullPath(dir);
+            if (seen.Add(full))
+                dirs.Add(full);
         }
 
-        kind = HarmonyMethodKind.Normal;
-        return false;
+        if (additionalSearchDirs is not null)
+        {
+            foreach (var dir in additionalSearchDirs)
+                AddDir(dir);
+        }
+
+        AddDir(AppContext.BaseDirectory);
+
+        var harmonyLocation = typeof(HarmonyLib.Harmony).Assembly.Location;
+        if (!string.IsNullOrEmpty(harmonyLocation))
+            AddDir(Path.GetDirectoryName(harmonyLocation));
+
+        return dirs;
     }
 
-    private static bool IsMethodTypeArg(CustomAttributeTypedArgument<IType> arg, out HarmonyMethodKind kind)
+    private static bool IsMethodTypeArg(CustomAttributeNamedArgument<IType> arg, out HarmonyMethodKind kind) =>
+        TryConvertMethodType(arg.Type, arg.Value, out kind);
+
+    private static bool IsMethodTypeArg(CustomAttributeTypedArgument<IType> arg, out HarmonyMethodKind kind) =>
+        TryConvertMethodType(arg.Type, arg.Value, out kind);
+
+    private static bool TryConvertMethodType(IType type, object? value, out HarmonyMethodKind kind)
     {
-        if (arg.Type.FullName == "HarmonyLib.MethodType" && arg.Value is int intVal)
+        if (type.FullName == "HarmonyLib.MethodType" &&
+            value is sbyte or byte or short or ushort or int or uint or long or ulong)
         {
-            kind = MapMethodType(intVal);
+            kind = MapMethodType(Convert.ToInt32(value, CultureInfo.InvariantCulture));
             return true;
         }
 

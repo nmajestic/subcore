@@ -169,6 +169,22 @@ public class TranspilerMatchTests
                     foreach (var ci in instructions)
                         yield return ci;
                 }
+
+                public static IEnumerable<CodeInstruction> InsertNopTranspiler(
+                    IEnumerable<CodeInstruction> instructions)
+                {
+                    yield return new CodeInstruction(OpCodes.Nop);
+                    foreach (var ci in instructions)
+                        yield return ci;
+                }
+
+                public static IEnumerable<CodeInstruction> DefaultOpcodeTranspiler(
+                    IEnumerable<CodeInstruction> instructions)
+                {
+                    yield return new CodeInstruction(default(OpCode));
+                    foreach (var ci in instructions)
+                        yield return ci;
+                }
             }
             """);
 
@@ -293,6 +309,40 @@ public class TranspilerMatchTests
             Assert.That(unplacedLabel.ValidationErrors, Is.Not.Empty);
             Assert.That(
                 unplacedLabel.ValidationErrors.Any(e => e.Contains("unplaced Label", StringComparison.OrdinalIgnoreCase)),
+                Is.True);
+        }
+    }
+
+    [Test]
+    public void DryRunTranspiler_allows_nop_opcode_and_rejects_default_opcode()
+    {
+        var nopResult = TranspilerMatchService.DryRunTranspiler(
+            _handle,
+            target: "Synthetic.TranspileTarget.Simulation.EvaluateMood",
+            modAssemblyPath: _modAssemblyPath,
+            transpilerTypeFullName: "Synthetic.ModPatches.ModTranspilers",
+            transpilerMethodName: "InsertNopTranspiler");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nopResult.Ok, Is.True, nopResult.Error);
+            Assert.That(nopResult.ValidationErrors, Is.Empty);
+            Assert.That(nopResult.ChangedInstructionCount, Is.GreaterThan(0));
+        }
+
+        var defaultResult = TranspilerMatchService.DryRunTranspiler(
+            _handle,
+            target: "Synthetic.TranspileTarget.Simulation.EvaluateMood",
+            modAssemblyPath: _modAssemblyPath,
+            transpilerTypeFullName: "Synthetic.ModPatches.ModTranspilers",
+            transpilerMethodName: "DefaultOpcodeTranspiler");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defaultResult.Ok, Is.False);
+            Assert.That(defaultResult.ValidationErrors, Is.Not.Empty);
+            Assert.That(
+                defaultResult.ValidationErrors.Any(e => e.Contains("uninitialized (default) OpCode", StringComparison.OrdinalIgnoreCase)),
                 Is.True);
         }
     }

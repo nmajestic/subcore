@@ -455,7 +455,7 @@ public static class TranspilerDryRunWorker
                 continue;
             }
 
-            if (ci.opcode == default)
+            if (ci.opcode.Size == 0 || string.IsNullOrEmpty(ci.opcode.Name))
                 errors.Add($"Output instruction #{i} has an uninitialized (default) OpCode.");
 
             if (ci.operand is Label targetLabel && !placedLabels.Contains(targetLabel))
