@@ -10,6 +10,7 @@ public static class OperationStates
     public const string Testing = "testing";
     public const string Deploying = "deploying";
     public const string Loading = "loading";
+    public const string Indexing = "indexing";
     public const string Ready = "ready";
     public const string Failed = "failed";
 

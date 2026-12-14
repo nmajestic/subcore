@@ -278,6 +278,20 @@ none was running. It is 1 when a game could not be stopped.
 Do not share a crash report as it is. Its `core` file is a dump of the game's memory, which can hold
 private data such as login tokens.
 
+## Exploring RimWorld source
+
+Subcore indexes RimWorld's managed assemblies and XML defs into a per-build SQLite symbol graph and
+decompiled C# cache under `~/.cache/subcore/index/<build>/`.
+
+| Command | What it does |
+| --- | --- |
+| `subcore index` | Builds or inspects the current build's symbol graph and decompiled source (`--status`, `--prune`, `--lazy`, `--mods`). |
+| `subcore src <action> <target>` | Queries the symbol graph (`find`, `type`, `callers`, `callees`, `refs`, `overrides`, `subtypes`, `source`). |
+
+`subcore src` auto-indexes on first use (and decompiles types on demand when indexed with `--lazy`).
+`subcore src source` returns a single member by default; pass `--whole-type` (and optional
+`--lines start:end`) to read a type file.
+
 ## Exit codes and JSON
 
 Every command uses the same exit codes:
@@ -360,20 +374,24 @@ Claude Code, Claude Desktop's Code tab, Claude Desktop Chat, or Antigravity inst
 
 ### MCP tools, skills, and `/test`
 
-`subcore-mcp` exposes four tools over stdio:
+`subcore-mcp` exposes five tools over stdio:
 
 | Tool | Purpose |
 | --- | --- |
 | `subcore_status` | Reports version, resolved paths, active test game, or polls a background `op_id` with `wait_seconds` (up to 15). |
 | `subcore_dev` | Runs `build`, `test`, `format`, `check`, `deploy` (optional `launch=true`), `launch`, `stop`, or `modlist`. |
 | `subcore_log` | Returns the compact error/warning summary from the last test game; pass `entry_id` for one full stack trace. |
+| `subcore_src` | Queries the RimWorld C# symbol graph (`find`, `type`, `callers`, `callees`, `refs`, `overrides`, `subtypes`, `source`). |
 | `subcore_config` | Inspects or updates `game_dir`, `mods_dir`, `projects_dir`, or named test `profiles`. |
 
-- **Background operations & shared state:** `launch`, `deploy(launch=true)`, and C# `deploy` return
-  an `op_id` immediately so the agent can wait via `subcore_status(op_id, wait_seconds=15)`. Active
-  test games are coordinated across CLI and MCP hosts via `$XDG_RUNTIME_DIR/subcore/session.json`.
+- **Background operations & shared state:** `launch`, `deploy(launch=true)`, C# `deploy`, and cold
+  `subcore_src` indexing exceeding 3 seconds return an `op_id` immediately so the agent can wait via
+  `subcore_status(op_id, wait_seconds=15)`. Active test games are coordinated across CLI and MCP hosts
+  via `$XDG_RUNTIME_DIR/subcore/session.json`.
 - **Starter `loop` skill:** Teaches the agent the `build -> deploy -> launch -> log` workflow and
   references `references/dev-loop.md` on demand.
+- **`source` skill:** Teaches the agent to use `subcore_src` symbol-graph queries and member-scoped
+  source slices instead of scanning decompiled files.
 - **`/test` command:** Runs one full `deploy(launch=true)` + log summary round (`/test` in
   Antigravity, `/subcore:test` in Claude Code, and the `test` MCP Prompt in Claude Desktop Chat).
 

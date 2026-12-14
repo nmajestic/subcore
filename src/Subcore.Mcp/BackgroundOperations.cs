@@ -3,6 +3,7 @@ using System.Text.Json;
 using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Configuration;
+using Subcore.Core.Index;
 using Subcore.Core.Launch;
 using Subcore.Core.LoadOrder;
 using Subcore.Core.Logs;
@@ -10,7 +11,10 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Mcp;
 
-public sealed class BackgroundOperations(HostEnvironment host, RuntimeSessionStore sessionStore) : IDisposable
+public sealed class BackgroundOperations(
+    HostEnvironment host,
+    RuntimeSessionStore sessionStore,
+    ISourceIndexProvider indexProvider) : IDisposable
 {
     private static readonly TimeSpan PollSlice = TimeSpan.FromMilliseconds(150);
 
@@ -139,6 +143,47 @@ public sealed class BackgroundOperations(HostEnvironment host, RuntimeSessionSto
         NotifyChanged();
         _ = Task.Run(() => RunDeployAsync(
             op, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds));
+        return op;
+    }
+
+    public OperationRecord StartIndex(string? buildKey, bool includeMods)
+    {
+        var modKey = string.IsNullOrWhiteSpace(buildKey) ? "game" : buildKey;
+        var (op, startedNew) = sessionStore.Update(state =>
+        {
+            var existing = state.Operations.FirstOrDefault(o =>
+                !OperationStates.IsTerminal(o.State)
+                && string.Equals(o.Kind, "index", StringComparison.Ordinal)
+                && string.Equals(o.Mod, modKey, StringComparison.Ordinal));
+            if (existing is not null)
+                return (existing, startedNew: false);
+
+            var now = DateTimeOffset.UtcNow;
+            var created = new OperationRecord(
+                Id: NewOpId(),
+                Kind: "index",
+                State: OperationStates.Indexing,
+                Summary: $"indexing {(string.IsNullOrWhiteSpace(buildKey) ? "installed RimWorld build" : buildKey)}...",
+                Mod: modKey,
+                Profile: null,
+                OwnerPid: Environment.ProcessId,
+                GamePid: null,
+                StartedAt: now,
+                UpdatedAt: now,
+                FinishedAt: null,
+                Error: null,
+                Hint: null,
+                Result: null);
+            state.Operations.Add(created);
+            return (created, startedNew: true);
+        });
+
+        if (startedNew)
+        {
+            NotifyChanged();
+            _ = Task.Run(() => RunIndexAsync(op, buildKey, includeMods));
+        }
+
         return op;
     }
 
@@ -505,6 +550,50 @@ public sealed class BackgroundOperations(HostEnvironment host, RuntimeSessionSto
                     Error = error,
                     Hint = "See the `loop` skill.",
                     Mod = McpFormat.Mod(modRepo),
+                }),
+            });
+        }
+    }
+
+    private void RunIndexAsync(OperationRecord initial, string? buildKey, bool includeMods)
+    {
+        try
+        {
+            var handle = indexProvider.EnsureReady(buildKey, includeMods, _shutdown.Token);
+            var finishedAt = DateTimeOffset.UtcNow;
+            UpdateOp(initial.Id, o => o with
+            {
+                State = OperationStates.Ready,
+                Summary = $"ready: indexed {handle.BuildKey}",
+                UpdatedAt = finishedAt,
+                FinishedAt = finishedAt,
+                Result = ToElement(new
+                {
+                    Ok = true,
+                    Action = "index",
+                    BuildKey = handle.BuildKey,
+                    SymbolsDb = handle.SymbolsDbPath,
+                }),
+            });
+        }
+        catch (Exception e)
+        {
+            var error = McpErrors.OneLine(e.Message);
+            var finishedAt = DateTimeOffset.UtcNow;
+            UpdateOp(initial.Id, o => o with
+            {
+                State = OperationStates.Failed,
+                Error = error,
+                Hint = "See the `source` skill.",
+                Summary = $"failed: {error}",
+                UpdatedAt = finishedAt,
+                FinishedAt = finishedAt,
+                Result = ToElement(new
+                {
+                    Ok = false,
+                    Action = "index",
+                    Error = error,
+                    Hint = "See the `source` skill.",
                 }),
             });
         }

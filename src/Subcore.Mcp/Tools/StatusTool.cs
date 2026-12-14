@@ -13,7 +13,7 @@ public sealed class StatusTool(HostEnvironment host, RuntimeSessionStore session
     [McpServerTool(Name = "subcore_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Report Subcore version, paths, active test game, or background op progress.")]
     public async Task<string> Status(
-        [Description("Background op id from subcore_dev.")] string? op_id = null,
+        [Description("Background op id from subcore_dev or subcore_src.")] string? op_id = null,
         [Description("Seconds (0-15) to wait for op_id before returning.")] int? wait_seconds = null,
         CancellationToken cancellationToken = default)
     {
@@ -21,7 +21,7 @@ public sealed class StatusTool(HostEnvironment host, RuntimeSessionStore session
         {
             var op = await ops.WaitForOperationAsync(op_id, wait_seconds ?? 0, cancellationToken);
             if (op is null)
-                return McpErrors.Fail("status", $"Unknown operation '{op_id}'. Start a launch or deploy with subcore_dev first.", "loop");
+                return McpErrors.Fail("status", $"Unknown operation '{op_id}'.", "loop");
 
             var done = OperationStates.IsTerminal(op.State);
             var elapsed = Math.Round(((op.FinishedAt ?? DateTimeOffset.UtcNow) - op.StartedAt).TotalSeconds, 1);

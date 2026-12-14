@@ -13,6 +13,7 @@ root.Subcommands.Add(InstallCommand.Create());
 root.Subcommands.Add(UninstallCommand.Create());
 root.Subcommands.Add(DoctorCommand.Create());
 root.Subcommands.Add(IndexCommand.Create());
+root.Subcommands.Add(SrcCommand.Create());
 
 var command = root.Parse(args);
 try

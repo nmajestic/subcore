@@ -37,6 +37,7 @@ public class McpToolTests
             "subcore_config",
             "subcore_dev",
             "subcore_log",
+            "subcore_src",
             "subcore_status",
         }));
 
@@ -55,6 +56,7 @@ public class McpToolTests
         {
             AssertAnnotations(byName["subcore_status"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_src"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_config"], readOnly: false, destructive: false, idempotent: true);
         }
