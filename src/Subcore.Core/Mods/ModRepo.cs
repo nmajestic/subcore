@@ -103,7 +103,7 @@ public sealed class ModRepo
         {
             return XDocument.Load(path).Root!;
         }
-        catch (Exception e) when (e is XmlException or IOException)
+        catch (Exception e) when (e is XmlException or IOException or UnauthorizedAccessException)
         {
             throw new SubcoreException($"Could not read {path}: {e.Message}");
         }
