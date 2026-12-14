@@ -134,13 +134,26 @@ public class McpToolTests
         });
         Assert.That(check.GetProperty("ok").GetBoolean(), Is.True, check.ToString());
 
-        var deploy = await CallJsonAsync(client, "subcore_dev", new Dictionary<string, object?>
+        var deployStart = await CallJsonAsync(client, "subcore_dev", new Dictionary<string, object?>
         {
             ["action"] = "deploy",
             ["mod"] = modDir,
             ["launch"] = true,
             ["no_map"] = true,
         });
+        Assert.That(deployStart.GetProperty("ok").GetBoolean(), Is.True, deployStart.ToString());
+        Assert.That(deployStart.GetProperty("done").GetBoolean(), Is.False, deployStart.ToString());
+        var opId = deployStart.GetProperty("op_id").GetString();
+        Assert.That(opId, Is.Not.Null.And.Not.Empty);
+
+        var opStatus = await CallJsonAsync(client, "subcore_status", new Dictionary<string, object?>
+        {
+            ["op_id"] = opId,
+            ["wait_seconds"] = 15,
+        });
+        Assert.That(opStatus.GetProperty("done").GetBoolean(), Is.True, opStatus.ToString());
+        Assert.That(opStatus.GetProperty("state").GetString(), Is.EqualTo("ready"), opStatus.ToString());
+        var deploy = opStatus.GetProperty("result");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(deploy.GetProperty("ok").GetBoolean(), Is.False, deploy.ToString());
@@ -345,6 +358,7 @@ public class McpToolTests
                 ["HOME"] = _game.Temp,
                 ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
                 ["XDG_CACHE_HOME"] = _game.Temp,
+                ["XDG_RUNTIME_DIR"] = _game.Temp,
                 ["SUBCORE_GAME_DIR"] = _game.Folder,
                 ["SUBCORE_MODS_DIR"] = _modsDir,
                 ["SUBCORE_PROJECTS_DIR"] = _projectsDir,

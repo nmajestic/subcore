@@ -16,13 +16,15 @@ namespace Subcore.Core.Launch;
 public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, PathResolver paths, Action<string> warn)
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private readonly RuntimeSessionStore _session = new(host);
 
     /// <summary>
     /// Starts the game with the deployed copy of the mod, and returns once it is ready. Throws
     /// <see cref="LaunchException"/> for a problem with the game itself, and then leaves no game running.
     /// </summary>
     /// <param name="stop">Gives up, and closes the game.</param>
-    public LaunchedGame Launch(ModRepo mod, LaunchOptions options, CancellationToken stop)
+    /// <param name="onStarted">Called with the game's process id as soon as it starts.</param>
+    public LaunchedGame Launch(ModRepo mod, LaunchOptions options, CancellationToken stop, Action<int>? onStarted = null)
     {
         var profile = TestProfile.Open(host, options.Profile);
         var extraMods = config.Profile(options.Profile).Mods;
@@ -44,7 +46,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         }
 
         var before = DateTimeOffset.UtcNow;
-        var pid = Start(profile, game, order, run, options, stop);
+        var pid = Start(profile, game, order, run, mod, options, stop, onStarted);
         try
         {
             return WaitUntilReady(profile, pid, before, order, run, options, stop);
@@ -128,7 +130,8 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
     }
 
     private int Start(
-        TestProfile profile, GameInstall game, ResolvedOrder order, TestRun run, LaunchOptions options, CancellationToken stop)
+        TestProfile profile, GameInstall game, ResolvedOrder order, TestRun run, ModRepo mod, LaunchOptions options,
+        CancellationToken stop, Action<int>? onStarted)
     {
         using var held = profile.TryLock();
         // Again, because another launch may have got here first.
@@ -148,8 +151,11 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
             args.Add("-NoWindow");
         try
         {
-            return held.Start(Path.Combine(game.Dir, "RimWorld"), args, game.Dir,
+            var pid = held.Start(Path.Combine(game.Dir, "RimWorld"), args, game.Dir,
                 new Dictionary<string, string> { [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled });
+            _session.RecordGameStarted(profile, pid, mod.PackageId, mod.Root);
+            onStarted?.Invoke(pid);
+            return pid;
         }
         catch (SubcoreException e)
         {
@@ -216,5 +222,12 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         if (TestProfile.Running(host).FirstOrDefault(profile => profile.Root != except?.Root) is { } running)
             throw new SubcoreException(
                 $"A test game is already running in {running.Root}{(running.GamePid is { } pid ? $" (pid {pid})" : "")}. Close it with `subcore stop`, or pass --restart.");
+
+        if (_session.ActiveGame() is { } active
+            && (except is null || !string.Equals(active.Profile, except.Name, StringComparison.Ordinal)))
+        {
+            throw new SubcoreException(
+                $"A test game is already running in profile '{active.Profile}' (pid {active.Pid}). Close it with `subcore stop`, or pass --restart.");
+        }
     }
 }

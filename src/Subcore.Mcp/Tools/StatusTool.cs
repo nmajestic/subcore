@@ -8,17 +8,42 @@ using Subcore.Core.Launch;
 namespace Subcore.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class StatusTool(HostEnvironment host)
+public sealed class StatusTool(HostEnvironment host, RuntimeSessionStore sessionStore, BackgroundOperations ops)
 {
     [McpServerTool(Name = "subcore_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Report Subcore version, paths, active test game, or background op progress.")]
-    public string Status(
+    public async Task<string> Status(
         [Description("Background op id from subcore_dev.")] string? op_id = null,
-        [Description("Seconds (0-15) to wait for op_id before returning.")] int? wait_seconds = null)
+        [Description("Seconds (0-15) to wait for op_id before returning.")] int? wait_seconds = null,
+        CancellationToken cancellationToken = default)
     {
-        _ = wait_seconds;
         if (!string.IsNullOrWhiteSpace(op_id))
-            return McpErrors.Fail("status", $"Unknown operation '{op_id}'. Start a launch or deploy with subcore_dev first.", "loop");
+        {
+            var op = await ops.WaitForOperationAsync(op_id, wait_seconds ?? 0, cancellationToken);
+            if (op is null)
+                return McpErrors.Fail("status", $"Unknown operation '{op_id}'. Start a launch or deploy with subcore_dev first.", "loop");
+
+            var done = OperationStates.IsTerminal(op.State);
+            var elapsed = Math.Round(((op.FinishedAt ?? DateTimeOffset.UtcNow) - op.StartedAt).TotalSeconds, 1);
+            return McpJson.Serialize(new
+            {
+                Ok = op.State != OperationStates.Failed,
+                OpId = op.Id,
+                op.Kind,
+                op.State,
+                Done = done,
+                op.Summary,
+                op.Mod,
+                op.Profile,
+                Pid = op.GamePid,
+                ElapsedSeconds = elapsed,
+                op.Error,
+                op.Hint,
+                Result = done ? op.Result : null,
+            });
+        }
+
+        var session = sessionStore.Read();
 
         var problems = new List<string>();
         var configFile = SubcoreConfig.FilePath(host);
@@ -51,6 +76,22 @@ public sealed class StatusTool(HostEnvironment host)
             Projects = projects is null ? null : new { projects.Path, projects.Source },
             GameRunning = runningGames.Length > 0,
             RunningGames = runningGames,
+            ActiveGame = session.ActiveGame,
+            ActiveOperations = session.Operations
+                .Where(o => !OperationStates.IsTerminal(o.State))
+                .Select(o => new
+                {
+                    OpId = o.Id,
+                    o.Kind,
+                    o.State,
+                    o.Summary,
+                    o.Mod,
+                    o.Profile,
+                    Pid = o.GamePid,
+                    o.StartedAt,
+                    o.UpdatedAt,
+                })
+                .ToArray(),
             Warnings = install?.Warnings ?? [],
             Problems = problems.Distinct().ToArray(),
         });

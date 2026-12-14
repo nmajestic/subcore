@@ -17,7 +17,13 @@ public sealed partial class TestProfile
 
     private const string LockExtension = ".lock";
 
-    private TestProfile(string root) => Root = root;
+    private TestProfile(HostEnvironment host, string root)
+    {
+        Host = host;
+        Root = root;
+    }
+
+    internal HostEnvironment Host { get; }
 
     /// <summary>The folder to use as <c>XDG_CONFIG_HOME</c>.</summary>
     public string Root { get; }
@@ -43,7 +49,7 @@ public sealed partial class TestProfile
         if (!ValidName().IsMatch(name))
             throw new SubcoreException(
                 $"'{name}' is not a valid profile name. Use only lowercase letters, digits, '-' and '_', and start with a letter or digit.");
-        return new TestProfile(Path.Combine(Folder(host), headless ? $"{name}.headless" : name));
+        return new TestProfile(host, Path.Combine(Folder(host), headless ? $"{name}.headless" : name));
     }
 
     /// <summary>Every profile that exists, in use or not.</summary>
@@ -51,7 +57,7 @@ public sealed partial class TestProfile
     {
         var folder = Folder(host);
         return Directory.Exists(folder)
-            ? [.. Directory.GetDirectories(folder).Order(StringComparer.Ordinal).Select(root => new TestProfile(root))]
+            ? [.. Directory.GetDirectories(folder).Order(StringComparer.Ordinal).Select(root => new TestProfile(host, root))]
             : [];
     }
 
@@ -63,7 +69,7 @@ public sealed partial class TestProfile
             ? []
             : [.. Directory.GetFiles(folder, "*" + LockExtension)
                 .Order(StringComparer.Ordinal)
-                .Select(file => new TestProfile(file[..^LockExtension.Length]))
+                .Select(file => new TestProfile(host, file[..^LockExtension.Length]))
                 .Where(profile => profile.InUse)];
     }
 

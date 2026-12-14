@@ -121,6 +121,7 @@ public class McpServerTests
                 ["HOME"] = _game.Temp,
                 ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
                 ["XDG_CACHE_HOME"] = _game.Temp,
+                ["XDG_RUNTIME_DIR"] = _game.Temp,
                 ["SUBCORE_GAME_DIR"] = _game.Folder,
                 ["SUBCORE_MODS_DIR"] = _modsDir,
                 ["SUBCORE_PROJECTS_DIR"] = _projectsDir,

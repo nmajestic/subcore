@@ -79,6 +79,8 @@ public static class GameStopper
                     $"The game in profile '{profile.Name}' (process {pid}) is still there after it was killed. Check what it is doing with: ps -s {pid}");
         }
 
+        new RuntimeSessionStore(profile.Host).ClearGame(profile.Name, pid);
+
         return crashed
             ? new StopResult(StopOutcome.Crashed, FindReport(profile), killed)
             : new StopResult(killed ? StopOutcome.Forced : StopOutcome.Normal, null);

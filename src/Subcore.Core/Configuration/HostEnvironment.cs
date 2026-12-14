@@ -16,6 +16,11 @@ public sealed record HostEnvironment(string Home, Func<string, string?> GetVaria
     /// <summary><c>$XDG_CACHE_HOME</c>, or <c>~/.cache</c>.</summary>
     public string CacheHome => XdgFolder("XDG_CACHE_HOME", ".cache");
 
+    /// <summary><c>$XDG_RUNTIME_DIR</c>, or a per-user folder under the temp directory.</summary>
+    public string RuntimeDir => Variable("XDG_RUNTIME_DIR") is { } dir && Path.IsPathRooted(dir)
+        ? dir
+        : Path.Combine(Path.GetTempPath(), $"subcore-runtime-{Environment.UserName}");
+
     /// <summary>Expands a leading <c>~</c> and makes the path absolute, relative to <paramref name="baseDir"/>.</summary>
     public string FullPath(string path, string baseDir)
     {

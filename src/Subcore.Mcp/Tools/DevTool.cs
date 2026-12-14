@@ -7,14 +7,13 @@ using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.Launch;
 using Subcore.Core.LoadOrder;
-using Subcore.Core.Logs;
 using Subcore.Core.Mods;
 using Subcore.Link;
 
 namespace Subcore.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class DevTool(HostEnvironment host)
+public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
 {
     [McpServerTool(Name = "subcore_dev", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Run a mod dev action: build, test, format, check, deploy (optional launch), launch, stop, or modlist.")]
@@ -34,8 +33,7 @@ public sealed class DevTool(HostEnvironment host)
         [Description("For launch/modlist: fail if a mod lacks 1.7 support.")] bool strict = false,
         [Description("For launch: close any running test game first.")] bool restart = false,
         [Description("For launch: show the game window.")] bool show_window = false,
-        [Description("For launch: load timeout in seconds (>0).")] int timeout_seconds = 180,
-        CancellationToken cancellationToken = default)
+        [Description("For launch: load timeout in seconds (>0).")] int timeout_seconds = 180)
     {
         var act = action.Trim().ToLowerInvariant();
         try
@@ -46,8 +44,8 @@ public sealed class DevTool(HostEnvironment host)
                 "test" => RunSteps("test", mod, game_refs, tasks => tasks.BuildAndTest()),
                 "format" => RunSteps("format", mod, game_refs, tasks => [tasks.Format(check_only)]),
                 "check" => RunSteps("check", mod, game_refs, tasks => tasks.Check(require_shaders)),
-                "deploy" => Deploy(mod, profile, launch, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds, cancellationToken),
-                "launch" => Launch(mod, profile, no_map, strict, restart, show_window, timeout_seconds, cancellationToken),
+                "deploy" => Deploy(mod, profile, launch, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds),
+                "launch" => Launch(mod, profile, no_map, strict, restart, show_window, timeout_seconds),
                 "stop" => Stop(),
                 "modlist" => Modlist(mod, profile, strict),
                 _ => McpErrors.Fail(act, $"Unknown action '{action}'. Use one of: build, test, format, check, deploy, launch, stop, modlist.", "loop"),
@@ -95,87 +93,41 @@ public sealed class DevTool(HostEnvironment host)
         bool noMap,
         bool strict,
         bool showWindow,
-        int timeoutSeconds,
-        CancellationToken cancellationToken)
+        int timeoutSeconds)
     {
-        if (launch && timeoutSeconds <= 0)
-            throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
+        var modRepo = OpenMod(mod);
+        var profileName = ResolveProfile(profile);
+
+        if (launch || (!noBuild && modRepo.BuildTargets().Count > 0))
+        {
+            var op = ops.StartDeploy(
+                modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds);
+            return McpJson.Serialize(new
+            {
+                Ok = true,
+                Action = "deploy",
+                OpId = op.Id,
+                op.State,
+                Done = false,
+                op.Summary,
+                Hint = "Poll subcore_status(op_id, wait_seconds=15) for progress.",
+            });
+        }
 
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
-        var profileName = ResolveProfile(profile);
-        if (launch)
-        {
-            _ = config.Profile(profileName);
-            _ = TestProfile.Open(host, profileName);
-            _ = GameLauncher.GameModsDir(paths);
-        }
-
-        var modRepo = OpenMod(mod);
         var tasks = CreateTasks(modRepo, paths, gameRefs);
         var steps = CollectSteps(tasks, tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover));
         var stepsOk = steps.All(s => !s.Result.Failed);
-
-        if (!launch)
-        {
-            var error = stepsOk ? null : BuildStepError(steps);
-            return McpJson.Serialize(new
-            {
-                Ok = stepsOk,
-                Action = "deploy",
-                Error = error,
-                Hint = stepsOk ? null : "See the `loop` skill.",
-                Mod = McpFormat.Mod(modRepo),
-                Steps = McpFormat.Steps(steps),
-            });
-        }
-
-        if (!stepsOk)
-        {
-            return McpJson.Serialize(new
-            {
-                Ok = false,
-                Action = "deploy",
-                Error = BuildStepError(steps),
-                Hint = "See the `loop` skill.",
-                Mod = McpFormat.Mod(modRepo),
-                Steps = McpFormat.Steps(steps),
-                Launch = (object?)null,
-                Log = (object?)null,
-            });
-        }
-
-        var (game, launchFailure, warnings) = RunLaunch(config, paths, modRepo, profileName, noMap, strict, restart: true, showWindow, timeoutSeconds, cancellationToken);
-        LogSummary? summary = null;
-        try
-        {
-            if (launchFailure is null)
-                summary = RunLog.Open(game!.Profile).ReadAfter(TimeSpan.FromSeconds(noMap ? 1 : 5), cancellationToken);
-            else if (launchFailure is LaunchException { Log: not null })
-                summary = RunLog.Open(TestProfile.Open(host, profileName)).Read();
-        }
-        catch (Exception e) when (launchFailure is not null && McpErrors.IsExpected(e))
-        {
-            // Best-effort log read when launch already failed.
-        }
-
-        var ok = launchFailure is null && summary is { Failed: false };
-        var launchError = launchFailure is not null
-            ? McpErrors.OneLine(launchFailure.Message)
-            : summary is { Failed: true }
-                ? McpErrors.OneLine(summary.Headline)
-                : null;
-
+        var error = stepsOk ? null : BuildStepError(steps);
         return McpJson.Serialize(new
         {
-            Ok = ok,
+            Ok = stepsOk,
             Action = "deploy",
-            Error = launchError,
-            Hint = ok ? null : "See the `loop` skill.",
+            Error = error,
+            Hint = stepsOk ? null : "See the `loop` skill.",
             Mod = McpFormat.Mod(modRepo),
             Steps = McpFormat.Steps(steps),
-            Launch = McpFormat.Launch(modRepo, profileName, warnings, game, launchFailure),
-            Log = summary is null ? null : McpFormat.LogSummaryObject(summary),
         });
     }
 
@@ -186,37 +138,20 @@ public sealed class DevTool(HostEnvironment host)
         bool strict,
         bool restart,
         bool showWindow,
-        int timeoutSeconds,
-        CancellationToken cancellationToken)
+        int timeoutSeconds)
     {
-        if (timeoutSeconds <= 0)
-            throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
-
-        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-        var paths = new PathResolver(host, config, new PathOverrides());
         var profileName = ResolveProfile(profile);
         var modRepo = OpenMod(mod);
-        var (game, failure, warnings) = RunLaunch(config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds, cancellationToken);
-        var launchDetails = failure as LaunchException;
-        var ok = failure is null;
-        var error = failure is null ? null : McpErrors.OneLine(failure.Message);
-        if (error is not null && error.Contains("already running", StringComparison.OrdinalIgnoreCase))
-            error += " Stop it with subcore_dev(action='stop') or pass restart=true.";
-
+        var op = ops.StartLaunch(modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds);
         return McpJson.Serialize(new
         {
-            Ok = ok,
+            Ok = true,
             Action = "launch",
-            Error = error,
-            Hint = ok ? null : "See the `loop` skill.",
-            Mod = McpFormat.Mod(modRepo),
-            Profile = profileName,
-            game?.Pid,
-            game?.LoadSeconds,
-            Log = launchDetails?.Log ?? game?.Profile.PlayerLog,
-            launchDetails?.CrashReport,
-            game?.ActiveMods,
-            Warnings = warnings,
+            OpId = op.Id,
+            op.State,
+            Done = false,
+            op.Summary,
+            Hint = "Poll subcore_status(op_id, wait_seconds=15) for progress.",
         });
     }
 
@@ -280,41 +215,6 @@ public sealed class DevTool(HostEnvironment host)
             order.KnownExpansions,
             Warnings = game.Warnings.Concat(order.Warnings).ToArray(),
         });
-    }
-
-    private (LaunchedGame? Game, Exception? Failure, IReadOnlyList<string> Warnings) RunLaunch(
-        SubcoreConfig config,
-        PathResolver paths,
-        ModRepo modRepo,
-        string profileName,
-        bool noMap,
-        bool strict,
-        bool restart,
-        bool showWindow,
-        int timeoutSeconds,
-        CancellationToken cancellationToken)
-    {
-        var warnings = new List<string>();
-        LaunchedGame? game = null;
-        try
-        {
-            var launcher = new GameLauncher(host, config, paths, warnings.Add);
-            var options = new LaunchOptions
-            {
-                Profile = profileName,
-                Map = !noMap,
-                Strict = strict,
-                Restart = restart,
-                ShowWindow = showWindow,
-                Timeout = TimeSpan.FromSeconds(timeoutSeconds),
-            };
-            game = launcher.Launch(modRepo, options, cancellationToken);
-            return (game, null, warnings);
-        }
-        catch (Exception e) when (McpErrors.IsExpected(e))
-        {
-            return (game, e, warnings);
-        }
     }
 
     private ModRepo OpenMod(string? mod) =>

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.Launch;
 
 namespace Subcore.Mcp;
 
@@ -32,6 +33,8 @@ public static class SubcoreServer
         builder.Logging.AddProvider(new FileLoggerProvider(Path.Combine(env.CacheHome, "subcore", "mcp.log")));
 
         builder.Services.AddSingleton(env);
+        builder.Services.AddSingleton<RuntimeSessionStore>();
+        builder.Services.AddSingleton<BackgroundOperations>();
         builder.Services
             .AddMcpServer(options =>
             {

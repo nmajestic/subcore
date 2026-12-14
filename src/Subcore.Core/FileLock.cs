@@ -23,6 +23,15 @@ internal static class FileLock
         throw Failure(handle, "lock", folder);
     }
 
+    /// <summary>Creates the file if needed and waits for an exclusive <c>flock</c> on it.</summary>
+    public static SafeFileHandle WaitForFile(string file)
+    {
+        var handle = Open(file, ReadWrite | Create | CloseOnExec);
+        if (flock(handle, Exclusive) == 0)
+            return handle;
+        throw Failure(handle, "lock", file);
+    }
+
     /// <summary>Creates the file if needed. <paramref name="locked"/> is false when someone else has the lock.</summary>
     public static SafeFileHandle OpenFile(string file, out bool locked)
     {
