@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using NUnit.Framework;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
@@ -43,8 +44,12 @@ public class PluginSkillsTests
                 "plugin.json",
                 "mcp_config.json",
                 "rules/AGENTS.md",
+                "skills/defs/SKILL.md",
+                "skills/defs/references/defs-guide.md",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
+                "skills/patches/SKILL.md",
+                "skills/patches/references/xpath-patches.md",
                 "skills/source/SKILL.md",
                 "skills/source/references/rimworld-entrypoints.md",
                 "skills/test/SKILL.md",
@@ -55,8 +60,12 @@ public class PluginSkillsTests
             {
                 ".claude-plugin/plugin.json",
                 ".mcp.json",
+                "skills/defs/SKILL.md",
+                "skills/defs/references/defs-guide.md",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
+                "skills/patches/SKILL.md",
+                "skills/patches/references/xpath-patches.md",
                 "skills/source/SKILL.md",
                 "skills/source/references/rimworld-entrypoints.md",
                 "skills/test/SKILL.md",
@@ -99,11 +108,54 @@ public class PluginSkillsTests
             Assert.That(ag.Files["skills/source/references/rimworld-entrypoints.md"], Is.EqualTo(cc.Files["skills/source/references/rimworld-entrypoints.md"]));
             Assert.That(ag.Files["skills/source/references/rimworld-entrypoints.md"], Does.Contain("Verse.ThingComp"));
 
+            var agDefs = ag.Files["skills/defs/SKILL.md"];
+            Assert.That(agDefs, Does.StartWith("---\nname: defs\n"));
+            Assert.That(agDefs, Does.Contain("XML defs"));
+            Assert.That(agDefs, Does.Contain("disable-slash-command: true\n---"));
+            Assert.That(agDefs, Does.Not.Contain("user-invocable:"));
+            Assert.That(agDefs, Does.Contain("./references/defs-guide.md"));
+            Assert.That(agDefs, Does.Contain("subcore_def"));
+
+            var ccDefs = cc.Files["skills/defs/SKILL.md"];
+            Assert.That(ccDefs, Does.StartWith("---\nname: defs\n"));
+            Assert.That(ccDefs, Does.Contain("XML defs"));
+            Assert.That(ccDefs, Does.Contain("user-invocable: false\n---"));
+            Assert.That(ccDefs, Does.Not.Contain("disable-slash-command:"));
+            Assert.That(ccDefs, Does.Contain("./references/defs-guide.md"));
+
+            Assert.That(ag.Files["skills/defs/references/defs-guide.md"], Is.EqualTo(cc.Files["skills/defs/references/defs-guide.md"]));
+            Assert.That(ag.Files["skills/defs/references/defs-guide.md"], Does.Contain("ParentName"));
+
+            var agPatches = ag.Files["skills/patches/SKILL.md"];
+            Assert.That(agPatches, Does.StartWith("---\nname: patches\n"));
+            Assert.That(agPatches, Does.Contain("XPath PatchOperations"));
+            Assert.That(agPatches, Does.Contain("disable-slash-command: true\n---"));
+            Assert.That(agPatches, Does.Not.Contain("user-invocable:"));
+            Assert.That(agPatches, Does.Contain("./references/xpath-patches.md"));
+            Assert.That(agPatches, Does.Contain("subcore_verify"));
+
+            var ccPatches = cc.Files["skills/patches/SKILL.md"];
+            Assert.That(ccPatches, Does.StartWith("---\nname: patches\n"));
+            Assert.That(ccPatches, Does.Contain("XPath PatchOperations"));
+            Assert.That(ccPatches, Does.Contain("user-invocable: false\n---"));
+            Assert.That(ccPatches, Does.Not.Contain("disable-slash-command:"));
+            Assert.That(ccPatches, Does.Contain("./references/xpath-patches.md"));
+
+            Assert.That(ag.Files["skills/patches/references/xpath-patches.md"], Is.EqualTo(cc.Files["skills/patches/references/xpath-patches.md"]));
+            Assert.That(ag.Files["skills/patches/references/xpath-patches.md"], Does.Contain("PatchOperationFindMod"));
+
             Assert.That(ag.Files["skills/test/SKILL.md"], Is.EqualTo(cc.Files["skills/test/SKILL.md"]));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("subcore_status(op_id, wait_seconds=15)"));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`source` skill (`subcore_src`)"));
+            Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`defs` skill (`subcore_def`)"));
+            Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`patches` skill (`subcore_verify`)"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`source`"));
             Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_src`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`defs`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_def`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`patches`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_verify`"));
+            Assert.That(Encoding.UTF8.GetByteCount(SubcoreServer.Instructions), Is.LessThan(1024));
 
             var promptText = new SubcorePrompts().Test();
             var testSkill = ag.Files["skills/test/SKILL.md"];
@@ -135,14 +187,22 @@ public class PluginSkillsTests
             Assert.That(second.Where(r => r.Found).All(r => r.Status == InstallStatus.UpToDate), Is.True);
 
             Assert.That(File.Exists(Path.Combine(agDir, "rules", "AGENTS.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "defs", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "defs", "references", "defs-guide.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "patches", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "patches", "references", "xpath-patches.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "source", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "source", "references", "rimworld-entrypoints.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "test", "SKILL.md")), Is.True);
 
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "defs", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "defs", "references", "defs-guide.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "patches", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "patches", "references", "xpath-patches.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "source", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "source", "references", "rimworld-entrypoints.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "test", "SKILL.md")), Is.True);

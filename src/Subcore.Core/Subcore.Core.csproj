@@ -25,8 +25,12 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Hosts/Content/rules/AGENTS.md" LogicalName="Subcore.Plugin.rules.AGENTS.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/defs/body.md" LogicalName="Subcore.Plugin.skills.defs.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/defs/references/defs-guide.md" LogicalName="Subcore.Plugin.skills.defs.references.defs-guide.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/body.md" LogicalName="Subcore.Plugin.skills.loop.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/loop/references/dev-loop.md" LogicalName="Subcore.Plugin.skills.loop.references.dev-loop.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/patches/body.md" LogicalName="Subcore.Plugin.skills.patches.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/patches/references/xpath-patches.md" LogicalName="Subcore.Plugin.skills.patches.references.xpath-patches.md" />
     <EmbeddedResource Include="Hosts/Content/skills/source/body.md" LogicalName="Subcore.Plugin.skills.source.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/source/references/rimworld-entrypoints.md" LogicalName="Subcore.Plugin.skills.source.references.rimworld-entrypoints.md" />
     <EmbeddedResource Include="Hosts/Content/skills/test/SKILL.md" LogicalName="Subcore.Plugin.skills.test.SKILL.md" />

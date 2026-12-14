@@ -60,6 +60,50 @@ public static class PluginBundle
         ---
         """;
 
+    private const string AntigravityDefsFrontmatter = """
+        ---
+        name: defs
+        description: >-
+          Use when creating, inspecting, explaining, or validating RimWorld 1.7 XML defs,
+          checking valid def fields or C# field usage, finding vanilla def templates, or
+          checking def references.
+        disable-slash-command: true
+        ---
+        """;
+
+    private const string ClaudeCodeDefsFrontmatter = """
+        ---
+        name: defs
+        description: >-
+          Use when creating, inspecting, explaining, or validating RimWorld 1.7 XML defs,
+          checking valid def fields or C# field usage, finding vanilla def templates, or
+          checking def references.
+        user-invocable: false
+        ---
+        """;
+
+    private const string AntigravityPatchesFrontmatter = """
+        ---
+        name: patches
+        description: >-
+          Use when modifying existing vanilla, DLC, or mod RimWorld 1.7 XML defs using
+          XPath PatchOperations, writing Patches/*.xml files, or dry-running and testing
+          XML patches before deployment.
+        disable-slash-command: true
+        ---
+        """;
+
+    private const string ClaudeCodePatchesFrontmatter = """
+        ---
+        name: patches
+        description: >-
+          Use when modifying existing vanilla, DLC, or mod RimWorld 1.7 XML defs using
+          XPath PatchOperations, writing Patches/*.xml files, or dry-running and testing
+          XML patches before deployment.
+        user-invocable: false
+        ---
+        """;
+
     public static PluginLayout Antigravity(McpServerCommand mcp)
     {
         var manifest = Serialize(new JsonObject
@@ -85,8 +129,12 @@ public static class PluginBundle
             ["plugin.json"] = manifest,
             ["mcp_config.json"] = mcpConfig,
             ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+            ["skills/defs/SKILL.md"] = BuildSkill(AntigravityDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
+            ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
             ["skills/loop/SKILL.md"] = BuildSkill(AntigravityLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/patches/SKILL.md"] = BuildSkill(AntigravityPatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
+            ["skills/patches/references/xpath-patches.md"] = ReadResource("Subcore.Plugin.skills.patches.references.xpath-patches.md"),
             ["skills/source/SKILL.md"] = BuildSkill(AntigravitySourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
             ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
             ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
@@ -121,8 +169,12 @@ public static class PluginBundle
         {
             [".claude-plugin/plugin.json"] = manifest,
             [".mcp.json"] = mcpJson,
+            ["skills/defs/SKILL.md"] = BuildSkill(ClaudeCodeDefsFrontmatter, ReadResource("Subcore.Plugin.skills.defs.body.md")),
+            ["skills/defs/references/defs-guide.md"] = ReadResource("Subcore.Plugin.skills.defs.references.defs-guide.md"),
             ["skills/loop/SKILL.md"] = BuildSkill(ClaudeCodeLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/patches/SKILL.md"] = BuildSkill(ClaudeCodePatchesFrontmatter, ReadResource("Subcore.Plugin.skills.patches.body.md")),
+            ["skills/patches/references/xpath-patches.md"] = ReadResource("Subcore.Plugin.skills.patches.references.xpath-patches.md"),
             ["skills/source/SKILL.md"] = BuildSkill(ClaudeCodeSourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
             ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
             ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
