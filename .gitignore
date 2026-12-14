@@ -2,6 +2,7 @@
 bin/
 obj/
 TestResults/
+artifacts/
 
 # Compiled mod assemblies (fixtures and research mods)
 **/1.7/Assemblies/

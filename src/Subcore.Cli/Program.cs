@@ -5,6 +5,7 @@ using Subcore.Core;
 
 var root = new RootCommand("Development kit for RimWorld 1.7 mods on Linux.");
 GlobalOptions.AddTo(root);
+ModCommands.AddTo(root);
 root.Subcommands.Add(ConfigCommand.Create());
 
 try
