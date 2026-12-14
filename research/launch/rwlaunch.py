@@ -14,9 +14,11 @@ Linux only, native Steam install, Python 3.9+ standard library only.
     rwlaunch.py --keep-open                     # leave the game running
 
 Each run uses an isolated profile: XDG_CONFIG_HOME points at the profile, so
-the game's config, mod list, saves, logs and crashes all land there and the
-player's own files are never touched. Runs with different --profile values
-can run side by side; a run locks <profile>.lock for as long as the game runs.
+the game's config, mod list, saves, logs and crashes all land there. The
+player's own config, mod list, saves and logs are never touched;
+`--install-probe` writes the probe into <game>/Mods. Runs with different
+--profile values can run side by side; a run locks <profile>.lock for as long
+as the game runs.
 """
 
 from __future__ import annotations
@@ -42,11 +44,13 @@ PROBE_ID = "subcore.launchprobe"
 PROBE_FOLDER = "SubcoreLaunchProbe"  # folder name under <game>/Mods
 PROBE_SRC = Path(__file__).resolve().parent / "launchprobe"
 PROFILE_MARKER = ".subcore-profile"  # only folders holding this are deleted by --fresh
+KIND_FILE = ".subcore-graphics"  # "graphics" or "headless": the kind of the last run that started the game
 
 # Must match launchprobe/Source/Probe.cs.
 MARK_DEFS = "[SubcoreLaunchProbe] defs-loaded"
 MARK_READY = "[SubcoreLaunchProbe] map-ready"
 MARK_MENU = "[SubcoreLaunchProbe] menu-ready"
+MARK_ACTIVE = "[SubcoreLaunchProbe] active-mods="  # followed by the lowercased package IDs in load order, comma-separated
 PROBE_QUIT_ENV = "SUBCORE_LAUNCHPROBE_QUIT"
 
 # Written by the game itself.
@@ -70,6 +74,8 @@ LOG_STARTED = re.compile(r"^Started:\s+(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})(?
 LOG_ENTRY = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) (TRACE|DEBUG| INFO| WARN|ERROR| CRIT)(?: \[([^\]]+)\])? (.*)$")
 LOG_TS_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 DLC_APPID = re.compile(r'"dlcappid"\s+"(\d+)"')
+WORKSHOP_ITEMS_INSTALLED = re.compile(r'"WorkshopItemsInstalled"\s*\{')
+WORKSHOP_ITEM_KEY = re.compile(r'"(\d+)"\s*\{')
 
 GAME_ROOT_SUFFIX = Path("unity3d/Ludeon Studios/RimWorld by Ludeon Studios")
 DEFAULT_PROFILE = Path(os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")) / "subcore/profiles/test"
@@ -151,16 +157,46 @@ def read_about(mod_dir: Path) -> About:
                  load_before=before)
 
 
+def game_library(game: Path) -> Path:
+    """The Steam library holding the game (<library>/steamapps/common/<installdir>)."""
+    return game.parent.parent.parent
+
+
 def owned_dlc_app_ids(game: Path) -> set[int] | None:
     """DLC app IDs from the Steam app manifest of the library holding the
-    game (<library>/steamapps/common/<installdir>), or None if unknown."""
-    manifest = game.parent.parent.parent / "steamapps" / f"appmanifest_{APP_ID}.acf"
+    game, or None if the manifest could not be read. A manifest with no
+    dlcappid entries means the base game only: an empty set."""
+    manifest = game_library(game) / "steamapps" / f"appmanifest_{APP_ID}.acf"
     try:
         text = manifest.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    ids = {int(m.group(1)) for m in DLC_APPID.finditer(text)}
-    return ids or None
+    return {int(m.group(1)) for m in DLC_APPID.finditer(text)}
+
+
+def subscribed_workshop_ids(lib: Path) -> set[str] | None:
+    """Published file IDs listed under "WorkshopItemsInstalled" in
+    <lib>/steamapps/workshop/appworkshop_294100.acf, or None if the file
+    could not be read. The game asks Steam for subscribed items instead of
+    scanning the folder, so a folder left behind after unsubscribing is on
+    disk but does not load (ENG-924)."""
+    acf = lib / "steamapps/workshop" / f"appworkshop_{APP_ID}.acf"
+    try:
+        text = acf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = WORKSHOP_ITEMS_INSTALLED.search(text)
+    if not m:
+        return set()
+    # Valve KeyValues: take everything up to the brace that closes the block.
+    depth, i = 1, m.end()
+    while i < len(text) and depth:
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+        i += 1
+    return set(WORKSHOP_ITEM_KEY.findall(text[m.end():i - 1]))
 
 
 @dataclass
@@ -169,7 +205,8 @@ class Inventory:
     version: str
     expansions: list[str] = field(default_factory=list)     # owned Data/* except Core, in release order
     local: dict[str, Path] = field(default_factory=dict)    # <game>/Mods
-    workshop: dict[str, Path] = field(default_factory=dict)  # workshop/content/294100
+    workshop: dict[str, Path] = field(default_factory=dict)  # workshop/content/294100, subscribed only
+    unsubscribed: dict[str, Path] = field(default_factory=dict)  # Workshop folders on disk the game will not load
     about: dict[str, About] = field(default_factory=dict)   # package ID -> About.xml of the copy that loads
 
     def where(self, pkg: str) -> str | None:
@@ -186,7 +223,7 @@ def inventory(game: Path) -> Inventory:
     inv = Inventory(game=game, version=(game / "Version.txt").read_text(encoding="utf-8").strip())
     owned = owned_dlc_app_ids(game)
     if owned is None:
-        warn(f"no dlcappid entries in {game.parent.parent.parent / 'steamapps' / f'appmanifest_{APP_ID}.acf'}; "
+        warn(f"could not read {game_library(game) / 'steamapps' / f'appmanifest_{APP_ID}.acf'}; "
              "treating every Data/* folder as an installed expansion")
     dlc: list[tuple[int, str]] = []
     for d in sorted((game / "Data").iterdir()):
@@ -213,14 +250,27 @@ def inventory(game: Path) -> Inventory:
             if about.package_id:
                 inv.local[about.package_id] = d
                 inv.about.setdefault(about.package_id, about)
-    for lib in steam_libraries():
+    # Workshop items live in the library that holds the game. Other libraries
+    # are only a fallback for when that library has no Workshop folder.
+    lib = game_library(game)
+    ws_libs = [lib] if (lib / "steamapps/workshop/content" / APP_ID).is_dir() else steam_libraries()
+    for lib in ws_libs:
         ws = lib / "steamapps/workshop/content" / APP_ID
-        if ws.is_dir():
-            for d in sorted(ws.iterdir()):
-                about = read_about(d) if d.is_dir() else About()
-                if about.package_id:
-                    inv.workshop.setdefault(about.package_id, d)
-                    inv.about.setdefault(about.package_id, about)
+        if not ws.is_dir():
+            continue
+        subscribed = subscribed_workshop_ids(lib)
+        if subscribed is None:
+            warn(f"could not read {lib / 'steamapps/workshop' / f'appworkshop_{APP_ID}.acf'}; "
+                 f"treating every folder in {ws} as a subscribed Workshop item")
+        for d in sorted(ws.iterdir()):
+            about = read_about(d) if d.is_dir() else About()
+            if not about.package_id:
+                continue
+            if subscribed is not None and d.name not in subscribed:
+                inv.unsubscribed.setdefault(about.package_id, d)
+                continue
+            inv.workshop.setdefault(about.package_id, d)
+            inv.about.setdefault(about.package_id, about)
     return inv
 
 
@@ -246,6 +296,10 @@ def resolve_mod_list(inv: Inventory, requested: list[str], with_dlc: bool) -> li
     missing = [m for m in requested if inv.where(m) is None]
     if missing:
         hint = " Run with --install-probe first." if PROBE_ID in missing else ""
+        stale = [f"{m} ({inv.unsubscribed[m]})" for m in missing if m in inv.unsubscribed]
+        if stale:
+            hint += (" On disk in the Workshop folder but not subscribed in Steam, so the game would not load: "
+                     + ", ".join(stale) + ".")
         raise LaunchError(f"not installed: {', '.join(missing)}.{hint}")
     # Mods that declare loadBefore/forceLoadBefore Core first (in the order
     # given), then Core, then the DLCs in release order, then the rest in the
@@ -448,18 +502,20 @@ def launch(args: argparse.Namespace) -> Result:
     # A -Headless run empties the profile's texture cache, so the next run with
     # graphics starts cold (menu in ~13.5 s instead of ~7.5 s). Warn when a
     # profile switches between the two; better, keep one profile for each.
+    # _run records this run's kind once the game has started.
     kind = "headless" if args.window == "headless" else "graphics"
-    kind_file = profile / ".subcore-graphics"
     try:
-        last = kind_file.read_text(encoding="utf-8").strip()
+        last = (profile / KIND_FILE).read_text(encoding="utf-8").strip()
     except OSError:
         last = None
-    if last and last != kind:
-        warn(f"profile was last used for {last} runs; this {kind} run starts with a cold texture cache. "
+    if last == "graphics" and kind == "headless":
+        warn("this headless run will empty the profile's texture cache; the next graphics run on this profile "
+             "starts cold. Use a separate --profile for headless runs.")
+    elif last == "headless" and kind == "graphics":
+        warn("the last run on this profile was headless and emptied the texture cache; this run starts cold. "
              "Use a separate --profile for headless runs.")
-    kind_file.write_text(kind + "\n", encoding="utf-8")
     try:
-        return _run(args, game, inv, active, argv, profile, lock, quit_by_probe)
+        return _run(args, game, inv, active, argv, profile, lock, quit_by_probe, kind)
     finally:
         # The game holds its own copy of the lock fd, so closing ours does not
         # release the lock while the game (e.g. --keep-open) is running.
@@ -467,7 +523,7 @@ def launch(args: argparse.Namespace) -> Result:
 
 
 def _run(args: argparse.Namespace, game: Path, inv: Inventory, active: list[str], argv: list[str],
-         profile: Path, lock: IO[str], quit_by_probe: bool) -> Result:
+         profile: Path, lock: IO[str], quit_by_probe: bool, kind: str) -> Result:
     game_root = profile / GAME_ROOT_SUFFIX
     write_config(game_root, inv, active)
     log_path = game_root / "Logs/Player.log"
@@ -478,6 +534,9 @@ def _run(args: argparse.Namespace, game: Path, inv: Inventory, active: list[str]
     if quit_by_probe:
         env[PROBE_QUIT_ENV] = "1"
     ready_marker = MARK_MENU if args.no_quicktest else MARK_READY
+    # The mods the game must report as active. -mod= loads the listed local
+    # mods plus Core and every installed expansion, so only those are checked.
+    expected = active if args.mod_list == "config" else [CORE_ID] + [m for m in active if inv.where(m) == "local"]
 
     print(f"game     {game} ({inv.version})", file=sys.stderr)
     print(f"profile  {profile}", file=sys.stderr)
@@ -524,6 +583,14 @@ def _run(args: argparse.Namespace, game: Path, inv: Inventory, active: list[str]
                     res.errors += 1
             if MARK_LOG_CLOSED in line:
                 res.log_closed = True
+            elif MARK_ACTIVE in line and MARK_ACTIVE not in res.seen:
+                res.seen.add(MARK_ACTIVE)
+                reported = [m for m in line.split(MARK_ACTIVE, 1)[1].strip().split(",") if m]
+                missing = [m for m in expected if m not in reported]
+                if missing and res.fatal is None:
+                    res.fatal, res.fatal_kind = "the game did not activate every requested mod", "mods"
+                    res.notes.append(f"fatal: not active in the game: {', '.join(missing)}")
+                    res.notes.append(f"active-mods {', '.join(reported) or '(none)'}")
             elif MARK_DEFS in line and MARK_DEFS not in res.seen:
                 res.seen.add(MARK_DEFS)
                 res.t_defs = since_start()
@@ -546,10 +613,26 @@ def _run(args: argparse.Namespace, game: Path, inv: Inventory, active: list[str]
                         break
 
     try:
-        # The game inherits the lock, so the profile stays locked for as long
-        # as the game runs, including after --keep-open returns.
-        proc = subprocess.Popen(argv, cwd=game, env=env, start_new_session=True, pass_fds=(lock.fileno(),),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Block the stop signals until proc is assigned: one arriving while
+        # Popen runs would otherwise raise before cleanup can see the game, and
+        # orphan it. A blocked signal stays pending and is delivered when the
+        # mask is restored. The blocked mask is inherited across fork and exec,
+        # so the child restores the old mask before exec (preexec_fn is unsafe
+        # with threads; this script has none).
+        stop_signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, stop_signals)
+        try:
+            # The game inherits the lock, so the profile stays locked for as
+            # long as the game runs, including after --keep-open returns.
+            proc = subprocess.Popen(argv, cwd=game, env=env, start_new_session=True, pass_fds=(lock.fileno(),),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old_mask))
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+        try:
+            (profile / KIND_FILE).write_text(kind + "\n", encoding="utf-8")
+        except OSError as e:
+            warn(f"could not record the run kind in {profile / KIND_FILE}: {e}")
         tail = LogTail(log_path, proc.pid)
         deadline = t0 + args.timeout
         while True:
@@ -598,6 +681,8 @@ def _run(args: argparse.Namespace, game: Path, inv: Inventory, active: list[str]
             res.notes.append(f"crash report: {z}" if z else f"no finished crash report in {crash_dir}")
         if res.forced:
             res.notes.append(f"game did not exit within {args.grace:g}s of SIGTERM; killed with SIGKILL")
+        if MARK_DEFS in res.seen and MARK_ACTIVE not in res.seen:
+            res.notes.append("probe did not report active mods (rebuild the probe)")
         res.ok = reached() and not res.fatal and not res.forced
         return res
     except BaseException:

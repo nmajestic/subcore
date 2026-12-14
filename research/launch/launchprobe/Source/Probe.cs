@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Verse;
 
 namespace SubcoreLaunchProbe
@@ -8,6 +9,9 @@ namespace SubcoreLaunchProbe
     internal static class Markers
     {
         public const string DefsLoaded = "[SubcoreLaunchProbe] defs-loaded";
+        // Followed by the active mods' package IDs, lowercased, in load
+        // order, comma-separated. The launcher checks its mod list loaded.
+        public const string ActiveMods = "[SubcoreLaunchProbe] active-mods=";
         public const string MenuReady = "[SubcoreLaunchProbe] menu-ready";
         public const string MapReady = "[SubcoreLaunchProbe] map-ready";
         public const string Quitting = "[SubcoreLaunchProbe] quitting";
@@ -27,6 +31,8 @@ namespace SubcoreLaunchProbe
         static Startup()
         {
             Log.Message(Markers.DefsLoaded);
+            Log.Message(Markers.ActiveMods + string.Join(",",
+                ModsConfig.ActiveModsInLoadOrder.Select(m => m.PackageId.ToLowerInvariant())));
             LongEventHandler.ExecuteWhenFinished(() => Log.Message(Markers.MenuReady));
         }
     }

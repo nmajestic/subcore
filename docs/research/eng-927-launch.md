@@ -6,8 +6,9 @@ Checked on 2026-12-14 against a native Linux Steam install of RimWorld `1.7.5028
 (Waylith engine, Vulkan) with all five expansions, on Arch Linux with an NVIDIA RTX 2050 and an
 AMD Radeon 660M. Every launch used Subcore's own probe mod (`subcore.launchprobe`, source in
 [`research/launch/launchprobe/`](../../research/launch/launchprobe/)) and no other mod. Launches
-ran on a private copy of the install, so the real `Mods` folder and the player's config were
-never changed. Flags were found by listing the strings in the shipped assemblies. No game code
+ran on a private copy of the install (`--game <copy>`), so the real `Mods` folder and the
+player's config were never changed. The sample output below shows the default paths a normal
+user would see. Flags were found by listing the strings in the shipped assemblies. No game code
 was decompiled for this issue and none is quoted.
 
 `<game>` is the game folder. `<ROOT>` is
@@ -35,19 +36,19 @@ result   ok
 
 | Question | Answer |
 |---|---|
-| Direct launch or through Steam? | **Directly.** Run `<game>/RimWorld`, a native .NET host. That gives Subcore the real process id, its own environment and its own arguments. Launching through Steam was not needed and was not tested. |
-| Does it work without Steam running? | **Yes.** With the Steam client fully closed, the game reached the test map in 17.5 s with 0 errors. It logged two `SteamAPI.Init() failed` warnings and nothing else about Steam. |
+| Direct launch or through Steam? | **Directly.** Run `<game>/RimWorld`, a native .NET host. That gives Subcore the real process id, its own environment and its own arguments. Launching through Steam hides both: the game becomes Steam's child, so Subcore has no pid and cannot set `XDG_CONFIG_HOME` per run. ENG-926 has a log from a normal Steam launch; launching through Steam with test arguments was not tried. |
+| Does it work without Steam running? | **Yes, for local mods.** With the Steam client fully closed, the game reached the test map with the probe in 17.5 s and 0 errors. It logged two `SteamAPI.Init() failed` warnings and nothing else about Steam. Workshop mods probably do **not** load with Steam closed (see [Without Steam](#without-steam)). |
 | Quick test map | **`-quicktest`** goes straight to a small generated colony map. Dev mode is **not** required. |
 | Dev mode | `<devMode>True</devMode>` in `<ROOT>/Config/Prefs.xml`. There is no flag for it. |
 | Log path | No flag works. `-logfile` is ignored and `-savedatafolder` does not move the log ([ENG-926](eng-926-logs-and-config.md)). Only `XDG_CONFIG_HOME` moves it. |
 | Isolating a test run | **Set `XDG_CONFIG_HOME` to a per-run folder.** That moves config, mod list, saves, logs, crashes and the game's own caches together. `-savedatafolder=` moves only config and saves, so two runs would share one `Player.log`. |
 | Setting the mod list | **Write `ModsConfig.xml` into the isolated profile.** `-mod=` also works, but only for mods in `<game>/Mods`: it skips Workshop mods with a warning. List the expansions in **release order**, or `-quicktest` fails. |
 | Minimised, hidden, headless | `-NoWindow` hides the window and still renders on the GPU. `-Headless` starts no graphics device. There is no minimise or no-focus flag; `-NoWindow` covers that need. |
-| Software Vulkan (lavapipe) | **Works.** With only Mesa's software driver visible, the game picked `llvmpipe`, used its lowest graphics tier, and reached the map in 27.2 s fresh and 17.4 s warm, with 0 errors. The rendered picture was not checked. |
+| Software Vulkan (lavapipe) | **Works.** With only Mesa's software driver visible ([setup](#running-without-a-gpu)), the game picked `llvmpipe`, used its lowest graphics tier, and reached the map in 27.2 s fresh and 17.4 s warm, with 0 errors. The rendered picture was not checked. |
 | No GPU at all | **`-Headless` works with no Vulkan driver at all**: map ready in 14.8 s, 0 errors. |
 | VM | **Not tested.** Software Vulkan and driverless headless runs cover the "no usable GPU" case a VM usually has. A real VM run belongs to [ENG-1001](https://linear.app/nmajestic/issue/ENG-1001). |
 | Knowing when loading has finished | **The game logs nothing when the map is ready.** The probe mod logs `[SubcoreLaunchProbe] map-ready` on the first frame the game updates the map. |
-| Clean shutdown | **`SIGTERM` closes the game cleanly**: exit code 0 and `Log closed.`, about 1 s from the ready line to exit. The probe can also quit through the game's own shutdown. Fall back to `SIGKILL` on the process group. After a crash, send nothing and wait for the crash report. |
+| Clean shutdown | **`SIGTERM` closes the game cleanly**: exit code 0 and `Log closed.`, 0.3–0.4 s after the signal with graphics. The probe can also quit through the game's own shutdown. Fall back to `SIGKILL` on the process group. After a crash, send nothing and wait for the crash report. |
 | Typical load time | **16 s** to a live map with a warm profile, **23 s** with a fresh one (averages of three windowless runs each). |
 | Debugger | **Attaching works** without root, and breakpoints in a mod work once it is built with symbols. Tested with `netcoredbg`. |
 | New in 1.7 | `-mod=`, `-Headless`, `-NoWindow`, boot diagnostics, Vulkan selection and fallback flags, and direct debugger attach (Doorstop is gone). See [Flags](#flags). |
@@ -57,8 +58,11 @@ result   ok
 1. Find the game through the Steam libraries, as in [ENG-924](eng-924-install-and-mod-layout.md).
 2. Find the installed expansions: every `<game>/Data/*` folder except Core whose `steamAppId`
    is one of the `dlcappid` values in `appmanifest_294100.acf`. Sort them by `steamAppId`,
-   which gives release order. If the manifest has no `dlcappid` values, every `Data` folder is
-   used, with a warning.
+   which gives release order. A manifest with no `dlcappid` values means the base game only.
+   If the manifest cannot be read (as with a copied install), every `Data` folder is used, with
+   a warning. Workshop mods count as available only when `appworkshop_294100.acf` lists them as
+   installed, because the game asks Steam for subscribed items rather than scanning the folder
+   ([ENG-924](eng-924-install-and-mod-layout.md)).
 3. Lock `<profile>.lock` for as long as the game runs. The game process inherits the lock, so
    a second run, or a `--fresh` run, on the same profile is refused even after `--keep-open`
    returns. `--fresh` only deletes a folder holding the launcher's `.subcore-profile` marker.
@@ -70,7 +74,9 @@ result   ok
 6. Follow `<profile>/…/Logs/Player.log`. The launcher opens it only when its header names the
    game's pid, and keeps the handle open. Times come from the log's own entry timestamps,
    measured from the header's `Started:` line.
-7. Stop when the probe reports the map, when a fatal line appears, when the game exits, or at
+7. Check the probe's `active-mods` line against the requested list, and fail at once if a
+   requested mod did not load.
+8. Stop when the probe reports the map, when a fatal line appears, when the game exits, or at
    the timeout. Then send `SIGTERM` to the process group, and `SIGKILL` after a grace period.
    A run that needed `SIGKILL` is reported as `forced`, not `ok`. If the launcher itself gets
    `SIGTERM`, `SIGHUP` or Ctrl-C, it stops the game first.
@@ -110,9 +116,12 @@ With every Steam process closed, the run was normal apart from these two warning
 [Steamworks.NET] SteamAPI.Init() failed. Possible causes: Steam client not running, …
 ```
 
-Expect Workshop features (subscribing, uploading) to be unavailable. Whether Workshop mods
-already on disk still load through `ModsConfig.xml` with Steam closed was not tested; they are
-plain folders in the Steam library, so they are expected to.
+Expect Workshop features (subscribing, uploading) to be unavailable. Workshop mods on disk
+probably do **not** load either: the game finds them by asking Steam for the user's
+subscribed items, not by scanning the folder ([ENG-924](eng-924-install-and-mod-layout.md)).
+This was not tested. A test run that must work without Steam needs its Workshop dependencies
+copied into `<game>/Mods`. The launcher's `active-mods` check turns a missing dependency into
+a failed run instead of a silent one.
 
 ### Several games at once
 
@@ -225,7 +234,8 @@ It does not replace the config file for Subcore:
 - It always adds every installed expansion, so it cannot test a mod without an expansion.
 
 Subcore writes an isolated profile anyway, so the config file costs nothing extra. Keep
-`-mod=` as an option for local-only lists.
+`-mod=` as an option for local-only lists. With `-mod=` the game sorts the list itself, so where
+it puts a mod that asks to load before Core was not checked.
 
 ## Knowing when the game is ready
 
@@ -233,12 +243,13 @@ There is no vanilla line for "map ready". After `Initializing new game with mods
 list, a clean quicktest run logged nothing more until shutdown. `-QuitAfterBoot` and its
 siblings act at the end of boot, so they cannot help either.
 
-The probe adds three lines, and the launcher also watches for game lines that mean the run
+The probe adds four lines, and the launcher also watches for game lines that mean the run
 cannot succeed:
 
 | Line | Meaning | Source |
 |---|---|---|
 | `[SubcoreLaunchProbe] defs-loaded` | All defs loaded; startup is nearly done | Probe, static constructor run at startup |
+| `[SubcoreLaunchProbe] active-mods=<ids>` | The mods actually active, in load order. The launcher fails the run if a requested mod is missing | Probe, right after `defs-loaded` |
 | `[SubcoreLaunchProbe] menu-ready` | Startup loading has finished and the main menu is next | Probe, callback queued to run when the startup load finishes |
 | `Initializing new game with mods:` | Map generation started | Game |
 | `[SubcoreLaunchProbe] map-ready size=WxH ticks=N` | The map exists and the game is updating it | Probe, first `MapComponentUpdate` |
@@ -263,7 +274,7 @@ Until then, the launcher needs the probe installed in `<game>/Mods`.
 
 | Method | Exit code | `Log closed.` | Time |
 |---|---|---|---|
-| `SIGTERM` to the process group | 0 | Yes | 0.3–0.4 s from the signal with graphics; up to 3 s headless |
+| `SIGTERM` to the process group | 0 | Yes | 0.3–0.4 s from the signal with graphics (timed outside the launcher); up to 3 s headless |
 | Probe calls the game's own shutdown (`--stop probe`) | 0 | Yes | About 0.5 s from map-ready |
 | `SIGKILL` | killed | No | Immediate. Last resort; reported as `forced`. |
 
@@ -279,7 +290,8 @@ Until then, the launcher needs the probe installed in `<game>/Mods`.
 ## Load times
 
 Seconds since the log's `Started:` line, read from the log's own timestamps. Exit is wall
-clock from launch. No other game ran during these runs. All used `-NoWindow` unless stated,
+clock from launch. No other game ran during these runs. All ran with all five expansions and
+the probe as the only mod, used `-NoWindow` unless stated,
 exited with code 0, wrote `Log closed.` and logged 0 errors.
 
 | Run | Defs loaded | Menu | New game | Map ready | Exited |
@@ -306,7 +318,29 @@ exited with code 0, wrote `Log closed.` and logged 0 errors.
   reached the menu in 13.5 s instead of 7.5 s. Keep separate profiles for headless and
   graphics runs; the prototype warns when a profile switches.
 - `-Headless` is not reliably faster than a warm `-NoWindow` run: three headless runs took
-  13.5, 14.8 and 16.2 s to the map.
+  13.5, 14.8 (the run with no Vulkan driver) and 16.2 s to the map.
+- Without the expansions (Core and the probe only), an earlier round measured 21.3 s, right
+  after a mod-list change emptied part of the cache; it was not repeated on a settled profile.
+  Expansions are not the main cost: defs load in about 7 s either way.
+
+## Running without a GPU
+
+Software Vulkan used Mesa's lavapipe driver from Arch's `vulkan-swrast` package, at the same
+version as the installed Mesa (26.3.2), extracted into a temporary folder without installing
+it. Its `lvp_icd.x86_64.json` was copied and its `library_path` set to the extracted
+`libvulkan_lvp.so`, then the launcher ran with only that driver visible:
+
+```
+VK_DRIVER_FILES=<dir>/lvp_icd.x86_64.json VK_ICD_FILENAMES=<dir>/lvp_icd.x86_64.json \
+  research/launch/rwlaunch.py --window hidden
+```
+
+The log selected `llvmpipe (LLVM 23.1.5, 256 bits)`. Its only Vulkan warning, apart from layer
+messages, was `GpuProbe: incomplete after 2029 ms`, after which the game used its lowest
+graphics tier.
+
+The run with no Vulkan driver hid every driver the same way, with
+`VK_DRIVER_FILES=/nonexistent.json`, and used `--window headless`.
 - An earlier round, timed by polling instead of log timestamps and partly overlapping other
   games, gave the same picture (warm 16–18 s, fresh about 25 s).
 
@@ -358,8 +392,7 @@ default, and no root was used.
 
 - A real VM.
 - Whether the picture rendered under software Vulkan is correct.
-- Workshop mods on disk with Steam closed.
-- Launching through Steam (`steam -applaunch`).
+- Workshop mods on disk with Steam closed (expected not to load).
+- Launching through Steam with test arguments (`steam -applaunch`).
 - A real game crash through the launcher (the crash path was checked against a fake game only).
 - The flags marked "No" in the [flag table](#flags).
-- Running the prototype on Python 3.9 itself: it was run on 3.13 and only parsed as 3.9 syntax.
