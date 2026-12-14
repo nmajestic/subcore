@@ -120,9 +120,11 @@ loaded, and prints one line:
 PASS launch mymod: map ready in 16.4s (pid 12345, profile default)
 ```
 
-It launches the copy in the game's `Mods` folder, so run `subcore deploy` first. The mods the mod
-depends on, its load order and the DLCs are worked out for you. Subcore adds one mod of its own,
-Subcore Link, which reports when the game is ready.
+It launches the copy in the game's `Mods` folder, so run `subcore deploy` first. It refuses to launch
+when `mods_dir` points to another folder, because the game does not read that.
+
+The mods the mod depends on, its load order and the DLCs are worked out for you. Subcore adds one mod
+of its own, Subcore Link, which reports when the game is ready.
 
 | Option | What it does |
 | --- | --- |
@@ -228,7 +230,7 @@ Every command uses the same exit codes:
 | 0 | Success |
 | 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder, or a wrong command line |
 | 2 | The mod does not build |
-| 3 | The game did not start, did not finish loading, or crashed during `launch --wait` |
+| 3 | The game did not start, did not finish loading, or crashed or was killed during `launch --wait` |
 | 4 | The game's log has errors of the mod under test, or the game crashed or dropped the mod list |
 
 A mod that does not build gives 2 from every command that builds it. `check` also gives 2 when

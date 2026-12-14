@@ -226,7 +226,7 @@ public static class ModInstaller
         (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(RealPath(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
     /// <summary>The path with every link in it resolved. .NET only resolves the last part.</summary>
-    private static string RealPath(string path)
+    internal static string RealPath(string path)
     {
         if (Path.GetDirectoryName(path) is not { } parent)
             return path;

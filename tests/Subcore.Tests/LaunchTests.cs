@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using NUnit.Framework;
 using Subcore.Core;
@@ -22,14 +23,17 @@ public class LaunchTests
     private string _game = null!;
     private HostEnvironment _host = null!;
     private ModRepo _mod = null!;
-    private int _hour = 10;
+    private int _hour;
+    private PathOverrides _paths = null!;
 
     [SetUp]
     public void SetUp()
     {
+        _hour = 10;
         _temp = Directory.CreateTempSubdirectory("subcore-test-").FullName;
         _game = Path.Combine(_temp, "game");
         _host = new HostEnvironment(_temp, _ => null);
+        _paths = new PathOverrides(GameDir: _game);
         Write("game/Version.txt", "1.7.5028 rev893");
         Write("game/Assembly-CSharp.dll", "");
         Write("game/Data/Core/About/About.xml", "<ModMetaData><packageId>Ludeon.RimWorld</packageId></ModMetaData>");
@@ -67,6 +71,7 @@ public class LaunchTests
     [TestCase("log 01.000 'Exception from asynchronous event: System.Exception: oops'", "oops")]
     [TestCase("log 01.000 'Resetting mods config and trying again.'", "turned them all off")]
     [TestCase("log 01.000 '=== CRASH ===' Crash", "The game crashed")]
+    [TestCase("touch '../Crashes/report.zip'; exec sleep 4", "The game crashed before")]
     [TestCase("", "not ready after 2 seconds")]
     public void A_launch_that_fails_says_why_and_leaves_no_game(string script, string problem)
     {
@@ -94,6 +99,12 @@ public class LaunchTests
         Assert.That(
             () => Launch(new() { Timeout = TimeSpan.FromSeconds(2) }),
             Throws.TypeOf<LaunchException>().With.Message.Contains("not ready after"));
+
+        // It can even name the new game's process id.
+        Game(Ready, year: 2000);
+        Assert.That(
+            () => Launch(new() { Timeout = TimeSpan.FromSeconds(2) }),
+            Throws.TypeOf<LaunchException>().With.Message.Contains("not ready after"));
     }
 
     [Test]
@@ -107,6 +118,57 @@ public class LaunchTests
 
         var second = Launch(new() { Restart = true });
         Assert.That(TestProfile.Running(_host).Single().GamePid, Is.EqualTo(second.Pid).And.Not.EqualTo(first.Pid));
+        Assert.That(Directory.Exists($"/proc/{first.Pid}"), Is.False, "an ended game must not stay behind as a zombie");
+    }
+
+    [Test]
+    public void A_launch_that_was_replaced_leaves_the_new_game_alone()
+    {
+        Game("exec sleep 60");
+        var replaced = Task.Run(() => Launch(new() { Timeout = TimeSpan.FromSeconds(30) }));
+        Assert.That(() => TestProfile.Running(_host).Any(profile => profile.GamePid is not null), Is.True.After(5000, 20));
+        Game(Ready);
+
+        var game = Launch(new() { Restart = true });
+
+        Assert.That(async () => await replaced, Throws.TypeOf<LaunchException>());
+        Assert.That(game.Profile.GamePid, Is.EqualTo(game.Pid));
+    }
+
+    [Test]
+    public void Waiting_tells_a_game_that_closed_from_one_that_was_killed()
+    {
+        Game(Ready.Replace("exec sleep 60", """
+            while [ ! -e close ]; do sleep 0.05; done
+            echo '2999-12-14 23:00:00.000  INFO Log closed.' >> Player.log
+            """));
+        var closed = Launch();
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(closed.Profile.PlayerLog)!, "close"), "");
+        Assert.That(() => Launcher().WaitForExit(closed, default), Throws.Nothing);
+
+        Game(Ready);
+        var killed = Launch();
+        Process.GetProcessById(killed.Pid).Kill();
+        Assert.That(() => Launcher().WaitForExit(killed, default), Throws.TypeOf<LaunchException>().With.Message.Contains("was killed"));
+    }
+
+    [Test]
+    public void A_window_does_not_need_niri()
+    {
+        Game(Ready);
+        Assert.That(() => Launch(new() { ShowWindow = true }), Throws.Nothing);
+    }
+
+    [Test]
+    public void A_mod_can_be_named_like_the_computer()
+    {
+        // The name of the computer is hidden in what Subcore shows of a log.
+        var id = $"{Environment.MachineName}.mod";
+        _mod = ModRepo.Open(WriteMod("named", id));
+        WriteMod("game/Mods/named", id);
+        Game(Ready.Replace("test.mod", id));
+
+        Assert.That(Launch().ActiveMods, Does.Contain(id));
     }
 
     [Test]
@@ -115,6 +177,12 @@ public class LaunchTests
         Directory.Delete(Path.Combine(_game, "Mods/test.mod"), recursive: true);
 
         Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
+
+        // With deploys going elsewhere, a copy in the game's folder would be an old one.
+        WriteMod("game/Mods/test.mod");
+        Game(Ready);
+        _paths = _paths with { ModsDir = Directory.CreateDirectory(Path.Combine(_temp, "elsewhere")).FullName };
+        Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains("elsewhere"));
     }
 
     [Test]
@@ -127,32 +195,34 @@ public class LaunchTests
         Assert.That(TestProfile.Running(_host), Is.Empty);
     }
 
-    private LaunchedGame Launch(LaunchOptions? options = null, CancellationToken stop = default)
+    private LaunchedGame Launch(LaunchOptions? options = null, CancellationToken stop = default) =>
+        Launcher().Launch(_mod, options ?? new(), stop);
+
+    private GameLauncher Launcher()
     {
         var config = new SubcoreConfig();
-        var launcher = new GameLauncher(_host, config, new PathResolver(_host, config, new PathOverrides(GameDir: _game)), _ => { });
-        return launcher.Launch(_mod, options ?? new(), stop);
+        return new GameLauncher(_host, config, new PathResolver(_host, config, _paths), _ => { });
     }
 
     /// <summary>Sets what the game does, and starts its log an hour after that of the last one. <c>log</c> takes the second, the message, and optionally the category.</summary>
-    private void Game(string script, bool log = true, string before = "")
+    private void Game(string script, bool log = true, string before = "", int year = 2999)
     {
         _hour++;
         var file = Write("game/RimWorld", $$"""
             #!/bin/sh
-            log() { echo "2026-12-14 {{_hour}}:00:$1  INFO [${3:-Verse}] $2" >> Player.log; }
-            cd "$XDG_CONFIG_HOME/unity3d/Ludeon Studios/RimWorld by Ludeon Studios" && mkdir -p Logs && cd Logs || exit 1
+            log() { echo "{{year}}-12-14 {{_hour}}:00:$1  INFO [${3:-Verse}] $2" >> Player.log; }
+            cd "$XDG_CONFIG_HOME/unity3d/Ludeon Studios/RimWorld by Ludeon Studios" && mkdir -p Logs Crashes && cd Logs || exit 1
             {{before}}
-            {{(log ? $$"""printf 'Started:   2026-12-14 {{_hour}}:00:00.000 +00:00\nProcess:   pid %s\n\n' $$ > Player.log""" : "")}}
+            {{(log ? $$"""printf 'Started:   {{year}}-12-14 {{_hour}}:00:00.000 +00:00\nProcess:   pid %s\n\n' $$ > Player.log""" : "")}}
             {{script}}
             """);
         File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
-    private string WriteMod(string folder)
+    private string WriteMod(string folder, string id = "test.mod")
     {
-        Write($"{folder}/About/About.xml", """
-            <ModMetaData><packageId>test.mod</packageId><supportedVersions><li>1.7</li></supportedVersions></ModMetaData>
+        Write($"{folder}/About/About.xml", $"""
+            <ModMetaData><packageId>{id}</packageId><supportedVersions><li>1.7</li></supportedVersions></ModMetaData>
             """);
         return Path.Combine(_temp, folder);
     }

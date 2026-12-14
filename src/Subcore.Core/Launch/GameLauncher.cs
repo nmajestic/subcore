@@ -42,17 +42,18 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
                 GameStopper.Stop(running);
         }
 
+        var before = DateTimeOffset.UtcNow;
         var pid = Start(profile, game, order, run, options, stop);
         try
         {
-            return WaitUntilReady(profile, pid, order, run, options, stop);
+            return WaitUntilReady(profile, pid, before, order, run, options, stop);
         }
         catch (Exception e)
         {
             var problem = e.Message;
             try
             {
-                GameStopper.Stop(profile);
+                GameStopper.Stop(profile, pid);
             }
             catch (SubcoreException stopping)
             {
@@ -66,17 +67,19 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
     }
 
     /// <summary>
-    /// Returns once the game has closed. Throws <see cref="LaunchException"/> when it crashed.
+    /// Returns once the game has closed. Throws <see cref="LaunchException"/> when it crashed or was killed.
     /// </summary>
     /// <param name="stop">Closes the game.</param>
     public void WaitForExit(LaunchedGame game, CancellationToken stop)
     {
+        var interrupted = false;
         while (game.Profile.GamePid == game.Pid)
         {
+            interrupted = stop.WaitHandle.WaitOne(PollInterval);
             // A crashed game does not always end by itself.
-            if (!stop.WaitHandle.WaitOne(PollInterval) && GameStopper.FindReport(game.Profile) is null)
+            if (!interrupted && GameStopper.FindReport(game.Profile) is null)
                 continue;
-            GameStopper.Stop(game.Profile);
+            GameStopper.Stop(game.Profile, game.Pid);
             break;
         }
 
@@ -84,31 +87,35 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         var log = new LogReader(game.Profile.PlayerLog, new ModIndex([]));
         var crash = log.Read(flush: true).LastOrDefault(entry => entry.Category == "Crash");
         var crashReport = GameStopper.FindReport(game.Profile);
-        if (log.Pid == game.Pid && (crash is not null || crashReport is not null))
+        if (log.Pid != game.Pid)
+            return; // Another launch has replaced this game.
+        if (crash is not null || crashReport is not null)
             throw new LaunchException(
                 $"The game crashed after it had loaded.{(crash is null ? "" : $" The log says:\n{crash.Message}")}",
                 game.Profile.PlayerLog, crashReport);
+        if (!interrupted && !log.ClosedCleanly)
+            throw new LaunchException("The game did not close normally, so it crashed or was killed.", game.Profile.PlayerLog);
     }
 
     private ResolvedOrder Resolve(ModRepo mod, string gameDir, IReadOnlyList<string> extraMods, bool strict)
     {
-        // Not the configured mods folder, because the game only reads its own.
-        LinkMod.Install(Path.Combine(gameDir, "Mods"));
+        // The game only reads its own mods folder. A copy in there would be an old one when deploys go elsewhere.
+        var modsDir = Path.Combine(gameDir, "Mods");
+        if (paths.ModsDir() is var configured && ModInstaller.RealPath(Path.TrimEndingDirectorySeparator(configured.Path)) != ModInstaller.RealPath(modsDir))
+            throw new SubcoreException(
+                $"Mods are deployed to {configured.Path} (from {configured.Source}), but the game only reads {modsDir}. Deploy there to launch a mod.");
+
+        LinkMod.Install(modsDir);
         var catalog = ModCatalog.Load(gameDir);
         if (catalog.Find(mod.PackageId)?.Source != ModSource.Local)
             throw new SubcoreException(
-                $"{mod.PackageId} is not in {catalog.ModsDir}. Run `subcore deploy {mod.Root}` first.{OtherModsDir(catalog.ModsDir)}");
+                $"{mod.PackageId} is not in {catalog.ModsDir}. Run `subcore deploy {mod.Root}` first.");
 
         var order = LoadOrderResolver.Resolve(catalog, mod.PackageId, [.. extraMods, LinkMarkers.PackageId], strict);
         foreach (var warning in order.Warnings)
             warn(warning);
         return order;
     }
-
-    private string OtherModsDir(string modsDir) =>
-        paths.ModsDir() is var configured && configured.Path != modsDir
-            ? $" Deploys now go to {configured.Path} (from {configured.Source}), which the game does not read."
-            : "";
 
     private int Start(
         TestProfile profile, GameInstall game, ResolvedOrder order, TestRun run, LaunchOptions options, CancellationToken stop)
@@ -142,10 +149,11 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
     }
 
     private LaunchedGame WaitUntilReady(
-        TestProfile profile, int pid, ResolvedOrder order, TestRun run, LaunchOptions options, CancellationToken stop)
+        TestProfile profile, int pid, DateTimeOffset before, ResolvedOrder order, TestRun run, LaunchOptions options,
+        CancellationToken stop)
     {
-        var window = options.ShowWindow ? new GameWindow(pid) : null;
-        if (window is not null && !GameWindow.CanShow)
+        var window = options.ShowWindow && GameWindow.CanShow ? new GameWindow(pid) : null;
+        if (options.ShowWindow && window is null)
             warn("Keep the game's window visible until it is ready, because the game stands still while it is hidden. Subcore can only do that for you on niri.");
 
         var log = new LogReader(profile.PlayerLog, new ModIndex(run.Mods));
@@ -156,22 +164,28 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         while (true)
         {
             // Asked before reading, so nothing the game logged before it closed is missed.
-            var running = profile.InUse;
+            // By process, because another launch can have replaced the game with its own.
+            var running = profile.GamePid == pid;
 
             // The reader holds the last entry back, because more lines may follow. When the log
             // has been quiet for a while there are none.
             var entries = log.Read(flush: quiet || !running).ToList();
             quiet = entries.Count == 0;
 
-            // Until the game has started its own log, this is the one of an earlier run. When that is
-            // replaced, the reader still hands out its last entry.
-            if (log.Pid == pid)
+            // Until the game has started its own log, this is the one of an earlier run, which can even
+            // have the same process id. When that is replaced, the reader still hands out its last entry.
+            if (log.Pid == pid && log.Started >= before)
                 entries.Where(entry => entry.Time >= log.Started).ToList().ForEach(progress.Add);
 
             if (progress.Problem is { } problem)
                 throw new SubcoreException(problem);
+            if (!running && profile.InUse)
+                throw new SubcoreException("Another launch replaced the game before it was ready.");
+            // A game that crashed in native code logs nothing, and does not always end.
+            if (GameStopper.FindReport(profile) is not null)
+                throw new SubcoreException("The game crashed before it was ready.");
             if (!running)
-                throw new SubcoreException($"The game {(GameStopper.FindReport(profile) is null ? "closed" : "crashed")} before it was ready.");
+                throw new SubcoreException("The game closed before it was ready.");
             if (progress.ReadyAt is { } ready)
                 return new LaunchedGame(profile, pid, Math.Round((ready - log.Started!.Value).TotalSeconds, 1), progress.ActiveMods);
             if (time.Elapsed > options.Timeout)

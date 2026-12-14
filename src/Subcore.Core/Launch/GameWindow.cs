@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Subcore.Core.Build;
@@ -10,7 +12,8 @@ namespace Subcore.Core.Launch;
 /// </summary>
 internal sealed class GameWindow(int pid)
 {
-    private static readonly ToolRunner Tools = new(capture: true);
+    // niri answers at once. A launch must not hang when it does not.
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(2);
 
     private bool _shown;
 
@@ -31,15 +34,42 @@ internal sealed class GameWindow(int pid)
         if (Niri("--json", "windows") is not { } json)
             return null;
 
-        using var windows = JsonDocument.Parse(json);
-        // By process and not by app_id, because the player's own game can be open too.
-        return windows.RootElement.EnumerateArray()
-            .Where(window => window.TryGetProperty("pid", out var owner) && owner.ValueKind == JsonValueKind.Number && owner.GetInt32() == pid)
-            .Select(window => window.GetProperty("id").GetUInt64().ToString(CultureInfo.InvariantCulture))
-            .FirstOrDefault();
+        try
+        {
+            using var windows = JsonDocument.Parse(json);
+            // By process and not by app_id, because the player's own game can be open too.
+            return windows.RootElement.EnumerateArray()
+                .Where(window => window.TryGetProperty("pid", out var owner) && owner.ValueKind == JsonValueKind.Number && owner.GetInt32() == pid)
+                .Select(window => window.GetProperty("id").GetUInt64().ToString(CultureInfo.InvariantCulture))
+                .FirstOrDefault();
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            return null;
+        }
     }
 
-    /// <summary>Null when it fails.</summary>
-    private static string? Niri(params string[] args) =>
-        Tools.Run("niri", ["msg", .. args], "/") is { Failed: false, Output: var output } ? output : null;
+    /// <summary>What niri prints, or null when it fails.</summary>
+    private static string? Niri(params string[] args)
+    {
+        try
+        {
+            using var niri = Process.Start(new ProcessStartInfo("niri", ["msg", .. args])
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            })!;
+            niri.ErrorDataReceived += (_, _) => { }; // Read, so that niri never waits for it.
+            niri.BeginErrorReadLine();
+            var output = niri.StandardOutput.ReadToEndAsync();
+            if (output.Wait(Limit) && niri.WaitForExit(Limit))
+                return niri.ExitCode == 0 ? output.Result : null;
+            niri.Kill(entireProcessTree: true);
+            return null;
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }
