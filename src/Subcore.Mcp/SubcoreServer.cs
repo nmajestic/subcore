@@ -17,7 +17,7 @@ public static class SubcoreServer
         Routing:
         - Build/test/deploy/launch/logs: `loop` (`subcore_dev`, `subcore_status`, `subcore_log`).
         - RimWorld C# code/refs/callers: `source` (`subcore_src`).
-        - XML defs: `defs` (`subcore_def`). Patches/lint/docs check: `subcore_verify`.
+        - XML defs: `defs` (`subcore_def`). XPath `patches`/lint/docs check: `subcore_verify`.
         - Harmony 3.0 IL/patches/conflicts: `harmony` (`subcore_harmony`; `runtime=true` for live).
         - Live game state/actions/XML reload/PNG capture: `live` (`subcore_link_read`, `subcore_link_act`, `subcore_capture`).
         - Deterministic scenarios: `scenario` (`subcore_scenario`).
