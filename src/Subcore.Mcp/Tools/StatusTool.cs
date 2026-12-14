@@ -11,9 +11,15 @@ namespace Subcore.Mcp.Tools;
 public sealed class StatusTool(HostEnvironment host)
 {
     [McpServerTool(Name = "subcore_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Report Subcore version, resolved RimWorld/mods/projects paths, and whether a test game is running.")]
-    public string Status()
+    [Description("Report Subcore version, paths, active test game, or background op progress.")]
+    public string Status(
+        [Description("Background op id from subcore_dev.")] string? op_id = null,
+        [Description("Seconds (0-15) to wait for op_id before returning.")] int? wait_seconds = null)
     {
+        _ = wait_seconds;
+        if (!string.IsNullOrWhiteSpace(op_id))
+            return McpErrors.Fail("status", $"Unknown operation '{op_id}'. Start a launch or deploy with subcore_dev first.", "loop");
+
         var problems = new List<string>();
         var configFile = SubcoreConfig.FilePath(host);
         var configExists = File.Exists(configFile);

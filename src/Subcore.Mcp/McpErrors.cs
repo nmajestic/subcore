@@ -1,0 +1,55 @@
+using System.Text.RegularExpressions;
+using Subcore.Core;
+
+namespace Subcore.Mcp;
+
+internal static partial class McpErrors
+{
+    private static readonly HashSet<string> LoopActions =
+    [
+        "build", "test", "format", "check", "deploy", "launch", "stop", "modlist", "log",
+    ];
+
+    public static bool IsExpected(Exception e) =>
+        e is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException;
+
+    public static string OneLine(string message)
+    {
+        var joined = string.Join(
+            ' ',
+            message
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(line => line.Length > 0));
+        return WhitespaceRegex().Replace(joined, " ").Trim();
+    }
+
+    public static string Fail(string action, string message, string? skill = null)
+    {
+        var effectiveSkill = skill ?? (LoopActions.Contains(action) ? "loop" : null);
+        var error = OneLine(message);
+
+        if ((error.Contains("not in", StringComparison.OrdinalIgnoreCase)
+                || error.Contains("Run `subcore deploy", StringComparison.OrdinalIgnoreCase))
+            && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
+        {
+            error += " Try subcore_dev(action='deploy') first.";
+        }
+
+        if (error.Contains("already running", StringComparison.OrdinalIgnoreCase)
+            && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
+        {
+            error += " Stop it with subcore_dev(action='stop') or pass restart=true.";
+        }
+
+        return McpJson.Serialize(new
+        {
+            Ok = false,
+            Action = action,
+            Error = error,
+            Hint = effectiveSkill is null ? null : $"See the `{effectiveSkill}` skill.",
+        });
+    }
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex WhitespaceRegex();
+}

@@ -9,8 +9,14 @@ namespace Subcore.Mcp;
 
 public static class SubcoreServer
 {
-    public const string Instructions =
-        "Subcore RimWorld 1.7 modding tools. Use subcore_status to inspect version, paths, and running test games.";
+    public const string Instructions = """
+        Subcore RimWorld 1.7 modding tools.
+        Routing:
+        - Build, test, deploy, launch, or diagnose mod errors: use the `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`).
+        - Quick deploy + launch + error report: `/test` command or `test` prompt.
+        - Inspect or update paths and profiles: `subcore_config` or `subcore_status`.
+        Rules: Read `subcore_log` summary first; pass `entry_id` only for items needing a full stack. Poll long operations with `subcore_status(op_id, wait_seconds=15)` instead of tight loops.
+        """;
 
     public static HostApplicationBuilder CreateBuilder(string[] args, HostEnvironment? host = null)
     {
@@ -37,7 +43,8 @@ public static class SubcoreServer
                 options.ServerInstructions = Instructions;
             })
             .WithStdioServerTransport()
-            .WithToolsFromAssembly(typeof(SubcoreServer).Assembly);
+            .WithToolsFromAssembly(typeof(SubcoreServer).Assembly)
+            .WithPromptsFromAssembly(typeof(SubcoreServer).Assembly);
 
         return builder;
     }

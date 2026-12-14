@@ -37,6 +37,8 @@ public sealed record SubcoreConfig
     public static string FilePath(HostEnvironment host) => Path.Combine(host.ConfigHome, "subcore", "config.json");
 
     public static SubcoreConfig Load(string path) => ConfigFile.Load<SubcoreConfig>(path);
+
+    public void Save(string path) => ConfigFile.Save(path, this);
 }
 
 /// <summary>A named test setup.</summary>
