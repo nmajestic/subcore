@@ -153,6 +153,8 @@ RimWorld 1.7 does not detour most methods the way Harmony 2 did. Since Harmony m
 | **Methods that always throw** | A postfix never runs, because there is no normal return. | Generator warns when adding a postfix. |
 | **Infix targets that don't occur** | Harmony rejects an Infix whose selector matches nothing in the outer method. A field read through its address (`ldflda`, as in `"x" + field` on an `int`) is not a `FieldRead`. ✅ | Generator reads the outer method's IL to pick the right target kind and position. |
 
+**Edit-and-Continue detaches patches.** When `MetadataUpdater.ApplyUpdate` changes the body of a patched method, the 1.7 host stops running its patches and logs `Harmony patches stay inactive until the host regenerates them`. Calling `Waylith.Injection.Injection.HarmonyRegenerate(method)` in the same frame re-attaches them. Measured in game for [ENG-930](../research/eng-930-hot-reload.md#editing-a-method-that-harmony-has-patched).
+
 What this research could not answer without running the game:
 
 - whether the 1.7 host recompiles callers that inlined a patched method
