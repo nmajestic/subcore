@@ -170,6 +170,12 @@ public sealed class DefFieldMapper : IDisposable
     /// </summary>
     public DefTypeSchema? ResolveType(string xmlTypeName)
     {
+        var typeRecord = FindTypeRecord(xmlTypeName);
+        return typeRecord is null ? null : BuildSchema(typeRecord);
+    }
+
+    private TypeRecord? FindTypeRecord(string xmlTypeName)
+    {
         if (string.IsNullOrWhiteSpace(xmlTypeName))
             return null;
 
@@ -200,7 +206,7 @@ public sealed class DefFieldMapper : IDisposable
             typeRecord ??= FindTypeByShortName(plainName);
         }
 
-        return typeRecord is null ? null : BuildSchema(typeRecord);
+        return typeRecord;
     }
 
     /// <summary>Resolves a canonical type ID (e.g. "T:Verse.ThingDef") to its C# type schema.</summary>
@@ -562,7 +568,7 @@ public sealed class DefFieldMapper : IDisposable
         if (WellKnownShortTypeIds.TryGetValue(trimmed, out var knownId))
             return knownId;
 
-        return ResolveType(trimmed)?.TypeId;
+        return FindTypeRecord(trimmed)?.Id;
     }
 
     private static List<string> ExtractGenericArgs(string typeName)

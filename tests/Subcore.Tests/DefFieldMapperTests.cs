@@ -66,6 +66,11 @@ public class DefFieldMapperTests
                     public int shortHash;
                 }
 
+                public class SubProps
+                {
+                    public List<ThingDef> parentDefs;
+                }
+
                 public class ThingDef : Def
                 {
                     [LoadAlias("oldMass")]
@@ -83,6 +88,10 @@ public class DefFieldMapperTests
                     public Dictionary<string, float> statFactors;
 
                     public ThingDef linkedDef;
+
+                    public List<ThingDef> relatedDefs;
+
+                    public SubProps subProps;
 
                     public Type thingClass;
                 }
@@ -226,6 +235,30 @@ public class DefFieldMapperTests
 
         var countClass = mapper.ResolveType("ThingDefCountClass")!;
         Assert.That(countClass.HasCustomXmlLoader, Is.True);
+    }
+
+    [Test]
+    public void ResolveType_handles_self_and_mutually_referential_generic_fields()
+    {
+        using var mapper = new DefFieldMapper(_handle);
+
+        var thingDef = mapper.ResolveType("ThingDef");
+        Assert.That(thingDef, Is.Not.Null);
+
+        var relatedDefs = thingDef!.FieldLookup["relatedDefs"];
+        Assert.That(relatedDefs.Kind, Is.EqualTo(XmlFieldKind.List));
+        Assert.That(relatedDefs.ElementTypeId, Is.EqualTo("T:Verse.ThingDef"));
+
+        var subPropsField = thingDef.FieldLookup["subProps"];
+        Assert.That(subPropsField.Kind, Is.EqualTo(XmlFieldKind.Object));
+        Assert.That(subPropsField.FieldTypeId, Is.EqualTo("T:Verse.SubProps"));
+
+        var subProps = mapper.ResolveType("SubProps");
+        Assert.That(subProps, Is.Not.Null);
+
+        var parentDefs = subProps!.FieldLookup["parentDefs"];
+        Assert.That(parentDefs.Kind, Is.EqualTo(XmlFieldKind.List));
+        Assert.That(parentDefs.ElementTypeId, Is.EqualTo("T:Verse.ThingDef"));
     }
 
     private string CompileAssembly(string assemblyName, string sourceCode)
