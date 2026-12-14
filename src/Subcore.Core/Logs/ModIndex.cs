@@ -107,7 +107,7 @@ public sealed partial class ModIndex
         return $"{Path.GetFileName(Path.GetDirectoryName(root))}/{Path.GetFileName(root)}";
     }
 
-    private static string WithoutSuffix(string packageId) =>
+    internal static string WithoutSuffix(string packageId) =>
         packageId.EndsWith("_steam", StringComparison.OrdinalIgnoreCase) ? packageId[..^"_steam".Length] : packageId;
 
     [GeneratedRegex(@"\b[Mm]od:? [""'\[]?")]

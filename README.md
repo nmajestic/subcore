@@ -45,6 +45,9 @@ Run these in a mod's repo, or pass its folder. A mod repo is any folder with `Ab
 | `subcore package` | Builds and tests, then writes a release zip to `artifacts/`. |
 | `subcore deploy` | Builds and tests, then installs the mod in the game. See [Deploying a mod](#deploying-a-mod). |
 
+`subcore log` shows the errors of the last test game, and `subcore stop` closes it. See
+[Reading the game's log](#reading-the-games-log) and [Stopping test games](#stopping-test-games).
+
 `--compact` prints one line plus the details of anything that fails. For scripts and agents there are
 also [exit codes and JSON output](#exit-codes-and-json).
 
@@ -107,6 +110,42 @@ folders to leave out in the [config file](#configuration):
 }
 ```
 
+## Reading the game's log
+
+`subcore log` shows what went wrong in the last test game. It only prints errors and warnings, and
+puts the mod under test first:
+
+```
+my.mod: 2 errors, 1 warning; other mods: 1 error. The game (started 2030-01-02 10:00) closed cleanly.
+
+my.mod:
+[2] warning: The helper is slow
+    logged by MyMod.Helper.Run
+[3] 41x similar Exception ticking Ann (at (10, 0, 12)): System.NullReferenceException: Object reference not set to an instance of an object.
+    at Verse.Thing.Destroy < MyMod.Trap.Spring (Trap.cs:12) < MyMod.Trap.Tick (Trap.cs:7)
+[4] Root level exception in Update(): System.InvalidOperationException: The trap has no map
+    at MyMod.TickPatch.Postfix (postfix on Verse.Map.MapPostTick)
+
+other.mod:
+[1] Could not load Texture2D at 'Other/Missing' for def 'OtherPlank' in any active mod or in base resources.
+```
+
+An item without `warning:` is an error. The line below it is the code to look at: the mod's own
+methods and the game method they called, where `<` means "called by". A crash, or the game dropping
+the mod list, comes first as the root cause.
+
+Errors that differ only in numbers, ids or the names of things in the game are one item, marked
+`similar`. The output fits on about one screen. When there is more, the last line says what was left
+out.
+
+| Option | What it does |
+| --- | --- |
+| `--full <number>` | Shows one item complete, with the whole stack and the other messages it stands for. The numbers stay the same for the same run. |
+| `--mod <name>` | Only shows one mod. Takes a package id or a name, in any case. |
+| `--all` | Shows everything the game and the mods logged, without a limit. The engine's own messages are only counted. |
+| `--follow` | Shows each new problem while the game runs, and ends when the game does. Crashes and patches Harmony refused come at the end. |
+| `--profile <name>` | Looks in this profile. The default is the one with the newest run. |
+
 ## Stopping test games
 
 `subcore stop` closes every test game that Subcore started, and never touches a game you started
@@ -138,16 +177,19 @@ Every command uses the same exit codes:
 | 1 | Any other failure: tests, formatting, shaders, the DLLs that ship, installing, a missing folder, or a wrong command line |
 | 2 | The mod does not build |
 | 3 | The game did not start or did not finish loading (reserved, no command returns it yet) |
-| 4 | The game's log has errors (reserved, no command returns it yet) |
+| 4 | The game's log has errors of the mod under test, or the game crashed or dropped the mod list |
 
 A mod that does not build gives 2 from every command that builds it. `check` also gives 2 when
 something else is wrong as well, and `deploy --all` gives 2 when at least one mod does not build.
 `deploy --watch` keeps running after a failed deploy. It gives 0 when you stop it with Ctrl+C, and 1
 when it cannot start or keep watching.
 
+`log` gives 4 whichever items you ask for, and also while the game still runs. Errors of other mods,
+and errors that nothing connects to a mod, are only counted.
+
 Every command takes `--json`. It then prints one JSON object on standard output and nothing else,
 even when the command line is wrong. `deploy --watch` prints one object per deploy, each on its own
-line. Every object has these keys:
+line, and `log --follow` prints one per new problem and then the result. Every object has these keys:
 
 | Key | Meaning |
 | --- | --- |
@@ -162,6 +204,10 @@ The rest depends on the command:
 - `deploy --all` adds `mods`, with one such object per mod, and `ignored`.
 - `config` adds `config`, `game`, `version`, `steam_build`, `mods`, `projects` and `warnings`. A folder
   has a `path` and a `source`, and is null when there is a problem with it.
+- `log` adds `tested_mod`, `state` (`starting`, `running`, `closed_cleanly`, `crashed` or `killed`),
+  `started`, `counts`, `items`, `left_out` (how many items did not fit) and `engine` (how many messages
+  each part of the engine logged). An item has a `number`, `count`, `severity`, `root_cause`, `mod`,
+  `message` and `stack`. `--full` and `--follow` have one `item` instead.
 - `stop` adds `games`. Each has a `profile`, an `outcome` (`normal`, `forced` or `crashed`), the path of
   the `crash_report` or null, and `crash_killed`, which is true when a crashed game had to be killed.
 

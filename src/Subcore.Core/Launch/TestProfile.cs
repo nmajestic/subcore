@@ -46,6 +46,15 @@ public sealed partial class TestProfile
         return new TestProfile(Path.Combine(Folder(host), headless ? $"{name}.headless" : name));
     }
 
+    /// <summary>Every profile that exists, in use or not.</summary>
+    public static IReadOnlyList<TestProfile> All(HostEnvironment host)
+    {
+        var folder = Folder(host);
+        return Directory.Exists(folder)
+            ? [.. Directory.GetDirectories(folder).Order(StringComparer.Ordinal).Select(root => new TestProfile(root))]
+            : [];
+    }
+
     /// <summary>Every profile that is in use.</summary>
     public static IReadOnlyList<TestProfile> Running(HostEnvironment host)
     {

@@ -1,0 +1,40 @@
+=== Waylith log ===
+Started:   2030-01-02 10:00:00.000 -08:00
+Version:   1.7.0.0
+Process:   pid 4242
+
+2030-01-02 10:00:01.000  INFO [Verse] Made-up log of a broken run, written by hand
+2030-01-02 10:00:01.100  WARN [NativeAllocationRuntime] engine noise
+2030-01-02 10:00:01.200 ERROR [Verse] Resolution too small (0x0)
+2030-01-02 10:00:02.000 ERROR [Verse] Could not load Texture2D at 'Made/Up1' for def 'SubcoreFixture_Widget' in any active mod or in base resources.
+2030-01-02 10:00:02.000 ERROR [Verse] Could not load Texture2D at 'Made/Up2' for def 'SubcoreFixture_Widget' in any active mod or in base resources.
+2030-01-02 10:00:03.000  WARN [Verse] The helper is slow
+    at Verse.Log.Warning(String text) [0x19]
+    at HarmonyFixture.Helper+<>c.<Run>b__0() [0xA]
+    at Verse.Root.Update() [0x33]
+2030-01-02 10:00:04.000 ERROR [Verse] Exception ticking Ann (at (10, 0, 12)): System.NullReferenceException: Object reference not set to an instance of an object.
+   at Verse.Thing.Destroy(DestroyMode mode) in Assembly-CSharp.dll:token 0x6000001+0x1
+   at HarmonyFixture.Trap.Spring() in /home/ann/mod/Trap.cs:line 12
+   at HarmonyFixture.Trap.Tick() in /home/ann/mod/Trap.cs:line 7
+   at Verse.TickManager.DoSingleTick() in Assembly-CSharp.dll:token 0x6000002+0x1
+    at Verse.Log.Error(String text) [0x1C]
+    at Verse.TickManager.DoSingleTick() [0x1]
+2030-01-02 10:00:04.100 ERROR [Verse] Exception ticking Old Bob (at (7, 0, 3)): System.NullReferenceException: Object reference not set to an instance of an object.
+   at Verse.Thing.Destroy(DestroyMode mode) in Assembly-CSharp.dll:token 0x6000001+0x1
+   at HarmonyFixture.Trap.Spring() in /home/ann/mod/Trap.cs:line 12
+   at HarmonyFixture.Trap.Tick() in /home/ann/mod/Trap.cs:line 7
+   at Verse.TickManager.DoSingleTick() in Assembly-CSharp.dll:token 0x6000002+0x1
+    at Verse.Log.Error(String text) [0x1C]
+    at Verse.TickManager.DoSingleTick() [0x1]
+2030-01-02 10:00:04.200 ERROR [Verse] Exception ticking Ann (at (10, 0, 12)): System.NullReferenceException: Object reference not set to an instance of an object.
+   at HarmonyFixture.Trap.Tick() in /home/ann/mod/Trap.cs:line 9
+    at Verse.Log.Error(String text) [0x1C]
+2030-01-02 10:00:05.000 ERROR [Verse] Root level exception in Update(): System.InvalidOperationException: outer
+ ---> System.NullReferenceException: inner
+   at Verse.Game.FinalizeInit() in Assembly-CSharp.dll:token 0x6000001+0x1
+    - POSTFIX subcore.fixture.harmony: Verse.Game.FinalizeInit <- Void HarmonyFixture.GameFinalizeInitPatch:Postfix()
+    at Verse.Log.Error(String text) [0x1C]
+2030-01-02 10:00:06.000 ERROR [Verse] Something else broke
+    at Verse.Log.Error(String text) [0x1C]
+    at Verse.Map.FinalizeInit() [0x1]
+2030-01-02 10:00:07.000  INFO Log closed.
