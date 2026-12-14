@@ -1,0 +1,26 @@
+=== Waylith log ===
+Started:   2030-01-02 10:00:00.000 -08:00
+Version:   1.7.0.0
+Process:   pid 4242
+Command:   /home/ann/games/RimWorld/RimWorld.dll -quicktest
+
+2030-01-02 10:00:01.000  INFO [Verse] Made-up log, written by hand
+2030-01-02 10:00:01.100  WARN [NativeAllocationRuntime] engine noise
+2030-01-02 10:00:02.000 ERROR [Verse] Could not load Texture2D at 'Made/Up' for def 'SubcoreFixture_Widget' in any active mod or in base resources.
+    at Verse.Log.Error(String text) [0x1C]
+2030-01-02 10:00:03.000  WARN [Verse] first line
+
+  third line, read from /home/ann/notes.txt
+    - POSTFIX only looks like a patch line
+    at Verse.Log.Warning(String text) [0x19]
+    at HarmonyFixture.GameFinalizeInitPatch.Helper+<>c.<Run>b__0() [0xA]
+2030-01-02 10:00:04.000 ERROR [Verse] Root level exception in Update(): System.Exception: outer
+ ---> System.InvalidOperationException: inner
+[Ref 0123ABCD]
+   at Verse.Game.FinalizeInit() in Assembly-CSharp.dll:token 0x6000001+0x1
+   --- End of inner exception stack trace ---
+   at System.Threading.Thread.Start() in System.Private.CoreLib.dll:token 0x6000002+0x0
+    - POSTFIX subcore.fixture.harmony: Verse.Game.FinalizeInit <- Void HarmonyFixture.GameFinalizeInitPatch:Postfix()
+    at Verse.Log.Error(String text) [0x1C]
+2030-01-02 10:00:05.000  WARN [Verse] Caught exception while loading play data but there are active mods other than Core. Resetting mods config and trying again.
+2030-01-02 10:00:06.000  INFO Log closed.
