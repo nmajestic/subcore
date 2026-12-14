@@ -2,6 +2,7 @@ using System.Diagnostics;
 using NUnit.Framework;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
+using Subcore.Mcp;
 using Subcore.Mcp.Prompts;
 
 namespace Subcore.Tests;
@@ -44,6 +45,8 @@ public class PluginSkillsTests
                 "rules/AGENTS.md",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
+                "skills/source/SKILL.md",
+                "skills/source/references/rimworld-entrypoints.md",
                 "skills/test/SKILL.md",
             }));
             Assert.That(ag.EmptyDirs, Is.EquivalentTo(new[] { "agents" }));
@@ -54,6 +57,8 @@ public class PluginSkillsTests
                 ".mcp.json",
                 "skills/loop/SKILL.md",
                 "skills/loop/references/dev-loop.md",
+                "skills/source/SKILL.md",
+                "skills/source/references/rimworld-entrypoints.md",
                 "skills/test/SKILL.md",
             }));
             Assert.That(cc.EmptyDirs, Is.Empty);
@@ -76,8 +81,29 @@ public class PluginSkillsTests
 
             Assert.That(ag.Files["skills/loop/references/dev-loop.md"], Is.EqualTo(cc.Files["skills/loop/references/dev-loop.md"]));
             Assert.That(ag.Files["skills/loop/references/dev-loop.md"], Does.Contain("subcore_dev"));
+
+            var agSource = ag.Files["skills/source/SKILL.md"];
+            Assert.That(agSource, Does.StartWith("---\nname: source\n"));
+            Assert.That(agSource, Does.Contain("how RimWorld decides"));
+            Assert.That(agSource, Does.Contain("disable-slash-command: true\n---"));
+            Assert.That(agSource, Does.Not.Contain("user-invocable:"));
+            Assert.That(agSource, Does.Contain("./references/rimworld-entrypoints.md"));
+
+            var ccSource = cc.Files["skills/source/SKILL.md"];
+            Assert.That(ccSource, Does.StartWith("---\nname: source\n"));
+            Assert.That(ccSource, Does.Contain("how RimWorld decides"));
+            Assert.That(ccSource, Does.Contain("user-invocable: false\n---"));
+            Assert.That(ccSource, Does.Not.Contain("disable-slash-command:"));
+            Assert.That(ccSource, Does.Contain("./references/rimworld-entrypoints.md"));
+
+            Assert.That(ag.Files["skills/source/references/rimworld-entrypoints.md"], Is.EqualTo(cc.Files["skills/source/references/rimworld-entrypoints.md"]));
+            Assert.That(ag.Files["skills/source/references/rimworld-entrypoints.md"], Does.Contain("Verse.ThingComp"));
+
             Assert.That(ag.Files["skills/test/SKILL.md"], Is.EqualTo(cc.Files["skills/test/SKILL.md"]));
             Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("subcore_status(op_id, wait_seconds=15)"));
+            Assert.That(ag.Files["rules/AGENTS.md"], Does.Contain("`source` skill (`subcore_src`)"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`source`"));
+            Assert.That(SubcoreServer.Instructions, Does.Contain("`subcore_src`"));
 
             var promptText = new SubcorePrompts().Test();
             var testSkill = ag.Files["skills/test/SKILL.md"];
@@ -111,10 +137,14 @@ public class PluginSkillsTests
             Assert.That(File.Exists(Path.Combine(agDir, "rules", "AGENTS.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "source", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(agDir, "skills", "source", "references", "rimworld-entrypoints.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(agDir, "skills", "test", "SKILL.md")), Is.True);
 
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "loop", "references", "dev-loop.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "source", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "skills", "source", "references", "rimworld-entrypoints.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "skills", "test", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "CLAUDE.md")), Is.False);
         }

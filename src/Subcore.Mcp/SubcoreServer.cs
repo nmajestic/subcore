@@ -14,9 +14,10 @@ public static class SubcoreServer
         Subcore RimWorld 1.7 modding tools.
         Routing:
         - Build, test, deploy, launch, or diagnose mod errors: use the `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`).
+        - Explore RimWorld C# code (how the game decides X, callers, refs, overrides, subtypes, source): use the `source` skill (`subcore_src`).
         - Quick deploy + launch + error report: `/test` command or `test` prompt.
         - Inspect or update paths and profiles: `subcore_config` or `subcore_status`.
-        Rules: Read `subcore_log` summary first; pass `entry_id` only for items needing a full stack. Poll long operations with `subcore_status(op_id, wait_seconds=15)` instead of tight loops.
+        Rules: Read `subcore_log` summary first; pass `entry_id` only when needed. Use `subcore_src` outline/queries instead of reading decompiled files. Poll long ops with `subcore_status(op_id, wait_seconds=15)`.
         """;
 
     public static HostApplicationBuilder CreateBuilder(string[] args, HostEnvironment? host = null)

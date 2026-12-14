@@ -38,6 +38,28 @@ public static class PluginBundle
         ---
         """;
 
+    private const string AntigravitySourceFrontmatter = """
+        ---
+        name: source
+        description: >-
+          Use when exploring RimWorld 1.7 C# code, asking how RimWorld decides or implements
+          a mechanic, tracing callers, field reads/writes, overrides, subtypes, or inspecting
+          a vanilla method or def field's C# usage.
+        disable-slash-command: true
+        ---
+        """;
+
+    private const string ClaudeCodeSourceFrontmatter = """
+        ---
+        name: source
+        description: >-
+          Use when exploring RimWorld 1.7 C# code, asking how RimWorld decides or implements
+          a mechanic, tracing callers, field reads/writes, overrides, subtypes, or inspecting
+          a vanilla method or def field's C# usage.
+        user-invocable: false
+        ---
+        """;
+
     public static PluginLayout Antigravity(McpServerCommand mcp)
     {
         var manifest = Serialize(new JsonObject
@@ -65,6 +87,8 @@ public static class PluginBundle
             ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
             ["skills/loop/SKILL.md"] = BuildSkill(AntigravityLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/source/SKILL.md"] = BuildSkill(AntigravitySourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
+            ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
             ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
 
@@ -99,6 +123,8 @@ public static class PluginBundle
             [".mcp.json"] = mcpJson,
             ["skills/loop/SKILL.md"] = BuildSkill(ClaudeCodeLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
             ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/source/SKILL.md"] = BuildSkill(ClaudeCodeSourceFrontmatter, ReadResource("Subcore.Plugin.skills.source.body.md")),
+            ["skills/source/references/rimworld-entrypoints.md"] = ReadResource("Subcore.Plugin.skills.source.references.rimworld-entrypoints.md"),
             ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
 
