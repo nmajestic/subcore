@@ -1,5 +1,4 @@
-using Subcore.Core;
+using Microsoft.Extensions.Hosting;
+using Subcore.Mcp;
 
-// Placeholder until the MCP server (ENG-944). Stdout is reserved for the protocol.
-Console.Error.WriteLine($"Subcore MCP server {SubcoreVersion.Current}: not implemented yet.");
-return 1;
+await SubcoreServer.CreateBuilder(args).Build().RunAsync();
