@@ -1,11 +1,18 @@
+using System.CommandLine;
+using Subcore.Cli;
+using Subcore.Cli.Commands;
 using Subcore.Core;
 
-// Placeholder until the CLI skeleton (ENG-932) adds real commands.
-if (args is ["--version"])
-{
-    Console.WriteLine(SubcoreVersion.Current);
-    return 0;
-}
+var root = new RootCommand("Development kit for RimWorld 1.7 mods on Linux.");
+GlobalOptions.AddTo(root);
+root.Subcommands.Add(ConfigCommand.Create());
 
-Console.Error.WriteLine($"subcore {SubcoreVersion.Current}: no commands yet. Only --version works.");
-return 1;
+try
+{
+    return root.Parse(args).Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+}
+catch (SubcoreException e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return 1;
+}
