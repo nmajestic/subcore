@@ -4,11 +4,13 @@ using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
 using Subcore.Core.Index;
+using Subcore.Core.Link;
 using Subcore.Core.Patching;
+using Subcore.Link;
 
 namespace Subcore.Cli.Commands;
 
-internal static class HarmonyCommand
+public static class HarmonyCommand
 {
     public static Command Create()
     {
@@ -268,6 +270,8 @@ internal static class HarmonyCommand
             DefaultValueFactory = _ => 25,
         };
         var buildOpt = new Option<string?>("--build") { Description = "Indexed build key (defaults to current RimWorld install).", HelpName = "key" };
+        var runtimeOpt = new Option<bool>("--runtime") { Description = "Inspect live Harmony patches from a running test game via Subcore Link." };
+        var profileOpt = new Option<string?>("--profile") { Description = "Test profile name when using --runtime.", HelpName = "name" };
 
         var sub = new Command("conflicts", "Detect Harmony patch conflicts with installed mods.")
         {
@@ -276,6 +280,8 @@ internal static class HarmonyCommand
             modOpt,
             limitOpt,
             buildOpt,
+            runtimeOpt,
+            profileOpt,
         };
 
         sub.SetAction(args =>
@@ -286,11 +292,51 @@ internal static class HarmonyCommand
             var modArg = !string.IsNullOrWhiteSpace(target) ? target : modOptVal;
             var limit = args.GetValue(limitOpt);
             var buildKey = args.GetValue(buildOpt);
+            var runtime = args.GetValue(runtimeOpt);
+            var profile = args.GetValue(profileOpt);
 
             var (host, config, overrides) = ReadEnv(args);
+            var reporter = Reporter.For(args);
+
+            if (runtime)
+            {
+                string? targetPkg = null;
+                if (!all)
+                {
+                    try
+                    {
+                        var (resolvedPkg, _, _) = DefQueryService.ResolveTargetMod(host, config, overrides, modArg);
+                        targetPkg = resolvedPkg;
+                    }
+                    catch (SubcoreException) when (!string.IsNullOrWhiteSpace(modArg))
+                    {
+                        // In --runtime mode, a packageId may exist in the live game even without a local project/mods folder.
+                    }
+
+                    if (string.IsNullOrWhiteSpace(targetPkg))
+                        targetPkg = modArg?.Trim();
+                    if (string.IsNullOrWhiteSpace(targetPkg))
+                        return reporter.Error("No target mod found in current directory. Pass a mod path, packageId, name, or --all.");
+                }
+
+                using var client = LinkClient.ConnectActiveAsync(host, profile).GetAwaiter().GetResult();
+                var json = client.CallAsync(LinkMethods.HarmonyPatches, new { limit = 500 }).GetAwaiter().GetResult();
+                var snapshot = RuntimeHarmonyConflicts.ParseSnapshot(json);
+                var runtimeReport = RuntimeHarmonyConflicts.Analyze(snapshot, targetPkg, all, limit);
+                var runtimeExitCode = runtimeReport.Ok ? ExitCodes.Success : ExitCodes.Failure;
+                var header = snapshot.HarmonyVersion is not null
+                    ? $"Live runtime Harmony patches (Harmony {snapshot.HarmonyVersion}):"
+                    : "Live runtime Harmony patches:";
+                var formatted = $"{header}\n{HarmonyConflictDetector.FormatReport(runtimeReport)}";
+                return reporter.Finish(
+                    formatted,
+                    BuildConflictPayload(runtimeReport),
+                    runtimeExitCode,
+                    runtimeReport.Error);
+            }
+
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods: true);
             var (gameDir, redirects) = TryLoadRedirects(host, config, overrides);
-            var reporter = Reporter.For(args);
 
             HarmonyConflictReport report;
             if (all)
