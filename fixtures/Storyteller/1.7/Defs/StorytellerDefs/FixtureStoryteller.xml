@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <StorytellerDef>
+    <defName>SubcoreFixture_Storyteller</defName>
+    <label>fixture teller</label>
+    <description>Test storyteller with predictable pacing.</description>
+    <portraitLarge>UI/HeroArt/Storytellers/CassandraClassic</portraitLarge>
+    <portraitTiny>UI/HeroArt/Storytellers/CassandraClassicTiny</portraitTiny>
+    <listOrder>999</listOrder>
+    <populationIntentFactorFromPopCurve>
+      <points>
+        <li>0, 1</li>
+        <li>20, 0</li>
+      </points>
+    </populationIntentFactorFromPopCurve>
+    <comps>
+      <li Class="StorytellerFixture.StorytellerCompProperties_FixturePacing">
+        <intervalDays>10</intervalDays>
+      </li>
+    </comps>
+  </StorytellerDef>
+</Defs>

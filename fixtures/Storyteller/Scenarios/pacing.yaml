@@ -1,0 +1,13 @@
+storyteller: SubcoreFixture_Storyteller
+seed: fixture-seed-1
+map_size: 75
+run:
+  days: 100
+assertions:
+  ticks_elapsed:
+    min: 6000000
+    max: 6000000
+  incident_count:
+    min: 1
+    max: 30
+  log_errors: 0

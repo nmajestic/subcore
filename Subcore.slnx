@@ -16,5 +16,6 @@
     <Project Path="fixtures/MultiProject/Source/MultiFixture.Core/MultiFixture.Core.csproj" />
     <Project Path="fixtures/MultiProject/Source/MultiFixture.Tests/MultiFixture.Tests.csproj" />
     <Project Path="fixtures/MultiProject/Source/MultiFixture/MultiFixture.csproj" />
+    <Project Path="fixtures/Storyteller/Source/StorytellerFixture/StorytellerFixture.csproj" />
   </Folder>
 </Solution>

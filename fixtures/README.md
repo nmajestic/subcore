@@ -9,6 +9,7 @@ repo and does not inherit Subcore's build settings.
 | `CSharp` | One assembly, no Harmony. |
 | `Harmony` | One assembly with a Harmony postfix. Needs the Harmony mod in game. |
 | `MultiProject` | `Api`, `Core` and main mod assemblies plus a test project, in their own solution. |
+| `Storyteller` | Custom `StorytellerDef`, `StorytellerComp`, UI `Window`, and `Scenarios/pacing.yaml`. |
 
 Rules:
 

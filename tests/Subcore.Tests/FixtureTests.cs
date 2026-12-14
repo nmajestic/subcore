@@ -10,6 +10,7 @@ public class FixtureTests
     [TestCase("CSharp", "subcore.fixture.csharp", "CSharpFixture.dll")]
     [TestCase("Harmony", "subcore.fixture.harmony", "HarmonyFixture.dll")]
     [TestCase("MultiProject", "subcore.fixture.multiproject", "MultiFixture.Api.dll", "MultiFixture.Core.dll", "MultiFixture.dll")]
+    [TestCase("Storyteller", "subcore.fixture.storyteller", "StorytellerFixture.dll")]
     public void Fixture_is_a_1_7_mod_that_ships_only_its_own_assemblies(string folder, string packageId, params string[] dlls)
     {
         var mod = Path.Combine(Repo.Fixtures, folder);

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>subcore.fixture.storyteller</packageId>
+  <name>Subcore Fixture: Storyteller</name>
+  <author>Subcore</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Test fixture. Custom storyteller, UI window, and scenario pacing.</description>
+</ModMetaData>
