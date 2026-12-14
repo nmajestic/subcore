@@ -1,0 +1,593 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Subcore.Core.Configuration;
+using Subcore.Core.Game;
+using Subcore.Core.Launch;
+
+namespace Subcore.Core.Hosts;
+
+/// <summary>Injectable probe hooks for <see cref="DoctorChecker"/>, defaulting to live Linux probes.</summary>
+public sealed record DoctorProbes(
+    Func<McpServerCommand, McpProbeResult>? ProbeMcp = null,
+    Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)>? RunCommand = null,
+    Func<bool>? HasVulkanLoader = null,
+    IReadOnlyList<string>? VulkanIcdDirs = null);
+
+/// <summary>Runs comprehensive diagnostics across AI hosts, Subcore paths, and system prerequisites.</summary>
+public static class DoctorChecker
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
+
+    public static DoctorReport Run(
+        HostEnvironment host,
+        SubcoreConfig config,
+        PathOverrides overrides,
+        SystemPaths? system = null,
+        DoctorProbes? probes = null)
+    {
+        var sys = system ?? SystemPaths.For(host);
+        var probeMcp = probes?.ProbeMcp ?? (cmd => McpStartupProbe.Probe(cmd));
+        var runCommand = probes?.RunCommand ?? DefaultRunCommand;
+        var hasVulkanLoader = probes?.HasVulkanLoader ?? DefaultHasVulkanLoader;
+        var vulkanIcdDirs = probes?.VulkanIcdDirs ??
+        [
+            "/usr/share/vulkan/icd.d",
+            "/etc/vulkan/icd.d",
+            Path.Combine(host.Home, ".local", "share", "vulkan", "icd.d"),
+        ];
+
+        var hosts = CheckHosts(host, config, sys, probeMcp);
+        var paths = CheckPaths(host, config, overrides);
+        var prerequisites = CheckPrerequisites(host, runCommand, hasVulkanLoader, vulkanIcdDirs);
+
+        return new DoctorReport(hosts, paths, prerequisites);
+    }
+
+    private static IReadOnlyList<HostDoctorItem> CheckHosts(
+        HostEnvironment host,
+        SubcoreConfig config,
+        SystemPaths sys,
+        Func<McpServerCommand, McpProbeResult> probeMcp)
+    {
+        McpServerCommand? expectedMcp = null;
+        try
+        {
+            expectedMcp = McpServerLocator.Resolve(host, config, system: sys);
+        }
+        catch (SubcoreException)
+        {
+        }
+
+        var detected = HostDetector.DetectAll(host, config, sys);
+        var probeCache = new Dictionary<string, McpProbeResult>(StringComparer.Ordinal);
+        var items = new List<HostDoctorItem>(detected.Count);
+
+        foreach (var item in detected)
+        {
+            if (!item.Found)
+            {
+                items.Add(new HostDoctorItem(
+                    item.Id,
+                    item.DisplayName,
+                    Found: false,
+                    item.InstallMethod,
+                    CheckStatus.NotFound,
+                    Registered: false,
+                    UpToDate: false,
+                    McpOk: null,
+                    Path: null,
+                    Detail: "not found",
+                    Fix: null));
+                continue;
+            }
+
+            var method = FormatMethod(item.InstallMethod);
+            var (registered, upToDate, registeredCmd, disabled) = InspectHost(host, item, expectedMcp);
+
+            McpProbeResult? mcpProbe = null;
+            bool? mcpOk = null;
+            if (registered)
+            {
+                if (registeredCmd is not null)
+                {
+                    var key = $"{registeredCmd.Command}\0{string.Join('\0', registeredCmd.Args)}";
+                    if (!probeCache.TryGetValue(key, out mcpProbe))
+                    {
+                        mcpProbe = probeMcp(registeredCmd);
+                        probeCache[key] = mcpProbe;
+                    }
+
+                    mcpOk = mcpProbe.Ok;
+                }
+                else
+                {
+                    mcpProbe = new McpProbeResult(false, 0, "missing or invalid mcpServers.subcore entry");
+                    mcpOk = false;
+                }
+            }
+
+            CheckStatus status;
+            string detail;
+            string? fix = null;
+
+            if (!registered)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, not registered";
+                fix = "Run: subcore install";
+            }
+            else if (disabled)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered (disabled in host config)";
+                fix = "Enable the subcore plugin in host settings";
+            }
+            else if (mcpProbe is { Ok: false })
+            {
+                status = CheckStatus.Fail;
+                detail = $"{method}, registered, MCP failed: {mcpProbe.Detail}";
+                fix = "Run: subcore install and ensure subcore-mcp starts cleanly";
+            }
+            else if (!upToDate)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered (outdated), {mcpProbe!.Detail}";
+                fix = "Run: subcore install to update";
+            }
+            else
+            {
+                status = CheckStatus.Ok;
+                detail = $"{method}, registered & up to date, {mcpProbe!.Detail}";
+            }
+
+            items.Add(new HostDoctorItem(
+                item.Id,
+                item.DisplayName,
+                Found: true,
+                item.InstallMethod,
+                status,
+                registered,
+                upToDate,
+                mcpOk,
+                item.TargetPath,
+                detail,
+                fix));
+        }
+
+        return items;
+    }
+
+    private static (bool Registered, bool UpToDate, McpServerCommand? RegisteredCmd, bool Disabled) InspectHost(
+        HostEnvironment host,
+        DetectedHost item,
+        McpServerCommand? expectedMcp)
+    {
+        switch (item.Kind)
+        {
+            case HostKind.AntigravityApp:
+            case HostKind.AntigravityCli:
+                {
+                    var pluginJson = Path.Combine(item.TargetPath, "plugin.json");
+                    var mcpConfig = Path.Combine(item.TargetPath, "mcp_config.json");
+                    var registered = File.Exists(pluginJson) && File.Exists(mcpConfig);
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.Matches(item.TargetPath, PluginBundle.Antigravity(expectedMcp));
+                    var cmd = PluginBundle.TryReadRegisteredServer(mcpConfig);
+                    var disabled = IsAntigravityDisabled(host);
+                    return (registered, upToDate, cmd, disabled);
+                }
+
+            case HostKind.ClaudeCode:
+                {
+                    var pluginJson = Path.Combine(item.TargetPath, ".claude-plugin", "plugin.json");
+                    var mcpJson = Path.Combine(item.TargetPath, ".mcp.json");
+                    var registered = File.Exists(pluginJson) && File.Exists(mcpJson);
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.Matches(item.TargetPath, PluginBundle.ClaudeCode(expectedMcp));
+                    var cmd = PluginBundle.TryReadRegisteredServer(mcpJson);
+                    var disabled = IsClaudeCodeDisabled(host);
+                    return (registered, upToDate, cmd, disabled);
+                }
+
+            case HostKind.ClaudeDesktop:
+                {
+                    var cmd = PluginBundle.TryReadRegisteredServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.ClaudeDesktopHasServer(item.TargetPath, expectedMcp) &&
+                        item.SecondaryTargetPath is not null &&
+                        PluginBundle.Matches(item.SecondaryTargetPath, PluginBundle.ClaudeCode(expectedMcp));
+                    return (registered, upToDate, cmd, false);
+                }
+
+            default:
+                return (false, false, null, false);
+        }
+    }
+
+    private static bool IsAntigravityDisabled(HostEnvironment host)
+    {
+        var path = Path.Combine(host.Home, ".gemini", "config", "config.json");
+        var root = TryReadJsonObject(path);
+        var enabled = root?["plugins"]?["subcore"]?["enabled"];
+        return enabled is JsonValue val && val.TryGetValue<bool>(out var flag) && !flag;
+    }
+
+    private static bool IsClaudeCodeDisabled(HostEnvironment host)
+    {
+        var path = Path.Combine(host.Home, ".claude", "settings.json");
+        var root = TryReadJsonObject(path);
+        var enabled = root?["enabledPlugins"]?["subcore@skills-dir"];
+        return enabled is JsonValue val && val.TryGetValue<bool>(out var flag) && !flag;
+    }
+
+    private static JsonObject? TryReadJsonObject(string path)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(path, Utf8NoBom)) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static IReadOnlyList<DoctorItem> CheckPaths(
+        HostEnvironment host,
+        SubcoreConfig config,
+        PathOverrides overrides)
+    {
+        var items = new List<DoctorItem>(4);
+        var paths = new PathResolver(host, config, overrides);
+
+        ResolvedPath? gameDir = null;
+        try
+        {
+            gameDir = paths.GameDir();
+            var install = GameInstall.Read(gameDir.Path);
+            var manifest = SteamLocator.ManifestFor(gameDir.Path);
+            var betaKey = manifest?.Block("UserConfig")?.Value("BetaKey") ?? manifest?.Value("BetaKey");
+            var betaNote = !string.IsNullOrWhiteSpace(betaKey) && !string.Equals(betaKey, "public", StringComparison.OrdinalIgnoreCase)
+                ? $", beta: {betaKey}"
+                : string.Empty;
+
+            if (install.Warnings.Count > 0)
+            {
+                items.Add(new DoctorItem(
+                    "game",
+                    CheckStatus.Warn,
+                    $"{install.Version} ({gameDir.Path}){betaNote} — {string.Join("; ", install.Warnings)}",
+                    "Verify RimWorld game files in Steam"));
+            }
+            else
+            {
+                items.Add(new DoctorItem(
+                    "game",
+                    CheckStatus.Ok,
+                    $"{install.Version} ({gameDir.Path}){betaNote}"));
+            }
+        }
+        catch (SubcoreException ex)
+        {
+            items.Add(new DoctorItem(
+                "game",
+                CheckStatus.Fail,
+                ex.Message,
+                "Install RimWorld via native Steam or set game_dir in ~/.config/subcore/config.json"));
+        }
+
+        try
+        {
+            var modsDir = paths.ModsDir();
+            if (gameDir is not null)
+            {
+                try
+                {
+                    _ = GameLauncher.GameModsDir(paths);
+                    items.Add(new DoctorItem("mods", CheckStatus.Ok, modsDir.Path));
+                }
+                catch (SubcoreException ex)
+                {
+                    items.Add(new DoctorItem(
+                        "mods",
+                        CheckStatus.Warn,
+                        ex.Message,
+                        $"Point mods_dir at {Path.Combine(gameDir.Path, "Mods")} to enable test launches"));
+                }
+            }
+            else
+            {
+                items.Add(new DoctorItem("mods", CheckStatus.Ok, modsDir.Path));
+            }
+        }
+        catch (SubcoreException ex)
+        {
+            items.Add(new DoctorItem(
+                "mods",
+                CheckStatus.Fail,
+                ex.Message,
+                "Create the mods folder or set mods_dir in ~/.config/subcore/config.json"));
+        }
+
+        var logPath = FindLatestLog(host);
+        items.Add(logPath is not null
+            ? new DoctorItem("log", CheckStatus.Ok, logPath)
+            : new DoctorItem("log", CheckStatus.Warn, "no log found yet", "Run: subcore launch <mod>"));
+
+        try
+        {
+            var projectsDir = paths.ProjectsDir();
+            items.Add(new DoctorItem("projects", CheckStatus.Ok, projectsDir.Path));
+        }
+        catch (SubcoreException ex)
+        {
+            items.Add(new DoctorItem(
+                "projects",
+                CheckStatus.Warn,
+                ex.Message,
+                "Create ~/Projects or set projects_dir in ~/.config/subcore/config.json"));
+        }
+
+        return items;
+    }
+
+    private static string? FindLatestLog(HostEnvironment host)
+    {
+        var profileLog = TestProfile.All(host)
+            .OrderByDescending(p =>
+            {
+                var runFile = TestRun.FilePath(p);
+                return File.Exists(runFile)
+                    ? File.GetLastWriteTimeUtc(runFile)
+                    : File.Exists(p.PlayerLog)
+                        ? File.GetLastWriteTimeUtc(p.PlayerLog)
+                        : DateTime.MinValue;
+            })
+            .Select(p => p.PlayerLog)
+            .FirstOrDefault(File.Exists);
+
+        if (profileLog is not null)
+            return profileLog;
+
+        var playerLog = Path.Combine(
+            host.ConfigHome,
+            "unity3d",
+            "Ludeon Studios",
+            "RimWorld by Ludeon Studios",
+            "Logs",
+            "Player.log");
+        return File.Exists(playerLog) ? playerLog : null;
+    }
+
+    private static IReadOnlyList<DoctorItem> CheckPrerequisites(
+        HostEnvironment host,
+        Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)> runCommand,
+        Func<bool> hasVulkanLoader,
+        IReadOnlyList<string> vulkanIcdDirs)
+    {
+        var items = new List<DoctorItem>(4)
+        {
+            CheckDotnetSdk(runCommand),
+            CheckGit(runCommand),
+            CheckGlslang(runCommand),
+            CheckVulkan(host, runCommand, hasVulkanLoader, vulkanIcdDirs),
+        };
+        return items;
+    }
+
+    private static DoctorItem CheckDotnetSdk(
+        Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)> runCommand)
+    {
+        var (found, exitCode, output) = runCommand("dotnet", ["--list-sdks"]);
+        if (found && exitCode == 0)
+        {
+            var net10Versions = output
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault())
+                .Where(v => v is not null && v.StartsWith("10.", StringComparison.Ordinal))
+                .OrderBy(v => v, StringComparer.Ordinal)
+                .ToList();
+
+            if (net10Versions.Count > 0)
+                return new DoctorItem("dotnet-sdk", CheckStatus.Ok, $".NET SDK {net10Versions[^1]}");
+        }
+
+        return new DoctorItem(
+            "dotnet-sdk",
+            CheckStatus.Fail,
+            "no .NET 10 SDK found",
+            "Install the .NET 10 SDK (needed for C# mod builds).");
+    }
+
+    private static DoctorItem CheckGit(
+        Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)> runCommand)
+    {
+        var (found, exitCode, output) = runCommand("git", ["--version"]);
+        if (found && exitCode == 0 && !string.IsNullOrWhiteSpace(output))
+        {
+            var line = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
+            return new DoctorItem("git", CheckStatus.Ok, line);
+        }
+
+        return new DoctorItem("git", CheckStatus.Fail, "git not found", "Install git.");
+    }
+
+    private static DoctorItem CheckGlslang(
+        Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)> runCommand)
+    {
+        var (found, exitCode, output) = runCommand("glslangValidator", ["--version"]);
+        if (found && exitCode == 0)
+        {
+            var line = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            return new DoctorItem("glslangValidator", CheckStatus.Ok, string.IsNullOrWhiteSpace(line) ? "available" : line);
+        }
+
+        return new DoctorItem(
+            "glslangValidator",
+            CheckStatus.Warn,
+            "not found (optional, for shader mods)",
+            "Install glslang if you work on shader mods.");
+    }
+
+    private static DoctorItem CheckVulkan(
+        HostEnvironment host,
+        Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)> runCommand,
+        Func<bool> hasVulkanLoader,
+        IReadOnlyList<string> vulkanIcdDirs)
+    {
+        var (found, exitCode, _) = runCommand("vulkaninfo", ["--summary"]);
+        if (found && exitCode == 0)
+            return new DoctorItem("vulkan", CheckStatus.Ok, "vulkaninfo ok");
+
+        if (!hasVulkanLoader())
+        {
+            return new DoctorItem(
+                "vulkan",
+                CheckStatus.Fail,
+                "libvulkan.so.1 not found",
+                "Install vulkan-icd-loader and a Vulkan GPU driver.");
+        }
+
+        var icds = CollectVulkanIcds(host, vulkanIcdDirs);
+        if (icds.Count == 0)
+        {
+            return new DoctorItem(
+                "vulkan",
+                CheckStatus.Fail,
+                "libvulkan.so.1 found, but no Vulkan ICD manifests found",
+                "Install a Vulkan GPU driver (e.g. vulkan-radeon, vulkan-intel, nvidia-utils, or vulkan-swrast).");
+        }
+
+        return new DoctorItem("vulkan", CheckStatus.Ok, $"libvulkan.so.1 ({string.Join(", ", icds)})");
+    }
+
+    private static List<string> CollectVulkanIcds(HostEnvironment host, IReadOnlyList<string> vulkanIcdDirs)
+    {
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var varName in (string[])["VK_DRIVER_FILES", "VK_ICD_FILENAMES"])
+        {
+            var raw = host.Variable(varName);
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            foreach (var entry in raw.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (File.Exists(entry))
+                {
+                    var name = Path.GetFileName(entry);
+                    if (seen.Add(name))
+                        names.Add(name);
+                }
+            }
+        }
+
+        foreach (var dir in vulkanIcdDirs)
+        {
+            if (!Directory.Exists(dir))
+                continue;
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*.json").OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var name = Path.GetFileName(file);
+                if (seen.Add(name))
+                    names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
+    private static (bool Found, int ExitCode, string Output) DefaultRunCommand(string command, IReadOnlyList<string> args)
+    {
+        var startInfo = new ProcessStartInfo(command)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in args)
+            startInfo.ArgumentList.Add(arg);
+
+        try
+        {
+            using var process = Process.Start(startInfo);
+            if (process is null)
+                return (false, -1, string.Empty);
+
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit((int)CommandTimeout.TotalMilliseconds))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                catch (Win32Exception)
+                {
+                }
+
+                return (true, -1, string.Empty);
+            }
+
+            Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(1));
+            var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
+            var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
+            var combined = string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
+            return (true, process.ExitCode, combined);
+        }
+        catch (Win32Exception)
+        {
+            return (false, -1, string.Empty);
+        }
+        catch (IOException)
+        {
+            return (false, -1, string.Empty);
+        }
+    }
+
+    private static bool DefaultHasVulkanLoader()
+    {
+        if (NativeLibrary.TryLoad("libvulkan.so.1", out var handle))
+        {
+            NativeLibrary.Free(handle);
+            return true;
+        }
+
+        string[] candidates =
+        [
+            "/usr/lib/libvulkan.so.1",
+            "/usr/lib64/libvulkan.so.1",
+            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+        ];
+        return candidates.Any(File.Exists);
+    }
+
+    private static string FormatMethod(InstallMethod method) => method switch
+    {
+        InstallMethod.Unknown => "unknown",
+        InstallMethod.Official => "official",
+        InstallMethod.Aur => "AUR",
+        InstallMethod.AppImage => "AppImage",
+        InstallMethod.Tarball => "tarball",
+        _ => method.ToString().ToLowerInvariant(),
+    };
+}

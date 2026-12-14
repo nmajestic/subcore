@@ -158,45 +158,56 @@ public static class PluginBundle
         return true;
     }
 
-    public static bool ClaudeDesktopHasServer(string configPath, McpServerCommand expected)
+    public static McpServerCommand? TryReadRegisteredServer(string jsonPath)
     {
-        if (!File.Exists(configPath))
-            return false;
+        if (!File.Exists(jsonPath))
+            return null;
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject root)
-                return false;
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+                return null;
             if (root["mcpServers"] is not JsonObject servers)
-                return false;
+                return null;
             if (servers["subcore"] is not JsonObject subcore)
-                return false;
+                return null;
 
             var command = subcore["command"]?.GetValue<string>();
-            if (!string.Equals(command, expected.Command, StringComparison.Ordinal))
-                return false;
+            if (string.IsNullOrWhiteSpace(command))
+                return null;
 
-            if (subcore["args"] is null)
-                return expected.Args.Count == 0;
-            if (subcore["args"] is not JsonArray args || args.Count != expected.Args.Count)
-                return false;
+            var argsNode = subcore["args"];
+            if (argsNode is null)
+                return new McpServerCommand(command, []);
+            if (argsNode is not JsonArray argsArray)
+                return null;
 
-            for (var i = 0; i < expected.Args.Count; i++)
+            var args = new List<string>(argsArray.Count);
+            foreach (var item in argsArray)
             {
-                if (!string.Equals(args[i]?.GetValue<string>(), expected.Args[i], StringComparison.Ordinal))
-                    return false;
+                if (item is null)
+                    return null;
+                args.Add(item.GetValue<string>());
             }
 
-            return true;
+            return new McpServerCommand(command, args);
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
         catch (InvalidOperationException)
         {
-            return false;
+            return null;
         }
+    }
+
+    public static bool ClaudeDesktopHasServer(string configPath, McpServerCommand expected)
+    {
+        var registered = TryReadRegisteredServer(configPath);
+        return registered is not null
+            && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
+            && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
     }
 
     internal static string Serialize(JsonNode node) => node.ToJsonString(WriteJson).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";

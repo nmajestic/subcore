@@ -85,3 +85,55 @@ public sealed record SystemPaths(
             EtcDir: "/etc");
     }
 }
+
+public enum UninstallStatus
+{
+    Removed,
+    NotInstalled,
+    Manual,
+}
+
+public sealed record UninstallEntry(
+    string Target,
+    string Path,
+    UninstallStatus Status,
+    string? BackupPath,
+    string? Detail);
+
+public enum CheckStatus
+{
+    Ok,
+    Warn,
+    Fail,
+    NotFound,
+}
+
+public sealed record DoctorItem(
+    string Name,
+    CheckStatus Status,
+    string Detail,
+    string? Fix = null);
+
+public sealed record HostDoctorItem(
+    string Id,
+    string Name,
+    bool Found,
+    InstallMethod InstallMethod,
+    CheckStatus Status,
+    bool Registered,
+    bool UpToDate,
+    bool? McpOk,
+    string? Path,
+    string Detail,
+    string? Fix = null);
+
+public sealed record DoctorReport(
+    IReadOnlyList<HostDoctorItem> Hosts,
+    IReadOnlyList<DoctorItem> Paths,
+    IReadOnlyList<DoctorItem> Prerequisites)
+{
+    public bool Ok =>
+        Hosts.All(h => h.Status != CheckStatus.Fail) &&
+        Paths.All(p => p.Status != CheckStatus.Fail) &&
+        Prerequisites.All(p => p.Status != CheckStatus.Fail);
+}

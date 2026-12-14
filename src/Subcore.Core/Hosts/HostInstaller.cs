@@ -247,7 +247,7 @@ public static class HostInstaller
         return InstallStatus.Installed;
     }
 
-    private static string NextBackupPath(string path)
+    internal static string NextBackupPath(string path)
     {
         var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
         var candidate = $"{path}.bak.{stamp}";
@@ -260,7 +260,7 @@ public static class HostInstaller
         return $"{candidate}.{counter}";
     }
 
-    private static void WriteAtomic(string path, string content)
+    internal static void WriteAtomic(string path, string content)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
