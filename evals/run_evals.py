@@ -547,23 +547,8 @@ def build_host_command(host: str, mode: str, prompt: str) -> list[str]:
             "stream-json",
             "--dangerously-skip-permissions",
         ]
-        if mode == "with-subcore":
-            plugin_dir = Path.home() / ".claude/skills/subcore"
-            if (plugin_dir / ".claude-plugin/plugin.json").exists():
-                cmd.extend(["--plugin-dir", str(plugin_dir)])
-        elif mode == "without-subcore":
-            cmd.extend(
-                [
-                    "--disable-slash-commands",
-                    "--settings",
-                    json.dumps(
-                        {
-                            "mcpServers": {},
-                            "enabledPlugins": {"subcore@subcore": False, "subcore": False},
-                        }
-                    ),
-                ]
-            )
+        if mode == "without-subcore":
+            cmd.append("--disable-slash-commands")
         return cmd
 
     raise ValueError(f"Unsupported host for CLI command: {host}")
@@ -691,6 +676,32 @@ def _generate_mock_transcript(task: dict[str, Any], mode: str) -> str:
     return "\n".join(json.dumps(e) for e in events) + "\n"
 
 
+def _is_agy_subcore_enabled() -> bool:
+    """Return True if the subcore plugin is currently enabled in agy."""
+    try:
+        proc = subprocess.run(
+            ["agy", "plugin", "list", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return False
+    try:
+        plugins = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(plugins, list):
+        return False
+    return any(
+        isinstance(item, dict) and item.get("name") == "subcore" and bool(item.get("enabled"))
+        for item in plugins
+    )
+
+
 def run_single_task(
     task: dict[str, Any],
     host: str,
@@ -731,6 +742,17 @@ def run_single_task(
                 wall_seconds = time.monotonic() - start_t
             else:
                 cmd = build_host_command(host, mode, str(task["prompt"]))
+                restore_agy_subcore = False
+                if host == "antigravity-cli" and mode == "without-subcore":
+                    restore_agy_subcore = _is_agy_subcore_enabled()
+                    if restore_agy_subcore:
+                        subprocess.run(
+                            ["agy", "plugin", "disable", "subcore"],
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=False,
+                        )
                 try:
                     proc = subprocess.run(
                         cmd,
@@ -748,6 +770,15 @@ def run_single_task(
                     error_msg = f"Timed out after {timeout_seconds}s"
                 except FileNotFoundError as exc:
                     error_msg = f"Host CLI not found: {exc}"
+                finally:
+                    if restore_agy_subcore:
+                        subprocess.run(
+                            ["agy", "plugin", "enable", "subcore"],
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=False,
+                        )
                 wall_seconds = time.monotonic() - start_t
 
         transcript_path.write_text(raw_output, encoding="utf-8")
@@ -953,7 +984,8 @@ def run_self_test() -> int:
             self.assertIn("--disable-slash-commands", claude_cmd)
             agy_cmd = build_host_command("antigravity-cli", "without-subcore", "hello")
             self.assertIn("--disable-slash-commands", agy_cmd)
-            self.assertIn("--settings", agy_cmd)
+            self.assertNotIn("--plugin-dir", agy_cmd)
+            self.assertNotIn("--settings", agy_cmd)
 
         def test_build_host_command_with_subcore_plugin_dir(self) -> None:
             from unittest import mock
@@ -965,9 +997,12 @@ def run_self_test() -> int:
                 (plugin_dir / ".claude-plugin/plugin.json").write_text("{}", encoding="utf-8")
                 with mock.patch.object(Path, "home", return_value=home):
                     claude_cmd = build_host_command("claude-code", "with-subcore", "hello")
+                    agy_cmd = build_host_command("antigravity-cli", "with-subcore", "hello")
                 self.assertIn("--plugin-dir", claude_cmd)
                 idx = claude_cmd.index("--plugin-dir")
                 self.assertEqual(claude_cmd[idx + 1], str(plugin_dir))
+                self.assertNotIn("--plugin-dir", agy_cmd)
+                self.assertNotIn("--settings", agy_cmd)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(EvalHarnessTests)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
