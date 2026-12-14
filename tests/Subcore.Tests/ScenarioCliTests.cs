@@ -1,0 +1,185 @@
+using System.Runtime.Versioning;
+using System.Text.Json;
+using NUnit.Framework;
+using Subcore.Core.Configuration;
+using Subcore.Core.Link;
+using Subcore.Link;
+
+namespace Subcore.Tests;
+
+[TestFixture]
+[SupportedOSPlatform("linux")]
+[NonParallelizable]
+public class ScenarioCliTests
+{
+    private string _temp = null!;
+
+    [SetUp]
+    public void SetUp() =>
+        _temp = Directory.CreateTempSubdirectory("subcore-scenario-cli-").FullName;
+
+    [TearDown]
+    public void TearDown() =>
+        Directory.Delete(_temp, recursive: true);
+
+    [Test]
+    public void Scenario_validate_json_returns_expected_summary()
+    {
+        var scenarioPath = Path.Combine(Repo.Fixtures, "Storyteller", "Scenarios", "pacing.yaml");
+
+        var (exitCode, output) = Cli.Run(_temp, "scenario", "validate", scenarioPath, "--json");
+
+        Assert.That(exitCode, Is.EqualTo(0), output);
+        using var doc = JsonDocument.Parse(output);
+        var root = doc.RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.GetProperty("command").GetString(), Is.EqualTo("validate"));
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(root.GetProperty("name").GetString(), Is.EqualTo("storyteller-pacing"));
+            Assert.That(root.GetProperty("effective_run_ticks").GetInt32(), Is.EqualTo(6_000_000));
+            Assert.That(root.GetProperty("seed_count").GetInt32(), Is.EqualTo(1));
+            Assert.That(root.GetProperty("assertions").GetInt32(), Is.EqualTo(3));
+        }
+    }
+
+    [Test]
+    public void Scenario_validate_invalid_file_returns_nonzero_with_line_error()
+    {
+        var badPath = Path.Combine(_temp, "invalid.yaml");
+        File.WriteAllText(badPath, """
+            name: broken
+            assertions:
+              - metric: not_a_real_metric
+                equals: 1
+            """);
+
+        var (exitCode, output) = Cli.Run(_temp, "scenario", "validate", badPath, "--json");
+
+        Assert.That(exitCode, Is.Not.EqualTo(0), output);
+        using var doc = JsonDocument.Parse(output);
+        var root = doc.RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(root.GetProperty("error").GetString(), Does.Contain("3"));
+        }
+    }
+
+    [Test]
+    public void Scenario_run_with_socket_executes_against_mock_link_server_and_passes()
+    {
+        var host = new HostEnvironment(_temp, name => name == "XDG_RUNTIME_DIR" ? _temp : null);
+        var socketPath = LinkSocketPaths.CreateSocketPath(host, "scenario-cli");
+
+        using var transport = CreateMockScenarioTransport(socketPath);
+        transport.Start();
+
+        var scenarioPath = Path.Combine(Repo.Fixtures, "Storyteller", "Scenarios", "pacing.yaml");
+        var (exitCode, output) = Cli.Run(_temp, "scenario", "run", scenarioPath, "--socket", socketPath, "--json");
+
+        Assert.That(exitCode, Is.EqualTo(0), output);
+        using var doc = JsonDocument.Parse(output);
+        var root = doc.RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.GetProperty("command").GetString(), Is.EqualTo("run"));
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(root.GetProperty("scenario_name").GetString(), Is.EqualTo("storyteller-pacing"));
+            Assert.That(root.GetProperty("seeds_run").GetInt32(), Is.EqualTo(1));
+            Assert.That(root.GetProperty("seeds_passed").GetInt32(), Is.EqualTo(1));
+            Assert.That(root.GetProperty("seeds_failed").GetInt32(), Is.EqualTo(0));
+        }
+    }
+
+    [Test]
+    public void Subcore_help_contains_all_v080_and_v090_commands()
+    {
+        var (exitCode, output) = Cli.Run(_temp, "--help");
+
+        Assert.That(exitCode, Is.EqualTo(0), output);
+
+        string[] expectedCommands =
+        [
+            "link",
+            "scenario",
+            "capture",
+            "diff",
+            "new",
+            "adopt",
+            "lint",
+            "docs",
+            "publish",
+            "update",
+        ];
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var cmd in expectedCommands)
+            {
+                Assert.That(output, Does.Match($@"(?m)^\s*{cmd}\b"), $"Missing command '{cmd}' in --help output.");
+            }
+        }
+    }
+
+    private static LinkSocketTransport CreateMockScenarioTransport(string socketPath)
+    {
+        return new LinkSocketTransport(
+            socketPath,
+            (req, _) =>
+            {
+                object? result = req.Method switch
+                {
+                    LinkMethods.Handshake => new LinkHandshakeResult(
+                        LinkMarkers.ProtocolVersion,
+                        LinkMarkers.LinkVersion,
+                        "1.7.5028",
+                        Environment.ProcessId,
+                        "Playing",
+                        true,
+                        ["ludeon.rimworld", LinkMarkers.PackageId],
+                        [
+                            LinkMethods.Handshake,
+                            LinkMethods.SimSetup,
+                            LinkMethods.SimAdvance,
+                            LinkMethods.StateOverview,
+                            LinkMethods.StateStoryteller,
+                        ]),
+                    LinkMethods.SimSetup => new { ok = true },
+                    LinkMethods.SimAdvance => new
+                    {
+                        ok = true,
+                        ticks_advanced = 6_000_000,
+                        days_advanced = 100.0,
+                        ticks_game = 6_000_000,
+                        wall_seconds = 1.2,
+                        mean_tps = 12000.0,
+                        min_tps = 9000.0,
+                        timed_out = false,
+                        incident_counts = new Dictionary<string, int>
+                        {
+                            ["VisitorGroup"] = 5,
+                        },
+                    },
+                    LinkMethods.StateOverview => new
+                    {
+                        ticks_game = 6_000_000,
+                        colonist_count = 3,
+                        wealth_total = 10_000.0,
+                        program_state = "Playing",
+                    },
+                    LinkMethods.StateStoryteller => new
+                    {
+                        storyteller_def = "SubcoreFixture_Storyteller",
+                        incident_counts = new { queued = 0 },
+                    },
+                    _ => throw new LinkTransportException(LinkErrorCodes.MethodNotFound, $"Unknown method '{req.Method}'."),
+                };
+
+                return Task.FromResult<object?>(result);
+            });
+    }
+}

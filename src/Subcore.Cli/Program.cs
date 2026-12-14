@@ -22,6 +22,15 @@ root.Subcommands.Add(SrcCommand.Create());
 root.Subcommands.Add(DefCommand.Create());
 root.Subcommands.Add(PatchCommand.Create());
 root.Subcommands.Add(HarmonyCommand.Create());
+root.Subcommands.Add(LinkCommand.Create());
+root.Subcommands.Add(ScenarioCommand.Create());
+root.Subcommands.Add(CaptureCommand.Create());
+root.Subcommands.Add(DiffCommand.Create());
+root.Subcommands.Add(NewCommand.Create());
+root.Subcommands.Add(AdoptCommand.Create());
+root.Subcommands.Add(LintCommand.Create());
+root.Subcommands.Add(DocsCommand.Create());
+root.Subcommands.Add(PublishCommand.Create());
 
 var command = root.Parse(args);
 try
