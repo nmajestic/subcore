@@ -13,4 +13,10 @@ public sealed record ModConfig
 
     /// <summary>Files and folders to ship on top of the standard ones.</summary>
     public IReadOnlyList<string> ExtraFiles { get; init; } = [];
+
+    /// <summary>The URL slug for this mod's documentation site section.</summary>
+    public string? DocsSlug { get; init; }
+
+    /// <summary>The default test profile to use when running this mod.</summary>
+    public string? TestProfile { get; init; }
 }

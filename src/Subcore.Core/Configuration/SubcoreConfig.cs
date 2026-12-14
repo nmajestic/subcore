@@ -26,6 +26,9 @@ public sealed record SubcoreConfig
     /// <summary>Per-host path overrides for <c>subcore install</c> and <c>subcore doctor</c>.</summary>
     public HostOverridesConfig? Hosts { get; init; }
 
+    /// <summary>Path to the local documentation site repository or folder.</summary>
+    public string? DocsSitePath { get; init; }
+
     /// <summary>
     /// The setup with this name. An unknown name is an error, so a typo cannot silently run without
     /// the extra mods. Only the default profile works without being in the file.
