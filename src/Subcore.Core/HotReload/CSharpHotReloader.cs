@@ -1,0 +1,783 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Emit;
+
+namespace Subcore.Core.HotReload;
+
+/// <summary>
+/// Manages one mod project's chained Roslyn <see cref="EmitBaseline"/> and <see cref="CSharpCompilation"/>
+/// across successive Edit-and-Continue hot reload saves.
+/// </summary>
+public sealed class CSharpHotReloadSession : IDisposable
+{
+    private static readonly Guid EncLocalSlotMapGuid = new("755F52A8-91C5-45BE-B4B8-209571E552BD");
+    private static readonly Guid EncLambdaAndClosureMapGuid = new("A643004C-0240-496F-A783-30D64F4979DE");
+    private static readonly Guid EncStateMachineStateMapGuid = new("83C563C4-B4F3-47D5-B824-BA5441477EA8");
+
+    private ModuleMetadata? _moduleMetadata;
+    private MetadataReaderProvider? _pdbProvider;
+    private EmitBaseline? _currentBaseline;
+    private CSharpCompilation? _currentCompilation;
+    private CSharpParseOptions _parseOptions = CSharpParseOptions.Default;
+    private bool _disposed;
+
+    public CSharpBaselineInfo? Baseline { get; private set; }
+
+    /// <summary>
+    /// Captures the deployed DLL and PDB into <paramref name="baselineStoreDir"/> outside the mod folder,
+    /// verifies MVID, builds the initial <see cref="CSharpCompilation"/>, and initializes <see cref="EmitBaseline"/>.
+    /// </summary>
+    public CSharpBaselineInfo CaptureBaseline(
+        string projectPath,
+        string builtDllPath,
+        string builtPdbPath,
+        string baselineStoreDir,
+        IReadOnlyList<string> sourceFiles,
+        IReadOnlyList<string> referencePaths,
+        CSharpParseOptions? parseOptions = null,
+        CSharpCompilationOptions? compilationOptions = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(builtDllPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(builtPdbPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(baselineStoreDir);
+        ArgumentNullException.ThrowIfNull(sourceFiles);
+        ArgumentNullException.ThrowIfNull(referencePaths);
+
+        if (!File.Exists(builtDllPath))
+            throw new FileNotFoundException($"Built assembly not found: '{builtDllPath}'.", builtDllPath);
+
+        if (!File.Exists(builtPdbPath))
+            throw new FileNotFoundException($"Built portable PDB not found: '{builtPdbPath}'.", builtPdbPath);
+
+        Directory.CreateDirectory(baselineStoreDir);
+
+        var copiedDllPath = Path.Combine(baselineStoreDir, Path.GetFileName(builtDllPath));
+        var copiedPdbPath = Path.Combine(baselineStoreDir, Path.GetFileName(builtPdbPath));
+        File.Copy(builtDllPath, copiedDllPath, overwrite: true);
+        File.Copy(builtPdbPath, copiedPdbPath, overwrite: true);
+
+        var dllBytes = ImmutableArray.Create(File.ReadAllBytes(copiedDllPath));
+        var pdbBytes = ImmutableArray.Create(File.ReadAllBytes(copiedPdbPath));
+
+        Guid mvid;
+        using (var peReader = new PEReader(dllBytes))
+        {
+            var metadataReader = peReader.GetMetadataReader();
+            mvid = metadataReader.GetGuid(metadataReader.GetModuleDefinition().Mvid);
+        }
+
+        _parseOptions = parseOptions ?? CSharpParseOptions.Default;
+        var effectiveCompilationOptions = compilationOptions
+            ?? new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Debug);
+
+        var syntaxTrees = new List<SyntaxTree>(sourceFiles.Count);
+        foreach (var sourceFile in sourceFiles)
+        {
+            var fullPath = Path.GetFullPath(sourceFile);
+            var text = File.ReadAllText(fullPath, Encoding.UTF8);
+            syntaxTrees.Add(CSharpSyntaxTree.ParseText(text, _parseOptions, path: fullPath, encoding: Encoding.UTF8));
+        }
+
+        var references = BuildMetadataReferences(referencePaths);
+        var assemblyName = Path.GetFileNameWithoutExtension(copiedDllPath);
+        var compilation = CSharpCompilation.Create(
+            assemblyName,
+            syntaxTrees,
+            references,
+            effectiveCompilationOptions);
+
+        DisposeMetadata();
+        _moduleMetadata = ModuleMetadata.CreateFromImage(dllBytes);
+        _pdbProvider = MetadataReaderProvider.FromPortablePdbImage(pdbBytes);
+        var pdbReader = _pdbProvider.GetMetadataReader();
+
+        _currentBaseline = EmitBaseline.CreateInitialBaseline(
+            compilation,
+            _moduleMetadata,
+            methodHandle => ReadEncMethodDebugInfo(pdbReader, methodHandle),
+            methodHandle => ReadLocalSignature(dllBytes, methodHandle),
+            hasPortableDebugInformation: true);
+
+        _currentCompilation = compilation;
+
+        var info = new CSharpBaselineInfo(
+            Path.GetFullPath(projectPath),
+            assemblyName,
+            copiedDllPath,
+            copiedPdbPath,
+            mvid,
+            Path.GetFullPath(baselineStoreDir));
+        Baseline = info;
+        return info;
+    }
+
+    /// <summary>
+    /// Overload accepting <see cref="CSharpCompilerInputs"/> directly.
+    /// </summary>
+    public CSharpBaselineInfo CaptureBaseline(
+        string projectPath,
+        string builtDllPath,
+        string builtPdbPath,
+        string baselineStoreDir,
+        CSharpCompilerInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        return CaptureBaseline(
+            projectPath,
+            builtDllPath,
+            builtPdbPath,
+            baselineStoreDir,
+            inputs.SourceFiles,
+            inputs.ReferencePaths,
+            inputs.ParseOptions,
+            inputs.CompilationOptions);
+    }
+
+    /// <summary>
+    /// Emits a Roslyn <c>EmitDifference</c> delta for <paramref name="updatedSourceContents"/>
+    /// against the current chained baseline, or reports rude edits requiring a restart.
+    /// </summary>
+    public CSharpDeltaResult EmitDelta(
+        IReadOnlyDictionary<string, string> updatedSourceContents,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(updatedSourceContents);
+
+        if (Baseline is null || _currentBaseline is null || _currentCompilation is null)
+            throw new InvalidOperationException("Baseline must be captured before calling EmitDelta.");
+
+        var sw = Stopwatch.StartNew();
+
+        var oldCompilation = _currentCompilation;
+        var newTrees = oldCompilation.SyntaxTrees.ToList();
+        var indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < newTrees.Count; i++)
+        {
+            if (!string.IsNullOrEmpty(newTrees[i].FilePath))
+                indexByPath[Path.GetFullPath(newTrees[i].FilePath)] = i;
+        }
+
+        foreach (var (rawPath, content) in updatedSourceContents)
+        {
+            var fullPath = Path.GetFullPath(rawPath);
+            var parsed = CSharpSyntaxTree.ParseText(content, _parseOptions, path: fullPath, encoding: Encoding.UTF8);
+            if (indexByPath.TryGetValue(fullPath, out var existingIndex))
+                newTrees[existingIndex] = parsed;
+            else
+                newTrees.Add(parsed);
+        }
+
+        var newCompilation = oldCompilation.RemoveAllSyntaxTrees().AddSyntaxTrees(newTrees);
+
+        // Check compile errors in newCompilation first.
+        var compileErrors = newCompilation.GetDiagnostics(cancellationToken)
+            .Where(d => d.Severity == DiagnosticSeverity.Error)
+            .Select(d => d.ToString())
+            .ToArray();
+        if (compileErrors.Length > 0)
+        {
+            sw.Stop();
+            return new CSharpDeltaResult(
+                Ok: false,
+                RestartRequired: false,
+                Baseline.AssemblyName,
+                Baseline.Mvid,
+                MetadataDelta: null,
+                IlDelta: null,
+                PdbDelta: null,
+                UpdatedMethodTokens: [],
+                RudeEdits: [],
+                CompileSeconds: sw.Elapsed.TotalSeconds,
+                Error: string.Join(Environment.NewLine, compileErrors));
+        }
+
+        var rudeEdits = new List<string>();
+        var edits = new List<SemanticEdit>();
+        AnalyzeChanges(oldCompilation, newCompilation, edits, rudeEdits);
+
+        if (rudeEdits.Count > 0)
+        {
+            sw.Stop();
+            return new CSharpDeltaResult(
+                Ok: false,
+                RestartRequired: true,
+                Baseline.AssemblyName,
+                Baseline.Mvid,
+                MetadataDelta: null,
+                IlDelta: null,
+                PdbDelta: null,
+                UpdatedMethodTokens: [],
+                RudeEdits: rudeEdits,
+                CompileSeconds: sw.Elapsed.TotalSeconds,
+                Error: string.Join(" ", rudeEdits));
+        }
+
+        if (edits.Count == 0)
+        {
+            sw.Stop();
+            return new CSharpDeltaResult(
+                Ok: true,
+                RestartRequired: false,
+                Baseline.AssemblyName,
+                Baseline.Mvid,
+                MetadataDelta: [],
+                IlDelta: [],
+                PdbDelta: [],
+                UpdatedMethodTokens: [],
+                RudeEdits: [],
+                CompileSeconds: sw.Elapsed.TotalSeconds,
+                Error: null);
+        }
+
+        using var metadataStream = new MemoryStream();
+        using var ilStream = new MemoryStream();
+        using var pdbStream = new MemoryStream();
+
+        var addedSymbols = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var edit in edits)
+        {
+            if (edit.Kind == SemanticEditKind.Insert && edit.NewSymbol is not null)
+                addedSymbols.Add(edit.NewSymbol);
+        }
+
+        EmitDifferenceResult emitResult;
+        try
+        {
+            emitResult = newCompilation.EmitDifference(
+                _currentBaseline,
+                edits,
+                addedSymbols.Contains,
+                metadataStream,
+                ilStream,
+                pdbStream,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return new CSharpDeltaResult(
+                Ok: false,
+                RestartRequired: true,
+                Baseline.AssemblyName,
+                Baseline.Mvid,
+                MetadataDelta: null,
+                IlDelta: null,
+                PdbDelta: null,
+                UpdatedMethodTokens: [],
+                RudeEdits: [ex.Message],
+                CompileSeconds: sw.Elapsed.TotalSeconds,
+                Error: $"EmitDifference failed: {ex.Message}");
+        }
+
+        if (!emitResult.Success || emitResult.Baseline is null)
+        {
+            var emitErrors = emitResult.Diagnostics
+                .Where(d => d.Severity == DiagnosticSeverity.Error)
+                .Select(d => d.ToString())
+                .ToArray();
+            var errorMessage = emitErrors.Length > 0
+                ? string.Join(Environment.NewLine, emitErrors)
+                : "EmitDifference failed without diagnostics.";
+
+            sw.Stop();
+            return new CSharpDeltaResult(
+                Ok: false,
+                RestartRequired: true,
+                Baseline.AssemblyName,
+                Baseline.Mvid,
+                MetadataDelta: null,
+                IlDelta: null,
+                PdbDelta: null,
+                UpdatedMethodTokens: [],
+                RudeEdits: emitErrors,
+                CompileSeconds: sw.Elapsed.TotalSeconds,
+                Error: errorMessage);
+        }
+
+        _currentBaseline = emitResult.Baseline;
+        _currentCompilation = newCompilation;
+
+        var tokens = emitResult.UpdatedMethods
+            .Select(static h => MetadataTokens.GetToken(h))
+            .Distinct()
+            .ToArray();
+
+        sw.Stop();
+        return new CSharpDeltaResult(
+            Ok: true,
+            RestartRequired: false,
+            Baseline.AssemblyName,
+            Baseline.Mvid,
+            metadataStream.ToArray(),
+            ilStream.ToArray(),
+            pdbStream.ToArray(),
+            tokens,
+            RudeEdits: [],
+            CompileSeconds: sw.Elapsed.TotalSeconds,
+            Error: null);
+    }
+
+    /// <summary>
+    /// Runs <c>dotnet msbuild</c> with <c>ResolveReferences;FindReferenceAssembliesForReferences;CoreCompile</c>
+    /// to extract real <c>CscCommandLineArgs</c> (sources, references, defines, language version).
+    /// </summary>
+    public static CSharpCompilerInputs ExtractCompilerInputs(string projectPath, string configuration = "Debug")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
+        var fullProjectPath = Path.GetFullPath(projectPath);
+        if (!File.Exists(fullProjectPath))
+            throw new FileNotFoundException($"Project file not found: '{fullProjectPath}'.", fullProjectPath);
+
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = Path.GetDirectoryName(fullProjectPath)!,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("msbuild");
+        psi.ArgumentList.Add(fullProjectPath);
+        psi.ArgumentList.Add("/t:ResolveReferences;FindReferenceAssembliesForReferences;CoreCompile");
+        psi.ArgumentList.Add($"/p:Configuration={configuration}");
+        psi.ArgumentList.Add("/p:DebugType=portable");
+        psi.ArgumentList.Add("/p:ProduceReferenceAssembly=false");
+        psi.ArgumentList.Add("/v:diag");
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException("Failed to start 'dotnet msbuild'.");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"MSBuild failed with exit code {process.ExitCode}: {stderr}");
+
+        return ParseCscCommandLineArgs(stdout, Path.GetDirectoryName(fullProjectPath)!);
+    }
+
+    public static CSharpCompilerInputs ParseCscCommandLineArgs(string msbuildDiagOutput, string projectDir)
+    {
+        var sources = new List<string>();
+        var references = new List<string>();
+        var defines = new List<string>();
+        var langVersion = LanguageVersion.Default;
+        var allowUnsafe = false;
+
+        foreach (var rawLine in msbuildDiagOutput.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            var idx = line.IndexOf("csc.dll", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                idx = line.IndexOf("csc.exe", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                continue;
+
+            var argsPart = line[(idx + 7)..].Trim();
+            foreach (var token in SplitCommandLineArgs(argsPart))
+            {
+                if (token.StartsWith("/reference:", StringComparison.OrdinalIgnoreCase)
+                    || token.StartsWith("-reference:", StringComparison.OrdinalIgnoreCase)
+                    || token.StartsWith("/r:", StringComparison.OrdinalIgnoreCase)
+                    || token.StartsWith("-r:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var colonIdx = token.IndexOf(':');
+                    var refPath = token[(colonIdx + 1)..].Trim('"');
+                    if (!string.IsNullOrWhiteSpace(refPath))
+                        references.Add(Path.GetFullPath(refPath, projectDir));
+                }
+                else if (token.StartsWith("/define:", StringComparison.OrdinalIgnoreCase)
+                    || token.StartsWith("-define:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var colonIdx = token.IndexOf(':');
+                    var symbols = token[(colonIdx + 1)..].Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    defines.AddRange(symbols);
+                }
+                else if (token.StartsWith("/langversion:", StringComparison.OrdinalIgnoreCase)
+                    || token.StartsWith("-langversion:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var colonIdx = token.IndexOf(':');
+                    LanguageVersionFacts.TryParse(token[(colonIdx + 1)..], out langVersion);
+                }
+                else if (token.Equals("/unsafe", StringComparison.OrdinalIgnoreCase)
+                    || token.Equals("-unsafe", StringComparison.OrdinalIgnoreCase)
+                    || token.Equals("/unsafe+", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowUnsafe = true;
+                }
+                else if (!token.StartsWith('/') && !token.StartsWith('-')
+                    && token.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    sources.Add(Path.GetFullPath(token, projectDir));
+                }
+            }
+        }
+
+        var parseOptions = CSharpParseOptions.Default
+            .WithLanguageVersion(langVersion)
+            .WithPreprocessorSymbols(defines.Distinct(StringComparer.Ordinal));
+
+        var compilationOptions = new CSharpCompilationOptions(
+            OutputKind.DynamicallyLinkedLibrary,
+            optimizationLevel: OptimizationLevel.Debug,
+            allowUnsafe: allowUnsafe);
+
+        return new CSharpCompilerInputs(
+            sources.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            references.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            parseOptions,
+            compilationOptions);
+    }
+
+    private static IEnumerable<string> SplitCommandLineArgs(string commandLine)
+    {
+        var sb = new StringBuilder();
+        var inQuotes = false;
+
+        foreach (var ch in commandLine)
+        {
+            if (ch == '"')
+            {
+                inQuotes = !inQuotes;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch) && !inQuotes)
+            {
+                if (sb.Length > 0)
+                {
+                    yield return sb.ToString();
+                    sb.Clear();
+                }
+
+                continue;
+            }
+
+            sb.Append(ch);
+        }
+
+        if (sb.Length > 0)
+            yield return sb.ToString();
+    }
+
+    private static void AnalyzeChanges(
+        CSharpCompilation oldCompilation,
+        CSharpCompilation newCompilation,
+        List<SemanticEdit> edits,
+        List<string> rudeEdits)
+    {
+        var oldTypes = CollectNamedTypes(oldCompilation.Assembly.GlobalNamespace);
+        var newTypes = CollectNamedTypes(newCompilation.Assembly.GlobalNamespace);
+
+        // Detect removed types.
+        foreach (var (key, oldType) in oldTypes)
+        {
+            if (!newTypes.ContainsKey(key))
+                rudeEdits.Add($"Removed type requires restart: {oldType.ToDisplayString()}");
+        }
+
+        foreach (var (key, newType) in newTypes)
+        {
+            if (!oldTypes.TryGetValue(key, out var oldType))
+            {
+                // Entirely new type inserted.
+                edits.Add(new SemanticEdit(SemanticEditKind.Insert, oldSymbol: null, newSymbol: newType));
+                continue;
+            }
+
+            if (oldType.TypeKind != newType.TypeKind)
+            {
+                rudeEdits.Add($"Changed type kind requires restart: {newType.ToDisplayString()}");
+                continue;
+            }
+
+            var oldBase = oldType.BaseType?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var newBase = newType.BaseType?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            if (!string.Equals(oldBase, newBase, StringComparison.Ordinal)
+                || !InterfaceListsEqual(oldType.Interfaces, newType.Interfaces))
+            {
+                rudeEdits.Add($"Changed base type or interface list requires restart: {newType.ToDisplayString()}");
+                continue;
+            }
+
+            AnalyzeTypeMembers(oldType, newType, edits, rudeEdits);
+        }
+    }
+
+    private static void AnalyzeTypeMembers(
+        INamedTypeSymbol oldType,
+        INamedTypeSymbol newType,
+        List<SemanticEdit> edits,
+        List<string> rudeEdits)
+    {
+        var oldMembers = oldType.GetMembers()
+            .Where(static m => !m.IsImplicitlyDeclared && m is not INamedTypeSymbol)
+            .ToDictionary(GetMemberKey, StringComparer.Ordinal);
+
+        var newMembers = newType.GetMembers()
+            .Where(static m => !m.IsImplicitlyDeclared && m is not INamedTypeSymbol)
+            .ToDictionary(GetMemberKey, StringComparer.Ordinal);
+
+        foreach (var (key, oldMember) in oldMembers)
+        {
+            if (!newMembers.ContainsKey(key))
+                rudeEdits.Add($"Removed member requires restart: {oldMember.ToDisplayString()}");
+        }
+
+        foreach (var (key, newMember) in newMembers)
+        {
+            if (!oldMembers.TryGetValue(key, out var oldMember))
+            {
+                if (newMember is IMethodSymbol { MethodKind: MethodKind.StaticConstructor })
+                {
+                    rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {newMember.ToDisplayString()}");
+                    continue;
+                }
+
+                if (newMember is IFieldSymbol { IsStatic: true } field && HasFieldInitializer(field))
+                {
+                    rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {field.ToDisplayString()}");
+                    continue;
+                }
+
+                edits.Add(new SemanticEdit(SemanticEditKind.Insert, oldSymbol: null, newSymbol: newMember));
+                continue;
+            }
+
+            if (newMember is IFieldSymbol newField && oldMember is IFieldSymbol oldField)
+            {
+                if (newField.IsStatic && !FieldInitializerSyntaxEquals(oldField, newField))
+                {
+                    rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {newField.ToDisplayString()}");
+                }
+
+                continue;
+            }
+
+            if (newMember is IMethodSymbol newMethod && oldMember is IMethodSymbol oldMethod)
+            {
+                if (MethodSyntaxEquals(oldMethod, newMethod))
+                    continue;
+
+                if (newMethod.MethodKind == MethodKind.StaticConstructor)
+                {
+                    rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {newMethod.ToDisplayString()}");
+                    continue;
+                }
+
+                var syntaxMap = BuildSyntaxMap(oldMethod, newMethod);
+                edits.Add(new SemanticEdit(SemanticEditKind.Update, oldMethod, newMethod, syntaxMap));
+            }
+            else if (newMember is IPropertySymbol newProp && oldMember is IPropertySymbol oldProp)
+            {
+                if (newProp.GetMethod is not null && oldProp.GetMethod is not null
+                    && !MethodSyntaxEquals(oldProp.GetMethod, newProp.GetMethod))
+                {
+                    edits.Add(new SemanticEdit(
+                        SemanticEditKind.Update,
+                        oldProp.GetMethod,
+                        newProp.GetMethod,
+                        BuildSyntaxMap(oldProp.GetMethod, newProp.GetMethod)));
+                }
+
+                if (newProp.SetMethod is not null && oldProp.SetMethod is not null
+                    && !MethodSyntaxEquals(oldProp.SetMethod, newProp.SetMethod))
+                {
+                    edits.Add(new SemanticEdit(
+                        SemanticEditKind.Update,
+                        oldProp.SetMethod,
+                        newProp.SetMethod,
+                        BuildSyntaxMap(oldProp.SetMethod, newProp.SetMethod)));
+                }
+            }
+        }
+    }
+
+    private static Dictionary<string, INamedTypeSymbol> CollectNamedTypes(INamespaceSymbol root)
+    {
+        var result = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+        VisitNamespace(root, result);
+        return result;
+    }
+
+    private static void VisitNamespace(INamespaceSymbol ns, Dictionary<string, INamedTypeSymbol> result)
+    {
+        foreach (var type in ns.GetTypeMembers())
+            VisitType(type, result);
+
+        foreach (var childNs in ns.GetNamespaceMembers())
+            VisitNamespace(childNs, result);
+    }
+
+    private static void VisitType(INamedTypeSymbol type, Dictionary<string, INamedTypeSymbol> result)
+    {
+        result[type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "`" + type.Arity] = type;
+        foreach (var nested in type.GetTypeMembers())
+            VisitType(nested, result);
+    }
+
+    private static string GetMemberKey(ISymbol member) => member switch
+    {
+        IMethodSymbol m => $"M:{m.Name}`{m.Arity}({string.Join(",", m.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)))})",
+        IPropertySymbol p => $"P:{p.Name}[{string.Join(",", p.Parameters.Select(param => param.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)))}]",
+        IFieldSymbol f => $"F:{f.Name}",
+        IEventSymbol e => $"E:{e.Name}",
+        _ => $"{member.Kind}:{member.Name}",
+    };
+
+    private static bool InterfaceListsEqual(ImmutableArray<INamedTypeSymbol> left, ImmutableArray<INamedTypeSymbol> right)
+    {
+        if (left.Length != right.Length)
+            return false;
+
+        for (var i = 0; i < left.Length; i++)
+        {
+            var leftName = left[i].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var rightName = right[i].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            if (!string.Equals(leftName, rightName, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasFieldInitializer(IFieldSymbol field)
+    {
+        foreach (var syntaxRef in field.DeclaringSyntaxReferences)
+        {
+            if (syntaxRef.GetSyntax() is VariableDeclaratorSyntax { Initializer: not null })
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool FieldInitializerSyntaxEquals(IFieldSymbol oldField, IFieldSymbol newField)
+    {
+        var oldInit = oldField.DeclaringSyntaxReferences
+            .Select(static r => (r.GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.ToFullString())
+            .FirstOrDefault();
+        var newInit = newField.DeclaringSyntaxReferences
+            .Select(static r => (r.GetSyntax() as VariableDeclaratorSyntax)?.Initializer?.ToFullString())
+            .FirstOrDefault();
+
+        return string.Equals(oldInit, newInit, StringComparison.Ordinal);
+    }
+
+    private static bool MethodSyntaxEquals(IMethodSymbol oldMethod, IMethodSymbol newMethod)
+    {
+        var oldSyntax = oldMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        var newSyntax = newMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        if (oldSyntax is null || newSyntax is null)
+            return false;
+
+        return SyntaxFactory.AreEquivalent(oldSyntax, newSyntax);
+    }
+
+    private static Func<SyntaxNode, SyntaxNode?>? BuildSyntaxMap(IMethodSymbol oldMethod, IMethodSymbol newMethod)
+    {
+        var oldRoot = oldMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        var newRoot = newMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        if (oldRoot is null || newRoot is null)
+            return null;
+
+        var oldLambdas = oldRoot.DescendantNodes().Where(static n => n is AnonymousFunctionExpressionSyntax).ToList();
+        var newLambdas = newRoot.DescendantNodes().Where(static n => n is AnonymousFunctionExpressionSyntax).ToList();
+
+        var map = new Dictionary<SyntaxNode, SyntaxNode>();
+        var pairCount = Math.Min(oldLambdas.Count, newLambdas.Count);
+        for (var i = 0; i < pairCount; i++)
+            map[newLambdas[i]] = oldLambdas[i];
+
+        return node => map.TryGetValue(node, out var oldNode) ? oldNode : null;
+    }
+
+    private static IReadOnlyList<MetadataReference> BuildMetadataReferences(IReadOnlyList<string> referencePaths)
+    {
+        var refs = new List<MetadataReference>(referencePaths.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var path in referencePaths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+
+            var fullPath = Path.GetFullPath(path);
+            if (!seen.Add(fullPath) || !File.Exists(fullPath))
+                continue;
+
+            refs.Add(MetadataReference.CreateFromFile(fullPath));
+        }
+
+        return refs;
+    }
+
+    private static EditAndContinueMethodDebugInformation ReadEncMethodDebugInfo(
+        MetadataReader pdbReader,
+        MethodDefinitionHandle methodHandle)
+    {
+        var localSlots = ImmutableArray<byte>.Empty;
+        var lambdas = ImmutableArray<byte>.Empty;
+        var stateMachineStates = ImmutableArray<byte>.Empty;
+
+        foreach (var cdiHandle in pdbReader.GetCustomDebugInformation(methodHandle))
+        {
+            var cdi = pdbReader.GetCustomDebugInformation(cdiHandle);
+            var kind = pdbReader.GetGuid(cdi.Kind);
+
+            if (kind == EncLocalSlotMapGuid)
+                localSlots = pdbReader.GetBlobContent(cdi.Value);
+            else if (kind == EncLambdaAndClosureMapGuid)
+                lambdas = pdbReader.GetBlobContent(cdi.Value);
+            else if (kind == EncStateMachineStateMapGuid)
+                stateMachineStates = pdbReader.GetBlobContent(cdi.Value);
+        }
+
+        return EditAndContinueMethodDebugInformation.Create(localSlots, lambdas, stateMachineStates);
+    }
+
+    private static StandaloneSignatureHandle ReadLocalSignature(
+        ImmutableArray<byte> dllBytes,
+        MethodDefinitionHandle methodHandle)
+    {
+        using var peReader = new PEReader(dllBytes);
+        var mdReader = peReader.GetMetadataReader();
+        var methodDef = mdReader.GetMethodDefinition(methodHandle);
+        if (methodDef.RelativeVirtualAddress == 0)
+            return default;
+
+        var body = peReader.GetMethodBody(methodDef.RelativeVirtualAddress);
+        return body.LocalSignature;
+    }
+
+    private void DisposeMetadata()
+    {
+        _pdbProvider?.Dispose();
+        _pdbProvider = null;
+        _moduleMetadata?.Dispose();
+        _moduleMetadata = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        DisposeMetadata();
+        _currentBaseline = null;
+        _currentCompilation = null;
+    }
+}

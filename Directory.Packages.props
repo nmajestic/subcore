@@ -14,6 +14,7 @@
     <PackageVersion Include="ICSharpCode.Decompiler" Version="11.3.0.10298" />
     <PackageVersion Include="Krafs.Rimworld.Ref" Version="1.7.5028" />
     <PackageVersion Include="Lib.Harmony" Version="$(HarmonyVersion)" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
