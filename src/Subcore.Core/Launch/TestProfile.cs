@@ -75,6 +75,8 @@ public sealed partial class TestProfile
         var prefs = ReadPrefs(file) ?? new XElement("PrefsData");
         prefs.SetElementValue("devMode", "True");
         prefs.SetElementValue("runInBackground", "True");
+        // Test games start often, and usually without a window, so they should not make a sound.
+        prefs.SetElementValue("volumeMaster", "0");
         Save(file, prefs);
     }
 

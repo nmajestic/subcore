@@ -70,6 +70,7 @@ public class TestProfileTests
               <volumeGame>0.3</volumeGame>
               <devMode>True</devMode>
               <runInBackground>True</runInBackground>
+              <volumeMaster>0</volumeMaster>
             </PrefsData>
             """));
     }
@@ -137,16 +138,18 @@ public class TestProfileTests
         // Field 5 is the process group, and field 6 the session.
         Start($"""
             echo "$PWD $EXTRA" $(cut -d' ' -f5,6 /proc/$$/stat) > "{report}.new"
-            readlink /proc/$$/fd/* >> "{report}.new"
             mv "{report}.new" "{report}"
             exec sleep 60
             """, game);
-
         Assert.That(() => File.Exists(report), Is.True.After(5000, 20));
-        Assert.That(File.ReadAllLines(report), Is.EqualTo(new[]
+
+        // Read from outside, because a shell opens files of its own while it runs a command.
+        var files = new DirectoryInfo($"/proc/{_game}/fd").GetFiles().OrderBy(file => file.Name).Select(file => file.LinkTarget);
+        using (Assert.EnterMultipleScope())
         {
-            $"{game} ünicode with spaces {_game} {_game}", "/dev/null", "/dev/null", "/dev/null", $"{_profile.Root}.lock",
-        }));
+            Assert.That(File.ReadAllLines(report), Is.EqualTo(new[] { $"{game} ünicode with spaces {_game} {_game}" }));
+            Assert.That(files, Is.EqualTo(new[] { "/dev/null", "/dev/null", "/dev/null", $"{_profile.Root}.lock" }));
+        }
     }
 
     [Test]
