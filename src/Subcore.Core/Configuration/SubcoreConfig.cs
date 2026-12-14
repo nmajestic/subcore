@@ -20,6 +20,12 @@ public sealed record SubcoreConfig
     /// <summary>Test setups by name. Each one runs in a <see cref="TestProfile"/> of its own.</summary>
     public IReadOnlyDictionary<string, ProfileConfig> Profiles { get; init => field = value ?? field; } = new Dictionary<string, ProfileConfig>();
 
+    /// <summary>Explicit executable path for <c>subcore-mcp</c>, overriding auto-resolution.</summary>
+    public string? McpCommand { get; init; }
+
+    /// <summary>Per-host path overrides for <c>subcore install</c> and <c>subcore doctor</c>.</summary>
+    public HostOverridesConfig? Hosts { get; init; }
+
     /// <summary>
     /// The setup with this name. An unknown name is an error, so a typo cannot silently run without
     /// the extra mods. Only the default profile works without being in the file.
@@ -46,4 +52,21 @@ public sealed record ProfileConfig
 {
     /// <summary>Package ids of mods to load on top of the one under test.</summary>
     public IReadOnlyList<string> Mods { get; init => field = value ?? field; } = [];
+}
+
+/// <summary>Per-host path overrides in <c>config.json</c>.</summary>
+public sealed record HostOverridesConfig
+{
+    public HostOverride? ClaudeCode { get; init; }
+    public HostOverride? ClaudeDesktop { get; init; }
+    public HostOverride? AntigravityApp { get; init; }
+    public HostOverride? AntigravityCli { get; init; }
+}
+
+/// <summary>Explicit binary, plugin directory, or config file override for one host.</summary>
+public sealed record HostOverride
+{
+    public string? Binary { get; init; }
+    public string? PluginDir { get; init; }
+    public string? ConfigFile { get; init; }
 }

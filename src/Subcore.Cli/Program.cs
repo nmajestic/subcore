@@ -9,6 +9,7 @@ ModCommands.AddTo(root);
 root.Subcommands.Add(LogCommand.Create());
 root.Subcommands.Add(StopCommand.Create());
 root.Subcommands.Add(ConfigCommand.Create());
+root.Subcommands.Add(InstallCommand.Create());
 
 var command = root.Parse(args);
 try
