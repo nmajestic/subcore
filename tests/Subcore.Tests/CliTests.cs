@@ -66,14 +66,40 @@ public class CliTests
         Assert.That(json.GetProperty("error").GetString(), Does.Contain("--wrong"));
     }
 
+    [Test]
+    public void Log_errors_have_their_own_exit_code()
+    {
+        Write("subcore/profiles/default/subcore-run.json", """{"Mod":"test.mod","Mods":[{"PackageId":"test.mod","Name":"Test Mod","Root":"/mods/Test"}]}""");
+        // A log older than its run is ignored, so the run has to be older than this made-up date.
+        File.SetLastWriteTimeUtc(Path.Combine(_temp, "subcore/profiles/default/subcore-run.json"), new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Write("subcore/profiles/default/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Logs/Player.log", """
+            Started:   2030-01-02 10:00:00.000 -08:00
+
+            2030-01-02 10:00:01.000 ERROR [Verse] [Test Mod] Made-up error
+            2030-01-02 10:00:02.000 ERROR [Verse] Another made-up error
+            2030-01-02 10:00:03.000  INFO Log closed.
+            """);
+
+        var (exitCode, output) = Run("log", "--mod", "TEST MOD", "--json");
+
+        var json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(4));
+            Assert.That(json.GetProperty("state").GetString(), Is.EqualTo("closed_cleanly"));
+            Assert.That(json.GetProperty("items").EnumerateArray().Single().GetProperty("message").GetString(), Is.EqualTo("[Test Mod] Made-up error"));
+        }
+    }
+
     private (int ExitCode, string Output) Run(params string[] args)
     {
         var start = new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "subcore.dll"), .. args])
         {
             RedirectStandardOutput = true,
         };
-        // Keeps the user's own config file out of the tests.
+        // Keeps the user's own config file and test games out of the tests.
         start.Environment["XDG_CONFIG_HOME"] = _temp;
+        start.Environment["XDG_CACHE_HOME"] = _temp;
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
