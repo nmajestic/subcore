@@ -18,11 +18,15 @@ internal static class DetachedProcess
     // Larger than the C library's structs, which it treats as opaque.
     private const int StructSize = 1024;
 
+    private const int DoNotWait = 1;
+
+    private static readonly List<int> Started = [];
+
     /// <summary>
     /// Returns the process id, which is also the id of the program's own process group. The program
     /// gets no input, its output is dropped, and the only other file it has open is
     /// <paramref name="shared"/>. While Subcore is still running, a program that has ended stays
-    /// behind as a zombie, so a process id that exists does not mean the program is still alive.
+    /// behind as a zombie until the next one is started, so a process id that exists does not mean the program is still alive.
     /// </summary>
     /// <param name="environment">Variables to set on top of Subcore's own.</param>
     public static int Start(
@@ -55,8 +59,13 @@ internal static class DetachedProcess
 
             string?[] argv = [file, .. args, null];
             string?[] envp = [.. variables.Select(variable => $"{variable.Key}={variable.Value}"), null];
-            Check(posix_spawn(out var pid, file, actions, attributes, argv, envp));
-            return pid;
+            lock (Started)
+            {
+                Started.RemoveAll(ended => waitpid(ended, IntPtr.Zero, DoNotWait) != 0);
+                Check(posix_spawn(out var pid, file, actions, attributes, argv, envp));
+                Started.Add(pid);
+                return pid;
+            }
         }
         finally
         {
@@ -81,6 +90,9 @@ internal static class DetachedProcess
         byte[] attributes,
         [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPStr)] string?[] argv,
         [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPStr)] string?[] envp);
+
+    [DllImport("libc")]
+    private static extern int waitpid(int pid, IntPtr status, int options);
 
     [DllImport("libc")]
     private static extern int posix_spawn_file_actions_init([In, Out] byte[] actions);

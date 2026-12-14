@@ -48,6 +48,7 @@ internal static class ModCommands
             (args, tasks) => tasks.Package(build: !args.GetValue(NoBuild), test: !args.GetValue(NoTest))));
 
         root.Subcommands.Add(DeployCommand.Create());
+        root.Subcommands.Add(LaunchCommand.Create());
     }
 
     public static Option<bool> Flag(string name, string description) => new(name) { Description = description };

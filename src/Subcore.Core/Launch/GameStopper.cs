@@ -41,17 +41,18 @@ public static class GameStopper
     /// because that would stop it from writing its crash report. Dispose the <see cref="ProfileLock"/>
     /// first, or the profile never becomes free.
     /// </summary>
+    /// <param name="onlyPid">Do nothing when the profile has another game than this one by now.</param>
     /// <param name="exitTimeout">How long the game may take to close before it is killed.</param>
     /// <param name="crashTimeout">How long a crashed game may take to write its report.</param>
     /// <param name="startTimeout">How long to wait for a game that is just being started.</param>
     public static StopResult Stop(
-        TestProfile profile, TimeSpan? exitTimeout = null, TimeSpan? crashTimeout = null, TimeSpan? startTimeout = null)
+        TestProfile profile, int? onlyPid = null, TimeSpan? exitTimeout = null, TimeSpan? crashTimeout = null, TimeSpan? startTimeout = null)
     {
-        if (WaitForGame(profile, startTimeout ?? StartTimeout) is not { } pid)
+        if (onlyPid is not null && profile.GamePid != onlyPid)
+            return new StopResult(StopOutcome.NotRunning, null);
+        if (WaitForGame(profile, startTimeout ?? StartTimeout) is not { } pid || pid != (onlyPid ?? pid))
             return new StopResult(StopOutcome.NotRunning, null);
 
-        // The lock file was last written when the game started.
-        var started = File.GetLastWriteTimeUtc(profile.LockFile);
         var exitLimit = exitTimeout ?? ExitTimeout;
 
         var crashed = HasCrashed();
@@ -65,7 +66,7 @@ public static class GameStopper
         if (crashed)
         {
             // The crash handler holds the lock too, so once that is free the report is complete.
-            if (WaitUntil(() => HasEnded() || FindReport() is not null, crashTimeout ?? CrashTimeout))
+            if (WaitUntil(() => HasEnded() || FindReport(profile) is not null, crashTimeout ?? CrashTimeout))
                 WaitUntil(HasEnded, exitLimit);
         }
 
@@ -79,23 +80,26 @@ public static class GameStopper
         }
 
         return crashed
-            ? new StopResult(StopOutcome.Crashed, FindReport(), killed)
+            ? new StopResult(StopOutcome.Crashed, FindReport(profile), killed)
             : new StopResult(killed ? StopOutcome.Forced : StopOutcome.Normal, null);
 
         // Asks for the lock, not for the process. An ended game is a zombie while its starter runs.
         bool HasEnded() => profile.GamePid != pid;
 
         // Only an unhandled exception is logged. A crash in native code just starts the handler.
-        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || LogHasCrash(profile.PlayerLog, pid) || FindReport() is not null;
+        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || LogHasCrash(profile, pid) || FindReport(profile) is not null;
+    }
 
-        string? FindReport()
-        {
-            // An unfinished report ends in .zip.tmp.
-            var folder = new DirectoryInfo(Path.Combine(profile.DataFolder, "Crashes"));
-            return !folder.Exists ? null : folder.GetFiles("*.zip")
-                .Where(file => file.LastWriteTimeUtc >= started)
-                .MaxBy(file => file.LastWriteTimeUtc)?.FullName;
-        }
+    /// <summary>The report of a crash since a game was last started in this profile, if there is one.</summary>
+    internal static string? FindReport(TestProfile profile)
+    {
+        // The lock file was last written when the game started.
+        var started = File.GetLastWriteTimeUtc(profile.LockFile);
+        // An unfinished report ends in .zip.tmp.
+        var folder = new DirectoryInfo(Path.Combine(profile.DataFolder, "Crashes"));
+        return !folder.Exists ? null : folder.GetFiles("*.zip")
+            .Where(file => file.LastWriteTimeUtc >= started)
+            .MaxBy(file => file.LastWriteTimeUtc)?.FullName;
     }
 
     /// <summary>The game's process id, or null when the profile is free.</summary>
@@ -109,9 +113,11 @@ public static class GameStopper
         return pid;
     }
 
-    private static bool LogHasCrash(string log, int pid)
+    private static bool LogHasCrash(TestProfile profile, int pid)
     {
-        if (!File.Exists(log))
+        // An earlier game can have had the same process id. The lock file was written when this one started.
+        var log = profile.PlayerLog;
+        if (!File.Exists(log) || File.GetLastWriteTimeUtc(log) < File.GetLastWriteTimeUtc(profile.LockFile))
             return false;
 
         // The game has the log open for writing.

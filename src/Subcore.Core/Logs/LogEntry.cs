@@ -28,6 +28,12 @@ public sealed record LogEntry(
     /// <summary>The name of the file the entry comes from.</summary>
     public string Source { get; init; } = "";
 
+    /// <summary>
+    /// The message with the private details still in it. Only for recognising Subcore's own markers,
+    /// because a package id can contain the machine's name. Never show it.
+    /// </summary>
+    internal string RawMessage { get; init; } = "";
+
     /// <summary>The run went wrong here, so what follows is missing or only a consequence.</summary>
     public bool IsRootCause { get; init; }
 

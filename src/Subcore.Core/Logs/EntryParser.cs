@@ -39,6 +39,7 @@ internal sealed partial class EntryParser(ModIndex mods, string source)
             ranked)
         {
             Source = source,
+            RawMessage = text,
             IsRootCause = isReset || raw.Category == "Crash"
                 || text.StartsWith("Reached max messages limit", StringComparison.Ordinal),
         };

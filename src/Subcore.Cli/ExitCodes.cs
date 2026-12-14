@@ -14,7 +14,7 @@ internal static class ExitCodes
     /// <summary>The mod does not build.</summary>
     public const int BuildFailed = 2;
 
-    /// <summary>The game did not start, or did not finish loading. Reserved for the commands that launch it.</summary>
+    /// <summary>The game did not start, did not finish loading, or crashed while <c>launch --wait</c> watched it.</summary>
     public const int LaunchFailed = 3;
 
     /// <summary>The log of a test game has errors of the mod under test, or the game crashed or failed to load the mods.</summary>
