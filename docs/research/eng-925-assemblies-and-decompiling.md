@@ -52,7 +52,7 @@ The `WaylithClr.*` keys are switches in Ludeon's runtime fork. The ones that mat
 | Setting | Value | What it means for Subcore |
 |---|---|---|
 | `WaylithClr.AssemblyNameRedirects` | `UnityEngine*`, `Unity.*`, `Assembly-CSharp-firstpass` → `UnityStubs`; `Unity.Newtonsoft.Json` → (empty); four prepatcher assembly names → `RimWorldWaylith.PrepatcherCompat` | References that mods built for 1.6 make to `UnityEngine.*` are redirected to `UnityStubs`, which is what lets those binaries load. **Indexing:** a reference to `UnityEngine.CoreModule` in a mod must resolve to `UnityStubs` in the symbol graph, or cross-references from older mods break. Subcore should read this key, not hard-code it. |
-| `WaylithClr.JitPatchableAssemblies` | `Assembly-CSharp` | Only `Assembly-CSharp` is guaranteed patchable. Together with `JitNoInlinePatchableIntoDynamicMethods`, this suggests methods there are kept from being inlined so Harmony patches stick. Patches on `UnityStubs` or `Waylith` methods may silently miss inlined call sites. *Inference, not tested:* ENG-928 and ENG-968 should confirm it. |
+| `WaylithClr.JitPatchableAssemblies` | `Assembly-CSharp` | Only `Assembly-CSharp` is guaranteed patchable. Together with `JitNoInlinePatchableIntoDynamicMethods`, this suggests methods there are kept from being inlined so Harmony patches stick. Patches on `UnityStubs` or `Waylith` methods may silently miss inlined call sites. *Inference, not tested:* ENG-968 owns confirming it (ENG-928 did not test it, and ENG-929 could not answer it without the game). |
 | `System.Reflection.Metadata.MetadataUpdater.IsSupported` | `false` | **Ignored by the game's runtime.** ENG-930 found that `MetadataUpdater.IsSupported` is `true` in game and Edit-and-Continue updates apply. See [ENG-930](eng-930-hot-reload.md#edit-and-continue-works-in-the-game). |
 | `WaylithClr.FieldInjection` (+ `FieldInjectionGCDescReserve: 4`) | `true` | The runtime can add fields to loaded types. Fields that mods inject will not appear in the decompiled game and must be indexed from the mod side. |
 | `WaylithClr.LaxAssemblyBinding`, `LaxTypeRefResolution`, `LaxMemberSignatures`, `LaxCallvirt`, `LaxInterfaceDispatch`, `LaxPrivateFieldNames`, `LaxInheritedFieldRefs`, `SkipAccessChecks`, `MissingAssemblyTypeLoadException` | `true` | The runtime tolerates references that a stock CLR rejects, including access to private members. A mod that loads in-game can still fail `dotnet build`, and the other way round. Subcore's static checks (ENG-963, ENG-968) must not assume stock CLR rules. |
@@ -120,8 +120,10 @@ A 1.7 mod is an SDK-style class library targeting `net10.0`. The old `net472` / 
 `UnityEngine.dll` references are gone. The game redirects `UnityEngine*` to `UnityStubs` at
 load time, so old binaries still load. New builds should reference `UnityStubs` directly.
 
-Both projects assume the layout from the game's `ModUpdating.txt`: the project at
-`YourMod/Source/<Project>/<Project>.csproj`, building into `YourMod/Assemblies/`. Both were built
+Both projects put the project at `YourMod/Source/<Project>/<Project>.csproj` and build into
+`YourMod/1.7/Assemblies/`. The game's `ModUpdating.txt` shows `YourMod/Assemblies/`, but a DLL there
+loads for every game version ([ENG-924](eng-924-install-and-mod-layout.md#where-assemblies-go)).
+The builds below were originally run with the `Assemblies/` output; only the path changed. Both were built
 successfully on 2026-12-14 with the .NET 10.0.116 SDK. The test mod subclasses `Verse.Mod`,
 overrides `DoSettingsWindowContents(UnityEngine.Rect)` and adds a `ThingComp`; the option A
 build also declared a Harmony postfix against `Lib.Harmony.Ref`.
@@ -133,7 +135,7 @@ build also declared a Harmony postfix against `Lib.Harmony.Ref`.
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <OutputPath>../../Assemblies</OutputPath>
+    <OutputPath>../../1.7/Assemblies</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
@@ -155,7 +157,7 @@ installed game.
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <OutputPath>../../Assemblies</OutputPath>
+    <OutputPath>../../1.7/Assemblies</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Default Steam path on Linux; override with -p:RimWorldDir=... -->
     <RimWorldDir Condition="'$(RimWorldDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/RimWorld</RimWorldDir>
@@ -188,8 +190,8 @@ runtime. This was not tested in game. At build time, reference
 1. **The reference package trails Steam's unstable branch.** Stable `Krafs.Rimworld.Ref` 1.7.5028 matches the current stable game, but `-unstable` builds up to `1.7.5037-unstable` already exist. A mod pinned to a stable package that calls an API only on the unstable branch builds locally (option B) and fails in CI (option A), or the other way round. Mitigation for ENG-985 (`new`) and ENG-1009 (CI): pin the package to the game build in `Version.txt`, and have `subcore doctor` warn when they differ. Avoid floating `1.7.*-*`, which silently pulls unstable builds.
 2. **The package is a single-maintainer community project.** Built-in templates should fall back to option B when the package for the installed build is missing, not fail.
 3. **The runtime is a Ludeon fork** (`10.0.15-waylithclr.dev`) with lax binding and access checks. Static analysis that assumes stock CLR rules will report false errors. Tracked by ENG-963 and ENG-968.
-4. **Patchability is scoped to `Assembly-CSharp`.** Not yet tested in game: see ENG-928 and ENG-968.
-5. **No hot reload via metadata updates** (`MetadataUpdater.IsSupported: false`). This is input to ENG-930.
+4. **Patchability is scoped to `Assembly-CSharp`.** Not yet tested in game: ENG-968 owns it.
+5. ~~No hot reload via metadata updates (`MetadataUpdater.IsSupported: false`).~~ **Superseded:** ENG-930 found that the game's runtime ignores this switch and Edit-and-Continue updates apply in game. See [ENG-930](eng-930-hot-reload.md#edit-and-continue-works-in-the-game).
 6. **One Waylith method does not decompile.** The indexer must accept error bodies without failing the run (ENG-951).
 
 ## How to reproduce

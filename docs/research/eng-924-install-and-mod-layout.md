@@ -287,8 +287,9 @@ The `-savedatafolder=<path>` switch moves `Config` and `Saves`, but **not** `Log
 switch set (see [ENG-926](eng-926-logs-and-config.md#paths)). The game uses the value as given,
 so a relative path depends on the working directory, not on the game folder as `Readme.txt`
 claims. Subcore's test launches (ENG-936, ENG-939) should instead set `XDG_CONFIG_HOME` to a
-throwaway folder, which moves everything at once, so they never touch the player's real mod
-list, saves or log.
+folder of their own, which moves everything at once, so they never touch the player's real mod
+list, saves or log. Reuse one such folder per test setup rather than a new one each run: it
+keeps the game's caches warm ([findings](../findings/v0.1.0.md#9-a-throwaway-profile-per-run-or-one-per-test-setup)).
 
 Subfolders on the test machine: `Config` (`ModsConfig.xml`, `Prefs.xml` and others), `Saves`,
 `Scenarios`, `Xenotypes`, `Logs`, `Crashes`, `ShaderCache`, `TextureCache`, `HardwareProfile`,

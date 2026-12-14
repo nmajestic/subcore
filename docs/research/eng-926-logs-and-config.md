@@ -57,7 +57,9 @@ Neither exists in 1.7.
 - **Isolated test runs** (ENG-927, ENG-936, ENG-939) must set `XDG_CONFIG_HOME` to a
   per-run folder. That isolates logs, mod list, prefs, saves and crashes in one move, and
   never touches the user's real `ModsConfig.xml`. `-savedatafolder` alone is not enough,
-  because the log would still land in the user's real `Player.log`.
+  because the log would still land in the user's real `Player.log`. One folder per test
+  setup, reused across runs, is enough and keeps caches warm
+  ([findings](../findings/v0.1.0.md#9-a-throwaway-profile-per-run-or-one-per-test-setup)).
 - **`-mod=` ignores Workshop mods.** A test run that needs a Workshop dependency (Harmony, in
   practice) cannot get it through `-mod=`. Either write a `ModsConfig.xml` into the isolated
   `<ROOT>/Config/` or make sure the dependency is in `<install>/Mods/`.

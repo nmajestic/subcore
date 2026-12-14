@@ -41,7 +41,7 @@ result   ok
 | Quick test map | **`-quicktest`** goes straight to a small generated colony map. Dev mode is **not** required. |
 | Dev mode | `<devMode>True</devMode>` in `<ROOT>/Config/Prefs.xml`. There is no flag for it. |
 | Log path | No flag works. `-logfile` is ignored and `-savedatafolder` does not move the log ([ENG-926](eng-926-logs-and-config.md)). Only `XDG_CONFIG_HOME` moves it. |
-| Isolating a test run | **Set `XDG_CONFIG_HOME` to a per-run folder.** That moves config, mod list, saves, logs, crashes and the game's own caches together. `-savedatafolder=` moves only config and saves, so two runs would share one `Player.log`. |
+| Isolating a test run | **Set `XDG_CONFIG_HOME` to a Subcore profile folder**, one per test setup and reused across runs (see [Load times](#load-times)). That moves config, mod list, saves, logs, crashes and the game's own caches together. `-savedatafolder=` moves only config and saves, so two runs would share one `Player.log`. |
 | Setting the mod list | **Write `ModsConfig.xml` into the isolated profile.** `-mod=` also works, but only for mods in `<game>/Mods`: it skips Workshop mods with a warning. List the expansions in **release order**, or `-quicktest` fails. |
 | Minimised, hidden, headless | `-NoWindow` hides the window and still renders on the GPU. `-Headless` starts no graphics device. There is no minimise or no-focus flag; `-NoWindow` covers that need. |
 | Software Vulkan (lavapipe) | **Works.** With only Mesa's software driver visible ([setup](#running-without-a-gpu)), the game picked `llvmpipe`, used its lowest graphics tier, and reached the map in 27.2 s fresh and 17.4 s warm, with 0 errors. The rendered picture was not checked. |

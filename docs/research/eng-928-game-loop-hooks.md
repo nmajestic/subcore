@@ -107,7 +107,8 @@ Findings that Link must design for:
 2. **More than one game can run at once.** During this spike, other test runs launched their own
    game instances on the same machine. A fixed socket path would collide. Put the PID in the path,
    for example `$XDG_RUNTIME_DIR/subcore/link-<pid>.sock`, and let the CLI pick the instance it
-   launched.
+   launched. *Later decision:* the CLI chooses the full path per launch and passes it in
+   `SUBCORE_LINK_SOCKET` ([findings](../findings/v0.1.0.md#8-socket-path)).
 3. **An unhandled exception on a background thread kills the game.** It is a normal .NET process.
    The socket thread must catch everything, and so must every handler.
 4. Use `$XDG_RUNTIME_DIR` (it was `/run/user/1000`) and fall back to `/tmp` if it is unset.
@@ -157,10 +158,12 @@ What this means for Subcore:
    number and time of the last `Update()`. If a request waits more than a few seconds and the
    frame has not moved, Link returns an error such as "the game's main loop is paused, likely
    because its window is not visible".
-3. **Unattended runs** (CI, scenario tests in v0.8.0, parallel agents) need a display the game can
-   always draw to, such as a nested compositor with a headless backend (`gamescope` or
-   `weston`). None was installed on the test machine, so this was **not** tested. ENG-972 must
-   test it before scenario tests rely on it.
+3. **Unattended runs** (CI, scenario tests in v0.8.0, parallel agents) need a game that never
+   has a hidden window. A nested compositor (`gamescope`, `weston`) was considered here but not
+   tested. [ENG-927](eng-927-launch.md) later found that the `-NoWindow` flag (no window, GPU
+   rendering) and the `-Headless` flag (no graphics device) both keep the loop running to a live
+   map, so unattended runs use `-NoWindow`. Whether screenshots work under `-NoWindow` is still
+   open ([findings](../findings/v0.1.0.md#3-unattended-runs-and-the-window-visibility-freeze)).
 
 ## Hazard: overwriting a loaded mod DLL breaks the running game
 
@@ -184,6 +187,11 @@ Rules for Subcore:
 
 ## Launch notes for v0.3.0
 
+> **Superseded by [ENG-927](eng-927-launch.md) and the [v0.1.0 findings](../findings/v0.1.0.md).**
+> `-savedatafolder` moves only `Config/` and `Saves/`: logs and crash reports stay in the
+> player's real config folder, so test runs isolate with `XDG_CONFIG_HOME` instead.
+> The notes below are kept as observed during this spike.
+
 - Running the `RimWorld` binary directly works while the Steam client is running. No launcher is
   needed.
 - `-savedatafolder=<dir>` moves config, saves and caches into `<dir>`, which makes isolated test
@@ -206,7 +214,8 @@ Rules for Subcore:
    completes each request. Everything is caught and returned as a JSON-RPC error.
 4. No Harmony patch is needed for the pump, and none was used in this test. Link does not depend
    on the Harmony mod to reach the main thread.
-5. Socket at `$XDG_RUNTIME_DIR/subcore/link-<pid>.sock`, mode `0600`, stale file removed before
+5. Socket under `$XDG_RUNTIME_DIR/subcore/`, at the path the CLI passes in `SUBCORE_LINK_SOCKET`
+   ([findings](../findings/v0.1.0.md#8-socket-path)), mode `0600`, stale file removed before
    bind, removed again on `AppDomain.ProcessExit`.
 6. The socket thread tracks the last `Update()` frame and time, and fails slow requests with a
    clear "main loop paused" error instead of hanging (see the window visibility hazard).
@@ -218,9 +227,11 @@ Rules for Subcore:
 ## Open questions for later issues
 
 - Whether patches on `UnityStubs` or `Waylith` methods can miss inlined call sites (raised in
-  ENG-925) is a Harmony question. It was not tested here because the pump needs no patch. It
-  belongs to [ENG-929](https://linear.app/nmajestic/issue/ENG-929).
-- Whether a nested headless compositor (`gamescope`, `weston`) lets the game run with no visible
-  window. ENG-972 owns this, because unattended scenario tests depend on it.
+  ENG-925) is a Harmony question. It was not tested here because the pump needs no patch.
+  ENG-929 could not answer it without running the game, so it now belongs to
+  [ENG-968](https://linear.app/nmajestic/issue/ENG-968).
+- ~~Whether a nested headless compositor (`gamescope`, `weston`) lets the game run with no visible
+  window.~~ Answered differently by ENG-927: `-NoWindow` runs the loop with no window at all.
+  Whether screenshots work under `-NoWindow` is now ENG-979's question.
 - Whether keyboard focus alone matters, separate from visibility. In every run where the window
   was visible, the loop ran.
