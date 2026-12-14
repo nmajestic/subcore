@@ -18,6 +18,26 @@ public static class PluginBundle
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    private const string AntigravityLoopFrontmatter = """
+        ---
+        name: loop
+        description: >-
+          Use when testing a RimWorld 1.7 mod, building, deploying, launching RimWorld,
+          or when a mod throws errors, fails to load, or crashes in a test game.
+        disable-slash-command: true
+        ---
+        """;
+
+    private const string ClaudeCodeLoopFrontmatter = """
+        ---
+        name: loop
+        description: >-
+          Use when testing a RimWorld 1.7 mod, building, deploying, launching RimWorld,
+          or when a mod throws errors, fails to load, or crashes in a test game.
+        user-invocable: false
+        ---
+        """;
+
     public static PluginLayout Antigravity(McpServerCommand mcp)
     {
         var manifest = Serialize(new JsonObject
@@ -38,32 +58,17 @@ public static class PluginBundle
             },
         });
 
-        const string agentsMd = """
-            # Subcore
-
-            Subcore RimWorld 1.7 modding tools.
-
-            ## Routing
-
-            - Build, test, deploy, launch, or diagnose mod errors: use the `loop` skill (`subcore_dev`, `subcore_status`, `subcore_log`).
-            - Quick deploy + launch + error report: `/test` command.
-            - Inspect or update paths and profiles: `subcore_config` or `subcore_status`.
-
-            ## Rules
-
-            - Read `subcore_log` summary first; pass `entry_id` only for items needing a full stack.
-            - Poll long operations with `subcore_status(op_id, wait_seconds=15)` instead of tight loops.
-
-            """;
-
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["plugin.json"] = manifest,
             ["mcp_config.json"] = mcpConfig,
-            ["rules/AGENTS.md"] = agentsMd.Replace("\r\n", "\n", StringComparison.Ordinal),
+            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+            ["skills/loop/SKILL.md"] = BuildSkill(AntigravityLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
+            ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
 
-        return new PluginLayout(files, ["skills", "agents"]);
+        return new PluginLayout(files, ["agents"]);
     }
 
     public static PluginLayout ClaudeCode(McpServerCommand mcp)
@@ -92,9 +97,12 @@ public static class PluginBundle
         {
             [".claude-plugin/plugin.json"] = manifest,
             [".mcp.json"] = mcpJson,
+            ["skills/loop/SKILL.md"] = BuildSkill(ClaudeCodeLoopFrontmatter, ReadResource("Subcore.Plugin.skills.loop.body.md")),
+            ["skills/loop/references/dev-loop.md"] = ReadResource("Subcore.Plugin.skills.loop.references.dev-loop.md"),
+            ["skills/test/SKILL.md"] = ReadResource("Subcore.Plugin.skills.test.SKILL.md"),
         };
 
-        return new PluginLayout(files, ["skills"]);
+        return new PluginLayout(files, []);
     }
 
     public static JsonObject CreateServerNode(McpServerCommand mcp)
@@ -211,6 +219,18 @@ public static class PluginBundle
     }
 
     internal static string Serialize(JsonNode node) => node.ToJsonString(WriteJson).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+
+    private static string BuildSkill(string frontmatter, string body) =>
+        frontmatter.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n') + "\n\n" + body;
+
+    private static string ReadResource(string logicalName)
+    {
+        var assembly = typeof(PluginBundle).Assembly;
+        using var stream = assembly.GetManifestResourceStream(logicalName)
+            ?? throw new InvalidOperationException($"Missing embedded plugin resource: {logicalName}");
+        using var reader = new StreamReader(stream, Utf8NoBom);
+        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
 
     private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');
 

@@ -8,6 +8,9 @@ Agentic development kit for RimWorld 1.7 modding on Linux.
   Linux, and how it shapes the rest of the plan. Start here.
 - [Research docs](docs/research/) and [Harmony 3.0 notes](docs/harmony/harmony-3.md): the evidence
   behind the findings, one doc per research issue.
+- [Host registration research](docs/research/eng-943-host-registration.md) and
+  [MCP schema budget](docs/research/eng-945-mcp-schema-budget.md): how Subcore integrates with
+  AI coding hosts and keeps MCP context overhead small.
 
 ## Configuration
 
@@ -330,6 +333,49 @@ The rest depends on the command:
 
 An error that comes before the command starts, such as a wrong command line or a profile that does not
 exist, has only the first three keys.
+
+## AI hosts and MCP
+
+Subcore ships an MCP server (`subcore-mcp`) and native host plugins so AI coding agents can run the
+build, deploy, launch, and log loop directly.
+
+### Installing and checking hosts
+
+| Command | What it does |
+| --- | --- |
+| `subcore install` | Detects installed hosts and registers Subcore plugins and MCP server entries. |
+| `subcore uninstall` | Removes Subcore's plugins and MCP entries cleanly (`--purge` also deletes `~/.config/subcore/config.json`). |
+| `subcore doctor` | Checks detected hosts, install methods, live `subcore-mcp` startup, paths, and prerequisites. |
+
+`subcore install` is idempotent and never overwrites unrelated host settings:
+
+| Host | Where Subcore installs | Notes |
+| --- | --- | --- |
+| Antigravity App & CLI | `~/.gemini/config/plugins/subcore/` | Native plugin with `rules/AGENTS.md`, `loop` skill, and `/test` command. |
+| Claude Code & Claude Desktop (Code tab) | `~/.claude/skills/subcore/` | Native plugin with `loop` skill and `/subcore:test` command. |
+| Claude Desktop (Chat) | `~/.config/Claude/claude_desktop_config.json` | Registers `subcore` under `mcpServers` after creating a timestamped backup. |
+
+Claude Desktop's Cowork tab runs inside a QEMU/KVM VM and cannot launch RimWorld on the host; use
+Claude Code, Claude Desktop's Code tab, Claude Desktop Chat, or Antigravity instead.
+
+### MCP tools, skills, and `/test`
+
+`subcore-mcp` exposes four tools over stdio:
+
+| Tool | Purpose |
+| --- | --- |
+| `subcore_status` | Reports version, resolved paths, active test game, or polls a background `op_id` with `wait_seconds` (up to 15). |
+| `subcore_dev` | Runs `build`, `test`, `format`, `check`, `deploy` (optional `launch=true`), `launch`, `stop`, or `modlist`. |
+| `subcore_log` | Returns the compact error/warning summary from the last test game; pass `entry_id` for one full stack trace. |
+| `subcore_config` | Inspects or updates `game_dir`, `mods_dir`, `projects_dir`, or named test `profiles`. |
+
+- **Background operations & shared state:** `launch`, `deploy(launch=true)`, and C# `deploy` return
+  an `op_id` immediately so the agent can wait via `subcore_status(op_id, wait_seconds=15)`. Active
+  test games are coordinated across CLI and MCP hosts via `$XDG_RUNTIME_DIR/subcore/session.json`.
+- **Starter `loop` skill:** Teaches the agent the `build -> deploy -> launch -> log` workflow and
+  references `references/dev-loop.md` on demand.
+- **`/test` command:** Runs one full `deploy(launch=true)` + log summary round (`/test` in
+  Antigravity, `/subcore:test` in Claude Code, and the `test` MCP Prompt in Claude Desktop Chat).
 
 ## Development
 

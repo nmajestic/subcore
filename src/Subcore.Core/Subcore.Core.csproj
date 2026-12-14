@@ -18,4 +18,11 @@
     <Content Include="../Subcore.Link/1.7/Assemblies/Subcore.Link.dll" Link="link/1.7/Assemblies/Subcore.Link.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Hosts/Content/rules/AGENTS.md" LogicalName="Subcore.Plugin.rules.AGENTS.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/loop/body.md" LogicalName="Subcore.Plugin.skills.loop.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/loop/references/dev-loop.md" LogicalName="Subcore.Plugin.skills.loop.references.dev-loop.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/test/SKILL.md" LogicalName="Subcore.Plugin.skills.test.SKILL.md" />
+  </ItemGroup>
+
 </Project>
