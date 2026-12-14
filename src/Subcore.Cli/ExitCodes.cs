@@ -17,6 +17,6 @@ internal static class ExitCodes
     /// <summary>The game did not start, or did not finish loading. Reserved for the commands that launch it.</summary>
     public const int LaunchFailed = 3;
 
-    /// <summary>The game ran, and its log has errors. Reserved for the commands that read the log.</summary>
+    /// <summary>The log of a test game has errors of the mod under test, or the game crashed or failed to load the mods.</summary>
     public const int LogErrors = 4;
 }
