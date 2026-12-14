@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>subcore.fixture.multiproject</packageId>
+  <name>Subcore Fixture: Multi-Project</name>
+  <author>Subcore</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Test fixture. Three shipped assemblies (Api, Core and the mod) and a test project.</description>
+</ModMetaData>

@@ -1,0 +1,17 @@
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.2.0-dev</Version>
+    <IsPackable>false</IsPackable>
+    <!--
+      The SDK reads the git repo to stamp commit ids, and fails on this repo's SHA-256 format.
+      EnableSourceLink=false is not enough: the query runs before that setting is checked.
+    -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
+</Project>

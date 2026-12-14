@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The shared logic. The CLI and the MCP server are thin front ends over this project. -->
+
+</Project>

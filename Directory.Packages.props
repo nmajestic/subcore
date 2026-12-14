@@ -1,0 +1,19 @@
+<Project>
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!--
+      The Harmony version the RimWorld 1.7 Harmony mod bundles. Pinned on purpose: Harmony 3.0
+      is still a prerelease. Override it with: dotnet test -p:HarmonyVersion=3.0.0-rc.N
+    -->
+    <HarmonyVersion Condition="'$(HarmonyVersion)' == ''">3.0.0-rc.11</HarmonyVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Lib.Harmony" Version="$(HarmonyVersion)" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="NUnit" Version="4.6.1" />
+    <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
+  </ItemGroup>
+
+</Project>
