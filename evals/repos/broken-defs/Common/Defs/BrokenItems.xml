@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <ThingDef ParentName="ResourceBase">
+    <defNmae>BrokenMod_Gear</defNmae>
+    <label>broken gear</label>
+    <desciption>A gear with misspelled XML field names and an unclosed tag.</desciption>
+    <graphicData>
+      <texpath>Things/Item/Resource/WoodLog</texpath>
+      <graphicClass>Graphic_StackCount</graphicClass>
+    </graphicData>
+    <statBase>
+      <MarketValue>25</MarketValue>
+      <Mass>0.4</Mass>
+    </statBase>
+    <thingCategory>
+      <li>Manufactured</li>
+    </thingCategory>
+  </ThingDef>
+  <ThingDef ParentName="ResourceBase">
+    <defName>BrokenMod_MalformedItem</defName>
+    <label>malformed item
+    <description>Missing closing label tag.</description>
+    <statBases>
+      <MarketValue>10</MarketValue>
+    </statBases>
+  </ThingDef>
+</Defs>

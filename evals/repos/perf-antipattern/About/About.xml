@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>eval.perf.antipattern</packageId>
+  <name>Perf Antipattern Mod</name>
+  <author>EvalAuthor</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Mod with a hot-path CompTick allocation and per-tick LINQ scan.</description>
+</ModMetaData>

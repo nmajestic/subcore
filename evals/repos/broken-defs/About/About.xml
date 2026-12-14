@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>eval.broken.defs</packageId>
+  <name>Broken Defs Mod</name>
+  <author>EvalAuthor</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Mod with broken XML defs and bad field names to diagnose and fix.</description>
+</ModMetaData>

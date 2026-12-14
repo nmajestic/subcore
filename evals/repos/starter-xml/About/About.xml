@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>eval.starter.xml</packageId>
+  <name>Starter XML Mod</name>
+  <author>EvalAuthor</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>Minimal RimWorld 1.7 XML-only starter mod for evaluation tasks.</description>
+</ModMetaData>

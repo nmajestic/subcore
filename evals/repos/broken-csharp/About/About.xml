@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>Broken CSharp Mod</name>
+  <author>EvalAuthor</author>
+  <description>Mod with missing About.xml metadata, compile errors, and a broken Harmony 3.0 patch signature.</description>
+</ModMetaData>

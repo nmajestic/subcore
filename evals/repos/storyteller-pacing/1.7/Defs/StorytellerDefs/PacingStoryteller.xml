@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <StorytellerDef>
+    <defName>Eval_PacingStoryteller</defName>
+    <label>eval pacing teller</label>
+    <description>Synthetic storyteller with predictable VisitorGroup pacing.</description>
+    <portraitLarge>UI/HeroArt/Storytellers/CassandraClassic</portraitLarge>
+    <portraitTiny>UI/HeroArt/Storytellers/CassandraClassicTiny</portraitTiny>
+    <listOrder>999</listOrder>
+    <populationIntentFactorFromPopCurve>
+      <points>
+        <li>0, 1</li>
+        <li>20, 0</li>
+      </points>
+    </populationIntentFactorFromPopCurve>
+    <comps>
+      <li Class="StorytellerPacing.StorytellerCompProperties_EvalPacing">
+        <intervalDays>5</intervalDays>
+      </li>
+    </comps>
+  </StorytellerDef>
+</Defs>

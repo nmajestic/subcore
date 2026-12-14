@@ -1,0 +1,11 @@
+<Project>
+
+  <!--
+    Stops eval starting repos from inheriting Subcore's own build settings, so each one
+    builds the way a separate mod repo does.
+  -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
+</Project>

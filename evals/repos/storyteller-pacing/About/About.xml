@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>eval.storyteller.pacing</packageId>
+  <name>Storyteller Pacing Mod</name>
+  <author>EvalAuthor</author>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <description>RimWorld 1.7 storyteller mod for deterministic scenario pacing verification.</description>
+</ModMetaData>
