@@ -1,0 +1,27 @@
+name: Feature request
+description: Propose a new workflow, CLI command, MCP tool, skill, or RimWorld modding capability
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem_statement
+    attributes:
+      label: Problem statement
+      description: What RimWorld modding or agent workflow problem are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_behavior
+    attributes:
+      label: Proposed workflow / CLI / MCP behavior
+      description: Describe the desired CLI command, MCP tool, skill, or Subcore.Link behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Target RimWorld modding use case
+      description: What kind of mod or task (e.g., Harmony patching, XML defs, XPath patches, live scenarios, asset/def linting) does this support?
+    validations:
+      required: true

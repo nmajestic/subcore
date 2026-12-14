@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a bug in Subcore CLI, MCP server, host plugin integration, or Subcore.Link
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug!
+        **Important:** Never paste Ludeon Studios decompiled source code or full unredacted `Player.log` dumps into public issues. Use `subcore logs` (which scrubs sensitive/unrelated entries) or share only the minimal relevant error lines.
+
+  - type: input
+    id: subcore_version
+    attributes:
+      label: Subcore version
+      description: Output of `subcore --version`
+      placeholder: e.g., 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: linux_distro
+    attributes:
+      label: Linux distribution
+      description: Distribution and version (e.g., Ubuntu 24.04, Arch Linux, Fedora 41)
+      placeholder: e.g., Ubuntu 24.04 x86_64
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai_host
+    attributes:
+      label: AI host
+      description: Which AI host or CLI mode were you using?
+      options:
+        - Claude Code
+        - Claude Desktop (Code tab)
+        - Antigravity App
+        - Antigravity CLI
+        - CLI-only
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`subcore doctor` output"
+      description: Paste the output of `subcore doctor` (redact any personal paths or tokens if needed).
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction_steps
+    attributes:
+      label: Reproduction steps & expected vs. actual behavior
+      description: Describe the exact steps, command or MCP tool invoked, and what happened instead of what you expected. Never paste Ludeon decompiled code or full unredacted `Player.log` dumps.
+      placeholder: |
+        1. Run `subcore ...`
+        2. Observe error ...
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
