@@ -46,8 +46,8 @@ Neither exists in 1.7.
 
 - **`XDG_CONFIG_HOME`** was confirmed by launching with it set to an empty temp folder: logs,
   config, saves and crashes were all created under it. `<ROOT>` keeps the Unity-era
-  `unity3d/Ludeon Studios/...` path even though Unity is gone. When `XDG_CONFIG_HOME` is unset
-  or empty, the game falls back to `$HOME/.config`.
+  `unity3d/Ludeon Studios/...` path even though Unity is gone. When `XDG_CONFIG_HOME` is unset,
+  the game falls back to `$HOME/.config` (the empty-string case was not tested).
 - **There is no launch script.** The install root holds a native host binary named `RimWorld`.
 - **Rotation** was confirmed by comparing `Player-prev.log` with the previous run's
   `Player.log`. Only one previous log is kept.
