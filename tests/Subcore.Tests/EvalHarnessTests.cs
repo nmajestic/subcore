@@ -141,7 +141,7 @@ public class EvalHarnessTests
 
         var withoutJson = EvalRunner.BuildT3SettingsJson("without-subcore");
         var withoutObj = JsonNode.Parse(withoutJson)!.AsObject();
-        Assert.That(withoutObj["mcpServers"]!["subcore"]!["enabled"]!.GetValue<bool>(), Is.False);
+        Assert.That(withoutObj["mcpServers"]!.AsObject(), Is.Empty);
         var withoutDisabled = withoutObj["disabledAgentMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.That(withoutDisabled, Is.EqualTo(["subcore"]));
     }
@@ -234,6 +234,47 @@ public class EvalHarnessTests
         Assert.That(startWaiting.ThreadId, Is.EqualTo("th_102"));
         Assert.That(startWaiting.Status, Is.EqualTo("waiting_for_input"));
         Assert.That(startWaiting.Reply, Is.EqualTo("Which option?"));
+    }
+
+    [Test]
+    public void NormalizeName_strips_colon_namespace_and_subcore_hyphen_prefix()
+    {
+        Assert.That(EvalRunner.NormalizeName("subcore:loop"), Is.EqualTo("loop"));
+        Assert.That(EvalRunner.NormalizeName("subcore-loop"), Is.EqualTo("loop"));
+        Assert.That(EvalRunner.NormalizeName("subcore-navigator"), Is.EqualTo("navigator"));
+        Assert.That(EvalRunner.NormalizeName("SUBCORE-ModDev"), Is.EqualTo("ModDev"));
+        Assert.That(EvalRunner.NormalizeName("rimworld-mod"), Is.EqualTo("rimworld-mod"));
+
+        var status = EvalRunner.ComputeSkillMatchStatus(
+            ["loop", "navigator"],
+            ["subcore-loop", "subcore-navigator"]);
+        Assert.That(status, Is.EqualTo("hit"));
+    }
+
+    [Test]
+    public void TryExtractT3WorktreePath_reads_thread_worktreePath_and_falls_back_to_worktrees_dir()
+    {
+        var tmpBase = Path.Combine(Path.GetTempPath(), $"subcore_wt_test_{Guid.NewGuid():N}");
+        try
+        {
+            var showWithPath = """{"thread":{"id":"th_1","worktreePath":"/tmp/custom-wt"}}""";
+            Assert.That(EvalRunner.TryExtractT3WorktreePath(showWithPath, tmpBase), Is.EqualTo("/tmp/custom-wt"));
+
+            var singleWt = Path.Combine(tmpBase, "worktrees", "wt-1");
+            Directory.CreateDirectory(singleWt);
+            Assert.That(EvalRunner.TryExtractT3WorktreePath("""{"thread":{"id":"th_1"}}""", tmpBase), Is.EqualTo(singleWt));
+
+            var nestedBase = Path.Combine(tmpBase, "nested");
+            var nestedWt = Path.Combine(nestedBase, "worktrees", "repo", "feat-branch");
+            Directory.CreateDirectory(nestedWt);
+            File.WriteAllText(Path.Combine(nestedWt, ".git"), "gitdir: /tmp/repo/.git/worktrees/feat-branch\n");
+            Assert.That(EvalRunner.TryExtractT3WorktreePath(string.Empty, nestedBase), Is.EqualTo(nestedWt));
+        }
+        finally
+        {
+            if (Directory.Exists(tmpBase))
+                Directory.Delete(tmpBase, recursive: true);
+        }
     }
 
     private static TaskRunResult MakeRow(

@@ -585,13 +585,7 @@ public static class EvalRunner
         {
             root = new JsonObject
             {
-                ["mcpServers"] = new JsonObject
-                {
-                    ["subcore"] = new JsonObject
-                    {
-                        ["enabled"] = false,
-                    },
-                },
+                ["mcpServers"] = new JsonObject(),
                 ["disabledAgentMcpServers"] = new JsonArray("subcore"),
             };
         }
@@ -743,6 +737,7 @@ public static class EvalRunner
 
         var tmpRoot = Path.Combine(Path.GetTempPath(), $"subcore_eval_{task.Id}_{Guid.NewGuid():N}");
         var workdir = Path.Combine(tmpRoot, "repo");
+        var verifyDir = workdir;
 
         try
         {
@@ -766,16 +761,23 @@ public static class EvalRunner
                 }
                 else if (normalizedHost == "t3-code")
                 {
-                    (rawOutput, errorMsg) = RunT3Task(
-                        task,
-                        mode,
-                        workdir,
-                        tmpRoot,
-                        repoRoot,
-                        subcoreBin,
-                        provider,
-                        model,
-                        worktree);
+                    try
+                    {
+                        (rawOutput, errorMsg, verifyDir) = RunT3Task(
+                            task,
+                            mode,
+                            workdir,
+                            tmpRoot,
+                            repoRoot,
+                            subcoreBin,
+                            provider,
+                            model,
+                            worktree);
+                    }
+                    catch (Exception ex)
+                    {
+                        errorMsg = $"t3-code failed: {ex.Message}";
+                    }
                 }
                 else
                 {
@@ -834,7 +836,7 @@ public static class EvalRunner
 
             if (errorMsg is null)
             {
-                var verification = TaskVerifier.VerifyTask(task.Id, workdir, subcoreBin);
+                var verification = TaskVerifier.VerifyTask(task.Id, verifyDir, subcoreBin);
                 passed = verification.Passed;
                 verifierChecks = verification.Checks;
             }
@@ -966,10 +968,11 @@ public static class EvalRunner
         checks.Add(new VerifierCheck("t3_settings_with_subcore", withOk, "Validated stdio transport and enabled subcore MCP"));
 
         var withoutSettings = JsonNode.Parse(BuildT3SettingsJson("without-subcore"))?.AsObject();
-        var withoutEnabled = withoutSettings?["mcpServers"]?["subcore"]?["enabled"]?.GetValue<bool>() == false;
+        var withoutMcpServers = withoutSettings?["mcpServers"]?.AsObject();
+        var withoutEmptyServers = withoutMcpServers is not null && withoutMcpServers.Count == 0;
         var withoutDisabled = withoutSettings?["disabledAgentMcpServers"]?.AsArray()
             .Any(x => x?.GetValue<string>() == "subcore") == true;
-        checks.Add(new VerifierCheck("t3_settings_without_subcore", withoutEnabled && withoutDisabled, "Validated disabled subcore and disabledAgentMcpServers"));
+        checks.Add(new VerifierCheck("t3_settings_without_subcore", withoutEmptyServers && withoutDisabled, "Validated empty mcpServers and disabledAgentMcpServers"));
 
         var cmd = BuildT3ThreadStartCommand("/tmp/work", "hello", "/tmp/t3-base", "claudeAgent", "claude-sonnet-4-6", "main");
         var cmdOk = cmd.Count >= 14
@@ -1273,11 +1276,15 @@ public static class EvalRunner
         return (inp, outTok, cache);
     }
 
-    private static string NormalizeName(string name)
+    public static string NormalizeName(string name)
     {
         var cleaned = name.Trim();
         var colon = cleaned.IndexOf(':');
-        return colon >= 0 ? cleaned[(colon + 1)..] : cleaned;
+        if (colon >= 0)
+            cleaned = cleaned[(colon + 1)..];
+        if (cleaned.StartsWith("subcore-", StringComparison.OrdinalIgnoreCase))
+            cleaned = cleaned["subcore-".Length..];
+        return cleaned;
     }
 
     private static List<string> DedupePreserveOrder(List<string> items)
@@ -1324,7 +1331,106 @@ public static class EvalRunner
         return false;
     }
 
-    private static (string RawOutput, string? Error) RunT3Task(
+    public static string? TryExtractT3WorktreePath(string? showJson, string t3BaseDir)
+    {
+        if (!string.IsNullOrWhiteSpace(showJson))
+        {
+            try
+            {
+                if (JsonNode.Parse(showJson) is JsonObject root)
+                {
+                    var threadObj = root["thread"] as JsonObject;
+                    var wt = GetString(threadObj, "worktreePath") ?? GetString(root, "worktreePath");
+                    if (!string.IsNullOrWhiteSpace(wt))
+                        return wt.Trim();
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        var worktreesRoot = Path.Combine(t3BaseDir, "worktrees");
+        if (!Directory.Exists(worktreesRoot))
+            return null;
+
+        var candidates = Directory.GetDirectories(worktreesRoot);
+        if (candidates.Length != 1)
+            return null;
+
+        var single = candidates[0];
+        if (!HasGitEntry(single))
+        {
+            var nested = Directory.GetDirectories(single);
+            if (nested.Length == 1 && HasGitEntry(nested[0]))
+                return nested[0];
+        }
+
+        return single;
+    }
+
+    private static bool HasGitEntry(string dir) =>
+        Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"));
+
+    private static bool IsValidJsonFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return false;
+            var text = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+            return JsonNode.Parse(text) is not null;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string? EnsureGitRepoForWorktree(string workdir, string branchRef)
+    {
+        if (HasGitEntry(workdir))
+            return null;
+
+        var timeout = TimeSpan.FromSeconds(15);
+        var (initExit, _, initErr, initTimedOut) = RunCommand("git", ["init", "-b", branchRef], workdir, timeout);
+        if (initTimedOut || initExit != 0)
+        {
+            var (fallbackInitExit, _, fallbackInitErr, fallbackInitTimedOut) = RunCommand("git", ["init"], workdir, timeout);
+            if (fallbackInitTimedOut || fallbackInitExit != 0)
+                return $"git init failed ({fallbackInitExit}): {(fallbackInitTimedOut ? "timed out" : fallbackInitErr.Trim())}";
+
+            var (checkoutExit, _, checkoutErr, checkoutTimedOut) = RunCommand("git", ["checkout", "-B", branchRef], workdir, timeout);
+            if (checkoutTimedOut || checkoutExit != 0)
+                return $"git checkout -B {branchRef} failed ({checkoutExit}): {(checkoutTimedOut ? "timed out" : checkoutErr.Trim())}";
+        }
+
+        var (emailExit, _, emailErr, emailTimedOut) = RunCommand("git", ["config", "user.email", "eval@subcore.local"], workdir, timeout);
+        if (emailTimedOut || emailExit != 0)
+            return $"git config user.email failed ({emailExit}): {emailErr.Trim()}";
+
+        var (nameExit, _, nameErr, nameTimedOut) = RunCommand("git", ["config", "user.name", "SubcoreEval"], workdir, timeout);
+        if (nameTimedOut || nameExit != 0)
+            return $"git config user.name failed ({nameExit}): {nameErr.Trim()}";
+
+        var (addExit, _, addErr, addTimedOut) = RunCommand("git", ["add", "-A"], workdir, timeout);
+        if (addTimedOut || addExit != 0)
+            return $"git add -A failed ({addExit}): {addErr.Trim()}";
+
+        var (commitExit, _, commitErr, commitTimedOut) = RunCommand("git", ["commit", "--allow-empty", "-m", "initial fixture"], workdir, timeout);
+        if (commitTimedOut || commitExit != 0)
+            return $"git commit failed ({commitExit}): {commitErr.Trim()}";
+
+        return null;
+    }
+
+    private static (string RawOutput, string? Error, string VerifyDir) RunT3Task(
         EvalTaskSpec task,
         string mode,
         string workdir,
@@ -1335,6 +1441,13 @@ public static class EvalRunner
         string? model,
         string? worktree)
     {
+        if (!string.IsNullOrWhiteSpace(worktree))
+        {
+            var gitErr = EnsureGitRepoForWorktree(workdir, worktree);
+            if (gitErr is not null)
+                return (string.Empty, gitErr, workdir);
+        }
+
         var t3BaseDir = Path.Combine(tmpRoot, "t3-home", mode);
         var subcoreMcpPath = mode == "with-subcore" ? ResolveSubcoreMcpPath(repoRoot, subcoreBin) : null;
         WriteT3Settings(t3BaseDir, mode, subcoreMcpPath);
@@ -1355,26 +1468,35 @@ public static class EvalRunner
 
         using var serveProc = Process.Start(servePsi)
             ?? throw new InvalidOperationException("Failed to start t3 serve");
+        var serveStdoutTask = serveProc.StandardOutput.ReadToEndAsync();
+        var serveStderrTask = serveProc.StandardError.ReadToEndAsync();
 
         try
         {
             var runtimeFile = Path.Combine(t3BaseDir, "userdata", "server-runtime.json");
             var readyDeadline = DateTime.UtcNow.AddSeconds(20);
+            var runtimeReady = false;
             while (DateTime.UtcNow < readyDeadline)
             {
-                if (File.Exists(runtimeFile) && new FileInfo(runtimeFile).Length > 0)
+                if (IsValidJsonFile(runtimeFile))
+                {
+                    runtimeReady = true;
                     break;
+                }
+
                 if (serveProc.HasExited)
                 {
-                    var serveErr = serveProc.StandardError.ReadToEnd().Trim();
-                    return (string.Empty, $"t3 serve exited prematurely ({serveProc.ExitCode}): {serveErr}");
+                    var serveErr = serveStderrTask.Wait(1000)
+                        ? serveStderrTask.Result.Trim()
+                        : string.Empty;
+                    return (string.Empty, $"t3 serve exited prematurely ({serveProc.ExitCode}): {serveErr}", workdir);
                 }
 
                 Thread.Sleep(100);
             }
 
-            if (!File.Exists(runtimeFile))
-                return (string.Empty, "Timed out waiting for t3 serve server-runtime.json");
+            if (!runtimeReady)
+                return (string.Empty, "Timed out waiting for t3 serve server-runtime.json", workdir);
 
             var (addExit, _, addErr, addTimedOut) = RunCommand(
                 "t3",
@@ -1384,7 +1506,7 @@ public static class EvalRunner
             if (addTimedOut || addExit != 0)
             {
                 var detail = addTimedOut ? "timed out" : addErr.Trim();
-                return (string.Empty, $"t3 project add failed ({addExit}): {detail}");
+                return (string.Empty, $"t3 project add failed ({addExit}): {detail}", workdir);
             }
 
             var startCmd = BuildT3ThreadStartCommand(workdir, task.Prompt, t3BaseDir, provider, model, worktree);
@@ -1399,25 +1521,37 @@ public static class EvalRunner
             if (!string.IsNullOrWhiteSpace(stdout))
                 transcriptLines.Add(stdout.Trim());
 
+            var showOut = string.Empty;
             var startPayload = ParseT3StartPayload(stdout);
             if (!string.IsNullOrWhiteSpace(startPayload.ThreadId))
             {
-                var (showExit, showOut, _, showTimedOut) = RunCommand(
+                var (showExit, showStdout, _, showTimedOut) = RunCommand(
                     "t3",
                     ["thread", "show", "--base-dir", t3BaseDir, "--messages", "100", "--json", startPayload.ThreadId],
                     workdir,
                     TimeSpan.FromSeconds(30));
-                if (!showTimedOut && showExit == 0 && !string.IsNullOrWhiteSpace(showOut))
-                    transcriptLines.Add(showOut.Trim());
+                if (!showTimedOut && showExit == 0 && !string.IsNullOrWhiteSpace(showStdout))
+                {
+                    showOut = showStdout;
+                    transcriptLines.Add(showStdout.Trim());
+                }
+            }
+
+            var verifyDir = workdir;
+            if (!string.IsNullOrWhiteSpace(worktree))
+            {
+                var wtPath = TryExtractT3WorktreePath(showOut, t3BaseDir);
+                if (!string.IsNullOrWhiteSpace(wtPath) && Directory.Exists(wtPath))
+                    verifyDir = wtPath;
             }
 
             var rawOutput = transcriptLines.Count > 0 ? string.Join('\n', transcriptLines) + "\n" : string.Empty;
 
             if (timedOut)
-                return (rawOutput, $"Timed out after {task.TimeoutSeconds}s");
+                return (rawOutput, $"Timed out after {task.TimeoutSeconds}s", verifyDir);
 
             if (exitCode == 2)
-                return (rawOutput, $"t3-code run waiting for user input (threadId={startPayload.ThreadId ?? "unknown"})");
+                return (rawOutput, $"t3-code run waiting for user input (threadId={startPayload.ThreadId ?? "unknown"})", verifyDir);
 
             if (exitCode != 0
                 || string.Equals(startPayload.Status, "failed", StringComparison.OrdinalIgnoreCase)
@@ -1426,10 +1560,10 @@ public static class EvalRunner
                 var err = !string.IsNullOrWhiteSpace(startPayload.Error) ? startPayload.Error : stderr.Trim();
                 if (err.Length > 400)
                     err = err[..400];
-                return (rawOutput, $"t3-code exited with code {exitCode}: {err}");
+                return (rawOutput, $"t3-code exited with code {exitCode}: {err}", verifyDir);
             }
 
-            return (rawOutput, null);
+            return (rawOutput, null, verifyDir);
         }
         finally
         {
@@ -1437,6 +1571,8 @@ public static class EvalRunner
             {
                 if (!serveProc.HasExited)
                     serveProc.Kill(entireProcessTree: true);
+                serveProc.WaitForExit(5000);
+                Task.WhenAll(serveStdoutTask, serveStderrTask).Wait(1000);
             }
             catch
             {
