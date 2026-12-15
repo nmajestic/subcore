@@ -131,7 +131,7 @@ public static class HostInstaller
 
                 case HostKind.T3Code:
                     {
-                        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host);
+                        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, item.TargetPath);
                         var (agProvider, claudeProvider, codexProvider) =
                             T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
                         agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);

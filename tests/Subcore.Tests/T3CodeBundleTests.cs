@@ -354,4 +354,78 @@ public class T3CodeBundleTests
             Assert.That(File.ReadAllText(Path.Combine(_home, ".gemini", "AGENTS.md")).Trim(), Is.EqualTo(userRules.Trim()));
         }
     }
+
+    [Test]
+    public void Remove_ignores_tampered_or_out_of_scope_manifest_targets()
+    {
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+
+        var userDir = Directory.CreateDirectory(Path.Combine(_root, "user-important-dir")).FullName;
+        var userFile = Path.Combine(userDir, "keep.txt");
+        File.WriteAllText(userFile, "do not delete");
+
+        var claudeUserSkill = Path.Combine(_home, ".claude", "skills", "my-custom-skill", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(claudeUserSkill)!);
+        File.WriteAllText(claudeUserSkill, "keep custom skill");
+
+        var manifestPath = Path.Combine(_bundleRoot, "manifest.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest["managed_targets"] = new JsonArray(
+            JsonValue.Create(userDir),
+            JsonValue.Create(Path.GetDirectoryName(claudeUserSkill)!));
+        File.WriteAllText(manifestPath, manifest.ToJsonString());
+
+        T3CodeBundleSync.Remove(_host, _bundleRoot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(userDir), Is.True);
+            Assert.That(File.ReadAllText(userFile), Is.EqualTo("do not delete"));
+            Assert.That(File.ReadAllText(claudeUserSkill), Is.EqualTo("keep custom skill"));
+        }
+    }
+
+    [Test]
+    public void Orphaned_begin_marker_throws_on_sync_and_reports_in_check_without_corrupting_user_text()
+    {
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: false,
+            includeCodex: true);
+
+        var codexAgentsMd = Path.Combine(_home, ".codex", "AGENTS.md");
+        const string orphanedContent = $"{T3CodeBundleSync.BeginMarker}\n# User text that must survive\n";
+        File.WriteAllText(codexAgentsMd, orphanedContent);
+
+        Assert.Throws<SubcoreException>(() => T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: false,
+            includeCodex: true));
+        Assert.That(File.ReadAllText(codexAgentsMd), Is.EqualTo(orphanedContent));
+
+        var check = T3CodeBundleSync.Check(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: false,
+            includeCodex: true);
+        Assert.That(check.UpToDate, Is.False);
+        Assert.That(check.Issues, Has.Some.Contains("Malformed Subcore managed block"));
+
+        T3CodeBundleSync.Remove(_host, _bundleRoot);
+        Assert.That(File.ReadAllText(codexAgentsMd), Is.EqualTo(orphanedContent));
+    }
 }

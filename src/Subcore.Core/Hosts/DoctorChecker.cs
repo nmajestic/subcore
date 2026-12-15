@@ -72,9 +72,10 @@ public static class DoctorChecker
         var t3Server = t3Detected is not null
             ? T3CodeSettings.TryReadServer(t3Detected.TargetPath)
             : default;
-        var t3ManagesMcp = t3Detected is not null &&
+        var t3HasSubcoreMcp = t3Detected is not null &&
             t3Server.Command is not null &&
-            !t3Server.Disabled &&
+            !t3Server.Disabled;
+        var t3ManagesMcp = t3HasSubcoreMcp &&
             !t3Server.DisabledByAgentList;
         var probeCache = new Dictionary<string, McpProbeResult>(StringComparer.Ordinal);
         var items = new List<HostDoctorItem>(detected.Count);
@@ -103,7 +104,7 @@ public static class DoctorChecker
                 host,
                 item,
                 expectedMcp,
-                t3ManagesMcp,
+                t3HasSubcoreMcp,
                 t3Server.Command);
             var t3Info = item.Kind == HostKind.T3Code
                 ? t3Server
@@ -111,7 +112,7 @@ public static class DoctorChecker
             T3BundleCheckResult? t3BundleCheck = null;
             if (item.Kind == HostKind.T3Code && registered && !string.IsNullOrWhiteSpace(item.SecondaryTargetPath))
             {
-                var t3BaseDir = T3CodeSettings.ResolveBaseDir(host);
+                var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, item.TargetPath);
                 var (agProvider, claudeProvider, codexProvider) =
                     T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
                 agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
@@ -181,6 +182,15 @@ public static class DoctorChecker
                 status = CheckStatus.Warn;
                 detail = $"{method}, registered, but disabledAgentMcpServers contains \"subcore\" (blocks subcore in claudeAgent via deniedMcpServers)";
                 fix = $"Remove \"subcore\" from disabledAgentMcpServers in {item.TargetPath}";
+            }
+            else if (item.Kind == HostKind.ClaudeCode &&
+                     t3HasSubcoreMcp &&
+                     t3Server.DisabledByAgentList &&
+                     !File.Exists(Path.Combine(item.TargetPath, ".mcp.json")))
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, delegated to T3 Code, but blocked by disabledAgentMcpServers";
+                fix = $"Remove \"subcore\" from disabledAgentMcpServers in {t3Detected!.TargetPath}";
             }
             else if (item.Kind == HostKind.T3Code &&
                      T3CodeSettings.FindDuplicateSources(host, detected, t3SettingsPath: null) is { Count: > 0 } duplicateConflicts)

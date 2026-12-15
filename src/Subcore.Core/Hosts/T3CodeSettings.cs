@@ -19,6 +19,28 @@ public static class T3CodeSettings
         return Path.Combine(host.Home, ".t3");
     }
 
+    public static string ResolveBaseDir(HostEnvironment host, string? settingsPath)
+    {
+        if (!string.IsNullOrWhiteSpace(settingsPath))
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var full = Path.GetFullPath(settingsPath);
+            if (string.Equals(Path.GetFileName(full), "settings.json", comparison))
+            {
+                var userdataDir = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(userdataDir) &&
+                    string.Equals(Path.GetFileName(userdataDir), "userdata", comparison))
+                {
+                    var baseDir = Path.GetDirectoryName(userdataDir);
+                    if (!string.IsNullOrEmpty(baseDir))
+                        return baseDir;
+                }
+            }
+        }
+
+        return ResolveBaseDir(host);
+    }
+
     public static bool CanManageSettings(string settingsPath)
     {
         if (!File.Exists(settingsPath))
@@ -175,8 +197,7 @@ public static class T3CodeSettings
         var claudeCode = detected.FirstOrDefault(h => h.Kind == HostKind.ClaudeCode && h.Found);
         var claudePluginDir = claudeCode?.TargetPath ?? Path.Combine(host.Home, ".claude", "skills", "subcore");
         var claudeMcpJson = Path.Combine(claudePluginDir, ".mcp.json");
-        if (claudeCode is not null &&
-            File.Exists(claudeMcpJson) &&
+        if (File.Exists(claudeMcpJson) &&
             PluginBundle.TryReadRegisteredServer(claudeMcpJson) is not null)
         {
             conflicts.Add(

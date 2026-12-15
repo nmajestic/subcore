@@ -406,6 +406,88 @@ public class InstallTests
         }
     }
 
+    [Test]
+    public void T3_only_machine_does_not_trigger_phantom_claude_or_codex_detection_and_prunes_empty_dirs()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        TouchFile(settingsPath, """
+            {
+              "providerInstances": {
+                "ag-1": { "driver": "antigravity" },
+                "cc-1": { "driver": "claudeAgent" },
+                "cx-1": { "driver": "codex" }
+              }
+            }
+            """);
+
+        var mcpBin = TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "subcore-mcp"));
+        var config = new SubcoreConfig { McpCommand = mcpBin };
+        var mcp = new McpServerCommand(mcpBin, []);
+
+        var first = HostInstaller.InstallAll(Host(), config, mcp, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Single(h => h.Kind == HostKind.T3Code).Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(first.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(first.Single(h => h.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
+        }
+
+        var probes = new DoctorProbes(
+            ProbeMcp: _ => new McpProbeResult(true, 10, "MCP server started (10 tools)"),
+            RunCommand: (cmd, _) => cmd switch
+            {
+                "dotnet" => (true, 0, "10.0.100 [/usr/share/dotnet/sdk]\n"),
+                "git" => (true, 0, "git version 2.47.0\n"),
+                _ => (false, -1, string.Empty),
+            },
+            HasVulkanLoader: () => true,
+            VulkanIcdDirs: []);
+
+        var doctor = DoctorChecker.Run(Host(), config, new PathOverrides(), FakeSystem(), probes);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(doctor.Hosts.Single(h => h.Id == "t3-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(doctor.Hosts.Single(h => h.Id == "claude-code").Status, Is.EqualTo(CheckStatus.NotFound));
+            Assert.That(doctor.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.NotFound));
+        }
+
+        var second = HostInstaller.InstallAll(Host(), config, mcp, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(second.Single(h => h.Kind == HostKind.T3Code).Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(second.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(second.Single(h => h.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(second.Where(h => !h.Found).All(h => h.Status == InstallStatus.Skipped), Is.True);
+        }
+
+        HostUninstaller.UninstallAll(Host(), config, purge: false, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(Path.Combine(_home, ".claude")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".codex")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents")), Is.False);
+        }
+    }
+
+    [Test]
+    public void DetectT3Code_prefers_t3code_home_bin_over_default_home_bin()
+    {
+        var defaultBin = TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var customHome = Path.Combine(_root, "custom-t3");
+        var customBin = TouchFile(Path.Combine(customHome, "bin", "t3"));
+
+        var host = Host(new Dictionary<string, string> { ["T3CODE_HOME"] = customHome });
+        var detected = HostDetector.DetectAll(host, new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        Assert.That(detected.Found, Is.True);
+        Assert.That(detected.BinaryPath, Is.EqualTo(customBin));
+        Assert.That(detected.BinaryPath, Is.Not.EqualTo(defaultBin));
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];

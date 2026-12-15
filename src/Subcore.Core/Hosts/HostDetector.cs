@@ -50,7 +50,7 @@ public static class HostDetector
         string? detectedBy = ovr?.Binary is not null || ovr?.PluginDir is not null ? "config override"
             : binary is not null ? $"binary ({binary})"
             : hasVersions ? $"versions ({versionsDir})"
-            : Directory.Exists(claudeDir) ? $"directory ({claudeDir})"
+            : Directory.Exists(claudeDir) && HasStandaloneClaudeState(claudeDir) ? $"directory ({claudeDir})"
             : File.Exists(claudeJson) ? $"state file ({claudeJson})"
             : desktop is not null ? $"desktop entry ({desktop})"
             : null;
@@ -418,7 +418,7 @@ public static class HostDetector
         var binary = overrideBin ?? FindCommand("codex", searchDirs, host);
 
         var codexDir = Path.Combine(host.Home, ".codex");
-        var hasCodexDir = Directory.Exists(codexDir);
+        var hasCodexDir = Directory.Exists(codexDir) && HasStandaloneCodexState(codexDir);
 
         string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
             : binary is not null ? $"binary ({binary})"
@@ -675,10 +675,7 @@ public static class HostDetector
     private static DetectedHost DetectT3Code(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
     {
         var ovr = config.Hosts?.T3Code;
-        var t3Home = host.Variable("T3CODE_HOME");
-        var t3BaseDir = t3Home is not null
-            ? host.FullPath(t3Home, host.Home)
-            : Path.Combine(host.Home, ".t3");
+        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host);
 
         var target = ResolveOverride(host, ovr?.ConfigFile)
             ?? Path.Combine(t3BaseDir, "userdata", "settings.json");
@@ -714,8 +711,8 @@ public static class HostDetector
             [
                 .. sys.PathDirs,
                 Path.Combine(host.Home, ".local", "bin"),
-                Path.Combine(host.Home, ".t3", "bin"),
                 Path.Combine(t3BaseDir, "bin"),
+                Path.Combine(host.Home, ".t3", "bin"),
                 sys.UsrLocalBinDir,
                 sys.UsrBinDir,
             ];
@@ -1054,5 +1051,90 @@ public static class HostDetector
         }
 
         return false;
+    }
+
+    private static bool HasStandaloneClaudeState(string claudeDir)
+    {
+        try
+        {
+            var topEntries = Directory.EnumerateFileSystemEntries(claudeDir).ToList();
+            if (topEntries.Count == 0)
+                return true;
+
+            var nameComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var entry in topEntries)
+            {
+                var name = Path.GetFileName(entry);
+                if (string.Equals(name, "skills", nameComparison) && Directory.Exists(entry))
+                {
+                    foreach (var skillEntry in Directory.EnumerateFileSystemEntries(entry))
+                    {
+                        var skillName = Path.GetFileName(skillEntry);
+                        if (!Directory.Exists(skillEntry) ||
+                            !skillName.StartsWith("subcore-", nameComparison))
+                        {
+                            return true;
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (string.Equals(name, "agents", nameComparison) && Directory.Exists(entry))
+                {
+                    foreach (var agentEntry in Directory.EnumerateFileSystemEntries(entry))
+                    {
+                        var agentName = Path.GetFileName(agentEntry);
+                        if (!File.Exists(agentEntry) ||
+                            !agentName.StartsWith("subcore-", nameComparison) ||
+                            !agentName.EndsWith(".md", nameComparison))
+                        {
+                            return true;
+                        }
+                    }
+
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasStandaloneCodexState(string codexDir)
+    {
+        try
+        {
+            var topEntries = Directory.EnumerateFileSystemEntries(codexDir).ToList();
+            if (topEntries.Count == 0)
+                return true;
+
+            if (topEntries.Count == 1 &&
+                File.Exists(topEntries[0]) &&
+                string.Equals(Path.GetFileName(topEntries[0]), "AGENTS.md", StringComparison.OrdinalIgnoreCase))
+            {
+                return !T3CodeBundleSync.IsManagedBlockOnly(topEntries[0]);
+            }
+
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

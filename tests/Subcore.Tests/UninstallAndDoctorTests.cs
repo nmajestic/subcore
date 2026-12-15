@@ -523,6 +523,42 @@ public class UninstallAndDoctorTests
             Assert.That(duplicateReport.Status, Is.EqualTo(CheckStatus.Warn));
             Assert.That(duplicateReport.Detail, Does.Contain(".claude.json"));
         }
+
+        // 7. FindDuplicateSources detects ~/.claude/skills/subcore/.mcp.json even without ClaudeCode detected,
+        // and Doctor reports claude-code as Warn (blocked by disabledAgentMcpServers) rather than "not registered".
+        File.Delete(Path.Combine(_home, ".claude.json"));
+        var claudeMcpJson = TouchFile(Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json"), """
+            {
+              "mcpServers": {
+                "subcore": { "command": "/usr/local/bin/subcore-mcp", "args": [] }
+              }
+            }
+            """);
+        var conflictsWithoutClaudeDetected = T3CodeSettings.FindDuplicateSources(Host(), [], t3SettingsPath: null);
+        Assert.That(conflictsWithoutClaudeDetected, Has.Some.Contains(claudeMcpJson));
+        File.Delete(claudeMcpJson);
+
+        TouchFile(Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json"), "{\"name\":\"subcore\"}");
+        TouchFile(settingsPath, $$"""
+            {
+              "disabledAgentMcpServers": ["subcore"],
+              "mcpServers": {
+                "subcore": {
+                  "enabled": true,
+                  "transport": { "type": "stdio", "command": "{{mcpBin}}", "args": [], "env": [] }
+                }
+              }
+            }
+            """);
+        var blockedReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false));
+        var ccBlocked = blockedReport.Hosts.Single(h => h.Id == "claude-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ccBlocked.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(ccBlocked.Detail, Does.Contain("delegated to T3 Code, but blocked by disabledAgentMcpServers"));
+            Assert.That(ccBlocked.Fix, Does.Contain("disabledAgentMcpServers"));
+            Assert.That(ccBlocked.Fix, Does.Not.Contain("subcore install"));
+        }
     }
 
     [Test]

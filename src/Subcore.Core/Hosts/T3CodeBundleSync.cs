@@ -61,6 +61,9 @@ public static class T3CodeBundleSync
             catch (InvalidOperationException)
             {
             }
+            catch (IOException)
+            {
+            }
         }
 
         return (antigravity, claude, codex);
@@ -283,6 +286,7 @@ public static class T3CodeBundleSync
             Path.Combine(host.Home, ".claude", "skills"),
         ];
 
+        var removedSkillOrAgentDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in skillRoots)
         {
             foreach (var named in skillNames)
@@ -292,6 +296,7 @@ public static class T3CodeBundleSync
                 {
                     Directory.Delete(skillDir, recursive: true);
                     Record(skillDir);
+                    removedSkillOrAgentDirs.Add(root);
                 }
             }
         }
@@ -304,6 +309,7 @@ public static class T3CodeBundleSync
             {
                 File.Delete(agentPath);
                 Record(agentPath);
+                removedSkillOrAgentDirs.Add(claudeAgentsRoot);
             }
         }
 
@@ -316,29 +322,186 @@ public static class T3CodeBundleSync
         foreach (var agentsMdPath in agentsMdPaths)
         {
             if (StripManagedBlock(agentsMdPath))
+            {
                 Record(agentsMdPath);
+                if (!File.Exists(agentsMdPath))
+                {
+                    var parent = Path.GetDirectoryName(agentsMdPath);
+                    if (!string.IsNullOrEmpty(parent))
+                        removedSkillOrAgentDirs.Add(parent);
+                }
+            }
         }
 
         foreach (var target in manifestTargets)
         {
-            if (target.EndsWith("AGENTS.md", StringComparison.OrdinalIgnoreCase))
+            if (!IsAllowedManifestTarget(host, bundleRoot, target, out var fullTarget, out var isAgentsMd))
+                continue;
+
+            if (isAgentsMd)
             {
-                if (StripManagedBlock(target))
-                    Record(target);
+                if (StripManagedBlock(fullTarget))
+                {
+                    Record(fullTarget);
+                    if (!File.Exists(fullTarget))
+                    {
+                        var parent = Path.GetDirectoryName(fullTarget);
+                        if (!string.IsNullOrEmpty(parent))
+                            removedSkillOrAgentDirs.Add(parent);
+                    }
+                }
             }
-            else if (File.Exists(target))
+            else if (File.Exists(fullTarget))
             {
-                File.Delete(target);
-                Record(target);
+                File.Delete(fullTarget);
+                Record(fullTarget);
+                var parent = Path.GetDirectoryName(fullTarget);
+                if (!string.IsNullOrEmpty(parent))
+                    removedSkillOrAgentDirs.Add(parent);
             }
-            else if (Directory.Exists(target))
+            else if (Directory.Exists(fullTarget))
             {
-                Directory.Delete(target, recursive: true);
-                Record(target);
+                Directory.Delete(fullTarget, recursive: true);
+                Record(fullTarget);
+                var parent = Path.GetDirectoryName(fullTarget);
+                if (!string.IsNullOrEmpty(parent))
+                    removedSkillOrAgentDirs.Add(parent);
             }
         }
 
+        if (removedPaths.Count > 0)
+            PruneEmptyManagedDirectories(host, removedSkillOrAgentDirs);
+
         return new T3BundleUninstallResult(removedPaths.Count > 0, removedPaths);
+    }
+
+    public static bool IsManagedBlockOnly(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        try
+        {
+            var original = File.ReadAllText(path, Utf8NoBom).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var begin = original.IndexOf(BeginMarker, StringComparison.Ordinal);
+            var end = begin >= 0 ? original.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
+            if (begin < 0 || end < 0)
+                return false;
+
+            var before = original[..begin];
+            var after = original[(end + EndMarker.Length)..];
+            return string.IsNullOrWhiteSpace(before) && string.IsNullOrWhiteSpace(after);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAllowedManifestTarget(
+        HostEnvironment host,
+        string bundleRoot,
+        string target,
+        out string fullTarget,
+        out bool isAgentsMd)
+    {
+        fullTarget = string.Empty;
+        isAgentsMd = false;
+
+        if (string.IsNullOrWhiteSpace(target))
+            return false;
+
+        try
+        {
+            fullTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        var normalizedTarget = fullTarget;
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string[] exactAgentsMd =
+        [
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".gemini", "AGENTS.md"))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".codex", "AGENTS.md"))),
+        ];
+        if (exactAgentsMd.Any(p => string.Equals(normalizedTarget, p, pathComparison)))
+        {
+            isAgentsMd = true;
+            return true;
+        }
+
+        var fullBundleRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(bundleRoot));
+        if (fullTarget.StartsWith(fullBundleRoot + Path.DirectorySeparatorChar, pathComparison))
+            return true;
+
+        var leaf = Path.GetFileName(fullTarget);
+        if (!leaf.StartsWith("subcore-", pathComparison))
+            return false;
+
+        var parentDir = Path.GetDirectoryName(fullTarget);
+        if (string.IsNullOrEmpty(parentDir))
+            return false;
+
+        var fullParent = Path.TrimEndingDirectorySeparator(parentDir);
+        string[] allowedParents =
+        [
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".agents", "skills"))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".gemini", "config", "skills"))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".claude", "skills"))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".claude", "agents"))),
+        ];
+
+        return allowedParents.Any(p => string.Equals(fullParent, p, pathComparison));
+    }
+
+    private static void PruneEmptyManagedDirectories(HostEnvironment host, HashSet<string> candidateParents)
+    {
+        string[] managedTree =
+        [
+            Path.Combine(host.Home, ".claude", "skills"),
+            Path.Combine(host.Home, ".claude", "agents"),
+            Path.Combine(host.Home, ".claude"),
+            Path.Combine(host.Home, ".codex"),
+            Path.Combine(host.Home, ".gemini", "config", "skills"),
+            Path.Combine(host.Home, ".gemini", "config"),
+            Path.Combine(host.Home, ".gemini"),
+            Path.Combine(host.Home, ".agents", "skills"),
+            Path.Combine(host.Home, ".agents"),
+        ];
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var normalizedCandidates = new HashSet<string>(
+            candidateParents.Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p))),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        foreach (var dir in managedTree)
+        {
+            var fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+            var shouldCheck = normalizedCandidates.Any(c =>
+                string.Equals(c, fullDir, comparison) ||
+                c.StartsWith(fullDir + Path.DirectorySeparatorChar, comparison));
+            if (!shouldCheck || !Directory.Exists(fullDir))
+                continue;
+
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(fullDir).Any())
+                    Directory.Delete(fullDir, recursive: false);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private static (bool Antigravity, bool Claude, bool Codex) ResolveEffectiveProviders(
@@ -425,6 +588,12 @@ public static class T3CodeBundleSync
         var expectedBlock = FormatManagedBlock(rulesMarkdown);
         var begin = text.IndexOf(BeginMarker, StringComparison.Ordinal);
         var end = begin >= 0 ? text.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
+        if (begin >= 0 && end < 0)
+        {
+            issues.Add($"Malformed Subcore managed block in {providerLabel} rules file '{path}': found '{BeginMarker}' without matching '{EndMarker}'.");
+            return;
+        }
+
         if (begin < 0 || end < 0)
         {
             issues.Add($"Missing Subcore managed block in {providerLabel} rules file '{path}'.");
@@ -454,6 +623,12 @@ public static class T3CodeBundleSync
         var end = begin >= 0 ? normalized.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
 
         string updated;
+        if (begin >= 0 && end < 0)
+        {
+            throw new SubcoreException(
+                $"Orphaned '{BeginMarker}' without matching '{EndMarker}' in '{path}'. Fix or remove the orphaned marker before syncing.");
+        }
+
         if (begin >= 0 && end >= 0)
         {
             updated = string.Concat(
