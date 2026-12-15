@@ -70,4 +70,5 @@ public sealed record SourceQueryResult(
     bool Ambiguous = false,
     TypeOutlineResult? Outline = null,
     MemberSourceResult? Source = null,
-    string? Breakdown = null);
+    string? Breakdown = null,
+    IReadOnlyList<SourceQueryResult>? Batches = null);

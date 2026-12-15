@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Subcore.Core.Configuration;
 using Subcore.Core.Launch;
 
@@ -29,6 +32,7 @@ public sealed class RunLog
     private readonly LogReader _reader;
     private readonly LogItems _items = new();
     private readonly HashSet<string> _crashes = [];
+    private int _reportCount;
     private DateTimeOffset? _started;
     private bool _closedCleanly;
     private bool _replaced;
@@ -97,6 +101,117 @@ public sealed class RunLog
     }
 
     /// <summary>
+    /// The run so far, or only entries added after <paramref name="since"/> when it matches the current run.
+    /// If the game restarted (new run header or smaller file), transparently falls back to a full summary with
+    /// <see cref="LogSummary.CursorReset"/> set to <see langword="true"/>.
+    /// </summary>
+    public LogSummary Read(string? since)
+    {
+        if (string.IsNullOrWhiteSpace(since))
+            return Read();
+
+        var cursorValid = TryParseCursor(since.Trim(), out var expectedHash, out var sinceOffset, out var sinceReportCount);
+        var inUse = _profile.InUse;
+        var reader = new LogReader(_profile.PlayerLog, _mods);
+        var fullItems = new LogItems();
+        var runEntries = new List<(LogEntry Entry, long StartOffset, LogItem? FullItem)>();
+
+        DateTimeOffset? started = null;
+        var replaced = false;
+        foreach (var (entry, startOffset) in reader.ReadWithOffsets(flush: true))
+        {
+            if (started is null && reader.Started is { } readerStarted && readerStarted.UtcDateTime >= _runSaved)
+                started = readerStarted;
+            if (started is null)
+                continue;
+            if (reader.Started is { } now && now != started)
+            {
+                replaced = true;
+                break;
+            }
+
+            var fullItem = fullItems.AddOrMerge(entry, out _);
+            runEntries.Add((entry, startOffset, fullItem));
+        }
+
+        var closedCleanly = started is not null && reader.ClosedCleanly;
+        var reportEntries = new List<(LogEntry Entry, LogItem? FullItem)>();
+        if (started is not null && !replaced)
+        {
+            var seenCrashes = new HashSet<string>();
+            var refusals = HarmonyLog.Read(Path.Combine(Path.GetDirectoryName(_profile.PlayerLog)!, HarmonyLog.FileName), started, _mods)
+                .Where(entry => !fullItems.Problems.Any(item => SameError(item.Entry, entry)));
+            var crashes = CrashReports.Read(Path.Combine(_profile.DataFolder, "Crashes"), started, _mods)
+                .Where(entry => seenCrashes.Add(entry.Source));
+            foreach (var entry in refusals.Concat(crashes))
+            {
+                var fullItem = fullItems.AddOrMerge(entry, out _);
+                reportEntries.Add((entry, fullItem));
+            }
+        }
+
+        var state = ComputeState(fullItems, started, closedCleanly, inUse, replaced);
+        var currentHash = ComputeRunHash(_profile.PlayerLog, started, reader.Pid, reader.HeaderFingerprint, _runSaved);
+        var currentFileLength = File.Exists(_profile.PlayerLog) ? new FileInfo(_profile.PlayerLog).Length : 0L;
+        var newCursor = FormatCursor(currentHash, reader.Offset, reportEntries.Count);
+
+        var cursorMatches = cursorValid
+            && string.Equals(expectedHash, currentHash, StringComparison.Ordinal)
+            && currentFileLength >= sinceOffset
+            && reportEntries.Count >= sinceReportCount;
+
+        var allFull = fullItems.All();
+        if (!cursorMatches)
+        {
+            return new LogSummary(
+                _run,
+                state,
+                started,
+                allFull,
+                fullItems.Engine,
+                Cursor: newCursor,
+                NewEntriesOnly: false,
+                CursorReset: true);
+        }
+
+        var deltaItems = new LogItems();
+        var fullByDelta = new Dictionary<LogItem, LogItem>();
+        foreach (var (entry, startOffset, fullItem) in runEntries)
+        {
+            if (startOffset < sinceOffset)
+                continue;
+
+            var deltaItem = deltaItems.AddOrMerge(entry, out _);
+            if (deltaItem is not null && fullItem is not null)
+                fullByDelta.TryAdd(deltaItem, fullItem);
+        }
+
+        foreach (var (entry, fullItem) in reportEntries.Skip(sinceReportCount))
+        {
+            var deltaItem = deltaItems.AddOrMerge(entry, out _);
+            if (deltaItem is not null && fullItem is not null)
+                fullByDelta.TryAdd(deltaItem, fullItem);
+        }
+
+        var deltaList = deltaItems.All();
+        foreach (var item in deltaList)
+        {
+            if (fullByDelta.TryGetValue(item, out var canonical))
+                item.Number = canonical.Number;
+        }
+
+        return new LogSummary(
+            _run,
+            state,
+            started,
+            deltaList,
+            deltaItems.Engine,
+            Cursor: newCursor,
+            NewEntriesOnly: true,
+            CursorReset: false);
+    }
+
+    /// <summary>
     /// The items of the run as they appear, starting with those that are already there. Ends when the
     /// game does, or when stopped. Call <see cref="Read"/> after it.
     /// </summary>
@@ -159,23 +274,72 @@ public sealed class RunLog
             .Where(entry => _crashes.Add(entry.Source));
         foreach (var entry in refusals.Concat(crashes))
         {
+            _reportCount++;
             if (_items.Add(entry) is { } item)
                 yield return item;
         }
-
-        static bool SameError(LogEntry logged, LogEntry refused) =>
-            refused.Message.Split('\n').Where(line => line.Contains("Exception: ", StringComparison.Ordinal))
-                .Any(line => logged.Message.Contains(line.Trim().Replace("---> ", ""), StringComparison.Ordinal));
     }
+
+    private static bool SameError(LogEntry logged, LogEntry refused) =>
+        refused.Message.Split('\n').Where(line => line.Contains("Exception: ", StringComparison.Ordinal))
+            .Any(line => logged.Message.Contains(line.Trim().Replace("---> ", ""), StringComparison.Ordinal));
 
     private LogSummary Summary(bool inUse)
     {
-        var state = _items.Problems.Any(item => item.Entry.Category == "Crash") ? RunState.Crashed
-            : _closedCleanly ? RunState.ClosedCleanly
-            : inUse && !_replaced ? (_started is null ? RunState.Starting : RunState.Running)
-            : _started is not null ? RunState.Killed
-            : throw new SubcoreException("The last game ended before it wrote a log. Try again with: subcore launch");
-        return new LogSummary(_run, state, _started, _items.All(), _items.Engine);
+        var state = ComputeState(_items, _started, _closedCleanly, inUse, _replaced);
+        var runHash = ComputeRunHash(_profile.PlayerLog, _started, _reader.Pid, _reader.HeaderFingerprint, _runSaved);
+        var cursor = FormatCursor(runHash, _reader.Offset, _reportCount);
+        return new LogSummary(_run, state, _started, _items.All(), _items.Engine, Cursor: cursor);
+    }
+
+    private static RunState ComputeState(LogItems items, DateTimeOffset? started, bool closedCleanly, bool inUse, bool replaced) =>
+        items.Problems.Any(item => item.Entry.Category == "Crash") ? RunState.Crashed
+        : closedCleanly ? RunState.ClosedCleanly
+        : inUse && !replaced ? (started is null ? RunState.Starting : RunState.Running)
+        : started is not null ? RunState.Killed
+        : throw new SubcoreException("The last game ended before it wrote a log. Try again with: subcore launch");
+
+    private static string ComputeRunHash(
+        string playerLogPath,
+        DateTimeOffset? started,
+        int? pid,
+        string headerFingerprint,
+        DateTime runSavedUtc)
+    {
+        var normalizedPath = Path.GetFullPath(playerLogPath);
+        var fingerprint = started is { } s
+            ? $"{normalizedPath}|{s.UtcDateTime.Ticks}|{pid ?? -1}|{headerFingerprint}"
+            : $"{normalizedPath}|starting|{runSavedUtc.Ticks}";
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint));
+        return Convert.ToHexStringLower(bytes.AsSpan(0, 6));
+    }
+
+    private static string FormatCursor(string runHash, long offset, int reportCount) =>
+        reportCount > 0
+            ? $"v1:{runHash}:{offset.ToString(CultureInfo.InvariantCulture)}:{reportCount.ToString(CultureInfo.InvariantCulture)}"
+            : $"v1:{runHash}:{offset.ToString(CultureInfo.InvariantCulture)}";
+
+    private static bool TryParseCursor(string cursor, out string runHash, out long offset, out int reportCount)
+    {
+        runHash = string.Empty;
+        offset = 0;
+        reportCount = 0;
+
+        var parts = cursor.Split(':');
+        if (parts.Length is not (3 or 4) || !string.Equals(parts[0], "v1", StringComparison.Ordinal))
+            return false;
+
+        if (parts[1].Length == 0)
+            return false;
+
+        if (!long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out offset) || offset < 0)
+            return false;
+
+        if (parts.Length == 4 && (!int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out reportCount) || reportCount < 0))
+            return false;
+
+        runHash = parts[1];
+        return true;
     }
 
     private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);

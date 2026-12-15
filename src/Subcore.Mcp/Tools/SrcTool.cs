@@ -19,7 +19,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
     [Description("C# symbols: find, type, callers, callees, refs, overrides, subtypes, source.")]
     public async Task<string> Src(
         [Description("find|type|callers|callees|refs|overrides|subtypes|source")] string action,
-        [Description("Type, Type.Member, or DocID.")] string target,
+        [Description("Target(s); CSV for find/type/refs.")] string target,
         [Description("find/refs filter.")] string? kind = null,
         [Description("NS prefix.")] string? namespace_filter = null,
         [Description("Depth 1-4.")] int? depth = null,
@@ -90,6 +90,21 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                 IncludeMods: include_mods);
 
             var result = SymbolQueryService.Query(handle, request);
+            if (result.Batches is { Count: > 0 } batches)
+            {
+                return SerializeCompact(new
+                {
+                    result.Ok,
+                    Action = normalizedAction,
+                    result.BuildKey,
+                    result.Total,
+                    LeftOut = result.LeftOut > 0 ? result.LeftOut : (int?)null,
+                    Batches = batches.Select(FormatBatchItem),
+                    result.Hint,
+                    Error = result.Ok ? null : McpErrors.OneLine(result.Error ?? "All batched queries failed."),
+                });
+            }
+
             if (!result.Ok)
             {
                 return SerializeCompact(new
@@ -161,6 +176,53 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
         {
             return McpErrors.Fail(normalizedAction, e.Message, "source");
         }
+    }
+
+    private static object FormatBatchItem(SourceQueryResult batch)
+    {
+        if (!batch.Ok)
+        {
+            return new
+            {
+                Target = batch.Query,
+                Ok = false,
+                Error = McpErrors.OneLine(batch.Error ?? "Query failed."),
+                batch.Hint,
+            };
+        }
+
+        if (batch.Outline is { } o)
+        {
+            return new
+            {
+                Target = batch.Query,
+                Ok = true,
+                o.Id,
+                o.FullName,
+                o.Assembly,
+                o.Kind,
+                o.Accessibility,
+                o.BaseType,
+                Interfaces = o.Interfaces.Count > 0 ? o.Interfaces : null,
+                Attributes = o.Attributes.Count > 0 ? o.Attributes : null,
+                o.Location,
+                o.Members,
+                Total = o.TotalMembers,
+                LeftOut = o.LeftOut > 0 ? o.LeftOut : (int?)null,
+            };
+        }
+
+        return new
+        {
+            Target = batch.Query,
+            Ok = true,
+            batch.ResolvedTarget,
+            Ambiguous = batch.Ambiguous ? true : (bool?)null,
+            batch.Results,
+            batch.Total,
+            LeftOut = batch.LeftOut > 0 ? batch.LeftOut : (int?)null,
+            batch.Breakdown,
+        };
     }
 
     private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);

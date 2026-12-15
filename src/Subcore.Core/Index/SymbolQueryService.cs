@@ -55,6 +55,13 @@ public static class SymbolQueryService
                 conns.Add(SymbolGraphSchema.Open(handle.ModsSymbolsDbPath, readOnly: true));
             }
 
+            if (action is SourceQueryActions.Find or SourceQueryActions.Type or SourceQueryActions.Refs)
+            {
+                var batchTargets = SplitBatchTargets(target);
+                if (batchTargets.Count > 1)
+                    return ExecuteBatched(conns, handle, action, target, batchTargets, request.Kind, nsFilter, limit);
+            }
+
             return action switch
             {
                 SourceQueryActions.Find => ExecuteFind(conns, handle, target, request.Kind, nsFilter, limit),
@@ -73,6 +80,207 @@ public static class SymbolQueryService
             foreach (var conn in conns)
                 conn.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Splits a comma-separated batch target list on top-level commas only, ignoring commas inside
+    /// parentheses, angle brackets, square brackets, or curly braces (such as method or generic signatures).
+    /// </summary>
+    public static IReadOnlyList<string> SplitBatchTargets(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return [];
+
+        var parts = new List<string>();
+        var parenDepth = 0;
+        var angleDepth = 0;
+        var bracketDepth = 0;
+        var braceDepth = 0;
+        var segmentStart = 0;
+
+        for (var i = 0; i < target.Length; i++)
+        {
+            switch (target[i])
+            {
+                case '(':
+                    parenDepth++;
+                    break;
+                case ')':
+                    if (parenDepth > 0)
+                        parenDepth--;
+                    break;
+                case '<':
+                    angleDepth++;
+                    break;
+                case '>':
+                    if (angleDepth > 0)
+                        angleDepth--;
+                    break;
+                case '[':
+                    bracketDepth++;
+                    break;
+                case ']':
+                    if (bracketDepth > 0)
+                        bracketDepth--;
+                    break;
+                case '{':
+                    braceDepth++;
+                    break;
+                case '}':
+                    if (braceDepth > 0)
+                        braceDepth--;
+                    break;
+                case ',' when parenDepth == 0 && angleDepth == 0 && bracketDepth == 0 && braceDepth == 0:
+                    var piece = target[segmentStart..i].Trim();
+                    if (piece.Length > 0)
+                        parts.Add(piece);
+                    segmentStart = i + 1;
+                    break;
+            }
+        }
+
+        var tail = target[segmentStart..].Trim();
+        if (tail.Length > 0)
+            parts.Add(tail);
+
+        return parts;
+    }
+
+    private static SourceQueryResult ExecuteBatched(
+        IReadOnlyList<SqliteConnection> conns,
+        SourceIndexHandle handle,
+        string action,
+        string rawTarget,
+        IReadOnlyList<string> targets,
+        string? kind,
+        string? nsFilter,
+        int sharedLimit)
+    {
+        var rawResults = new List<SourceQueryResult>(targets.Count);
+        foreach (var subTarget in targets)
+        {
+            var subResult = action switch
+            {
+                SourceQueryActions.Find => ExecuteFind(conns, handle, subTarget, kind, nsFilter, sharedLimit),
+                SourceQueryActions.Type => ExecuteType(conns, handle, subTarget, nsFilter, sharedLimit),
+                SourceQueryActions.Refs => ExecuteRefs(conns, handle, subTarget, kind, nsFilter, sharedLimit),
+                _ => ErrorResult(action, subTarget, handle.BuildKey, $"Batching is not supported for '{action}'."),
+            };
+            rawResults.Add(subResult);
+        }
+
+        var available = rawResults
+            .Select(r => r.Ok ? (r.Outline is { } o ? o.Members.Count : r.Results.Count) : 0)
+            .ToArray();
+        var allocations = AllocateFairCap(available, sharedLimit);
+
+        var cappedBatches = new List<SourceQueryResult>(rawResults.Count);
+        var totalAcross = 0;
+        var leftOutAcross = 0;
+        var anyOk = false;
+
+        for (var i = 0; i < rawResults.Count; i++)
+        {
+            var r = rawResults[i];
+            if (!r.Ok)
+            {
+                cappedBatches.Add(r);
+                continue;
+            }
+
+            anyOk = true;
+            var cap = allocations[i];
+            if (r.Outline is { } o)
+            {
+                var members = cap >= o.Members.Count ? o.Members : o.Members.Take(cap).ToList();
+                var leftOut = Math.Max(0, o.TotalMembers - members.Count);
+                var hint = leftOut > 0
+                    ? $"Showing {members.Count} of {o.TotalMembers} members ({leftOut} omitted)."
+                    : null;
+                var trimmedOutline = o with { Members = members, LeftOut = leftOut };
+                cappedBatches.Add(r with
+                {
+                    Results = members,
+                    Total = o.TotalMembers,
+                    LeftOut = leftOut,
+                    Hint = hint,
+                    Outline = trimmedOutline,
+                });
+                totalAcross += o.TotalMembers;
+                leftOutAcross += leftOut;
+            }
+            else
+            {
+                var items = cap >= r.Results.Count ? r.Results : r.Results.Take(cap).ToList();
+                var leftOut = Math.Max(0, r.Total - items.Count);
+                var hint = leftOut > 0
+                    ? $"Showing {items.Count} of {r.Total} matches ({leftOut} omitted)."
+                    : r.Hint;
+                cappedBatches.Add(r with
+                {
+                    Results = items,
+                    LeftOut = leftOut,
+                    Hint = hint,
+                });
+                totalAcross += r.Total;
+                leftOutAcross += leftOut;
+            }
+        }
+
+        var batchHint = leftOutAcross > 0
+            ? $"Shared limit ({sharedLimit}) capped results across {targets.Count} targets ({leftOutAcross} omitted). Increase limit or query individually."
+            : null;
+
+        return new SourceQueryResult(
+            Ok: anyOk,
+            Action: action,
+            Query: rawTarget,
+            BuildKey: handle.BuildKey,
+            ResolvedTarget: null,
+            Results: [],
+            Total: totalAcross,
+            LeftOut: leftOutAcross,
+            Hint: batchHint,
+            Error: anyOk ? null : rawResults.FirstOrDefault(r => !r.Ok)?.Error ?? "All batched queries failed.",
+            Batches: cappedBatches);
+    }
+
+    private static int[] AllocateFairCap(int[] available, int sharedLimit)
+    {
+        var alloc = new int[available.Length];
+        var remaining = Math.Max(0, sharedLimit);
+
+        while (remaining > 0)
+        {
+            var activeCount = 0;
+            for (var i = 0; i < available.Length; i++)
+            {
+                if (alloc[i] < available[i])
+                    activeCount++;
+            }
+
+            if (activeCount == 0)
+                break;
+
+            var share = Math.Max(1, remaining / activeCount);
+            var distributed = 0;
+            for (var i = 0; i < available.Length && remaining > 0; i++)
+            {
+                var deficit = available[i] - alloc[i];
+                if (deficit <= 0)
+                    continue;
+
+                var grant = Math.Min(Math.Min(share, deficit), remaining);
+                alloc[i] += grant;
+                remaining -= grant;
+                distributed += grant;
+            }
+
+            if (distributed == 0)
+                break;
+        }
+
+        return alloc;
     }
 
     private static SourceQueryResult ExecuteFind(

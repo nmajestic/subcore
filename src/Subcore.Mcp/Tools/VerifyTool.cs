@@ -6,6 +6,7 @@ using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
 using Subcore.Core.Docs;
+using Subcore.Core.Index;
 using Subcore.Core.Lint;
 using Subcore.Core.Mods;
 
@@ -14,6 +15,7 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class VerifyTool(
     HostEnvironment host,
+    ISourceIndexProvider indexProvider,
     IDefDatabaseProvider defProvider,
     IPatchApplicator patchApplicator)
 {
@@ -25,12 +27,13 @@ public sealed class VerifyTool(
     };
 
     [McpServerTool(Name = "subcore_verify", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Verify XML patches, lint, or Starlight docs.")]
+    [Description("Verify preflight, XML patches, lint, or docs.")]
     public string Verify(
-        [Description("patch_test|lint|docs_check")] string action,
+        [Description("preflight|patch_test|lint|docs_check")] string action,
         string? mod = null,
         string? patch_file = null,
         bool include_mods = true,
+        bool include_conflicts = false,
         string? only = null,
         string? skip = null,
         string? site = null,
@@ -41,17 +44,17 @@ public sealed class VerifyTool(
         if (normalized is "patch")
             normalized = "patch_test";
 
-        if (normalized is not ("patch_test" or "lint" or "docs_check"))
+        if (normalized is not ("preflight" or "patch_test" or "lint" or "docs_check"))
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "verify" : normalized,
-                $"Unknown action '{action}'. Expected: patch_test, lint, docs_check.",
+                $"Unknown action '{action}'. Expected: preflight, patch_test, lint, docs_check.",
                 "patches");
         }
 
         var skill = normalized switch
         {
-            "lint" => "lint",
+            "preflight" or "lint" => "lint",
             "docs_check" => "docs",
             _ => "patches",
         };
@@ -61,6 +64,7 @@ public sealed class VerifyTool(
             var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
             return normalized switch
             {
+                "preflight" => RunPreflight(config, mod, include_mods, include_conflicts, strict),
                 "patch_test" => RunPatchTest(config, mod, patch_file, include_mods),
                 "lint" => RunLint(config, mod, include_mods, only, skip, strict),
                 "docs_check" => RunDocsCheck(mod, site, slug, strict),
@@ -71,6 +75,76 @@ public sealed class VerifyTool(
         {
             return McpErrors.Fail(normalized, e.Message, skill);
         }
+    }
+
+    private string RunPreflight(
+        SubcoreConfig config,
+        string? mod,
+        bool includeMods,
+        bool includeConflicts,
+        bool strict)
+    {
+        string modRoot;
+        try
+        {
+            var (_, _, resolvedRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+            modRoot = resolvedRoot ?? ResolveModRoot(mod);
+        }
+        catch (SubcoreException)
+        {
+            modRoot = ResolveModRoot(mod);
+        }
+
+        var gameDir = TryGameDir(config);
+        var redirects = gameDir is not null ? AssemblyRedirects.LoadFromGameDir(gameDir) : AssemblyRedirects.Empty;
+
+        DefDatabaseHandle? defHandle = null;
+        SourceIndexHandle? sourceHandle = null;
+        if (gameDir is not null)
+        {
+            try
+            {
+                defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: [modRoot]);
+            }
+            catch (SubcoreException)
+            {
+                // Run remaining static checks if def database cannot be prepared.
+            }
+
+            try
+            {
+                sourceHandle = indexProvider.EnsureReady(includeMods: includeMods || includeConflicts);
+            }
+            catch (SubcoreException)
+            {
+                // Run remaining static checks if symbol index cannot be prepared.
+            }
+        }
+
+        var report = PreflightService.Run(modRoot, new PreflightOptions(
+            GameDir: gameDir,
+            SourceIndex: sourceHandle,
+            DefDatabase: defHandle,
+            PatchApplicator: patchApplicator,
+            IncludeMods: includeMods,
+            IncludeConflicts: includeConflicts,
+            Strict: strict,
+            Redirects: redirects));
+
+        return JsonSerializer.Serialize(new
+        {
+            report.Ok,
+            Action = "preflight",
+            report.ModRoot,
+            report.PackageId,
+            report.StatusLine,
+            report.ErrorCount,
+            report.WarningCount,
+            LeftOut = report.LeftOut > 0 ? report.LeftOut : (int?)null,
+            report.Sections,
+            Text = PreflightService.FormatReport(report),
+            Issues = report.Issues.Count > 0 ? report.Issues : null,
+        }, CompactJson);
     }
 
     private string RunPatchTest(SubcoreConfig config, string? mod, string? patchFile, bool includeMods)

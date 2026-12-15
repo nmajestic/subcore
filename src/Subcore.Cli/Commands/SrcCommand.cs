@@ -213,6 +213,23 @@ internal static class SrcCommand
 
     private static string FormatHumanText(SourceQueryResult result)
     {
+        if (result.Batches is { Count: > 0 } batches)
+        {
+            var blocks = new List<string>(batches.Count);
+            foreach (var batch in batches)
+            {
+                var body = batch.Ok
+                    ? FormatHumanText(batch)
+                    : $"error: {batch.Error ?? "Query failed."}" + (batch.Hint is null ? string.Empty : $"\n{batch.Hint}");
+                blocks.Add($"=== {batch.Query} ===\n{body}");
+            }
+
+            if (result.Hint is not null)
+                blocks.Add(result.Hint);
+
+            return string.Join("\n\n", blocks);
+        }
+
         if (result.Source is { } src)
         {
             var header = $"// {src.SourceFile}:{src.StartLine}-{src.EndLine}";
@@ -253,19 +270,51 @@ internal static class SrcCommand
         return string.Join('\n', outputLines);
     }
 
-    private static object BuildJsonPayload(SourceQueryResult result) => new
+    private static object BuildJsonPayload(SourceQueryResult result)
     {
-        result.BuildKey,
-        result.Action,
-        result.Query,
-        result.ResolvedTarget,
-        result.Ambiguous,
-        result.Results,
-        result.Total,
-        result.LeftOut,
-        result.Breakdown,
-        result.Hint,
-        result.Outline,
-        result.Source,
+        if (result.Batches is { Count: > 0 } batches)
+        {
+            return new
+            {
+                result.BuildKey,
+                result.Action,
+                result.Query,
+                result.Total,
+                result.LeftOut,
+                result.Hint,
+                Batches = batches.Select(BuildBatchJsonItem),
+            };
+        }
+
+        return new
+        {
+            result.BuildKey,
+            result.Action,
+            result.Query,
+            result.ResolvedTarget,
+            result.Ambiguous,
+            result.Results,
+            result.Total,
+            result.LeftOut,
+            result.Breakdown,
+            result.Hint,
+            result.Outline,
+            result.Source,
+        };
+    }
+
+    private static object BuildBatchJsonItem(SourceQueryResult batch) => new
+    {
+        Target = batch.Query,
+        batch.Ok,
+        batch.Error,
+        batch.ResolvedTarget,
+        batch.Ambiguous,
+        batch.Results,
+        batch.Total,
+        batch.LeftOut,
+        batch.Breakdown,
+        batch.Hint,
+        batch.Outline,
     };
 }

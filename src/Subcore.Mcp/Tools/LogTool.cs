@@ -11,18 +11,21 @@ namespace Subcore.Mcp.Tools;
 public sealed class LogTool(HostEnvironment host)
 {
     [McpServerTool(Name = "subcore_log", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read test game log errors/warnings (summary, or entry_id for detail).")]
+    [Description("Read test game log errors/warnings (summary, delta via since, or entry_id).")]
     public string Log(
         [Description("Profile (default: newest).")] string? profile = null,
         [Description("Mod packageId or name.")] string? mod = null,
         [Description("Summary item # for detail.")] int? entry_id = null,
-        [Description("Return all items.")] bool all = false)
+        [Description("Return all items.")] bool all = false,
+        [Description("Cursor for delta.")] string? since = null)
     {
         try
         {
             var log = RunLog.OpenNewest(host, string.IsNullOrWhiteSpace(profile) ? null : profile);
             var filterMod = string.IsNullOrWhiteSpace(mod) ? null : log.FindMod(mod);
-            var summary = log.Read();
+            var summary = entry_id is not null || string.IsNullOrWhiteSpace(since)
+                ? log.Read()
+                : log.Read(since.Trim());
 
             if (entry_id is { } id)
             {
@@ -30,6 +33,7 @@ public sealed class LogTool(HostEnvironment host)
                 {
                     Ok = !summary.Failed,
                     UntrustedDataNotice = ProjectsBoundary.UntrustedDataNotice,
+                    Cursor = summary.Cursor,
                     Item = McpFormat.LogItemFull(summary.Find(id)),
                 });
             }
