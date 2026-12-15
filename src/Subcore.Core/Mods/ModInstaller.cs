@@ -178,8 +178,11 @@ public static class ModInstaller
             throw new SubcoreException(
                 $"{folder} is in the way of {mod.PackageId}, and Subcore did not make it. {advice}");
         if (!IsMod(marker.PackageId, mod))
+        {
+            var sourceDetail = string.IsNullOrWhiteSpace(marker.Source) ? "" : $" (from {marker.Source})";
             throw new SubcoreException(
-                $"{folder} is a deploy of another mod, {marker.PackageId}, and in the way of {mod.PackageId}. {advice}");
+                $"{folder} is a deploy of another mod, {marker.PackageId}{sourceDetail}, and in the way of {mod.PackageId} (from {mod.Root}). {advice}");
+        }
     }
 
     /// <summary>Null when Subcore did not make the folder. A link never counts, whatever it points to.</summary>

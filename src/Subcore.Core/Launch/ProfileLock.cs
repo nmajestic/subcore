@@ -12,6 +12,7 @@ public sealed class ProfileLock : IDisposable
 {
     private readonly TestProfile _profile;
     private readonly SafeFileHandle _file;
+    private int _disposed;
 
     internal ProfileLock(TestProfile profile, SafeFileHandle file)
     {
@@ -53,6 +54,8 @@ public sealed class ProfileLock : IDisposable
     public int Start(
         string file, IEnumerable<string> args, string workingDir, IReadOnlyDictionary<string, string>? environment = null)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         if (_profile.Host.IsWindows)
         {
             var logDir = Path.GetDirectoryName(_profile.PlayerLog);
@@ -70,7 +73,11 @@ public sealed class ProfileLock : IDisposable
         return pid;
     }
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _file.Dispose();
+    }
 
     /// <summary>The process id that <see cref="Start"/> wrote, or null when no game was started yet.</summary>
     internal static int? ReadPid(SafeFileHandle file)
