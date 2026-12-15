@@ -220,7 +220,7 @@ public class ModelRoutingConfigTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(resolved.Enabled, Is.False);
-            Assert.That(resolved.GetRole("implementer")!.Source, Is.EqualTo(RoleBindingSource.Global));
+            Assert.That(resolved.GetRole("implementer")!.Source, Is.EqualTo(RoleBindingSource.Mod));
             Assert.That(resolved.GetRole("implementer")!.Target!.Model, Is.EqualTo("gemini-4-neon"));
             Assert.That(resolved.GetRole("reviewer")!.Source, Is.EqualTo(RoleBindingSource.Mod));
             Assert.That(resolved.GetRole("reviewer")!.ReadOnly, Is.False);
@@ -686,6 +686,8 @@ public class ModelRoutingConfigTests
     [TestCase("'leading-single-quote")]
     [TestCase("bad model")]
     [TestCase("model,comma")]
+    [TestCase("claude-opus:")]
+    [TestCase("gemini-2.5:")]
     public void Model_ids_with_markdown_or_yaml_metacharacters_are_rejected(string invalidModel)
     {
         var config = new SubcoreConfig
@@ -709,6 +711,7 @@ public class ModelRoutingConfigTests
     [TestCase("claude-sonnet-4@20250514")]
     [TestCase("openai/gpt-5.4")]
     [TestCase("meta-llama/llama-3.3-70b-instruct+free")]
+    [TestCase("a")]
     public void Valid_complex_model_ids_are_accepted(string validModel)
     {
         var config = new SubcoreConfig
@@ -808,5 +811,73 @@ public class ModelRoutingConfigTests
         Assert.That(
             () => ModelRoutingResolver.Resolve(globalWithDefaultEffort, modSameEffort),
             Throws.TypeOf<SubcoreException>().With.Message.Contains("both its primary target and its fallback"));
+    }
+
+    [Test]
+    public void Mod_alias_only_override_attributes_affected_global_roles_to_mod_source()
+    {
+        var global = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>
+                {
+                    ["coder"] = new() { Provider = "codex", Model = "gpt-5.4", Tier = "balanced" },
+                    ["coder_deep"] = new() { Use = "coder", Effort = "xhigh" },
+                    ["untouched"] = new() { Provider = "gemini", Model = "gemini-4-neon", Tier = "fast" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["implementer"] = new() { Use = "coder" },
+                    ["designer"] = new() { Use = "coder_deep" },
+                    ["reviewer"] = new()
+                    {
+                        Provider = "codex",
+                        Model = "gpt-5.4",
+                        Fallback = new RoleFallbackConfig { Use = "coder" },
+                    },
+                    ["navigator"] = new() { Use = "untouched" },
+                    ["architect"] = new() { Provider = "codex", Model = "gpt-5.4", Tier = "deep" },
+                },
+            },
+        };
+
+        var mod = new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Aliases = new Dictionary<string, ModelTargetConfig>
+                {
+                    ["coder"] = new() { Provider = "claude", Model = "opus", Effort = "high" },
+                },
+            },
+        };
+
+        var resolved = ModelRoutingResolver.Resolve(global, mod);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resolved.HasAnyModRoleOverrides, Is.True);
+
+            var implementer = resolved.GetRole("implementer")!;
+            Assert.That(implementer.Source, Is.EqualTo(RoleBindingSource.Mod));
+            Assert.That(implementer.Target, Is.EqualTo(new ResolvedModelTarget("claude", "opus", null, "high", "coder")));
+
+            var designer = resolved.GetRole("designer")!;
+            Assert.That(designer.Source, Is.EqualTo(RoleBindingSource.Mod));
+            Assert.That(designer.Target, Is.EqualTo(new ResolvedModelTarget("claude", "opus", null, "xhigh", "coder_deep")));
+
+            var reviewer = resolved.GetRole("reviewer")!;
+            Assert.That(reviewer.Source, Is.EqualTo(RoleBindingSource.Mod));
+            Assert.That(reviewer.Fallback, Is.EqualTo(new ResolvedModelTarget("claude", "opus", null, "high", "coder")));
+
+            var navigator = resolved.GetRole("navigator")!;
+            Assert.That(navigator.Source, Is.EqualTo(RoleBindingSource.Global));
+            Assert.That(navigator.Target, Is.EqualTo(new ResolvedModelTarget("gemini", "gemini-4-neon", "fast", null, "untouched")));
+
+            var architect = resolved.GetRole("architect")!;
+            Assert.That(architect.Source, Is.EqualTo(RoleBindingSource.Global));
+        }
     }
 }

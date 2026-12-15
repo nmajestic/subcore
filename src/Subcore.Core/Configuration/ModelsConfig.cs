@@ -220,7 +220,7 @@ public static partial class ModelRoutingValidator
     [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$", RegexOptions.CultureInvariant)]
     private static partial Regex ProviderRegex();
 
-    [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,127}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^[a-zA-Z0-9](?:[a-zA-Z0-9._/:@+-]{0,126}[a-zA-Z0-9._/@+-])?$", RegexOptions.CultureInvariant)]
     private static partial Regex ModelIdRegex();
 
     public static void ValidateGlobal(SubcoreConfig config, string? path = null)
@@ -424,7 +424,7 @@ public static partial class ModelRoutingValidator
             throw new SubcoreException($"Invalid provider '{provider}' in {context}. Must be non-empty and match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,47}}$.");
 
         if (model is not null && !ModelIdRegex().IsMatch(model))
-            throw new SubcoreException($"Invalid model '{model}' in {context}. Must be 1-128 characters matching ^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{{0,127}}$.");
+            throw new SubcoreException($"Invalid model '{model}' in {context}. Must be 1-128 characters matching ^[a-zA-Z0-9](?:[a-zA-Z0-9._/:@+-]{{0,126}}[a-zA-Z0-9._/@+-])?$.");
 
         if (tier is not null && !AllowedTierSet.Contains(tier))
             throw new SubcoreException($"Invalid tier '{tier}' in {context}. Allowed values: {string.Join(", ", AllowedTiers)}.");

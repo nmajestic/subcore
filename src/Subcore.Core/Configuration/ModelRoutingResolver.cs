@@ -62,7 +62,11 @@ public static class ModelRoutingResolver
 
         ModelRoutingValidator.ValidateAliasCycles(mergedAliases, "merged global + mod configuration");
 
-        var resolvedAliases = ResolveAliases(mergedAliases);
+        var modAliasNames = mod?.Models is not null
+            ? new HashSet<string>(mod.Models.Aliases.Keys, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        var modInfluencedAliases = new HashSet<string>(StringComparer.Ordinal);
+        var resolvedAliases = ResolveAliases(mergedAliases, modAliasNames, modInfluencedAliases);
         var enabled = mod?.Models?.Enabled ?? global.Models?.Enabled ?? false;
 
         var customRoles = new SortedSet<string>(StringComparer.Ordinal);
@@ -72,12 +76,12 @@ public static class ModelRoutingResolver
         var resolvedRoles = new List<ResolvedRoleBinding>(BuiltInRoles.All.Count + customRoles.Count);
         foreach (var builtIn in BuiltInRoles.All)
         {
-            resolvedRoles.Add(ResolveRole(builtIn.Name, builtIn, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases));
+            resolvedRoles.Add(ResolveRole(builtIn.Name, builtIn, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases, modInfluencedAliases));
         }
 
         foreach (var customRole in customRoles)
         {
-            resolvedRoles.Add(ResolveRole(customRole, builtIn: null, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases));
+            resolvedRoles.Add(ResolveRole(customRole, builtIn: null, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases, modInfluencedAliases));
         }
 
         var hasAnyModOverride = mod?.Models is { } modModels
@@ -94,12 +98,15 @@ public static class ModelRoutingResolver
         };
     }
 
-    private static Dictionary<string, ResolvedModelTarget> ResolveAliases(IReadOnlyDictionary<string, ModelTargetConfig> mergedAliases)
+    private static Dictionary<string, ResolvedModelTarget> ResolveAliases(
+        IReadOnlyDictionary<string, ModelTargetConfig> mergedAliases,
+        IReadOnlySet<string> modAliasNames,
+        HashSet<string> modInfluencedAliases)
     {
         var resolved = new Dictionary<string, ResolvedModelTarget>(StringComparer.Ordinal);
         foreach (var aliasName in mergedAliases.Keys)
         {
-            ResolveAlias(aliasName, mergedAliases, resolved);
+            ResolveAlias(aliasName, mergedAliases, resolved, modAliasNames, modInfluencedAliases);
         }
 
         return resolved;
@@ -108,7 +115,9 @@ public static class ModelRoutingResolver
     private static ResolvedModelTarget ResolveAlias(
         string aliasName,
         IReadOnlyDictionary<string, ModelTargetConfig> mergedAliases,
-        Dictionary<string, ResolvedModelTarget> resolved)
+        Dictionary<string, ResolvedModelTarget> resolved,
+        IReadOnlySet<string> modAliasNames,
+        HashSet<string> modInfluencedAliases)
     {
         if (resolved.TryGetValue(aliasName, out var existing))
             return existing;
@@ -116,13 +125,18 @@ public static class ModelRoutingResolver
         if (!mergedAliases.TryGetValue(aliasName, out var target))
             throw new SubcoreException($"Alias reference '{aliasName}' does not exist in configured aliases.");
 
+        var isModInfluenced = modAliasNames.Contains(aliasName);
+
         ResolvedModelTarget result;
         if (target.Use is not null)
         {
             if (!mergedAliases.ContainsKey(target.Use))
                 throw new SubcoreException($"Alias '{aliasName}' references unknown alias '{target.Use}'.");
 
-            var inner = ResolveAlias(target.Use, mergedAliases, resolved);
+            var inner = ResolveAlias(target.Use, mergedAliases, resolved, modAliasNames, modInfluencedAliases);
+            if (modInfluencedAliases.Contains(target.Use))
+                isModInfluenced = true;
+
             result = inner with { AliasName = aliasName, Effort = target.Effort ?? inner.Effort };
         }
         else
@@ -134,6 +148,9 @@ public static class ModelRoutingResolver
                 Effort: target.Effort,
                 AliasName: aliasName);
         }
+
+        if (isModInfluenced)
+            modInfluencedAliases.Add(aliasName);
 
         resolved[aliasName] = result;
         return result;
@@ -156,7 +173,8 @@ public static class ModelRoutingResolver
         RoleDefinition? builtIn,
         IReadOnlyDictionary<string, RoleBindingConfig>? globalRoles,
         IReadOnlyDictionary<string, RoleBindingConfig>? modRoles,
-        IReadOnlyDictionary<string, ResolvedModelTarget> resolvedAliases)
+        IReadOnlyDictionary<string, ResolvedModelTarget> resolvedAliases,
+        IReadOnlySet<string> modInfluencedAliases)
     {
         RoleBindingConfig? binding = null;
         var source = RoleBindingSource.Inherit;
@@ -169,7 +187,10 @@ public static class ModelRoutingResolver
         else if (globalRoles is not null && globalRoles.TryGetValue(roleName, out var globalBinding))
         {
             binding = globalBinding;
-            source = RoleBindingSource.Global;
+            source = (binding.Use is not null && modInfluencedAliases.Contains(binding.Use))
+                || (binding.Fallback?.Use is not null && modInfluencedAliases.Contains(binding.Fallback.Use))
+                ? RoleBindingSource.Mod
+                : RoleBindingSource.Global;
         }
 
         var readOnly = builtIn?.EnforceReadOnly == true
