@@ -76,6 +76,17 @@ public static class DoctorChecker
         var t3HasSubcoreMcp = t3Detected is not null &&
             t3Server.Command is not null &&
             !t3Server.Disabled;
+        var pathComparison = host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string? t3OwnedCodexAgentsMd = null;
+        if (t3Detected is not null)
+        {
+            var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, t3Detected.TargetPath);
+            var (_, _, codexProvider) = T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, t3Detected.TargetPath);
+            codexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+            if (codexProvider)
+                t3OwnedCodexAgentsMd = Path.GetFullPath(Path.Combine(host.Home, ".codex", "AGENTS.md"));
+        }
+
         var probeCache = new Dictionary<string, McpProbeResult>(StringComparer.Ordinal);
         var items = new List<HostDoctorItem>(detected.Count);
 
@@ -98,6 +109,17 @@ public static class DoctorChecker
                 continue;
             }
 
+            var t3OwnsCodexAgentsMd = false;
+            if (item.Kind == HostKind.CodexCli && t3OwnedCodexAgentsMd is not null)
+            {
+                var codexDir = Path.GetDirectoryName(item.TargetPath);
+                if (!string.IsNullOrEmpty(codexDir))
+                {
+                    var agentsMdPath = Path.GetFullPath(Path.Combine(codexDir, "AGENTS.md"));
+                    t3OwnsCodexAgentsMd = string.Equals(agentsMdPath, t3OwnedCodexAgentsMd, pathComparison);
+                }
+            }
+
             var method = FormatMethod(item.InstallMethod);
             var (registered, upToDate, registeredCmd, disabled) = InspectHost(
                 host,
@@ -105,7 +127,8 @@ public static class DoctorChecker
                 expectedMcp,
                 t3HasSubcoreMcp,
                 t3Server.Command,
-                config.Models);
+                config.Models,
+                t3OwnsCodexAgentsMd);
             var t3Info = item.Kind == HostKind.T3Code
                 ? t3Server
                 : default;
@@ -237,7 +260,8 @@ public static class DoctorChecker
         McpServerCommand? expectedMcp,
         bool t3ManagesMcp,
         McpServerCommand? t3McpCommand,
-        ModelsConfig? models)
+        ModelsConfig? models,
+        bool t3OwnsCodexAgentsMd = false)
     {
         switch (item.Kind)
         {
@@ -284,13 +308,20 @@ public static class DoctorChecker
                     var registered = cmd is not null;
                     var upToDate = expectedMcp is not null &&
                         PluginBundle.CodexHasServer(item.TargetPath, expectedMcp);
-                    if (upToDate && models is { Enabled: true })
+                    if (upToDate)
                     {
                         var codexDir = Path.GetDirectoryName(item.TargetPath);
                         if (!string.IsNullOrEmpty(codexDir))
                         {
                             var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
-                            upToDate = ManagedBlockMatches(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
+                            if (models is { Enabled: true })
+                            {
+                                upToDate = ManagedBlockMatches(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
+                            }
+                            else if (!t3OwnsCodexAgentsMd && ContainsManagedBlock(agentsMdPath))
+                            {
+                                upToDate = false;
+                            }
                         }
                     }
 
@@ -541,7 +572,7 @@ public static class DoctorChecker
             ];
         }
 
-        var (availableProviders, disabledInT3, claudeDisabledInSettings, t3Detected) =
+        var (availableProviders, disabledInT3, disabledInHost, t3Detected) =
             CollectProviderAvailability(host, detected);
 
         var items = new List<DoctorItem>();
@@ -555,14 +586,34 @@ public static class DoctorChecker
         {
             var target = role.Target!;
             if (IsProviderAvailable(target.Provider, availableProviders))
+            {
+                if (role.Fallback is { } fallback &&
+                    !IsProviderAvailable(fallback.Provider, availableProviders))
+                {
+                    hasProviderWarning = true;
+                    if (!string.IsNullOrWhiteSpace(fallback.AliasName))
+                        reportedAliases.Add(fallback.AliasName);
+
+                    var fbProvider = T3CodeSettings.CanonicalProviderKey(fallback.Provider!);
+                    var fbReason = UnavailableReason(fbProvider, disabledInT3, disabledInHost);
+                    var primaryLabel = FormatModelTarget(target);
+                    var fbFix = BuildProviderFix(fbProvider, role.Role, disabledInT3, disabledInHost, t3Detected);
+                    items.Add(new DoctorItem(
+                        $"models-fallback:{role.Role}",
+                        CheckStatus.Warn,
+                        $"role '{role.Role}' fallback targets unavailable provider '{fbProvider}' ({fbReason}); primary '{primaryLabel}' is available, but fallback will degrade to inherit",
+                        fbFix));
+                }
+
                 continue;
+            }
 
             hasProviderWarning = true;
             if (!string.IsNullOrWhiteSpace(target.AliasName))
                 reportedAliases.Add(target.AliasName);
 
             var canonicalProvider = T3CodeSettings.CanonicalProviderKey(target.Provider!);
-            var reason = UnavailableReason(canonicalProvider, disabledInT3, claudeDisabledInSettings);
+            var reason = UnavailableReason(canonicalProvider, disabledInT3, disabledInHost);
 
             string detail;
             if (role.Fallback is not null)
@@ -584,7 +635,7 @@ public static class DoctorChecker
                 detail = $"role '{role.Role}' targets unavailable provider '{canonicalProvider}' ({reason}); will degrade to inherit";
             }
 
-            var fix = BuildProviderFix(canonicalProvider, role.Role, disabledInT3, claudeDisabledInSettings, t3Detected);
+            var fix = BuildProviderFix(canonicalProvider, role.Role, disabledInT3, disabledInHost, t3Detected);
             items.Add(new DoctorItem($"models-role:{role.Role}", CheckStatus.Warn, detail, fix));
         }
 
@@ -595,8 +646,8 @@ public static class DoctorChecker
 
             hasProviderWarning = true;
             var canonicalProvider = T3CodeSettings.CanonicalProviderKey(aliasTarget.Provider!);
-            var reason = UnavailableReason(canonicalProvider, disabledInT3, claudeDisabledInSettings);
-            var fix = BuildAliasFix(canonicalProvider, aliasName, disabledInT3, claudeDisabledInSettings, t3Detected);
+            var reason = UnavailableReason(canonicalProvider, disabledInT3, disabledInHost);
+            var fix = BuildAliasFix(canonicalProvider, aliasName, disabledInT3, disabledInHost, t3Detected);
             items.Add(new DoctorItem(
                 $"models-alias:{aliasName}",
                 CheckStatus.Warn,
@@ -612,9 +663,7 @@ public static class DoctorChecker
                 $"enabled ({configuredRoles.Count} roles configured, all target providers available)"));
         }
 
-        var syncItem = CheckModelRoutingSync(host, config, overrides, detected, expectedMcp);
-        if (syncItem is not null)
-            items.Add(syncItem);
+        items.AddRange(CheckModelRoutingSync(host, config, overrides, detected, expectedMcp));
 
         return items;
     }
@@ -622,13 +671,13 @@ public static class DoctorChecker
     private static (
         HashSet<string> Available,
         HashSet<string> DisabledInT3,
-        bool ClaudeDisabledInSettings,
+        Dictionary<string, (string Reason, string FixPrefix)> DisabledInHost,
         DetectedHost? T3Detected)
         CollectProviderAvailability(HostEnvironment host, IReadOnlyList<DetectedHost> detected)
     {
         var available = new HashSet<string>(StringComparer.Ordinal);
         var disabledInT3 = new HashSet<string>(StringComparer.Ordinal);
-        var claudeDisabledInSettings = false;
+        var disabledInHost = new Dictionary<string, (string Reason, string FixPrefix)>(StringComparer.Ordinal);
 
         var claudeDesktopFound = detected.Any(h => h.Found && h.Kind == HostKind.ClaudeDesktop);
         var claudeCodeFound = detected.Any(h => h.Found && h.Kind == HostKind.ClaudeCode);
@@ -639,13 +688,18 @@ public static class DoctorChecker
         else if (claudeCodeFound)
         {
             if (IsClaudeCodeDisabled(host))
-                claudeDisabledInSettings = true;
+                disabledInHost["claude"] = ("disabled in ~/.claude/settings.json", "Enable subcore@skills-dir in ~/.claude/settings.json");
             else
                 available.Add("claude");
         }
 
         if (detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli))
-            available.Add("antigravity");
+        {
+            if (IsAntigravityDisabled(host))
+                disabledInHost["antigravity"] = ("disabled in Antigravity config (~/.gemini/config/config.json)", "Enable plugins.subcore.enabled in ~/.gemini/config/config.json");
+            else
+                available.Add("antigravity");
+        }
         if (detected.Any(h => h.Found && h.Kind == HostKind.CodexCli))
             available.Add("codex");
         if (detected.Any(h => h.Found && h.Kind == HostKind.Cursor))
@@ -672,7 +726,7 @@ public static class DoctorChecker
             }
         }
 
-        return (available, disabledInT3, claudeDisabledInSettings, t3Detected);
+        return (available, disabledInT3, disabledInHost, t3Detected);
     }
 
     private static bool IsProviderAvailable(string? provider, HashSet<string> availableProviders)
@@ -689,12 +743,12 @@ public static class DoctorChecker
     private static string UnavailableReason(
         string canonicalProvider,
         HashSet<string> disabledInT3,
-        bool claudeDisabledInSettings)
+        Dictionary<string, (string Reason, string FixPrefix)> disabledInHost)
     {
         if (disabledInT3.Contains(canonicalProvider))
             return "disabled in T3 Code settings.json";
-        if (string.Equals(canonicalProvider, "claude", StringComparison.Ordinal) && claudeDisabledInSettings)
-            return "disabled in ~/.claude/settings.json";
+        if (disabledInHost.TryGetValue(canonicalProvider, out var info))
+            return info.Reason;
         return "not installed/detected";
     }
 
@@ -702,14 +756,14 @@ public static class DoctorChecker
         string canonicalProvider,
         string roleName,
         HashSet<string> disabledInT3,
-        bool claudeDisabledInSettings,
+        Dictionary<string, (string Reason, string FixPrefix)> disabledInHost,
         DetectedHost? t3Detected)
     {
         var roleGuidance = $"subcore config roles set {roleName} ... or subcore config roles reset {roleName}";
         if (disabledInT3.Contains(canonicalProvider) && t3Detected is not null)
             return $"Enable '{canonicalProvider}' in {t3Detected.TargetPath}, or run {roleGuidance}";
-        if (string.Equals(canonicalProvider, "claude", StringComparison.Ordinal) && claudeDisabledInSettings)
-            return $"Enable subcore@skills-dir in ~/.claude/settings.json, or run {roleGuidance}";
+        if (disabledInHost.TryGetValue(canonicalProvider, out var info))
+            return $"{info.FixPrefix}, or run {roleGuidance}";
         return $"Install/enable '{canonicalProvider}' host, or run {roleGuidance}";
     }
 
@@ -717,18 +771,18 @@ public static class DoctorChecker
         string canonicalProvider,
         string aliasName,
         HashSet<string> disabledInT3,
-        bool claudeDisabledInSettings,
+        Dictionary<string, (string Reason, string FixPrefix)> disabledInHost,
         DetectedHost? t3Detected)
     {
         var aliasGuidance = $"update or remove alias '{aliasName}' in ~/.config/subcore/config.json";
         if (disabledInT3.Contains(canonicalProvider) && t3Detected is not null)
             return $"Enable '{canonicalProvider}' in {t3Detected.TargetPath}, or {aliasGuidance}";
-        if (string.Equals(canonicalProvider, "claude", StringComparison.Ordinal) && claudeDisabledInSettings)
-            return $"Enable subcore@skills-dir in ~/.claude/settings.json, or {aliasGuidance}";
+        if (disabledInHost.TryGetValue(canonicalProvider, out var info))
+            return $"{info.FixPrefix}, or {aliasGuidance}";
         return $"Install/enable '{canonicalProvider}' host, or {aliasGuidance}";
     }
 
-    private static DoctorItem? CheckModelRoutingSync(
+    private static IReadOnlyList<DoctorItem> CheckModelRoutingSync(
         HostEnvironment host,
         SubcoreConfig config,
         PathOverrides overrides,
@@ -745,6 +799,7 @@ public static class DoctorChecker
 
         var checkedCount = 0;
         var driftedTargets = new List<string>();
+        var modErrorItems = new List<DoctorItem>();
 
         foreach (var item in detected)
         {
@@ -879,29 +934,87 @@ public static class DoctorChecker
                     if (modConfig.Models is null)
                         continue;
 
-                    checkedCount++;
-                    var checkResult = AgentsFileGenerator.Check(new AgentsRequest(dir, Shims: [], GlobalModels: config.Models));
-                    if (!checkResult.Ok)
-                        driftedTargets.Add($"mod:{modName}");
+                    AgentsToolMode[] modes = [AgentsToolMode.Mcp, AgentsToolMode.Cli, AgentsToolMode.Both];
+                    var anyUpToDate = false;
+                    string? checkError = null;
+                    foreach (var mode in modes)
+                    {
+                        var checkResult = AgentsFileGenerator.Check(
+                            new AgentsRequest(dir, Mode: mode, Shims: [], GlobalModels: config.Models));
+                        if (!string.IsNullOrWhiteSpace(checkResult.Error))
+                        {
+                            checkError = checkResult.Error;
+                            break;
+                        }
+
+                        if (checkResult.Ok && checkResult.Status == AgentsCheckStatus.UpToDate)
+                        {
+                            anyUpToDate = true;
+                            break;
+                        }
+                    }
+
+                    if (checkError is not null)
+                    {
+                        modErrorItems.Add(new DoctorItem(
+                            $"models-mod:{modName}",
+                            CheckStatus.Warn,
+                            $"invalid models config in {modName}/subcore.json: {checkError}",
+                            $"Fix invalid alias/role references in {modConfigPath}"));
+                    }
+                    else
+                    {
+                        checkedCount++;
+                        if (!anyUpToDate)
+                            driftedTargets.Add($"mod:{modName}");
+                    }
                 }
                 catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or JsonException)
                 {
+                    modErrorItems.Add(new DoctorItem(
+                        $"models-mod:{modName}",
+                        CheckStatus.Warn,
+                        $"invalid models config in {modName}/subcore.json: {ex.Message}",
+                        $"Fix invalid alias/role references in {modConfigPath}"));
                 }
             }
         }
 
+        var syncItems = new List<DoctorItem>(modErrorItems.Count + 1);
+        syncItems.AddRange(modErrorItems);
         if (driftedTargets.Count > 0)
         {
-            return new DoctorItem(
+            syncItems.Add(new DoctorItem(
                 "models-sync",
                 CheckStatus.Warn,
                 $"role routing config out of sync with {string.Join(", ", driftedTargets)}",
-                "Run: subcore install (and subcore agents sync for repos with subcore.json overrides)");
+                "Run: subcore install (and subcore agents sync for repos with subcore.json overrides)"));
+        }
+        else if (checkedCount > 0)
+        {
+            syncItems.Add(new DoctorItem("models-sync", CheckStatus.Ok, "host bundles in sync with config.json role routing"));
         }
 
-        return checkedCount > 0
-            ? new DoctorItem("models-sync", CheckStatus.Ok, "host bundles in sync with config.json role routing")
-            : null;
+        return syncItems;
+    }
+
+    private static bool ContainsManagedBlock(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        try
+        {
+            return File.ReadAllText(path, Utf8NoBom).Contains(T3CodeBundleSync.BeginMarker, StringComparison.Ordinal);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool ManagedBlockMatches(string path, string rulesMarkdown)

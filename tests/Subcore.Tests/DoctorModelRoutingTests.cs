@@ -589,6 +589,272 @@ public class DoctorModelRoutingTests
         }
     }
 
+    [Test]
+    public void Standalone_codex_with_stale_agents_md_after_disabling_models_warns_not_up_to_date()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "codex"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        var enabledConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Provider = "codex", Model = "gpt-5.4" },
+                },
+            },
+        };
+
+        var mcp = McpServerLocator.Resolve(Host(), enabledConfig, system: FakeSystem());
+        HostInstaller.InstallAll(Host(), enabledConfig, mcp, FakeSystem());
+
+        var disabledConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig { Enabled = false },
+        };
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+
+        var report = DoctorChecker.Run(
+            Host(),
+            disabledConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var codexHost = report.Hosts.Single(h => h.Id == "codex-cli");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(codexHost.UpToDate, Is.False);
+            Assert.That(codexHost.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(codexHost.Fix, Does.Contain("subcore install"));
+        }
+    }
+
+    [Test]
+    public void Invalid_mod_subcore_json_emits_explicit_models_mod_warning_instead_of_silently_ignoring()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+        var modDir = Directory.CreateDirectory(Path.Combine(projectsDir, "CoolMod")).FullName;
+        TouchFile(Path.Combine(modDir, "About", "About.xml"), """
+            <ModMetaData>
+              <name>Cool Mod</name>
+              <author>Tester</author>
+              <packageId>tester.coolmod</packageId>
+              <supportedVersions><li>1.7</li></supportedVersions>
+            </ModMetaData>
+            """);
+        TouchFile(Path.Combine(modDir, "AGENTS.md"), "# Cool Mod\n<!-- subcore:begin -->\nstale\n<!-- subcore:end -->\n");
+
+        var modConfigPath = Path.Combine(modDir, ModConfig.FileName);
+        new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Use = "deleted-alias" },
+                },
+            },
+        }.Save(modConfigPath);
+
+        var globalConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            ProjectsDir = projectsDir,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Tier = "deep" },
+                },
+            },
+        };
+
+        var report = DoctorChecker.Run(
+            Host(),
+            globalConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var modWarn = report.ModelRouting!.Single(m => m.Name == "models-mod:CoolMod");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(modWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(modWarn.Detail, Does.Contain("invalid models config in CoolMod/subcore.json"));
+            Assert.That(modWarn.Fix, Does.Contain(modConfigPath));
+            Assert.That(report.ModelRouting!.Any(m => m.Name == "models-sync" && m.Status == CheckStatus.Ok), Is.False);
+        }
+    }
+
+    [Test]
+    public void Disabled_antigravity_in_gemini_config_warns_role_targeting_antigravity()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "agy"));
+        TouchFile(Path.Combine(_home, ".gemini", "config", "config.json"), """
+            {
+              "plugins": {
+                "subcore": {
+                  "enabled": false
+                }
+              }
+            }
+            """);
+
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+        var config = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["navigator"] = new() { Provider = "antigravity", Tier = "fast" },
+                },
+            },
+        };
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+
+        var report = DoctorChecker.Run(
+            Host(),
+            config,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var roleWarn = report.ModelRouting!.Single(m => m.Name == "models-role:navigator");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(roleWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(roleWarn.Detail, Does.Contain("disabled in Antigravity config"));
+            Assert.That(roleWarn.Fix, Does.Contain("plugins.subcore.enabled"));
+        }
+    }
+
+    [Test]
+    public void Role_with_available_primary_and_unavailable_fallback_emits_models_fallback_warning()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        var config = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new()
+                    {
+                        Provider = "claude",
+                        Tier = "deep",
+                        Fallback = new RoleFallbackConfig { Provider = "codex", Model = "gpt-5.4" },
+                    },
+                },
+            },
+        };
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+
+        var report = DoctorChecker.Run(
+            Host(),
+            config,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var fbWarn = report.ModelRouting!.Single(m => m.Name == "models-fallback:architect");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(fbWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(fbWarn.Detail, Does.Contain("codex"));
+            Assert.That(fbWarn.Detail, Does.Contain("primary 'claude/deep' is available"));
+            Assert.That(fbWarn.Detail, Does.Contain("fallback will degrade to inherit"));
+            Assert.That(report.ModelRouting!.Any(m => m.Name == "models-providers"), Is.False);
+        }
+    }
+
+    [Test]
+    public void Mod_initialized_with_cli_mode_and_no_shims_reports_models_sync_ok()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+        var modDir = Directory.CreateDirectory(Path.Combine(projectsDir, "CliMod")).FullName;
+        TouchFile(Path.Combine(modDir, "About", "About.xml"), """
+            <ModMetaData>
+              <name>CLI Mod</name>
+              <author>Tester</author>
+              <packageId>tester.climod</packageId>
+              <supportedVersions><li>1.7</li></supportedVersions>
+            </ModMetaData>
+            """);
+
+        var globalConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            ProjectsDir = projectsDir,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Tier = "deep" },
+                },
+            },
+        };
+
+        new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Provider = "claude", Tier = "balanced" },
+                },
+            },
+        }.Save(Path.Combine(modDir, ModConfig.FileName));
+
+        var initResult = AgentsFileGenerator.Init(new AgentsRequest(
+            modDir,
+            Mode: AgentsToolMode.Cli,
+            Shims: [],
+            GlobalModels: globalConfig.Models));
+        Assert.That(initResult.Ok, Is.True, initResult.Error);
+
+        var report = DoctorChecker.Run(
+            Host(),
+            globalConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        Assert.That(report.ModelRouting!.Single(m => m.Name == "models-sync").Status, Is.EqualTo(CheckStatus.Ok));
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];
