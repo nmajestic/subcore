@@ -5,6 +5,18 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-14
+
+Workflow-driven `AGENTS.md` setup, sub-second C# hot reload in CLI/MCP, compound token-efficient verification/log/source operations, and expanded AI host support.
+
+### Added
+
+- **Workflow-Driven `AGENTS.md` (`ENG-1013`):** `subcore agents init|sync|check` (`--mode`, `--shims`, `--workspace`, `--all`) with repo-aware tailoring (`< 3,200 B` UTF-8 budget), non-destructive managed blocks, host shims (`CLAUDE.md`, `GEMINI.md`, Cursor rules), shared reuse in `subcore new` / `subcore adopt`, and `subcore_project(action="agents_sync"|"agents_check")`.
+- **C# Hot Reload & Smart Delta Sync (`ENG-1014`):** `subcore link reload-csharp`, `subcore deploy --hot`, `subcore_link_act(action="reload_csharp")`, and `subcore_dev(action="sync")` with per-session Roslyn EnC baseline chaining and automatic restart fallback on rude edits.
+- **Compound Preflight, Log Cursors & Batched Source Queries (`ENG-1015`):** `subcore check --preflight` / `subcore_verify(action="preflight")`, incremental log cursors (`subcore log --since`, `subcore_log(since=...)`), and batched multi-target `subcore src` / `subcore_src` queries (`find`, `type`, `refs`).
+- **Expanded Host Installer & Claude Rules Parity (`ENG-1016`):** First-class `subcore install` / `doctor` / `uninstall` support for Codex CLI, Cursor, OpenCode, and VS Code, `subcore install --print-mcp-json`, and `rules/AGENTS.md` parity in the Claude Code plugin bundle.
+- **Pure C# Tooling & Token-Budget Discipline (`ENG-1017`):** Migrated reference-doc generation (`scripts/gen-reference-docs.cs`) and the eval harness (`evals/Subcore.Evals`) to .NET 10 C# (zero Python files), compacted MCP tool schemas with zero new top-level tools (`ListToolsAsync < 14,500 B`), and preserved > 6% headroom for `v1.2.0`.
+
 ## [1.0.0] - 2026-12-14
 
 First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating milestones `v0.1.0` through `v1.0.0`.

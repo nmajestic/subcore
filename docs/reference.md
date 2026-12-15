@@ -99,6 +99,9 @@ Check formatting, shaders, the build, the tests and the DLLs that ship.
 | --- | --- |
 | `--game-refs` | Build against the installed game: passes RimWorldDir and HarmonyDir to the mod's projects. |
 | `--require-shaders` | Fail when shaders cannot be checked because glslangValidator is not installed. |
+| `--preflight` | Run compound XML def, patch, Harmony, and static lint verification in one call. |
+| `--conflicts` | Include Harmony cross-mod conflict analysis during --preflight. |
+| `--strict` | Fail --preflight on warnings as well as errors. |
 | `--compact` | Print one line, plus the details of anything that fails. |
 
 #### `subcore package`
@@ -137,6 +140,9 @@ Build and test the mod, and install it in the game's mods folder.
 | `--all` | Deploy every mod in the projects folder. One that fails does not stop the rest. |
 | `--watch` | Keep running, and deploy again when the mod's files change. Prints like --compact. |
 | `--hot-reload` | With --watch, push XML, texture, and C# changes to a connected test game without restarting. |
+| `--hot` | Smart delta sync (XML, textures, C# hot reload) against a running test game, falling back to restart on rude edits. |
+| `--no-restart` | With --hot, report restart_required instead of falling back to build, deploy, and restart. |
+| `--socket <path>` | With --hot, direct Subcore Link Unix socket path to connect to. |
 | `--takeover` | Delete copies of the mod that Subcore did not make, and deploy in their place. |
 | `--game-refs` | Build against the installed game: passes RimWorldDir and HarmonyDir to the mod's projects. |
 | `--no-build` | Use the DLLs that are already there. |
@@ -186,6 +192,7 @@ Show the errors and warnings of the last test game, grouped by mod.
 | `--follow` | Show new problems while the game runs, and end when it ends. |
 | `--all` | Show everything the game and the mods logged, without a limit. Engine messages are only counted. |
 | `--profile <name>` | The profile to look in. Default: the one with the newest run. |
+| `--since <cursor>` | Only show entries added after a cursor returned by a previous log read. |
 
 #### `subcore stop`
 
@@ -204,6 +211,12 @@ Show the folders Subcore uses and where each one comes from.
 Register Subcore plugins and MCP servers with detected AI hosts.
 
 **Usage:** `subcore install [options]`
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--print-mcp-json` | Print a generic MCP server JSON snippet to stdout without modifying any host configs. |
 
 #### `subcore update`
 
@@ -951,6 +964,24 @@ Hot-reload XML defs and textures in the running game.
 | `--socket <path>` | Direct Unix socket path to connect to. |
 | `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
 
+##### `subcore link reload-csharp`
+
+Emit a Roslyn Edit-and-Continue C# delta and apply it to the running game.
+
+**Usage:** `subcore link reload-csharp [<mod>] [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<mod>` | Optional mod folder or packageId to hot-reload. Defaults to the active game's mod or current directory. |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--profile <name>` | Test profile name of the running game. |
+| `--socket <path>` | Direct Unix socket path to connect to. |
+| `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
+
 ##### `subcore link capabilities`
 
 Query runtime C# hot-reload capabilities and loaded assemblies.
@@ -1282,6 +1313,70 @@ Validate, bump version, stage, and package a RimWorld mod for release.
 | `--skip-tests` | Skip running C# tests while still building. |
 | `--out <folder>` | Output directory for the staged release folder and zip. |
 
+#### `subcore agents`
+
+Generate, sync, and verify compact, repo-aware AGENTS.md files and host shims.
+
+**Usage:** `subcore agents [command] [options]`
+
+##### `subcore agents init`
+
+Generate or initialize AGENTS.md and host shims for a mod or workspace.
+
+**Usage:** `subcore agents init [<mod>] [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<mod>` | Mod folder or workspace directory (defaults to the current folder). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--mode <mode>` | Instruction mode: mcp, cli, or both. [default: mcp] |
+| `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
+| `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
+| `--overwrite` | Overwrite entire AGENTS.md and custom host shim files instead of merging. |
+
+##### `subcore agents sync`
+
+Sync managed AGENTS.md blocks and host shims without overwriting custom notes.
+
+**Usage:** `subcore agents sync [<mod>] [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<mod>` | Mod folder or workspace directory (defaults to the current folder). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--all` | Process all mods in the configured projects folder. |
+| `--mode <mode>` | Instruction mode: mcp, cli, or both. [default: mcp] |
+| `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
+| `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
+| `--overwrite` | Overwrite entire AGENTS.md and custom host shim files instead of merging. |
+
+##### `subcore agents check`
+
+Verify AGENTS.md and host shims are present and up to date (non-zero on drift).
+
+**Usage:** `subcore agents check [<mod>] [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<mod>` | Mod folder or workspace directory (defaults to the current folder). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--all` | Process all mods in the configured projects folder. |
+| `--mode <mode>` | Instruction mode: mcp, cli, or both. [default: mcp] |
+| `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
+| `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
+
 ---
 
 ## MCP Tools
@@ -1344,28 +1439,30 @@ XML defs: find, show, fields, usage, refs, check.
 
 ### `subcore_dev`
 
-Mod dev: build, test, format, check, deploy, launch, stop, modlist.
+Mod dev: build, test, format, check, deploy, launch, stop, modlist, sync.
 
 **Annotations:** `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | build\|test\|format\|check\|deploy\|launch\|stop\|modlist |
-| `mod` | `string | null` | no | `null` | Mod dir. |
-| `profile` | `string | null` | no | `null` | Profile. |
-| `launch` | `boolean` | no | `false` | deploy: launch. |
-| `no_build` | `boolean` | no | `false` | deploy: no build. |
-| `no_test` | `boolean` | no | `false` | deploy: no tests. |
-| `takeover` | `boolean` | no | `false` | deploy: takeover. |
-| `game_refs` | `boolean` | no | `false` | Game DLL refs. |
-| `code_style` | `boolean` | no | `false` | build: style. |
-| `check_only` | `boolean` | no | `false` | format: check. |
-| `require_shaders` | `boolean` | no | `false` | check: require glslang. |
-| `no_map` | `boolean` | no | `false` | launch: menu. |
-| `strict` | `boolean` | no | `false` | Require 1.7. |
-| `restart` | `boolean` | no | `false` | launch: restart. |
-| `show_window` | `boolean` | no | `false` | launch: show window. |
-| `timeout_seconds` | `integer` | no | `180` | Timeout s. |
+| `action` | `string` | yes | - | build\|test\|format\|check\|deploy\|launch\|stop\|modlist\|sync |
+| `mod` | `string | null` | no | `null` |  |
+| `profile` | `string | null` | no | `null` |  |
+| `launch` | `boolean` | no | `false` |  |
+| `no_build` | `boolean` | no | `false` |  |
+| `no_test` | `boolean` | no | `false` |  |
+| `takeover` | `boolean` | no | `false` |  |
+| `game_refs` | `boolean` | no | `false` |  |
+| `code_style` | `boolean` | no | `false` |  |
+| `check_only` | `boolean` | no | `false` |  |
+| `require_shaders` | `boolean` | no | `false` |  |
+| `no_map` | `boolean` | no | `false` |  |
+| `strict` | `boolean` | no | `false` |  |
+| `restart` | `boolean` | no | `false` |  |
+| `show_window` | `boolean` | no | `false` |  |
+| `timeout_seconds` | `integer` | no | `180` |  |
+| `socket` | `string | null` | no | `null` |  |
+| `no_restart` | `boolean` | no | `false` |  |
 
 ### `subcore_diff`
 
@@ -1412,13 +1509,13 @@ Harmony 3.0: il, patch_new, patch_check, conflicts, transpile_match.
 
 ### `subcore_link_act`
 
-Live RimWorld dev actions or XML hot reload.
+Live RimWorld dev actions or XML/C# hot reload.
 
 **Annotations:** `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | spawn\|incident\|time\|pawn\|dev_action\|save_reload\|reload_xml |
+| `action` | `string` | yes | - | spawn\|incident\|time\|pawn\|dev_action\|save_reload\|reload_xml\|reload_csharp |
 | `profile` | `string | null` | no | `null` |  |
 | `socket` | `string | null` | no | `null` |  |
 | `target` | `string | null` | no | `null` | Def/kind/pawn/action. |
@@ -1457,7 +1554,7 @@ Live RimWorld state, TPS, or Harmony patches.
 
 ### `subcore_log`
 
-Read test game log errors/warnings (summary, or entry_id for detail).
+Read test game log errors/warnings (summary, delta via since, or entry_id).
 
 **Annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`
 
@@ -1467,16 +1564,17 @@ Read test game log errors/warnings (summary, or entry_id for detail).
 | `mod` | `string | null` | no | `null` | Mod packageId or name. |
 | `entry_id` | `integer | null` | no | `null` | Summary item # for detail. |
 | `all` | `boolean` | no | `false` | Return all items. |
+| `since` | `string | null` | no | `null` | Cursor for delta. |
 
 ### `subcore_project`
 
-Scaffold, adopt, sync docs, or publish a mod.
+Scaffold, adopt, sync docs/AGENTS.md, or publish a mod.
 
 **Annotations:** `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | new\|adopt\|docs_sync\|publish |
+| `action` | `string` | yes | - | new\|adopt\|docs_sync\|publish\|agents_sync\|agents_check |
 | `mod` | `string | null` | no | `null` |  |
 | `name` | `string | null` | no | `null` |  |
 | `template` | `string | null` | no | `null` | xml\|csharp\|harmony |
@@ -1487,6 +1585,9 @@ Scaffold, adopt, sync docs, or publish a mod.
 | `slug` | `string | null` | no | `null` |  |
 | `bump` | `string | null` | no | `null` | none\|patch\|minor\|major |
 | `version` | `string | null` | no | `null` |  |
+| `mode` | `string | null` | no | `null` | mcp\|cli\|both |
+| `shims` | `string | null` | no | `null` |  |
+| `workspace` | `boolean` | no | `false` |  |
 | `dry_run` | `boolean` | no | `false` |  |
 | `all` | `boolean` | no | `false` |  |
 | `overwrite` | `boolean` | no | `false` |  |
@@ -1519,7 +1620,7 @@ C# symbols: find, type, callers, callees, refs, overrides, subtypes, source.
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `action` | `string` | yes | - | find\|type\|callers\|callees\|refs\|overrides\|subtypes\|source |
-| `target` | `string` | yes | - | Type, Type.Member, or DocID. |
+| `target` | `string` | yes | - | Target(s); CSV for find/type/refs. |
 | `kind` | `string | null` | no | `null` | find/refs filter. |
 | `namespace_filter` | `string | null` | no | `null` | NS prefix. |
 | `depth` | `integer | null` | no | `null` | Depth 1-4. |
@@ -1543,16 +1644,17 @@ Report Subcore version, paths, active test game, or background op progress.
 
 ### `subcore_verify`
 
-Verify XML patches, lint, or Starlight docs.
+Verify preflight, XML patches, lint, or docs.
 
 **Annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | patch_test\|lint\|docs_check |
+| `action` | `string` | yes | - | preflight\|patch_test\|lint\|docs_check |
 | `mod` | `string | null` | no | `null` |  |
 | `patch_file` | `string | null` | no | `null` |  |
 | `include_mods` | `boolean` | no | `true` |  |
+| `include_conflicts` | `boolean` | no | `false` |  |
 | `only` | `string | null` | no | `null` |  |
 | `skip` | `string | null` | no | `null` |  |
 | `site` | `string | null` | no | `null` |  |
