@@ -120,7 +120,9 @@ public class InstallTests
         var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
         var first = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem());
 
-        Assert.That(first.All(r => r.Status == InstallStatus.Installed), Is.True);
+        Assert.That(first.Count(r => r.Found), Is.EqualTo(4));
+        Assert.That(first.Where(r => r.Found).All(r => r.Status == InstallStatus.Installed), Is.True);
+        Assert.That(first.Where(r => !r.Found).All(r => r.Status == InstallStatus.Skipped), Is.True);
 
         var agPluginManifest = Path.Combine(_home, ".gemini", "config", "plugins", "subcore", "plugin.json");
         var ccPluginManifest = Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json");
@@ -132,7 +134,8 @@ public class InstallTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(second.All(r => r.Status == InstallStatus.UpToDate), Is.True);
+            Assert.That(second.Where(r => r.Found).All(r => r.Status == InstallStatus.UpToDate), Is.True);
+            Assert.That(second.Where(r => !r.Found).All(r => r.Status == InstallStatus.Skipped), Is.True);
             Assert.That(File.GetLastWriteTimeUtc(agPluginManifest), Is.EqualTo(firstAgTime));
             Assert.That(File.GetLastWriteTimeUtc(ccPluginManifest), Is.EqualTo(firstCcTime));
             Assert.That(File.ReadAllText(geminiConfig), Is.EqualTo("{\"sentinel\":\"gemini\"}\n"));
@@ -254,6 +257,10 @@ public class InstallTests
         var ccPlugin = Path.Combine(_root, "cli", "cc");
         var cdConfig = Path.Combine(_root, "cli", "cd.json");
         var agPlugin = Path.Combine(_root, "cli", "ag");
+        var codexConfig = Path.Combine(_root, "cli", "codex.toml");
+        var cursorConfig = Path.Combine(_root, "cli", "cursor.json");
+        var opencodeConfig = Path.Combine(_root, "cli", "opencode.json");
+        var vscodeConfig = Path.Combine(_root, "cli", "vscode.json");
         var mcpBin = Path.Combine(_root, "cli", "subcore-mcp");
 
         var configPath = Path.Combine(_root, "subcore", "config.json");
@@ -266,6 +273,10 @@ public class InstallTests
                 ClaudeDesktop = new HostOverride { ConfigFile = cdConfig, PluginDir = ccPlugin },
                 AntigravityApp = new HostOverride { PluginDir = agPlugin },
                 AntigravityCli = new HostOverride { PluginDir = agPlugin },
+                CodexCli = new HostOverride { ConfigFile = codexConfig },
+                Cursor = new HostOverride { ConfigFile = cursorConfig },
+                OpenCode = new HostOverride { ConfigFile = opencodeConfig },
+                VsCode = new HostOverride { ConfigFile = vscodeConfig },
             },
         };
         config.Save(configPath);
@@ -279,7 +290,7 @@ public class InstallTests
             Assert.That(json.GetProperty("command").GetString(), Is.EqualTo("install"));
             Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(json.GetProperty("mcp_server").GetProperty("command").GetString(), Is.EqualTo(mcpBin));
-            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(4));
+            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(8));
         }
     }
 

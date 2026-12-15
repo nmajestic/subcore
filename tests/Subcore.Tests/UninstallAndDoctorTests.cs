@@ -66,7 +66,9 @@ public class UninstallAndDoctorTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(first.All(e => e.Status == UninstallStatus.Removed), Is.True);
+            var removedTargets = new HashSet<string>(["antigravity-plugin", "claude-code-plugin", "claude-desktop-mcp"]);
+            Assert.That(first.Where(e => removedTargets.Contains(e.Target)).All(e => e.Status == UninstallStatus.Removed), Is.True);
+            Assert.That(first.Where(e => !removedTargets.Contains(e.Target)).All(e => e.Status == UninstallStatus.NotInstalled), Is.True);
             Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "plugins", "subcore")), Is.False);
             Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "skills", "subcore")), Is.False);
 
@@ -112,7 +114,8 @@ public class UninstallAndDoctorTests
         var reinstalled = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem());
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(reinstalled.All(r => r.Status == InstallStatus.Installed), Is.True);
+            Assert.That(reinstalled.Count(r => r.Found), Is.EqualTo(4));
+            Assert.That(reinstalled.Where(r => r.Found).All(r => r.Status == InstallStatus.Installed), Is.True);
             Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "plugins", "subcore")), Is.True);
             Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "skills", "subcore")), Is.True);
             Assert.That(PluginBundle.ClaudeDesktopHasServer(
@@ -162,15 +165,19 @@ public class UninstallAndDoctorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(report.Ok, Is.True);
-            Assert.That(report.Hosts, Has.Count.EqualTo(4));
-            foreach (var h in report.Hosts)
+            Assert.That(report.Hosts, Has.Count.EqualTo(8));
+            var foundHosts = report.Hosts.Where(h => h.Found).ToList();
+            Assert.That(foundHosts, Has.Count.EqualTo(4));
+            foreach (var h in foundHosts)
             {
-                Assert.That(h.Found, Is.True, h.Id);
                 Assert.That(h.Status, Is.EqualTo(CheckStatus.Ok), $"{h.Id}: {h.Detail}");
                 Assert.That(h.Registered, Is.True, h.Id);
                 Assert.That(h.UpToDate, Is.True, h.Id);
                 Assert.That(h.McpOk, Is.True, h.Id);
             }
+
+            foreach (var h in report.Hosts.Where(h => !h.Found))
+                Assert.That(h.Status, Is.EqualTo(CheckStatus.NotFound), h.Id);
 
             Assert.That(report.Hosts.Single(h => h.Id == "claude-desktop").InstallMethod, Is.EqualTo(InstallMethod.Aur));
             Assert.That(report.Hosts.Single(h => h.Id == "antigravity-app").InstallMethod, Is.EqualTo(InstallMethod.Tarball));
@@ -320,6 +327,10 @@ public class UninstallAndDoctorTests
         var ccPlugin = Path.Combine(_root, "cli", "cc");
         var cdConfig = Path.Combine(_root, "cli", "cd.json");
         var agPlugin = Path.Combine(_root, "cli", "ag");
+        var codexConfig = Path.Combine(_root, "cli", "codex.toml");
+        var cursorConfig = Path.Combine(_root, "cli", "cursor.json");
+        var opencodeConfig = Path.Combine(_root, "cli", "opencode.json");
+        var vscodeConfig = Path.Combine(_root, "cli", "vscode.json");
         var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
 
         using var game = new FakeGame();
@@ -336,6 +347,10 @@ public class UninstallAndDoctorTests
                 ClaudeDesktop = new HostOverride { ConfigFile = cdConfig, PluginDir = ccPlugin },
                 AntigravityApp = new HostOverride { PluginDir = agPlugin },
                 AntigravityCli = new HostOverride { PluginDir = agPlugin },
+                CodexCli = new HostOverride { ConfigFile = codexConfig },
+                Cursor = new HostOverride { ConfigFile = cursorConfig },
+                OpenCode = new HostOverride { ConfigFile = opencodeConfig },
+                VsCode = new HostOverride { ConfigFile = vscodeConfig },
             },
         };
         config.Save(configPath);
@@ -356,7 +371,7 @@ public class UninstallAndDoctorTests
         {
             Assert.That(doctorCode, Is.EqualTo(0).Or.EqualTo(1), doctorOutput);
             Assert.That(doctorJson.GetProperty("command").GetString(), Is.EqualTo("doctor"));
-            Assert.That(doctorJson.GetProperty("hosts").GetArrayLength(), Is.EqualTo(4));
+            Assert.That(doctorJson.GetProperty("hosts").GetArrayLength(), Is.EqualTo(8));
             Assert.That(doctorJson.GetProperty("paths").GetArrayLength(), Is.EqualTo(4));
             Assert.That(doctorJson.GetProperty("prerequisites").GetArrayLength(), Is.EqualTo(4));
         }

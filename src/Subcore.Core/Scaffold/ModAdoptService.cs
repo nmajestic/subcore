@@ -661,28 +661,18 @@ public static partial class ModAdoptService
         WriteTextFile(Path.Combine(repoRoot, "subcore.json"), subcoreJson + "\n");
         regeneratedFiles.Add("subcore.json");
 
-        var agentsMd = $"""
-            # {metadata.Name}
-
-            RimWorld 1.7 mod (`{metadata.PackageId}`) managed with Subcore.
-
-            ## Structure
-
-            - `About/About.xml` - mod metadata and 1.7 `<supportedVersions>`
-            - `LoadFolders.xml` - versioned load folders (`<v1.7>`)
-            - `1.7/` - RimWorld 1.7 defs, patches, and compiled assemblies
-            - `Source/` - C# source projects (if present)
-            - `docs/` - Starlight documentation
-
-            ## Verification
-
-            Run `subcore check` before committing changes.
-            """;
-        WriteTextFile(Path.Combine(repoRoot, "AGENTS.md"), agentsMd + "\n");
-        regeneratedFiles.Add("AGENTS.md");
-
-        WriteTextFile(Path.Combine(repoRoot, "CLAUDE.md"), "@AGENTS.md\n");
-        regeneratedFiles.Add("CLAUDE.md");
+        var agentsResult = AgentsFileGenerator.Init(new AgentsRequest(
+            TargetDir: repoRoot,
+            Overwrite: false));
+        if (agentsResult.Ok)
+        {
+            regeneratedFiles.Add("AGENTS.md");
+            foreach (var shim in agentsResult.Shims)
+            {
+                if (shim.Status is AgentsShimStatus.Created or AgentsShimStatus.Updated or AgentsShimStatus.UpToDate)
+                    regeneratedFiles.Add(shim.RelativePath);
+            }
+        }
     }
 
     private static IEnumerable<string> FindProjects(string folder)

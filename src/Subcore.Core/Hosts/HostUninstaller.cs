@@ -5,7 +5,7 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Cleanly removes Subcore host plugins, Claude Desktop MCP entry, and optionally user config.</summary>
+/// <summary>Cleanly removes Subcore host plugins, MCP config entries, and optionally user config.</summary>
 public static class HostUninstaller
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -37,7 +37,23 @@ public static class HostUninstaller
 
         var claudeDesktop = detected.FirstOrDefault(h => h.Kind == HostKind.ClaudeDesktop);
         if (claudeDesktop is not null)
-            entries.Add(RemoveClaudeDesktopEntry(claudeDesktop.TargetPath));
+            entries.Add(RemoveJsonServerEntry("claude-desktop-mcp", claudeDesktop.TargetPath, "mcpServers"));
+
+        var codexCli = detected.FirstOrDefault(h => h.Kind == HostKind.CodexCli);
+        if (codexCli is not null)
+            entries.Add(RemoveCodexEntry(codexCli.TargetPath));
+
+        var cursor = detected.FirstOrDefault(h => h.Kind == HostKind.Cursor);
+        if (cursor is not null)
+            entries.Add(RemoveJsonServerEntry("cursor-mcp", cursor.TargetPath, "mcpServers"));
+
+        var openCode = detected.FirstOrDefault(h => h.Kind == HostKind.OpenCode);
+        if (openCode is not null)
+            entries.Add(RemoveJsonServerEntry("opencode-mcp", openCode.TargetPath, "mcp"));
+
+        var vsCode = detected.FirstOrDefault(h => h.Kind == HostKind.VsCode);
+        if (vsCode is not null)
+            entries.Add(RemoveJsonServerEntry("vscode-mcp", vsCode.TargetPath, "servers"));
 
         if (purge)
             entries.Add(RemoveSubcoreConfig(SubcoreConfig.FilePath(host)));
@@ -54,9 +70,36 @@ public static class HostUninstaller
         return new UninstallEntry(target, dir, UninstallStatus.Removed, BackupPath: null, Detail: null);
     }
 
-    private static UninstallEntry RemoveClaudeDesktopEntry(string configPath)
+    private static UninstallEntry RemoveCodexEntry(string configPath)
     {
-        const string target = "claude-desktop-mcp";
+        const string target = "codex-cli-mcp";
+        if (!File.Exists(configPath))
+            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+
+        var existingText = File.ReadAllText(configPath, Utf8NoBom);
+        var status = CodexToml.TryRemoveServer(existingText, out var updatedText);
+        if (status == TomlRemoveStatus.NotFound)
+            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+
+        if (status == TomlRemoveStatus.Malformed)
+        {
+            return new UninstallEntry(
+                target,
+                configPath,
+                UninstallStatus.Manual,
+                BackupPath: null,
+                $"Fix invalid TOML in {configPath} and remove [mcp_servers.subcore] manually.");
+        }
+
+        var backupPath = HostInstaller.NextBackupPath(configPath);
+        File.Copy(configPath, backupPath);
+
+        HostInstaller.WriteAtomic(configPath, updatedText);
+        return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
+    }
+
+    private static UninstallEntry RemoveJsonServerEntry(string target, string configPath, string containerKey)
+    {
         if (!File.Exists(configPath))
             return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
 
@@ -70,7 +113,7 @@ public static class HostUninstaller
                     configPath,
                     UninstallStatus.Manual,
                     BackupPath: null,
-                    $"Fix invalid JSON in {configPath} and remove mcpServers.subcore manually.");
+                    $"Fix invalid JSON in {configPath} and remove {containerKey}.subcore manually.");
             }
 
             root = parsed;
@@ -82,10 +125,10 @@ public static class HostUninstaller
                 configPath,
                 UninstallStatus.Manual,
                 BackupPath: null,
-                $"Fix invalid JSON in {configPath} and remove mcpServers.subcore manually.");
+                $"Fix invalid JSON in {configPath} and remove {containerKey}.subcore manually.");
         }
 
-        if (root["mcpServers"] is not JsonObject servers || !servers.ContainsKey("subcore"))
+        if (root[containerKey] is not JsonObject servers || !servers.ContainsKey("subcore"))
             return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
 
         var backupPath = HostInstaller.NextBackupPath(configPath);

@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
 using Subcore.Core.Logs;
 
@@ -23,13 +24,20 @@ internal static class LogCommand
     private static readonly Option<string?> Profile =
         new("--profile") { Description = "The profile to look in. Default: the one with the newest run.", HelpName = "name" };
 
+    private static readonly Option<string?> Since =
+        new("--since") { Description = "Only show entries added after a cursor returned by a previous log read.", HelpName = "cursor" };
+
     public static Command Create()
     {
-        var command = new Command("log", "Show the errors and warnings of the last test game, grouped by mod.") { Mod, Full, Follow, All, Profile };
+        var command = new Command("log", "Show the errors and warnings of the last test game, grouped by mod.") { Mod, Full, Follow, All, Profile, Since };
         command.Validators.Add(result =>
         {
             if (result.GetValue(Follow) && result.GetResult(Full) is not null)
                 result.AddError("--full shows one item, so it cannot be combined with --follow.");
+            if (result.GetValue(Follow) && result.GetResult(Since) is not null)
+                result.AddError("--since reads a delta snapshot, so it cannot be combined with --follow.");
+            if (result.GetResult(Full) is not null && result.GetResult(Since) is not null)
+                result.AddError("--full shows one item, so it cannot be combined with --since.");
         });
         command.SetAction(args =>
         {
@@ -39,7 +47,8 @@ internal static class LogCommand
             if (args.GetValue(Follow))
                 return ShowLive(args, log, mod, all);
 
-            var summary = log.Read();
+            var since = args.GetValue(Since);
+            var summary = string.IsNullOrWhiteSpace(since) ? log.Read() : log.Read(since);
             return args.GetValue(Full) is { } number
                 ? ShowItem(args, summary, summary.Find(number))
                 : Reporter.For(args).Finish(summary.ToText(mod, all), Details(summary, mod, all), ExitCode(summary));
@@ -53,16 +62,26 @@ internal static class LogCommand
     public static object Details(LogSummary summary, string? mod = null, bool all = false)
     {
         var (shown, leftOut) = summary.Select(mod, all);
-        return new
+        var jsonOptions = new JsonSerializerOptions
         {
-            TestedMod = summary.Run.Mod,
-            State = Name(summary.State),
-            summary.Started,
-            Counts = new { summary.TestedMod, summary.OtherMods, summary.UnknownMod },
-            Items = shown.Select(Item),
-            LeftOut = leftOut.Count,
-            summary.Engine,
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         };
+        var obj = new JsonObject
+        {
+            ["tested_mod"] = summary.Run.Mod,
+            ["state"] = Name(summary.State),
+            ["started"] = JsonSerializer.SerializeToNode(summary.Started, jsonOptions),
+            ["counts"] = JsonSerializer.SerializeToNode(new { summary.TestedMod, summary.OtherMods, summary.UnknownMod }, jsonOptions),
+            ["items"] = JsonSerializer.SerializeToNode(shown.Select(Item), jsonOptions),
+            ["left_out"] = leftOut.Count,
+            ["engine"] = JsonSerializer.SerializeToNode(summary.Engine, jsonOptions),
+            ["cursor"] = summary.Cursor,
+        };
+        if (summary.NewEntriesOnly)
+            obj["new_entries_only"] = true;
+        if (summary.CursorReset)
+            obj["cursor_reset"] = true;
+        return obj;
     }
 
     private static int ShowLive(ParseResult args, RunLog log, string? mod, bool all)

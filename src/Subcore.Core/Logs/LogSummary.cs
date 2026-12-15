@@ -8,8 +8,18 @@ namespace Subcore.Core.Logs;
 /// <param name="Started">When the game started. Null when it has no log yet.</param>
 /// <param name="Items">Everything that was logged, by number. Not only problems.</param>
 /// <param name="Engine">How many messages the engine itself logged, by logger. They are not in <paramref name="Items"/>.</param>
+/// <param name="Cursor">Opaque incremental read cursor for subsequent <c>since</c> queries.</param>
+/// <param name="NewEntriesOnly">True when this summary contains only entries added after the supplied cursor.</param>
+/// <param name="CursorReset">True when the supplied cursor did not match the current run and fell back to a full summary.</param>
 public sealed record LogSummary(
-    TestRun Run, RunState State, DateTimeOffset? Started, IReadOnlyList<LogItem> Items, IReadOnlyDictionary<string, int> Engine)
+    TestRun Run,
+    RunState State,
+    DateTimeOffset? Started,
+    IReadOnlyList<LogItem> Items,
+    IReadOnlyDictionary<string, int> Engine,
+    string? Cursor = null,
+    bool NewEntriesOnly = false,
+    bool CursorReset = false)
 {
     // What fits on one screen. Lines that are longer than the screen is wide count for more.
     private const int MaxRows = 50;

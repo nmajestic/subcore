@@ -6,9 +6,15 @@ namespace Subcore.Cli.Commands;
 
 internal static class InstallCommand
 {
+    private static readonly Option<bool> PrintMcpJson = new("--print-mcp-json")
+    {
+        Description = "Print a generic MCP server JSON snippet to stdout without modifying any host configs.",
+    };
+
     public static Command Create()
     {
         var command = new Command("install", "Register Subcore plugins and MCP servers with detected AI hosts.");
+        command.Options.Add(PrintMcpJson);
         command.SetAction(Run);
         return command;
     }
@@ -18,6 +24,13 @@ internal static class InstallCommand
         var host = HostEnvironment.Current;
         var config = GlobalOptions.Config();
         var mcp = McpServerLocator.Resolve(host, config);
+
+        if (args.GetValue(PrintMcpJson))
+        {
+            Console.Write(PluginBundle.GenericMcpJson(mcp));
+            return ExitCodes.Success;
+        }
+
         var results = HostInstaller.InstallAll(host, config, mcp);
 
         var hasManual = results.Any(r => r.Status == InstallStatus.Manual);

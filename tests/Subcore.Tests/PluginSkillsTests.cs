@@ -94,7 +94,7 @@ public class PluginSkillsTests
             .Concat(expectedSharedFiles)
             .ToArray();
 
-        var expectedCcFiles = new[] { ".claude-plugin/plugin.json", ".mcp.json" }
+        var expectedCcFiles = new[] { ".claude-plugin/plugin.json", ".mcp.json", "rules/AGENTS.md" }
             .Concat(expectedSharedFiles)
             .ToArray();
 
@@ -113,7 +113,8 @@ public class PluginSkillsTests
             Assert.That(cc.Files.Keys, Is.EquivalentTo(expectedCcFiles));
             Assert.That(cc.EmptyDirs, Is.Empty);
             Assert.That(cc.Files.ContainsKey("CLAUDE.md"), Is.False);
-            Assert.That(cc.Files.ContainsKey("rules/AGENTS.md"), Is.False);
+            Assert.That(cc.Files.ContainsKey("rules/AGENTS.md"), Is.True);
+            Assert.That(cc.Files["rules/AGENTS.md"], Is.EqualTo(ag.Files["rules/AGENTS.md"]));
 
             foreach (var skill in AgentOnlySkills)
             {
@@ -279,6 +280,7 @@ public class PluginSkillsTests
             Assert.That(second.Where(r => r.Found).All(r => r.Status == InstallStatus.UpToDate), Is.True);
 
             Assert.That(File.Exists(Path.Combine(agDir, "rules", "AGENTS.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(ccDir, "rules", "AGENTS.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(ccDir, "CLAUDE.md")), Is.False);
 
             foreach (var skill in AllSkills)

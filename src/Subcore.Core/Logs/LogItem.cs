@@ -95,10 +95,18 @@ internal sealed partial class LogItems
     /// <returns>The item when it is a new one, else null.</returns>
     public LogItem? Add(LogEntry entry)
     {
+        var item = AddOrMerge(entry, out var isNew);
+        return isNew ? item : null;
+    }
+
+    /// <summary>Adds or merges an entry, returning its item (or null for engine noise).</summary>
+    public LogItem? AddOrMerge(LogEntry entry, out bool isNew)
+    {
         if (LogShortener.IsEngineNoise(entry))
         {
             var logger = entry.IsEngine ? entry.Category! : "other";
             _engine[logger] = _engine.GetValueOrDefault(logger) + 1;
+            isNew = false;
             return null;
         }
 
@@ -107,13 +115,15 @@ internal sealed partial class LogItems
         if (_byKey.TryGetValue(key, out var same))
         {
             same.Add(entry);
-            return null;
+            isNew = false;
+            return same;
         }
 
         _byKey.Add(key, item);
         (item.IsProblem ? _problems : _others).Add(item);
         if (item.IsProblem)
             item.Number = _problems.Count;
+        isNew = true;
         return item;
     }
 

@@ -25,7 +25,7 @@ public class LinkCliTests
         Directory.Delete(_temp, recursive: true);
 
     [Test]
-    public void Create_registers_all_18_subcommands()
+    public void Create_registers_all_19_subcommands()
     {
         var link = LinkCommand.Create();
         var names = link.Subcommands.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
@@ -49,12 +49,13 @@ public class LinkCliTests
             "save-reload",
             "patches",
             "reload-xml",
+            "reload-csharp",
             "capabilities",
         ];
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(names.Count, Is.EqualTo(18));
+            Assert.That(names.Count, Is.EqualTo(19));
             foreach (var name in expected)
                 Assert.That(names, Does.Contain(name), $"Missing subcommand '{name}'.");
         }

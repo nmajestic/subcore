@@ -5,7 +5,7 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Installs native Subcore plugins and safe Claude Desktop MCP configuration.</summary>
+/// <summary>Installs native Subcore plugins and safe MCP server configurations for detected hosts.</summary>
 public static class HostInstaller
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -75,7 +75,53 @@ public static class HostInstaller
                 case HostKind.ClaudeDesktop:
                     {
                         var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp));
-                        results.Add(InstallClaudeDesktop(item, mcp, codeTabStatus));
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "mcpServers",
+                            PluginBundle.ClaudeDesktopHasServer,
+                            PluginBundle.CreateServerNode,
+                            detail: "Code tab uses native plugin; Chat tab uses claude_desktop_config.json (inspect/launch + MCP Prompts).",
+                            secondaryStatus: codeTabStatus));
+                        break;
+                    }
+
+                case HostKind.CodexCli:
+                    {
+                        results.Add(InstallCodexCli(item, mcp));
+                        break;
+                    }
+
+                case HostKind.Cursor:
+                    {
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "mcpServers",
+                            PluginBundle.HasStandardMcpServer,
+                            PluginBundle.CreateServerNode));
+                        break;
+                    }
+
+                case HostKind.OpenCode:
+                    {
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "mcp",
+                            PluginBundle.OpenCodeHasServer,
+                            PluginBundle.CreateOpenCodeServerNode));
+                        break;
+                    }
+
+                case HostKind.VsCode:
+                    {
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "servers",
+                            PluginBundle.VsCodeHasServer,
+                            PluginBundle.CreateVsCodeServerNode));
                         break;
                     }
             }
@@ -98,12 +144,72 @@ public static class HostInstaller
         return status;
     }
 
-    private static HostInstallResult InstallClaudeDesktop(
+    private static HostInstallResult InstallCodexCli(DetectedHost host, McpServerCommand mcp)
+    {
+        var configPath = host.TargetPath;
+        string? existingText = null;
+        if (File.Exists(configPath))
+        {
+            existingText = File.ReadAllText(configPath, Utf8NoBom);
+            if (CodexToml.HasServer(configPath, mcp))
+            {
+                return new HostInstallResult(
+                    host.Kind,
+                    host.Id,
+                    host.DisplayName,
+                    Found: true,
+                    host.InstallMethod,
+                    InstallStatus.UpToDate,
+                    configPath,
+                    BackupPath: null,
+                    Detail: null);
+            }
+        }
+
+        if (!CodexToml.TryUpsertServer(existingText, mcp, out var updatedText))
+        {
+            return new HostInstallResult(
+                host.Kind,
+                host.Id,
+                host.DisplayName,
+                Found: true,
+                host.InstallMethod,
+                InstallStatus.Manual,
+                configPath,
+                BackupPath: null,
+                $"Fix invalid TOML in {configPath}, then add [mcp_servers.subcore] pointing to {mcp.Command}.");
+        }
+
+        string? backupPath = null;
+        if (existingText is not null)
+        {
+            backupPath = NextBackupPath(configPath);
+            File.Copy(configPath, backupPath);
+        }
+
+        WriteAtomic(configPath, updatedText);
+
+        return new HostInstallResult(
+            host.Kind,
+            host.Id,
+            host.DisplayName,
+            Found: true,
+            host.InstallMethod,
+            InstallStatus.Installed,
+            configPath,
+            backupPath,
+            Detail: null);
+    }
+
+    private static HostInstallResult InstallJsonConfigHost(
         DetectedHost host,
         McpServerCommand mcp,
-        InstallStatus codeTabStatus)
+        string containerKey,
+        Func<string, McpServerCommand, bool> hasExpectedServer,
+        Func<McpServerCommand, JsonObject> createServerNode,
+        string? detail = null,
+        InstallStatus? secondaryStatus = null)
     {
-        const string detail = "Code tab uses native plugin; Chat tab uses claude_desktop_config.json (inspect/launch + MCP Prompts).";
         var configPath = host.TargetPath;
 
         JsonObject root;
@@ -115,19 +221,19 @@ public static class HostInstaller
             {
                 if (JsonNode.Parse(existingText) is not JsonObject parsed)
                 {
-                    return ManualClaudeDesktop(host, mcp);
+                    return ManualJsonHost(host, mcp, containerKey);
                 }
 
                 root = parsed;
             }
             catch (JsonException)
             {
-                return ManualClaudeDesktop(host, mcp);
+                return ManualJsonHost(host, mcp, containerKey);
             }
 
-            if (PluginBundle.ClaudeDesktopHasServer(configPath, mcp))
+            if (hasExpectedServer(configPath, mcp))
             {
-                var status = codeTabStatus == InstallStatus.UpToDate
+                var status = secondaryStatus is null or InstallStatus.UpToDate
                     ? InstallStatus.UpToDate
                     : InstallStatus.Installed;
                 return new HostInstallResult(
@@ -148,18 +254,18 @@ public static class HostInstaller
         }
 
         JsonObject servers;
-        if (root["mcpServers"] is null)
+        if (root[containerKey] is null)
         {
             servers = new JsonObject();
-            root["mcpServers"] = servers;
+            root[containerKey] = servers;
         }
-        else if (root["mcpServers"] is JsonObject existingServers)
+        else if (root[containerKey] is JsonObject existingServers)
         {
             servers = existingServers;
         }
         else
         {
-            return ManualClaudeDesktop(host, mcp);
+            return ManualJsonHost(host, mcp, containerKey);
         }
 
         string? backupPath = null;
@@ -169,7 +275,7 @@ public static class HostInstaller
             File.Copy(configPath, backupPath);
         }
 
-        servers["subcore"] = PluginBundle.CreateServerNode(mcp);
+        servers["subcore"] = createServerNode(mcp);
         WriteAtomic(configPath, PluginBundle.Serialize(root));
 
         return new HostInstallResult(
@@ -184,7 +290,7 @@ public static class HostInstaller
             detail);
     }
 
-    private static HostInstallResult ManualClaudeDesktop(DetectedHost host, McpServerCommand mcp)
+    private static HostInstallResult ManualJsonHost(DetectedHost host, McpServerCommand mcp, string containerKey)
     {
         return new HostInstallResult(
             host.Kind,
@@ -195,7 +301,7 @@ public static class HostInstaller
             InstallStatus.Manual,
             host.TargetPath,
             BackupPath: null,
-            $"Fix invalid JSON in {host.TargetPath}, then add mcpServers.subcore pointing to {mcp.Command}.");
+            $"Fix invalid JSON in {host.TargetPath}, then add {containerKey}.subcore pointing to {mcp.Command}.");
     }
 
     private static InstallStatus SyncDirectory(string dir, PluginLayout layout)

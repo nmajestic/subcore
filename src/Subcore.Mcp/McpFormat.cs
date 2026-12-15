@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Subcore.Core.Build;
 using Subcore.Core.Launch;
 using Subcore.Core.Logs;
@@ -47,16 +48,22 @@ internal static class McpFormat
     public static object LogSummaryObject(LogSummary summary, string? mod = null, bool all = false)
     {
         var (shown, leftOut) = summary.Select(mod, all);
-        return new
+        var obj = new JsonObject
         {
-            TestedMod = summary.Run.Mod,
-            State = Snake(summary.State),
-            summary.Started,
-            Counts = new { summary.TestedMod, summary.OtherMods, summary.UnknownMod },
-            Items = shown.Select(LogItemSummary).ToArray(),
-            LeftOut = leftOut.Count,
-            summary.Engine,
+            ["tested_mod"] = summary.Run.Mod,
+            ["state"] = Snake(summary.State),
+            ["started"] = JsonSerializer.SerializeToNode(summary.Started, McpJson.Options),
+            ["counts"] = JsonSerializer.SerializeToNode(new { summary.TestedMod, summary.OtherMods, summary.UnknownMod }, McpJson.Options),
+            ["items"] = JsonSerializer.SerializeToNode(shown.Select(LogItemSummary).ToArray(), McpJson.Options),
+            ["left_out"] = leftOut.Count,
+            ["engine"] = JsonSerializer.SerializeToNode(summary.Engine, McpJson.Options),
+            ["cursor"] = summary.Cursor,
         };
+        if (summary.NewEntriesOnly)
+            obj["new_entries_only"] = true;
+        if (summary.CursorReset)
+            obj["cursor_reset"] = true;
+        return obj;
     }
 
     public static object LogItemFull(LogItem item)

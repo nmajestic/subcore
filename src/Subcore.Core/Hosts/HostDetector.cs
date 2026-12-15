@@ -17,6 +17,10 @@ public static class HostDetector
             DetectClaudeDesktop(host, config, sys),
             DetectAntigravityApp(host, config, sys),
             DetectAntigravityCli(host, config, sys),
+            DetectCodexCli(host, config, sys),
+            DetectCursor(host, config, sys),
+            DetectOpenCode(host, config, sys),
+            DetectVsCode(host, config, sys),
         ];
     }
 
@@ -361,6 +365,281 @@ public static class HostDetector
         }
 
         if (resolved is not null && IsUnderDir(resolved, sys.UsrBinDir))
+        {
+            return File.Exists(Path.Combine(sys.EtcDir, "arch-release"))
+                ? InstallMethod.Aur
+                : InstallMethod.Official;
+        }
+
+        return InstallMethod.Unknown;
+    }
+
+    private static DetectedHost DetectCodexCli(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
+    {
+        var ovr = config.Hosts?.CodexCli;
+        var target = ResolveOverride(host, ovr?.ConfigFile)
+            ?? Path.Combine(host.Home, ".codex", "config.toml");
+
+        var overrideBin = ResolveOverride(host, ovr?.Binary);
+        var binary = overrideBin ?? FindCommand(
+            "codex",
+            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+
+        var codexDir = Path.Combine(host.Home, ".codex");
+        var hasCodexDir = Directory.Exists(codexDir);
+
+        string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
+            : binary is not null ? $"binary ({binary})"
+            : hasCodexDir ? $"directory ({codexDir})"
+            : null;
+
+        var found = detectedBy is not null;
+        var method = found
+            ? ClassifyCliBinary(host, sys, binary, "codex*")
+            : InstallMethod.Unknown;
+
+        return new DetectedHost(
+            HostKind.CodexCli,
+            "codex-cli",
+            "Codex CLI",
+            found,
+            method,
+            binary,
+            target,
+            SecondaryTargetPath: null,
+            detectedBy);
+    }
+
+    private static DetectedHost DetectCursor(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
+    {
+        var ovr = config.Hosts?.Cursor;
+        var target = ResolveOverride(host, ovr?.ConfigFile)
+            ?? Path.Combine(host.Home, ".cursor", "mcp.json");
+
+        var overrideBin = ResolveOverride(host, ovr?.Binary);
+        var binary = overrideBin ?? FindCommand(
+            "cursor",
+            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+
+        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
+            string.Equals(name, "cursor.desktop", StringComparison.OrdinalIgnoreCase) ||
+            (name.StartsWith("cursor-", StringComparison.OrdinalIgnoreCase) &&
+             name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
+
+        var appImage = FindAppImage(host, sys, "cursor");
+        var cursorDir = Path.Combine(host.Home, ".cursor");
+        var hasCursorDir = Directory.Exists(cursorDir);
+
+        string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
+            : binary is not null ? $"binary ({binary})"
+            : desktop is not null ? $"desktop entry ({desktop})"
+            : appImage is not null ? $"AppImage ({appImage})"
+            : hasCursorDir ? $"directory ({cursorDir})"
+            : null;
+
+        var found = detectedBy is not null;
+        var effectiveBin = binary ?? appImage;
+        var method = found
+            ? ClassifyCursor(host, sys, effectiveBin, desktop, appImage)
+            : InstallMethod.Unknown;
+
+        return new DetectedHost(
+            HostKind.Cursor,
+            "cursor",
+            "Cursor",
+            found,
+            method,
+            effectiveBin,
+            target,
+            SecondaryTargetPath: null,
+            detectedBy);
+    }
+
+    private static InstallMethod ClassifyCursor(
+        HostEnvironment host,
+        SystemPaths sys,
+        string? binary,
+        string? desktop,
+        string? appImage)
+    {
+        var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
+        var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
+
+        if (appImage is not null ||
+            (resolvedBin is not null && resolvedBin.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase)) ||
+            (desktopExec is not null && desktopExec.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase)))
+        {
+            return InstallMethod.AppImage;
+        }
+
+        if (HasMatchingEntry(sys.UsrShareLicensesDir, "cursor*"))
+            return InstallMethod.Aur;
+
+        var localDir = Path.Combine(host.Home, ".local");
+        var appsDir = Path.Combine(host.Home, "Applications");
+        foreach (var path in new[] { resolvedBin, desktopExec })
+        {
+            if (path is null)
+                continue;
+            if (IsUnderDir(path, sys.OptDir) || IsUnderDir(path, localDir) || IsUnderDir(path, appsDir))
+                return InstallMethod.Tarball;
+        }
+
+        if (resolvedBin is not null && (IsUnderDir(resolvedBin, sys.UsrBinDir) || IsUnderDir(resolvedBin, sys.UsrLocalBinDir)))
+            return InstallMethod.Official;
+
+        return InstallMethod.Unknown;
+    }
+
+    private static DetectedHost DetectOpenCode(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
+    {
+        var ovr = config.Hosts?.OpenCode;
+        var target = ResolveOverride(host, ovr?.ConfigFile)
+            ?? Path.Combine(host.ConfigHome, "opencode", "opencode.json");
+
+        var overrideBin = ResolveOverride(host, ovr?.Binary);
+        var binary = overrideBin ?? FindCommand(
+            "opencode",
+            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+
+        var configDir = Path.Combine(host.ConfigHome, "opencode");
+        var hasConfigDir = Directory.Exists(configDir);
+
+        string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
+            : binary is not null ? $"binary ({binary})"
+            : hasConfigDir ? $"config dir ({configDir})"
+            : null;
+
+        var found = detectedBy is not null;
+        var method = found
+            ? ClassifyOpenCode(host, sys, binary)
+            : InstallMethod.Unknown;
+
+        return new DetectedHost(
+            HostKind.OpenCode,
+            "opencode",
+            "OpenCode",
+            found,
+            method,
+            binary,
+            target,
+            SecondaryTargetPath: null,
+            detectedBy);
+    }
+
+    private static InstallMethod ClassifyOpenCode(HostEnvironment host, SystemPaths sys, string? binary)
+    {
+        if (binary is not null)
+        {
+            var resolved = ResolveSymlink(binary);
+            if (IsUnderDir(resolved, Path.Combine(host.Home, ".opencode")))
+                return InstallMethod.Official;
+        }
+
+        return ClassifyCliBinary(host, sys, binary, "opencode*");
+    }
+
+    private static DetectedHost DetectVsCode(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
+    {
+        var ovr = config.Hosts?.VsCode;
+        var target = ResolveOverride(host, ovr?.ConfigFile)
+            ?? Path.Combine(host.ConfigHome, "Code", "User", "mcp.json");
+
+        var overrideBin = ResolveOverride(host, ovr?.Binary);
+        string[] searchDirs = [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin
+            ?? FindCommand("code", searchDirs)
+            ?? FindCommand("code-insiders", searchDirs);
+
+        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
+            string.Equals(name, "code.desktop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "code-insiders.desktop", StringComparison.OrdinalIgnoreCase) ||
+            (name.StartsWith("visual-studio-code", StringComparison.OrdinalIgnoreCase) &&
+             name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
+
+        var userDir = Path.Combine(host.ConfigHome, "Code", "User");
+        var hasUserDir = Directory.Exists(userDir);
+
+        string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
+            : binary is not null ? $"binary ({binary})"
+            : desktop is not null ? $"desktop entry ({desktop})"
+            : hasUserDir ? $"config dir ({userDir})"
+            : null;
+
+        var found = detectedBy is not null;
+        var method = found
+            ? ClassifyVsCode(host, sys, binary, desktop)
+            : InstallMethod.Unknown;
+
+        return new DetectedHost(
+            HostKind.VsCode,
+            "vscode",
+            "VS Code",
+            found,
+            method,
+            binary,
+            target,
+            SecondaryTargetPath: null,
+            detectedBy);
+    }
+
+    private static InstallMethod ClassifyVsCode(
+        HostEnvironment host,
+        SystemPaths sys,
+        string? binary,
+        string? desktop)
+    {
+        if (HasMatchingEntry(sys.UsrShareLicensesDir, "visual-studio-code*"))
+            return InstallMethod.Aur;
+
+        var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
+        var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
+
+        if (resolvedBin is not null &&
+            (IsUnderDir(resolvedBin, sys.UsrBinDir) ||
+             IsUnderDir(resolvedBin, sys.UsrLocalBinDir) ||
+             IsUnderDir(resolvedBin, Path.Combine(sys.UsrLibDir, "code")) ||
+             resolvedBin.StartsWith("/usr/share/code", StringComparison.Ordinal)))
+        {
+            return InstallMethod.Official;
+        }
+
+        var localDir = Path.Combine(host.Home, ".local");
+        foreach (var path in new[] { resolvedBin, desktopExec })
+        {
+            if (path is null)
+                continue;
+            if (IsUnderDir(path, sys.OptDir) || IsUnderDir(path, localDir))
+                return InstallMethod.Tarball;
+        }
+
+        return InstallMethod.Unknown;
+    }
+
+    private static InstallMethod ClassifyCliBinary(
+        HostEnvironment host,
+        SystemPaths sys,
+        string? binary,
+        string licensePattern)
+    {
+        if (binary is null)
+            return InstallMethod.Unknown;
+
+        var resolved = ResolveSymlink(binary);
+        if (HasMatchingEntry(sys.UsrShareLicensesDir, licensePattern))
+            return InstallMethod.Aur;
+
+        if (IsUnderDir(resolved, Path.Combine(host.Home, ".local", "bin")) ||
+            IsUnderDir(resolved, sys.UsrLocalBinDir) ||
+            ContainsAny(resolved, "node_modules", ".npm", "pnpm", "nvm"))
+        {
+            return InstallMethod.Official;
+        }
+
+        if (IsUnderDir(resolved, sys.OptDir) || IsUnderDir(resolved, Path.Combine(host.Home, ".local", "opt")))
+            return InstallMethod.Tarball;
+
+        if (IsUnderDir(resolved, sys.UsrBinDir))
         {
             return File.Exists(Path.Combine(sys.EtcDir, "arch-release"))
                 ? InstallMethod.Aur

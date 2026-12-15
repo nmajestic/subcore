@@ -64,6 +64,10 @@ public sealed record HostOverridesConfig
     public HostOverride? ClaudeDesktop { get; init; }
     public HostOverride? AntigravityApp { get; init; }
     public HostOverride? AntigravityCli { get; init; }
+    public HostOverride? CodexCli { get; init; }
+    public HostOverride? Cursor { get; init; }
+    public HostOverride? OpenCode { get; init; }
+    public HostOverride? VsCode { get; init; }
 }
 
 /// <summary>Explicit binary, plugin directory, or config file override for one host.</summary>

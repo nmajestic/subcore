@@ -15,10 +15,15 @@ public sealed partial class LogReader(string path, ModIndex mods)
 
     // The first bytes hold the start time, so they tell one run's log from the next.
     private byte[] _head = [];
+    private readonly List<string> _headerLines = [];
     private long _offset;
+    private long _pendingStartOffset;
     private int _line;
     private RawEntry? _pending;
     private RawEntry? _flushed;
+
+    /// <summary>Current byte offset reached in the log file.</summary>
+    public long Offset => _offset;
 
     /// <summary>When the game started, from the header. Null until the header is read.</summary>
     public DateTimeOffset? Started { get; private set; }
@@ -29,6 +34,8 @@ public sealed partial class LogReader(string path, ModIndex mods)
     /// <summary>Whether the game ended normally. If not, it crashed, was killed, or is still running.</summary>
     public bool ClosedCleanly { get; private set; }
 
+    internal string HeaderFingerprint => string.Join('\n', _headerLines);
+
     /// <summary>
     /// The entries added since the last call, or all of them the first time. They are read one by
     /// one, so a large log does not have to fit in memory. When a new run has replaced the log,
@@ -38,7 +45,10 @@ public sealed partial class LogReader(string path, ModIndex mods)
     /// Also return the last entry. Without this it is held back until the next entry starts or the
     /// log is closed, because more lines may follow. Ask for it once the game has ended.
     /// </param>
-    public IEnumerable<LogEntry> Read(bool flush = false)
+    public IEnumerable<LogEntry> Read(bool flush = false) =>
+        ReadWithOffsets(flush).Select(item => item.Entry);
+
+    internal IEnumerable<(LogEntry Entry, long StartOffset)> ReadWithOffsets(bool flush = false)
     {
         // The log is briefly absent while a new run moves the old one away.
         using var file = Open();
@@ -48,7 +58,8 @@ public sealed partial class LogReader(string path, ModIndex mods)
             {
                 if (Take() is { } last)
                     yield return last;
-                (_offset, _line, _flushed, Started, Pid, ClosedCleanly) = (0, 0, null, null, null, false);
+                _headerLines.Clear();
+                (_offset, _pendingStartOffset, _line, _flushed, Started, Pid, ClosedCleanly) = (0, 0, 0, null, null, null, false);
             }
 
             file.Position = _offset;
@@ -73,11 +84,12 @@ public sealed partial class LogReader(string path, ModIndex mods)
                     newline = end;
                 }
 
-                var finished = Add(Encoding.UTF8.GetString(buffer, start, newline - start).TrimEnd('\r'));
+                var lineStartOffset = _offset;
+                var finished = Add(Encoding.UTF8.GetString(buffer, start, newline - start).TrimEnd('\r'), lineStartOffset);
                 _offset += Math.Min(newline + 1, end) - start;
                 start = searched = Math.Min(newline + 1, end);
                 if (finished is not null)
-                    yield return finished;
+                    yield return finished.Value;
             }
         }
 
@@ -107,35 +119,44 @@ public sealed partial class LogReader(string path, ModIndex mods)
     }
 
     /// <summary>Adds a line, and returns the entry before it if this line starts a new one.</summary>
-    private LogEntry? Add(string line)
+    private (LogEntry Entry, long StartOffset)? Add(string line, long lineStartOffset)
     {
         _line++;
         if (ParseStart(line) is { } next)
         {
             var finished = Take();
             _pending = next;
+            _pendingStartOffset = lineStartOffset;
             ClosedCleanly = next is { Category: null } && next.Lines[0] == "Log closed.";
             return finished;
         }
 
         if (_pending is null && _flushed is null)
         {
+            if (!string.IsNullOrWhiteSpace(line))
+                _headerLines.Add(line);
             ReadHeader(line);
             return null;
         }
 
         // Lines that arrive after their entry was flushed become an entry of their own.
-        _pending ??= _flushed! with { Line = _line, Lines = [] };
+        if (_pending is null)
+        {
+            _pending = _flushed! with { Line = _line, Lines = [] };
+            _pendingStartOffset = lineStartOffset;
+        }
+
         _pending.Lines.Add(line);
         return null;
     }
 
-    private LogEntry? Take()
+    private (LogEntry Entry, long StartOffset)? Take()
     {
         if (_pending is not { } entry)
             return null;
+        var startOffset = _pendingStartOffset;
         (_pending, _flushed) = (null, entry);
-        return entry.Lines.All(string.IsNullOrWhiteSpace) ? null : _parser.Parse(entry);
+        return entry.Lines.All(string.IsNullOrWhiteSpace) ? null : (_parser.Parse(entry), startOffset);
     }
 
     private RawEntry? ParseStart(string line)

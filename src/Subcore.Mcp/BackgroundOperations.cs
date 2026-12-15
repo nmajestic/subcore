@@ -3,6 +3,7 @@ using System.Text.Json;
 using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Configuration;
+using Subcore.Core.HotReload;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
 using Subcore.Core.LoadOrder;
@@ -408,6 +409,10 @@ public sealed class BackgroundOperations(
                 });
                 return;
             }
+
+            var deployedModDir = Path.Combine(paths.ModsDir().Path, modRepo.FolderName);
+            CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
+            SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
 
             if (!launch)
             {

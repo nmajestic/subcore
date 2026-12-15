@@ -7,7 +7,7 @@ namespace Subcore.Core.Hosts;
 
 public sealed record PluginLayout(IReadOnlyDictionary<string, string> Files, IReadOnlyList<string> EmptyDirs);
 
-/// <summary>Generates and verifies native plugin layouts for Antigravity, Claude Code, and Claude Desktop.</summary>
+/// <summary>Generates and verifies native plugin layouts and host MCP configurations.</summary>
 public static class PluginBundle
 {
     private static readonly JsonSerializerOptions WriteJson = new()
@@ -258,12 +258,21 @@ public static class PluginBundle
         {
             [".claude-plugin/plugin.json"] = manifest,
             [".mcp.json"] = mcpJson,
+            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
         };
 
         AddSkillsAndAgents(files, isAntigravity: false);
 
         return new PluginLayout(files, []);
     }
+
+    public static string GenericMcpJson(McpServerCommand mcp) => Serialize(new JsonObject
+    {
+        ["mcpServers"] = new JsonObject
+        {
+            ["subcore"] = CreateServerNode(mcp),
+        },
+    });
 
     public static JsonObject CreateServerNode(McpServerCommand mcp)
     {
@@ -273,6 +282,34 @@ public static class PluginBundle
 
         return new JsonObject
         {
+            ["command"] = mcp.Command,
+            ["args"] = args,
+        };
+    }
+
+    public static JsonObject CreateOpenCodeServerNode(McpServerCommand mcp)
+    {
+        var command = new JsonArray { mcp.Command };
+        foreach (var arg in mcp.Args)
+            command.Add(arg);
+
+        return new JsonObject
+        {
+            ["type"] = "local",
+            ["command"] = command,
+            ["enabled"] = true,
+        };
+    }
+
+    public static JsonObject CreateVsCodeServerNode(McpServerCommand mcp)
+    {
+        var args = new JsonArray();
+        foreach (var arg in mcp.Args)
+            args.Add(arg);
+
+        return new JsonObject
+        {
+            ["type"] = "stdio",
             ["command"] = mcp.Command,
             ["args"] = args,
         };
@@ -370,13 +407,162 @@ public static class PluginBundle
         }
     }
 
-    public static bool ClaudeDesktopHasServer(string configPath, McpServerCommand expected)
+    public static bool ClaudeDesktopHasServer(string configPath, McpServerCommand expected) =>
+        HasStandardMcpServer(configPath, expected);
+
+    public static bool HasStandardMcpServer(string configPath, McpServerCommand expected)
     {
         var registered = TryReadRegisteredServer(configPath);
         return registered is not null
             && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
             && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
     }
+
+    public static (McpServerCommand? Command, bool Disabled) TryReadOpenCodeServer(string jsonPath)
+    {
+        if (!File.Exists(jsonPath))
+            return (null, false);
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+                return (null, false);
+            if (root["mcp"] is not JsonObject mcp)
+                return (null, false);
+            if (mcp["subcore"] is not JsonObject subcore)
+                return (null, false);
+
+            var type = subcore["type"]?.GetValue<string>();
+            if (!string.Equals(type, "local", StringComparison.Ordinal))
+                return (null, false);
+
+            if (subcore["command"] is not JsonArray commandArray || commandArray.Count == 0)
+                return (null, false);
+
+            var parts = new List<string>(commandArray.Count);
+            foreach (var item in commandArray)
+            {
+                if (item is null)
+                    return (null, false);
+                parts.Add(item.GetValue<string>());
+            }
+
+            if (string.IsNullOrWhiteSpace(parts[0]))
+                return (null, false);
+
+            var disabled = subcore["enabled"] is JsonValue enabledVal
+                && enabledVal.TryGetValue<bool>(out var enabled)
+                && !enabled;
+
+            return (new McpServerCommand(parts[0], parts.Skip(1).ToList()), disabled);
+        }
+        catch (JsonException)
+        {
+            return (null, false);
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, false);
+        }
+    }
+
+    public static bool OpenCodeHasServer(string configPath, McpServerCommand expected)
+    {
+        var (registered, disabled) = TryReadOpenCodeServer(configPath);
+        return registered is not null
+            && !disabled
+            && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
+            && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
+    }
+
+    public static McpServerCommand? TryReadVsCodeServer(string jsonPath)
+    {
+        if (!File.Exists(jsonPath))
+            return null;
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+                return null;
+            if (root["servers"] is not JsonObject servers)
+                return null;
+            if (servers["subcore"] is not JsonObject subcore)
+                return null;
+
+            if (subcore["type"] is not null)
+            {
+                var type = subcore["type"]!.GetValue<string>();
+                if (!string.Equals(type, "stdio", StringComparison.Ordinal))
+                    return null;
+            }
+
+            var command = subcore["command"]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(command))
+                return null;
+
+            var argsNode = subcore["args"];
+            if (argsNode is null)
+                return new McpServerCommand(command, []);
+            if (argsNode is not JsonArray argsArray)
+                return null;
+
+            var args = new List<string>(argsArray.Count);
+            foreach (var item in argsArray)
+            {
+                if (item is null)
+                    return null;
+                args.Add(item.GetValue<string>());
+            }
+
+            return new McpServerCommand(command, args);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public static bool VsCodeHasServer(string configPath, McpServerCommand expected)
+    {
+        if (!File.Exists(configPath))
+            return false;
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject root)
+                return false;
+            if (root["servers"] is not JsonObject servers || servers["subcore"] is not JsonObject subcore)
+                return false;
+            if (!string.Equals(subcore["type"]?.GetValue<string>(), "stdio", StringComparison.Ordinal))
+                return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        var registered = TryReadVsCodeServer(configPath);
+        return registered is not null
+            && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
+            && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
+    }
+
+    public static (McpServerCommand? Command, bool Disabled) TryReadCodexServer(string configPath)
+    {
+        var info = CodexToml.TryReadServerFromFile(configPath);
+        return (info.Command, info.Disabled);
+    }
+
+    public static bool CodexHasServer(string configPath, McpServerCommand expected) =>
+        CodexToml.HasServer(configPath, expected);
 
     internal static string Serialize(JsonNode node) => node.ToJsonString(WriteJson).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
 

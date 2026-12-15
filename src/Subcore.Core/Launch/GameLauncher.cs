@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
+using Subcore.Core.HotReload;
 using Subcore.Core.Link;
 using Subcore.Core.LoadOrder;
 using Subcore.Core.Logs;
@@ -163,6 +164,9 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
                     [LinkMarkers.SocketEnvironmentVariable] = socketPath,
                 });
             _session.RecordGameStarted(profile, pid, mod.PackageId, mod.Root, socketPath);
+            var deployedModDir = Path.Combine(paths.ModsDir().Path, mod.FolderName);
+            CSharpHotReloadCoordinator.TryCaptureSessionBaselines(host, mod, profile.Name, pid, socketPath, deployedModDir);
+            SmartSyncService.TrySaveSyncMarker(host, mod, profile.Name, pid, socketPath);
             onStarted?.Invoke(pid);
             return (pid, socketPath);
         }

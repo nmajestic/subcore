@@ -43,6 +43,18 @@ public static class DeployCommand
     private static readonly Option<bool> HotReload =
         ModCommands.Flag("--hot-reload", "With --watch, push XML, texture, and C# changes to a connected test game without restarting.");
 
+    private static readonly Option<bool> Hot =
+        ModCommands.Flag("--hot", "Smart delta sync (XML, textures, C# hot reload) against a running test game, falling back to restart on rude edits.");
+
+    private static readonly Option<bool> NoRestart =
+        ModCommands.Flag("--no-restart", "With --hot, report restart_required instead of falling back to build, deploy, and restart.");
+
+    private static readonly Option<string?> Socket = new("--socket")
+    {
+        Description = "With --hot, direct Subcore Link Unix socket path to connect to.",
+        HelpName = "path",
+    };
+
     private static readonly Option<bool> Takeover =
         ModCommands.Flag("--takeover", "Delete copies of the mod that Subcore did not make, and deploy in their place.");
 
@@ -54,7 +66,7 @@ public static class DeployCommand
     {
         var command = new Command("deploy", "Build and test the mod, and install it in the game's mods folder.")
         {
-            ModCommands.Folder, All, Watch, HotReload, Takeover,
+            ModCommands.Folder, All, Watch, HotReload, Hot, NoRestart, Socket, Takeover,
             ModCommands.GameRefs, ModCommands.NoBuild, ModCommands.NoTest, ModCommands.Compact, Launch,
         };
         foreach (var option in LaunchCommand.Shared)
@@ -67,27 +79,37 @@ public static class DeployCommand
                 result.AddError("--watch works on one mod, so it cannot be combined with --all.");
             if (result.GetValue(All) && result.GetValue(Launch))
                 result.AddError("--launch works on one mod, so it cannot be combined with --all.");
+            if (result.GetValue(All) && result.GetValue(Hot))
+                result.AddError("--hot works on one mod, so it cannot be combined with --all.");
+            if (result.GetValue(Watch) && result.GetValue(Hot))
+                result.AddError("Use --watch --hot-reload instead of combining --watch and --hot.");
             if (result.GetValue(HotReload) && !result.GetValue(Watch))
                 result.AddError("--hot-reload only works together with --watch.");
-            if (!result.GetValue(Launch))
+            if (result.GetValue(NoRestart) && !result.GetValue(Hot))
+                result.AddError("--no-restart only works together with --hot.");
+            if (result.GetResult(Socket) is { Implicit: false } && !result.GetValue(Hot))
+                result.AddError("--socket only works together with --hot.");
+            if (!result.GetValue(Launch) && !result.GetValue(Hot))
             {
                 foreach (var option in LaunchCommand.Shared.Where(option => result.GetResult(option) is { Implicit: false }))
-                    result.AddError($"{option.Name} only works together with --launch.");
+                    result.AddError($"{option.Name} only works together with --launch or --hot.");
             }
         });
-        command.SetAction(args =>
+        command.SetAction((args, ct) =>
         {
             if (args.GetValue(All))
-                return DeployAll(args);
+                return Task.FromResult(DeployAll(args));
+            if (args.GetValue(Hot))
+                return DeployHotAsync(args, ct);
             if (args.GetValue(Launch))
                 LaunchCommand.CheckSetup(args);
             if (args.GetValue(Watch))
-                return DeployOnChanges(args);
-            return DeployOne(args, Reporter.For(args), () => ModCommands.Tasks(args, ModCommands.FindMod(args)), rebuild: true, (reporter, mod) =>
+                return Task.FromResult(DeployOnChanges(args));
+            return Task.FromResult(DeployOne(args, Reporter.For(args), () => ModCommands.Tasks(args, ModCommands.FindMod(args)), rebuild: true, (reporter, mod) =>
             {
                 using var signals = new StopSignals();
                 return LaunchAndReadLog(args, reporter, mod, signals.Token);
-            });
+            }));
         });
         return command;
     }
@@ -104,10 +126,80 @@ public static class DeployCommand
             reporter.SetPart("log", null);
         }
 
-        return reporter.Run(
-            prepare,
-            tasks => Steps(args, tasks, GlobalOptions.Paths(args).ModsDir().Path, rebuild),
+        var modsDir = GlobalOptions.Paths(args).ModsDir().Path;
+        ModRepo? deployedMod = null;
+        var exitCode = reporter.Run(
+            () =>
+            {
+                var tasks = prepare();
+                deployedMod = tasks.Mod;
+                return tasks;
+            },
+            tasks => Steps(args, tasks, modsDir, rebuild),
             launches ? mod => launch(reporter, mod) : null);
+
+        if (exitCode == ExitCodes.Success && deployedMod is not null)
+        {
+            var deployedModDir = Path.Combine(modsDir, deployedMod.FolderName);
+            CSharpHotReloadCoordinator.TryCaptureDeployBaselines(HostEnvironment.Current, deployedMod, deployedModDir);
+        }
+
+        return exitCode;
+    }
+
+    private static async Task<int> DeployHotAsync(ParseResult args, CancellationToken ct)
+    {
+        var reporter = Reporter.For(args);
+        try
+        {
+            var mod = ModCommands.FindMod(args);
+            var options = new SmartSyncOptions(
+                Profile: args.GetValue<string>("--profile"),
+                SocketPath: args.GetValue(Socket),
+                NoRestart: args.GetValue(NoRestart),
+                NoTest: args.GetValue(ModCommands.NoTest),
+                NoBuild: args.GetValue(ModCommands.NoBuild),
+                Takeover: args.GetValue(Takeover),
+                GameRefs: args.GetValue(ModCommands.GameRefs),
+                NoMap: args.GetValue<bool>("--no-map"),
+                Strict: args.GetValue<bool>("--strict"),
+                ShowWindow: args.GetValue<string>("--window") == "visible",
+                TimeoutSeconds: args.GetValue<int>("--timeout"));
+
+            var service = new SmartSyncService(
+                HostEnvironment.Current,
+                CSharpHotReloadCoordinator.Shared,
+                GlobalOptions.Config(),
+                GlobalOptions.Paths(args));
+
+            var result = await service.SmartSyncAsync(mod, options, ct).ConfigureAwait(false);
+            var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
+            return reporter.Finish(
+                result.Summary,
+                new
+                {
+                    Mod = new { mod.PackageId, mod.Version, Path = mod.Root },
+                    result.Mode,
+                    result.HotReloaded,
+                    result.RestartRequired,
+                    result.Restarted,
+                    result.ChangedXmlCount,
+                    result.ChangedTextureCount,
+                    result.ChangedCSharpCount,
+                    result.UpdatedMethodsCount,
+                    result.RudeEdits,
+                    result.RestartReasons,
+                    result.ElapsedSeconds,
+                    result.Summary,
+                    result.Pid,
+                },
+                exitCode,
+                result.Ok ? null : result.Error ?? result.Summary);
+        }
+        catch (Exception ex) when (Reporter.IsExpected(ex) || ex is OperationCanceledException or TimeoutException)
+        {
+            return reporter.Error(ex.Message);
+        }
     }
 
     /// <summary>Closes the running test game, starts a new one, and shows what its log says once it has loaded.</summary>
@@ -485,7 +577,10 @@ public static class DeployCommand
         if (!ext.Equals(".xml", StringComparison.OrdinalIgnoreCase)
             && !ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
             && !ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            && !ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+            && !ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            && !ext.Equals(".dds", StringComparison.OrdinalIgnoreCase)
+            && !ext.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+            && !ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
