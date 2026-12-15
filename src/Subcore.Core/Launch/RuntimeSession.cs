@@ -328,9 +328,9 @@ public sealed class RuntimeSessionStore
                     File.Move(tmp, SessionPath, overwrite: true);
                     return;
                 }
-                catch (IOException) when (attempt < 3)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 5)
                 {
-                    Thread.Sleep(10);
+                    Thread.Sleep(15);
                 }
             }
         }
@@ -342,7 +342,7 @@ public sealed class RuntimeSessionStore
                 {
                     File.Delete(tmp);
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     // Best-effort cleanup of temp file.
                 }

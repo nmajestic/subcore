@@ -970,13 +970,13 @@ public sealed class BackgroundOperations(
     private static OperationRecord? FindLiveLaunchOp(IEnumerable<OperationRecord> ops) =>
         ops.FirstOrDefault(o => !OperationStates.IsTerminal(o.State) && o.Kind is "launch" or "deploy_launch");
 
-    private static readonly StringComparison PathComparison =
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    private StringComparison PathComparison =>
+        host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private static string NormalizePath(string path) =>
         Path.TrimEndingDirectorySeparator(ProjectsBoundary.Canonicalize(path));
 
-    private static void ThrowIfConflictingDeploy(IEnumerable<OperationRecord> ops, ModRepo modRepo, string modsDir)
+    private void ThrowIfConflictingDeploy(IEnumerable<OperationRecord> ops, ModRepo modRepo, string modsDir)
     {
         if (FindConflictingDeployOp(ops, modRepo, modsDir) is { } conflict)
         {
@@ -985,7 +985,7 @@ public sealed class BackgroundOperations(
         }
     }
 
-    private static OperationRecord? FindConflictingDeployOp(
+    private OperationRecord? FindConflictingDeployOp(
         IEnumerable<OperationRecord> ops,
         ModRepo modRepo,
         string modsDir)

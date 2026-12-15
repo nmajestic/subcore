@@ -25,11 +25,54 @@ public class GatewayConcurrencyTests
     public void SetUp()
     {
         _temp = Directory.CreateTempSubdirectory("subcore-gateway-test-").FullName;
-        _host = new HostEnvironment(_temp, _ => null);
+        _host = CreateIsolatedHost();
     }
 
     [TearDown]
-    public void TearDown() => Directory.Delete(_temp, recursive: true);
+    public void TearDown()
+    {
+        if (!Directory.Exists(_temp))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(_temp, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                File.SetAttributes(entry, FileAttributes.Normal);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        File.SetAttributes(_temp, FileAttributes.Normal);
+        Directory.Delete(_temp, recursive: true);
+    }
+
+    private HostEnvironment CreateIsolatedHost(Func<string, string?>? overrides = null, bool isWindows = false)
+    {
+        var runDir = Path.Combine(_temp, "run");
+        var configDir = Path.Combine(_temp, "config");
+        var cacheDir = Path.Combine(_temp, "cache");
+        var localAppData = Path.Combine(_temp, "AppData", "Local");
+        var appData = Path.Combine(_temp, "AppData", "Roaming");
+        return new HostEnvironment(_temp, name =>
+            overrides?.Invoke(name) ?? name switch
+            {
+                "XDG_RUNTIME_DIR" => runDir,
+                "XDG_CONFIG_HOME" => configDir,
+                "XDG_CACHE_HOME" => cacheDir,
+                "LOCALAPPDATA" => localAppData,
+                "APPDATA" => appData,
+                _ => null,
+            })
+        {
+            IsWindows = isWindows,
+        };
+    }
 
     [Test]
     public async Task BackgroundOperations_concurrent_start_poll_and_cancel_are_thread_safe()
@@ -277,7 +320,7 @@ public class GatewayConcurrencyTests
         var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.conflict.mod");
         var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.conflict.mod");
 
-        var host = new HostEnvironment(_temp, name => name switch
+        var host = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => modsDir,
@@ -338,13 +381,13 @@ public class GatewayConcurrencyTests
         var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.scope.mod");
         var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.scope.mod");
 
-        var hostA = new HostEnvironment(_temp, name => name switch
+        var hostA = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => modsDirA,
             _ => null,
         });
-        var hostB = new HostEnvironment(_temp, name => name switch
+        var hostB = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => modsDirB,
@@ -433,7 +476,7 @@ public class GatewayConcurrencyTests
         var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.sync.conflict.mod");
         var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.sync.conflict.mod");
 
-        var host = new HostEnvironment(_temp, name => name switch
+        var host = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => modsDir,
@@ -513,7 +556,7 @@ public class GatewayConcurrencyTests
         var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.reserve.mod");
         var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.reserve.mod");
 
-        var host = new HostEnvironment(_temp, name => name switch
+        var host = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => modsDir,
@@ -734,7 +777,7 @@ public class GatewayConcurrencyTests
         Directory.CreateSymbolicLink(wtASymlinkRepo, wtARealRepo);
         var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.symlink.mod");
 
-        var host = new HostEnvironment(_temp, name => name switch
+        var host = CreateIsolatedHost(name => name switch
         {
             "SUBCORE_GAME_DIR" => gameDir,
             "SUBCORE_MODS_DIR" => realModsDir,
@@ -922,6 +965,103 @@ public class GatewayConcurrencyTests
         Assert.That(store.ActiveLaunchOperation(), Is.Null);
         using var nextLease = ops.ReserveSyncDeploy(modB, modsDir, launch: true, profileName: TestProfile.DefaultName);
         Assert.That(store.ActiveLaunchOperation(), Is.Not.Null);
+    }
+
+    [Test]
+    public void RuntimeSessionStore_isolates_session_files_inside_temp_root()
+    {
+        var store = new RuntimeSessionStore(_host);
+        store.Update(_ => { });
+
+        var winHost = CreateIsolatedHost(isWindows: true);
+        var winStore = new RuntimeSessionStore(winHost);
+        winStore.Update(_ => { });
+
+        var globalRuntimePrefix = Path.Combine(Path.GetTempPath(), "subcore-runtime-");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(store.SessionPath, _temp), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(store.LockPath, _temp), Is.True);
+            Assert.That(File.Exists(store.SessionPath), Is.True);
+            Assert.That(store.SessionPath, Does.Not.StartWith(globalRuntimePrefix));
+
+            Assert.That(ProjectsBoundary.IsInsideRoot(winStore.SessionPath, _temp), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(winStore.LockPath, _temp), Is.True);
+            Assert.That(File.Exists(winStore.SessionPath), Is.True);
+            Assert.That(winStore.SessionPath, Does.Contain(Path.Combine("AppData", "Local", "subcore", "run")));
+        }
+    }
+
+    [Test]
+    public void FindConflictingDeployOp_is_case_insensitive_when_host_is_windows()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDir = Directory.CreateDirectory(Path.Combine(gameDir, "Mods")).FullName;
+        var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.win.case.mod");
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.win.case.mod");
+
+        var winHost = CreateIsolatedHost(
+            name => name switch
+            {
+                "SUBCORE_GAME_DIR" => gameDir,
+                "SUBCORE_MODS_DIR" => modsDir,
+                _ => null,
+            },
+            isWindows: true);
+        var store = new RuntimeSessionStore(winHost);
+        using var ops = new BackgroundOperations(winHost, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_win_case_modroot",
+            Kind: "deploy",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.win.case.mod",
+            Mod: "test.win.case.mod",
+            Profile: null,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: wtARepo.ToUpperInvariant(),
+            ModsDir: modsDir));
+
+        // Same ModRoot differing only in case must NOT falsely conflict on Windows.
+        Assert.DoesNotThrow(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtARepo), modsDir));
+
+        // Same ModsDir differing only in case from a different ModRoot MUST conflict on Windows.
+        store.Update(s =>
+        {
+            s.Operations.Clear();
+            s.Operations.Add(new OperationRecord(
+                Id: "op_win_case_modsdir",
+                Kind: "deploy",
+                State: OperationStates.Deploying,
+                Summary: "deploying test.win.case.mod",
+                Mod: "test.win.case.mod",
+                Profile: null,
+                OwnerPid: Environment.ProcessId,
+                GamePid: null,
+                StartedAt: now,
+                UpdatedAt: now,
+                FinishedAt: null,
+                Error: null,
+                Hint: null,
+                Result: null,
+                ModRoot: wtARepo,
+                ModsDir: modsDir.ToUpperInvariant()));
+        });
+
+        var ex = Assert.Throws<SubcoreException>(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), modsDir));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("op_win_case_modsdir"));
+            Assert.That(ex.Message, Does.Contain("test.win.case.mod"));
+        }
     }
 
     private static string WriteMod(string root, string packageId)
