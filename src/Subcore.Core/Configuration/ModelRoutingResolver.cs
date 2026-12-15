@@ -199,6 +199,15 @@ public static class ModelRoutingResolver
                 : new ResolvedModelTarget(binding.Fallback.Provider, binding.Fallback.Model, binding.Fallback.Tier, binding.Fallback.Effort);
         }
 
+        if (binding.Use is not null
+            && binding.Fallback?.Use is not null
+            && string.Equals(binding.Use, binding.Fallback.Use, StringComparison.Ordinal)
+            && string.Equals(target.Effort, fallback?.Effort, StringComparison.Ordinal))
+        {
+            throw new SubcoreException(
+                $"Role '{roleName}' cannot use the same alias '{binding.Use}' with the same effective effort '{target.Effort ?? "(default)"}' for both its primary target and its fallback.");
+        }
+
         return new ResolvedRoleBinding(
             Role: roleName,
             IsBuiltIn: builtIn is not null,

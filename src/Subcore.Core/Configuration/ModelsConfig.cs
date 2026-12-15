@@ -220,6 +220,9 @@ public static partial class ModelRoutingValidator
     [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$", RegexOptions.CultureInvariant)]
     private static partial Regex ProviderRegex();
 
+    [GeneratedRegex("^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,127}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ModelIdRegex();
+
     public static void ValidateGlobal(SubcoreConfig config, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -307,10 +310,25 @@ public static partial class ModelRoutingValidator
 
                 if (binding.Use is not null
                     && binding.Fallback.Use is not null
-                    && string.Equals(binding.Use, binding.Fallback.Use, StringComparison.Ordinal)
-                    && (binding.Fallback.Effort is null || string.Equals(binding.Fallback.Effort, binding.Effort, StringComparison.Ordinal)))
+                    && string.Equals(binding.Use, binding.Fallback.Use, StringComparison.Ordinal))
                 {
-                    throw new SubcoreException($"Role '{roleName}' in {sourceLabel} cannot use the same alias '{binding.Use}' for both its primary target and its fallback.");
+                    if (requireLocalAliases)
+                    {
+                        var aliasEffort = ResolveAliasEffort(binding.Use, aliases);
+                        var primaryEffort = binding.Effort ?? aliasEffort;
+                        var fallbackEffort = binding.Fallback.Effort ?? aliasEffort;
+                        if (string.Equals(primaryEffort, fallbackEffort, StringComparison.Ordinal))
+                        {
+                            throw new SubcoreException(
+                                $"Role '{roleName}' in {sourceLabel} cannot use the same alias '{binding.Use}' with the same effective effort '{primaryEffort ?? "(default)"}' for both its primary target and its fallback.");
+                        }
+                    }
+                    else if ((binding.Effort is null && binding.Fallback.Effort is null)
+                        || (binding.Effort is not null && binding.Fallback.Effort is not null && string.Equals(binding.Effort, binding.Fallback.Effort, StringComparison.Ordinal)))
+                    {
+                        throw new SubcoreException(
+                            $"Role '{roleName}' in {sourceLabel} cannot use the same alias '{binding.Use}' with the same effective effort '{binding.Effort ?? "(default)"}' for both its primary target and its fallback.");
+                    }
                 }
             }
         }
@@ -352,6 +370,23 @@ public static partial class ModelRoutingValidator
         }
     }
 
+    private static string? ResolveAliasEffort(string aliasName, IReadOnlyDictionary<string, ModelTargetConfig> aliases)
+    {
+        var currentName = aliasName;
+        while (aliases.TryGetValue(currentName, out var target))
+        {
+            if (target.Effort is not null)
+                return target.Effort;
+
+            if (target.Use is null)
+                return null;
+
+            currentName = target.Use;
+        }
+
+        return null;
+    }
+
     private static void ValidateIdentifier(string? value, string kind, string sourceLabel)
     {
         if (string.IsNullOrEmpty(value) || !IdentifierRegex().IsMatch(value))
@@ -388,11 +423,8 @@ public static partial class ModelRoutingValidator
         if (provider is not null && !ProviderRegex().IsMatch(provider))
             throw new SubcoreException($"Invalid provider '{provider}' in {context}. Must be non-empty and match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,47}}$.");
 
-        if (model is not null)
-        {
-            if (model.Length == 0 || model.Length > 128 || model.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
-                throw new SubcoreException($"Invalid model '{model}' in {context}. Must be 1-128 non-whitespace characters.");
-        }
+        if (model is not null && !ModelIdRegex().IsMatch(model))
+            throw new SubcoreException($"Invalid model '{model}' in {context}. Must be 1-128 characters matching ^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{{0,127}}$.");
 
         if (tier is not null && !AllowedTierSet.Contains(tier))
             throw new SubcoreException($"Invalid tier '{tier}' in {context}. Allowed values: {string.Join(", ", AllowedTiers)}.");

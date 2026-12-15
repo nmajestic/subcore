@@ -674,4 +674,139 @@ public class ModelRoutingConfigTests
             () => config.Validate(),
             Throws.TypeOf<SubcoreException>().With.Message.Contains("Invalid effort 'turbo'"));
     }
+
+    [TestCase("model`backtick")]
+    [TestCase("model|pipe")]
+    [TestCase("[leading-bracket")]
+    [TestCase("{leading-brace")]
+    [TestCase("#leading-hash")]
+    [TestCase("*leading-star")]
+    [TestCase("&leading-amp")]
+    [TestCase("\"leading-double-quote")]
+    [TestCase("'leading-single-quote")]
+    [TestCase("bad model")]
+    [TestCase("model,comma")]
+    public void Model_ids_with_markdown_or_yaml_metacharacters_are_rejected(string invalidModel)
+    {
+        var config = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["implementer"] = new() { Model = invalidModel },
+                },
+            },
+        };
+
+        Assert.That(
+            () => config.Validate(),
+            Throws.TypeOf<SubcoreException>().With.Message.Contains("Invalid model"));
+    }
+
+    [TestCase("anthropic/claude-opus-4-6")]
+    [TestCase("qwen2.5-coder:32b")]
+    [TestCase("claude-sonnet-4@20250514")]
+    [TestCase("openai/gpt-5.4")]
+    [TestCase("meta-llama/llama-3.3-70b-instruct+free")]
+    public void Valid_complex_model_ids_are_accepted(string validModel)
+    {
+        var config = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["implementer"] = new() { Model = validModel },
+                },
+            },
+        };
+
+        Assert.DoesNotThrow(() => config.Validate());
+        var resolved = ModelRoutingResolver.Resolve(config);
+        Assert.That(resolved.GetRole("implementer")!.Target!.Model, Is.EqualTo(validModel));
+    }
+
+    [Test]
+    public void Same_alias_with_different_effective_effort_is_accepted_and_resolves()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(path, """
+            {
+              "models": {
+                "enabled": true,
+                "aliases": {
+                  "neon": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "high" }
+                },
+                "roles": {
+                  "architect": {
+                    "use": "neon",
+                    "effort": "xhigh",
+                    "fallback": "neon"
+                  }
+                }
+              }
+            }
+            """);
+
+        var loaded = SubcoreConfig.Load(path);
+        var resolved = ModelRoutingResolver.Resolve(loaded);
+        var architect = resolved.GetRole("architect")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(architect.Target!.Effort, Is.EqualTo("xhigh"));
+            Assert.That(architect.Fallback!.Effort, Is.EqualTo("high"));
+        }
+    }
+
+    [TestCase("""{ "use": "neon", "fallback": { "use": "neon", "effort": "high" } }""")]
+    [TestCase("""{ "use": "neon", "fallback": "neon" }""")]
+    public void Same_alias_with_same_resolved_effective_effort_is_rejected_on_load_and_resolve(string roleJson)
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(path, $$"""
+            {
+              "models": {
+                "aliases": {
+                  "neon": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "high" }
+                },
+                "roles": {
+                  "architect": {{roleJson}}
+                }
+              }
+            }
+            """);
+
+        Assert.That(
+            () => SubcoreConfig.Load(path),
+            Throws.TypeOf<SubcoreException>().With.Message.Contains("both its primary target and its fallback"));
+
+        var globalWithDefaultEffort = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Aliases = new Dictionary<string, ModelTargetConfig>
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Effort = "high" },
+                },
+            },
+        };
+        var modSameEffort = new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["architect"] = roleJson.Contains("\"effort\"", StringComparison.Ordinal)
+                        ? new() { Use = "neon", Fallback = new RoleFallbackConfig { Use = "neon", Effort = "high" } }
+                        : new() { Use = "neon", Fallback = new RoleFallbackConfig { Use = "neon" } },
+                },
+            },
+        };
+
+        Assert.That(
+            () => ModelRoutingResolver.Resolve(globalWithDefaultEffort, modSameEffort),
+            Throws.TypeOf<SubcoreException>().With.Message.Contains("both its primary target and its fallback"));
+    }
 }
