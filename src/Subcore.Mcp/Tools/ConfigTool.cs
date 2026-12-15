@@ -80,6 +80,7 @@ public sealed class ConfigTool(HostEnvironment host)
         var install = game is null ? null : Try(() => GameInstall.Read(game.Path));
         var mods = Try(paths.ModsDir);
         var projects = Try(paths.ProjectsDir);
+        var resolvedModels = Try(() => ModelRoutingResolver.Resolve(config));
 
         return McpJson.Serialize(new
         {
@@ -93,6 +94,45 @@ public sealed class ConfigTool(HostEnvironment host)
             Projects = projects is null ? null : new { projects.Path, projects.Source },
             config.Profiles,
             config.IgnoreProjects,
+            Models = resolvedModels is null
+                ? null
+                : new
+                {
+                    resolvedModels.Enabled,
+                    Aliases = resolvedModels.Aliases.ToDictionary(
+                        kv => kv.Key,
+                        kv => new
+                        {
+                            kv.Value.Provider,
+                            kv.Value.Model,
+                            kv.Value.Tier,
+                            kv.Value.Effort,
+                        },
+                        StringComparer.Ordinal),
+                    Roles = resolvedModels.Roles.Select(r => new
+                    {
+                        r.Role,
+                        r.IsBuiltIn,
+                        r.ReadOnly,
+                        Source = r.Source.ToString().ToLowerInvariant(),
+                        Target = r.Target is null ? null : new
+                        {
+                            r.Target.Provider,
+                            r.Target.Model,
+                            r.Target.Tier,
+                            r.Target.Effort,
+                            Alias = r.Target.AliasName,
+                        },
+                        Fallback = r.Fallback is null ? null : new
+                        {
+                            r.Fallback.Provider,
+                            r.Fallback.Model,
+                            r.Fallback.Tier,
+                            r.Fallback.Effort,
+                            Alias = r.Fallback.AliasName,
+                        },
+                    }).ToArray(),
+                },
             Warnings = install?.Warnings ?? [],
             Problems = problems.Distinct().ToArray(),
         });
