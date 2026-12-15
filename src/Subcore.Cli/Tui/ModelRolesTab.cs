@@ -628,7 +628,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                             lines.Add(b.Text($"... and {warnings.Count - 2} more diagnostic warning(s)."));
                     }
                 }
-                catch (SubcoreException ex)
+                catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
                 {
                     lines.Add(b.Text($"Validation error: {ex.Message}"));
                 }
@@ -1137,7 +1137,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         {
             return ModelRoutingDiagnostics.InspectProviders(state.Host, state.DraftConfig, state.System);
         }
-        catch (SubcoreException)
+        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             return new ProviderAvailabilitySnapshot(
                 new HashSet<string>(StringComparer.Ordinal),

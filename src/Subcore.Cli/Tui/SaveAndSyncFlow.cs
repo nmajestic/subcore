@@ -19,7 +19,7 @@ internal static class SaveAndSyncFlow
         {
             mcp = McpServerLocator.Resolve(state.Host, state.DraftConfig, system: state.System);
         }
-        catch (SubcoreException ex)
+        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             return new TuiSyncOutcome(
                 Ok: false,
@@ -32,7 +32,7 @@ internal static class SaveAndSyncFlow
         {
             results = HostInstaller.InstallAll(state.Host, state.DraftConfig, mcp, system: state.System);
         }
-        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             return new TuiSyncOutcome(
                 Ok: false,
@@ -113,7 +113,7 @@ internal static class SaveAndSyncFlow
                 Summary: $"Saved subcore.json & synced AGENTS.md ({statusLabel})",
                 Details: details);
         }
-        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             return new TuiSyncOutcome(
                 Ok: false,

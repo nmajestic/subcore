@@ -29,7 +29,8 @@ public class ConfigTuiModViewTests
 
         await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
 
-        // Focus: [Mod Settings] -> [Model Overrides] -> folder
+        // Focus: [Mod Settings] -> [Model Overrides] -> VScrollPanel -> folder
+        await harness.Automator.TabAsync();
         await harness.Automator.TabAsync();
         await harness.Automator.TabAsync();
         await harness.Automator.TypeAsync("CustomModFolder");
@@ -229,7 +230,8 @@ public class ConfigTuiModViewTests
 
         await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
 
-        // Tab to folder TextBox and enter invalid folder name
+        // Tab to folder TextBox ([Model Overrides] -> VScrollPanel -> folder) and enter invalid folder name
+        await harness.Automator.TabAsync();
         await harness.Automator.TabAsync();
         await harness.Automator.TabAsync();
         await harness.Automator.TypeAsync(".bad/folder");
@@ -382,8 +384,8 @@ public class ConfigTuiModViewTests
 
         await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
 
-        // Focus: [Mod Settings] -> [Model Overrides] -> folder -> solution -> docs_slug -> test_profile -> Add pattern
-        for (var i = 0; i < 6; i++)
+        // Focus: [Mod Settings] -> [Model Overrides] -> VScrollPanel -> folder -> solution -> docs_slug -> test_profile -> Add pattern
+        for (var i = 0; i < 7; i++)
             await harness.Automator.TabAsync();
 
         await harness.Automator.TypeAsync("LICENSE.md");
@@ -576,6 +578,133 @@ public class ConfigTuiModViewTests
         await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: publisher");
         await harness.Automator.WaitUntilTextAsync("> publisher");
         await harness.Automator.WaitUntilNoTextAsync("Selected Role Mod Override: lore_writer");
+    }
+
+    [Test]
+    public async Task Toggling_target_between_inherit_and_alias_keeps_thinking_picker_synced()
+    {
+        var globalConfig = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new ModelTargetConfig { Provider = "anthropic", Model = "claude-sonnet-4-5" },
+                    ["hydrogen"] = new ModelTargetConfig { Provider = "openai", Model = "gpt-5.4" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new RoleBindingConfig { Use = "neon", Effort = "high" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: globalConfig,
+            width: 120,
+            height: 38,
+            modView: new ModConfigTuiView());
+
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+
+        // Switch to Model Overrides and select implementer
+        await harness.Automator.TabAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Roles (11)");
+        await harness.Automator.DownAsync(); // implementer
+        await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
+        await harness.Automator.WaitUntilTextAsync("(inherit from global) ▼");
+
+        // Case B: Pick Thinking = "medium" (index 4: ["(inherit from global)", "(alias default)", "none", "low", "medium", ...])
+        await harness.Automator.TabAsync(); // VScrollPanel
+        await harness.Automator.TabAsync(); // Target Picker
+        await harness.Automator.TabAsync(); // Thinking Picker
+        await PickAsync(harness.Automator, "ultrathink", steps: 4, down: true); // medium
+        await harness.Automator.WaitUntilTextAsync("medium ▼");
+
+        // Switch Target from "(inherit from global)" (index 0) to "hydrogen" (index 2: ["(inherit from global)", "(inline)", "hydrogen", "neon"])
+        await harness.Automator.Shift().TabAsync(); // Target Picker
+        await PickAsync(harness.Automator, "(inline)", steps: 2, down: true); // hydrogen
+        await harness.Automator.WaitUntilTextAsync("hydrogen ▼");
+        // Thinking picker must still show "medium ▼" (NOT shifted to "high ▼")!
+        await harness.Automator.WaitUntilTextAsync("medium ▼");
+        Assert.That(harness.GetScreenText(), Does.Not.Contain("high ▼"));
+
+        // Case A: Switch Thinking to "(alias default)" (index 0 in 8-item list), then switch Target back to "(inherit from global)"
+        // After _editorRevision++ recreated the editor subtree, move focus to Target Picker, then Thinking Picker
+        await harness.Automator.TabAsync(); // VScrollPanel or next focusable; locate via Shift+Tab / Tab cleanly
+        // Re-verify Case A with a fresh clean harness for deterministic focus indexing
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.Q);
+        await harness.WaitForExitAsync();
+
+        await using var harnessA = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: globalConfig,
+            width: 120,
+            height: 38,
+            modView: new ModConfigTuiView());
+
+        await harnessA.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+        await harnessA.Automator.TabAsync();
+        await harnessA.Automator.EnterAsync();
+        await harnessA.Automator.WaitUntilTextAsync("Roles (11)");
+        await harnessA.Automator.DownAsync(); // implementer
+        await harnessA.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
+
+        // Target: "(inherit from global)" -> "hydrogen" (clears EffortInheritGlobal to "") -> back to "(inherit from global)"
+        await harnessA.Automator.TabAsync(); // VScrollPanel
+        await harnessA.Automator.TabAsync(); // Target Picker
+        await PickAsync(harnessA.Automator, "(inline)", steps: 2, down: true); // hydrogen
+        await harnessA.Automator.WaitUntilTextAsync("hydrogen ▼");
+        await harnessA.Automator.WaitUntilTextAsync("(alias default) ▼");
+
+        // Focus shifted on _editorRevision++; focus Target Picker (which currently displays "hydrogen ▼")
+        // Verify pressing Shift+Tab/Tab back to Target Picker and selecting "(inherit from global)" keeps Thinking at "(alias default) ▼"
+        var maxTabs = 15;
+        for (var i = 0; i < maxTabs; i++)
+        {
+            await harnessA.Automator.TabAsync();
+            await harnessA.Automator.EnterAsync();
+            await harnessA.Automator.WaitAsync(80);
+            var screen = harnessA.GetScreenText();
+            if (screen.Contains("(inline)") && screen.Contains("neon"))
+            {
+                await harnessA.Automator.UpAsync();
+                await harnessA.Automator.UpAsync();
+                await harnessA.Automator.EnterAsync();
+                await harnessA.Automator.WaitAsync(100);
+                break;
+            }
+
+            await harnessA.Automator.EscapeAsync();
+            await harnessA.Automator.WaitAsync(50);
+        }
+
+        await harnessA.Automator.WaitUntilTextAsync("(inherit from global) ▼");
+        // Thinking picker MUST display "(alias default) ▼" matching _editEffort == "", NOT "(inherit from global) ▼"!
+        await harnessA.Automator.WaitUntilTextAsync("(alias default) ▼");
+    }
+
+    [Test]
+    public async Task Mod_settings_renders_cleanly_at_80x24_with_many_extra_files()
+    {
+        var modConfig = new ModConfig
+        {
+            ExtraFiles = ["LICENSE.md", "README.md", "CHANGELOG.md", "Textures/Icon.png", "Sounds/Click.wav"],
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: modConfig,
+            globalConfig: new SubcoreConfig(),
+            width: 80,
+            height: 24,
+            modView: new ModConfigTuiView());
+
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+        await harness.Automator.WaitUntilTextAsync("extra_files (5):");
+        Assert.That(harness.RunTask.IsFaulted, Is.False);
     }
 
     private static async Task PickAsync(

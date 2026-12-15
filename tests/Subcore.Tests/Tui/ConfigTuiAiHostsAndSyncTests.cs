@@ -279,6 +279,32 @@ public class ConfigTuiAiHostsAndSyncTests
     }
 
     [Test]
+    public async Task SaveAndSyncFlow_with_malformed_mcp_command_returns_error_modal_instead_of_crashing()
+    {
+        var malformedConfig = new SubcoreConfig
+        {
+            McpCommand = "/tmp/bad\0path",
+        };
+
+        await using var harness = CreateIsolatedGlobalHarness(malformedConfig);
+        harness.State.SaveAndSyncHandler = SaveAndSyncFlow.Execute;
+
+        await harness.Automator.WaitUntilTextAsync("AI Hosts (9)");
+
+        // Move focus off TabPanel to Save & Sync Hosts button and trigger Shift+S.
+        await harness.Automator.TabAsync(); // mcp_command TextBox
+        await harness.Automator.TabAsync(); // Reset mcp_command
+        await harness.Automator.TabAsync(); // Save & Sync Hosts (S)
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.S);
+
+        await harness.Automator.WaitUntilTextAsync("Host Sync Summary");
+        await harness.Automator.WaitUntilTextAsync("Saved config, but host sync failed:");
+        Assert.That(harness.State.LastSyncOutcome, Is.Not.Null);
+        Assert.That(harness.State.LastSyncOutcome!.Ok, Is.False);
+        Assert.That(harness.RunTask.IsFaulted, Is.False);
+    }
+
+    [Test]
     public async Task AiHostsTab_switching_to_configured_host_positions_cursor_at_end_for_appending()
     {
         var config = new SubcoreConfig

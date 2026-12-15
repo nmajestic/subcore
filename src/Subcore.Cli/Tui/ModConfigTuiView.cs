@@ -219,7 +219,10 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         rows.Add(v.Text(string.Empty));
         rows.Add(BuildSaveActionsRow(v, state, invalidate));
 
-        return v.Border(_ => [.. rows])
+        return v.Border(b =>
+            [
+                b.VScrollPanel(_ => [.. rows]).FillHeight(),
+            ])
             .Title("Mod Settings (subcore.json)")
             .FillHeight();
     }
@@ -441,15 +444,19 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
                 {
                     var wasInline = string.Equals(_editTargetMode, TargetInline, StringComparison.Ordinal);
                     var isInline = string.Equals(e.SelectedText, TargetInline, StringComparison.Ordinal);
+                    var wasShowInheritEffort = string.Equals(_editTargetMode, TargetInherit, StringComparison.Ordinal)
+                        && globalRole?.Effort is not null;
+                    var isShowInheritEffort = string.Equals(e.SelectedText, TargetInherit, StringComparison.Ordinal)
+                        && globalRole?.Effort is not null;
                     _editTargetMode = e.SelectedText;
-                    if (!string.Equals(_editTargetMode, TargetInherit, StringComparison.Ordinal)
+                    if (!isShowInheritEffort
                         && string.Equals(_editEffort, EffortInheritGlobal, StringComparison.Ordinal))
                     {
                         _editEffort = string.Empty;
                     }
 
                     _editorError = null;
-                    if (wasInline != isInline)
+                    if (wasInline != isInline || wasShowInheritEffort != isShowInheritEffort)
                         _editorRevision++;
                     invalidate();
                 }),
