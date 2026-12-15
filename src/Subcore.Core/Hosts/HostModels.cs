@@ -8,6 +8,10 @@ public enum HostKind
     ClaudeDesktop,
     AntigravityApp,
     AntigravityCli,
+    CodexCli,
+    Cursor,
+    OpenCode,
+    VsCode,
 }
 
 public enum InstallMethod

@@ -208,6 +208,42 @@ public static class DoctorChecker
                     return (registered, upToDate, cmd, false);
                 }
 
+            case HostKind.CodexCli:
+                {
+                    var (cmd, disabled) = PluginBundle.TryReadCodexServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.CodexHasServer(item.TargetPath, expectedMcp);
+                    return (registered, upToDate, cmd, disabled);
+                }
+
+            case HostKind.Cursor:
+                {
+                    var cmd = PluginBundle.TryReadRegisteredServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.HasStandardMcpServer(item.TargetPath, expectedMcp);
+                    return (registered, upToDate, cmd, false);
+                }
+
+            case HostKind.OpenCode:
+                {
+                    var (cmd, disabled) = PluginBundle.TryReadOpenCodeServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.OpenCodeHasServer(item.TargetPath, expectedMcp);
+                    return (registered, upToDate, cmd, disabled);
+                }
+
+            case HostKind.VsCode:
+                {
+                    var cmd = PluginBundle.TryReadVsCodeServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        PluginBundle.VsCodeHasServer(item.TargetPath, expectedMcp);
+                    return (registered, upToDate, cmd, false);
+                }
+
             default:
                 return (false, false, null, false);
         }
