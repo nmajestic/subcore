@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
@@ -5,8 +6,10 @@ using System.Xml.Linq;
 using NUnit.Framework;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.Launch;
 using Subcore.Core.Logs;
 using Subcore.Core.Saves;
+using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
@@ -735,6 +738,212 @@ public class SaveForensicsTests
             Assert.That(
                 root.GetProperty("launch_args").EnumerateArray().Select(e => e.GetString()).ToList(),
                 Does.Not.Contain("-quicktest"));
+        }
+    }
+
+    [Test]
+    public void LogTool_save_file_enforces_extension_and_allowed_root_boundaries()
+    {
+        var mcpHome = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-home")).FullName;
+        var mcpConfig = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-config")).FullName;
+        var mcpCache = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-cache")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-projects")).FullName;
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-outside")).FullName;
+
+        var vars = new Dictionary<string, string>
+        {
+            ["XDG_CONFIG_HOME"] = mcpConfig,
+            ["XDG_CACHE_HOME"] = mcpCache,
+            ["SUBCORE_PROJECTS_DIR"] = projectsDir,
+            ["SUBCORE_GAME_DIR"] = _game.Folder,
+        };
+        var host = new HostEnvironment(mcpHome, name => vars.GetValueOrDefault(name));
+
+        const string minimalSave = """
+            <savegame>
+              <meta>
+                <gameVersion>1.7.5028 rev893</gameVersion>
+                <modIds><li>ludeon.rimworld</li></modIds>
+                <modNames><li>Core</li></modNames>
+              </meta>
+              <game />
+            </savegame>
+            """;
+
+        var projectSave = Path.Combine(projectsDir, "colony.rws");
+        File.WriteAllText(projectSave, minimalSave, new UTF8Encoding(false));
+
+        var rimWorldSavesDir = Directory.CreateDirectory(PlatformPaths.RimWorldSavesDir(host)).FullName;
+        var oldBackupSave = Path.Combine(rimWorldSavesDir, "backup.rws.old");
+        File.WriteAllText(oldBackupSave, minimalSave, new UTF8Encoding(false));
+
+        var cachedSaveDir = Directory.CreateDirectory(Path.Combine(host.SubcoreCacheDir, "profiles", "replay")).FullName;
+        var cachedSave = Path.Combine(cachedSaveDir, "cached.rws");
+        File.WriteAllText(cachedSave, minimalSave, new UTF8Encoding(false));
+
+        var outsideSave = Path.Combine(outsideDir, "outside.rws");
+        File.WriteAllText(outsideSave, minimalSave, new UTF8Encoding(false));
+
+        var wrongExtFile = Path.Combine(projectsDir, "not-a-save.xml");
+        File.WriteAllText(wrongExtFile, minimalSave, new UTF8Encoding(false));
+
+        var secretFile = Path.Combine(projectsDir, "secret.txt");
+        File.WriteAllText(secretFile, "secret", new UTF8Encoding(false));
+
+        var symlinkOutsideFile = Path.Combine(projectsDir, "escape-file.rws");
+        File.CreateSymbolicLink(symlinkOutsideFile, outsideSave);
+
+        var symlinkOutsideDir = Path.Combine(projectsDir, "escape-dir");
+        Directory.CreateSymbolicLink(symlinkOutsideDir, outsideDir);
+
+        var symlinkWrongExt = Path.Combine(projectsDir, "masked-secret.rws");
+        File.CreateSymbolicLink(symlinkWrongExt, secretFile);
+
+        var tool = new LogTool(host);
+
+        using var wrongExtDoc = JsonDocument.Parse(tool.Log(save_file: wrongExtFile));
+        using var symlinkWrongExtDoc = JsonDocument.Parse(tool.Log(save_file: symlinkWrongExt));
+        using var outsideDoc = JsonDocument.Parse(tool.Log(save_file: outsideSave));
+        using var symlinkOutsideFileDoc = JsonDocument.Parse(tool.Log(save_file: symlinkOutsideFile));
+        using var symlinkOutsideDirDoc = JsonDocument.Parse(tool.Log(save_file: Path.Combine(symlinkOutsideDir, "outside.rws")));
+        using var projectSaveDoc = JsonDocument.Parse(tool.Log(save_file: projectSave));
+        using var oldBackupDoc = JsonDocument.Parse(tool.Log(save_file: oldBackupSave));
+        using var cachedSaveDoc = JsonDocument.Parse(tool.Log(save_file: cachedSave));
+
+        var allowOutsideVars = new Dictionary<string, string>(vars)
+        {
+            ["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1",
+        };
+        var allowOutsideTool = new LogTool(new HostEnvironment(mcpHome, name => allowOutsideVars.GetValueOrDefault(name)));
+        using var allowedOutsideDoc = JsonDocument.Parse(allowOutsideTool.Log(save_file: outsideSave));
+        using var allowedOutsideWrongExtDoc = JsonDocument.Parse(allowOutsideTool.Log(save_file: wrongExtFile));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(wrongExtDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(wrongExtDoc.RootElement.GetProperty("error").GetString(), Does.Contain(".rws"));
+
+            Assert.That(symlinkWrongExtDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(symlinkWrongExtDoc.RootElement.GetProperty("error").GetString(), Does.Contain(".rws"));
+
+            Assert.That(outsideDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(outsideDoc.RootElement.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
+
+            Assert.That(symlinkOutsideFileDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(symlinkOutsideFileDoc.RootElement.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
+
+            Assert.That(symlinkOutsideDirDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(symlinkOutsideDirDoc.RootElement.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
+
+            Assert.That(projectSaveDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True, projectSaveDoc.RootElement.ToString());
+            Assert.That(oldBackupDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True, oldBackupDoc.RootElement.ToString());
+            Assert.That(cachedSaveDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True, cachedSaveDoc.RootElement.ToString());
+
+            Assert.That(allowedOutsideDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True, allowedOutsideDoc.RootElement.ToString());
+            Assert.That(allowedOutsideWrongExtDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(allowedOutsideWrongExtDoc.RootElement.GetProperty("error").GetString(), Does.Contain(".rws"));
+        }
+    }
+
+    [Test]
+    public void Replay_does_not_mutate_profile_when_profile_lock_is_already_held()
+    {
+        var savePath = WriteSave("locked.rws", """
+            <savegame>
+              <meta>
+                <gameVersion>1.7.5028 rev893</gameVersion>
+                <modIds><li>ludeon.rimworld</li></modIds>
+                <modNames><li>Core</li></modNames>
+              </meta>
+              <game />
+            </savegame>
+            """);
+
+        var profile = TestProfile.Open(_game.Host, "busy-profile");
+        using var held = profile.TryLock();
+        Assert.That(held, Is.Not.Null);
+
+        var launcherCalled = false;
+        var service = CreateReplayService(new FakeReplayLauncher(_ =>
+        {
+            launcherCalled = true;
+            return new SaveReplayLaunchOutcome(1234, 0, null, []);
+        }));
+
+        var ex = Assert.ThrowsAsync<SubcoreException>(async () =>
+            await service.ReplayAsync(savePath, new SaveReplayOptions { Profile = "busy-profile" }));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("already in use"));
+            Assert.That(launcherCalled, Is.False);
+            Assert.That(Directory.Exists(profile.DataFolder), Is.False);
+        }
+    }
+
+    [Test]
+    public async Task Replay_cancellation_stops_game_process_and_cleans_up_socket_file()
+    {
+        var socketMarker = Path.Combine(_game.Temp, "socket-path.txt");
+        _game.Does($"""
+            printf '%s' "$SUBCORE_LINK_SOCKET" > "{socketMarker}"
+            touch "$SUBCORE_LINK_SOCKET"
+            exec sleep 60
+            """);
+
+        var savePath = WriteSave("cancel-test.rws", """
+            <savegame>
+              <meta>
+                <gameVersion>1.7.5028 rev893</gameVersion>
+                <modIds><li>ludeon.rimworld</li></modIds>
+                <modNames><li>Core</li></modNames>
+              </meta>
+              <game />
+            </savegame>
+            """);
+
+        var config = new SubcoreConfig();
+        var paths = new PathResolver(_game.Host, config, new PathOverrides(GameDir: _game.Folder));
+        var service = new SaveReplayService(_game.Host, paths);
+        var profile = TestProfile.Open(_game.Host, "cancel-cleanup");
+
+        using var cts = new CancellationTokenSource();
+        var replayTask = service.ReplayAsync(
+            savePath,
+            new SaveReplayOptions
+            {
+                Profile = "cancel-cleanup",
+                Timeout = TimeSpan.FromSeconds(30),
+            },
+            cts.Token);
+
+        string? socketPath = null;
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            if (File.Exists(socketMarker))
+            {
+                var recorded = File.ReadAllText(socketMarker).Trim();
+                if (!string.IsNullOrEmpty(recorded) && File.Exists(recorded) && profile.InUse)
+                {
+                    socketPath = recorded;
+                    break;
+                }
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.That(socketPath, Is.Not.Null.And.Not.Empty, "Fake game did not start and create socket file in time.");
+
+        await cts.CancelAsync();
+
+        Assert.CatchAsync<OperationCanceledException>(async () => await replayTask);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(profile.InUse, Is.False, "Game process should be stopped in finally block on cancellation.");
+            Assert.That(File.Exists(socketPath!), Is.False, "Socket file should be cleaned up in finally block on cancellation.");
         }
     }
 

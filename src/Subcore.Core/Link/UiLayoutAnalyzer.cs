@@ -139,7 +139,10 @@ public static class UiLayoutAnalyzer
         var totalWidgets = 0;
         var returnedWidgets = 0;
 
-        var hasViewport = snapshot.ScreenWidth > 0 && snapshot.ScreenHeight > 0;
+        var hasViewport = double.IsFinite(snapshot.ScreenWidth)
+            && double.IsFinite(snapshot.ScreenHeight)
+            && snapshot.ScreenWidth > 0
+            && snapshot.ScreenHeight > 0;
 
         for (var i = 0; i < selected.Count; i++)
         {
@@ -149,37 +152,25 @@ public static class UiLayoutAnalyzer
             CheckWindowRect(win, winTarget, snapshot.ScreenWidth, snapshot.ScreenHeight, hasViewport, allWarnings);
 
             var widgets = win.Widgets;
+            IReadOnlyList<UiWidgetNode>? emittedWidgets = null;
             if (widgets is { Count: > 0 })
             {
                 totalWidgets += widgets.Count;
                 CheckWindowWidgets(winTarget, widgets, allWarnings);
 
                 var remainingWidgetBudget = Math.Max(0, maxWidgets - returnedWidgets);
-                IReadOnlyList<UiWidgetNode>? emittedWidgets;
-                if (remainingWidgetBudget == 0)
+                if (remainingWidgetBudget > 0)
                 {
-                    emittedWidgets = null;
+                    var count = Math.Min(widgets.Count, remainingWidgetBudget);
+                    var sanitizedWidgets = new List<UiWidgetNode>(count);
+                    for (var w = 0; w < count; w++)
+                        sanitizedWidgets.Add(SanitizeWidget(widgets[w]));
+                    emittedWidgets = sanitizedWidgets;
+                    returnedWidgets += count;
                 }
-                else if (widgets.Count <= remainingWidgetBudget)
-                {
-                    emittedWidgets = widgets;
-                    returnedWidgets += widgets.Count;
-                }
-                else
-                {
-                    var trimmed = new List<UiWidgetNode>(remainingWidgetBudget);
-                    for (var w = 0; w < remainingWidgetBudget; w++)
-                        trimmed.Add(widgets[w]);
-                    emittedWidgets = trimmed;
-                    returnedWidgets += remainingWidgetBudget;
-                }
+            }
 
-                boundedWindows.Add(win with { Widgets = emittedWidgets });
-            }
-            else
-            {
-                boundedWindows.Add(win with { Widgets = null });
-            }
+            boundedWindows.Add(SanitizeWindow(win, emittedWidgets));
         }
 
         CheckSiblingWindowOverlaps(selected, allWarnings);
@@ -191,10 +182,14 @@ public static class UiLayoutAnalyzer
             : allWarnings.GetRange(0, warningCount);
         var warningsLeftOut = Math.Max(0, allWarnings.Count - warningCount);
 
+        var screenWidth = Round1(snapshot.ScreenWidth);
+        var screenHeight = Round1(snapshot.ScreenHeight);
+        var uiScale = Round2(snapshot.UiScale);
+
         var summary = BuildCompactSummary(
-            snapshot.ScreenWidth,
-            snapshot.ScreenHeight,
-            snapshot.UiScale,
+            screenWidth,
+            screenHeight,
+            uiScale,
             totalWindows,
             boundedWindows.Count,
             leftOut,
@@ -202,9 +197,9 @@ public static class UiLayoutAnalyzer
 
         return new UiLayoutReport(
             Ok: true,
-            ScreenWidth: Round1(snapshot.ScreenWidth),
-            ScreenHeight: Round1(snapshot.ScreenHeight),
-            UiScale: Round2(snapshot.UiScale),
+            ScreenWidth: screenWidth,
+            ScreenHeight: screenHeight,
+            UiScale: uiScale,
             TotalWindows: totalWindows,
             ReturnedWindows: boundedWindows.Count,
             LeftOut: leftOut,
@@ -341,15 +336,28 @@ public static class UiLayoutAnalyzer
         var r = win.Rect;
         if (r.IsDegenerate)
         {
+            var isNonFinite = !double.IsFinite(r.X)
+                || !double.IsFinite(r.Y)
+                || !double.IsFinite(r.Width)
+                || !double.IsFinite(r.Height);
+            var message = isNonFinite
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Window rect has non-finite coordinates ({0:0.#},{1:0.#} {2:0.#}x{3:0.#}).",
+                    r.X,
+                    r.Y,
+                    r.Width,
+                    r.Height)
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Window rect has non-positive size ({0:0.#}x{1:0.#}).",
+                    r.Width,
+                    r.Height);
             warnings.Add(new UiLayoutWarning(
                 CodeZeroOrNegativeRect,
                 "error",
                 target,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Window rect has non-positive size ({0:0.#}x{1:0.#}).",
-                    r.Width,
-                    r.Height)));
+                message));
             return;
         }
 
@@ -415,15 +423,28 @@ public static class UiLayoutAnalyzer
             var widgetTarget = $"{winTarget}.{widget.Name}";
             if (rect.IsDegenerate)
             {
+                var isNonFinite = !double.IsFinite(rect.X)
+                    || !double.IsFinite(rect.Y)
+                    || !double.IsFinite(rect.Width)
+                    || !double.IsFinite(rect.Height);
+                var message = isNonFinite
+                    ? string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Widget rect has non-finite coordinates ({0:0.#},{1:0.#} {2:0.#}x{3:0.#}).",
+                        rect.X,
+                        rect.Y,
+                        rect.Width,
+                        rect.Height)
+                    : string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Widget rect has non-positive size ({0:0.#}x{1:0.#}).",
+                        rect.Width,
+                        rect.Height);
                 warnings.Add(new UiLayoutWarning(
                     CodeZeroOrNegativeRect,
                     "error",
                     widgetTarget,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Widget rect has non-positive size ({0:0.#}x{1:0.#}).",
-                        rect.Width,
-                        rect.Height)));
+                    message));
                 continue;
             }
 
@@ -546,9 +567,37 @@ public static class UiLayoutAnalyzer
             warningCount);
     }
 
+    private static UiWindowNode SanitizeWindow(UiWindowNode win, IReadOnlyList<UiWidgetNode>? emittedWidgets) =>
+        win with
+        {
+            Rect = SanitizeRect(win.Rect),
+            Widgets = emittedWidgets,
+        };
+
+    private static UiWidgetNode SanitizeWidget(UiWidgetNode widget) =>
+        widget with
+        {
+            Rect = widget.Rect is { } rect ? SanitizeRect(rect) : null,
+            ScrollX = SanitizeNullable(widget.ScrollX),
+            ScrollY = SanitizeNullable(widget.ScrollY),
+        };
+
+    private static UiRect SanitizeRect(UiRect rect) =>
+        new(
+            SanitizeFinite(rect.X),
+            SanitizeFinite(rect.Y),
+            SanitizeFinite(rect.Width),
+            SanitizeFinite(rect.Height));
+
+    private static double SanitizeFinite(double value) =>
+        double.IsFinite(value) ? value : 0.0;
+
+    private static double? SanitizeNullable(double? value) =>
+        value is { } v ? SanitizeFinite(v) : null;
+
     private static double Round1(double value) =>
-        double.IsFinite(value) ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : value;
+        double.IsFinite(value) ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : 0.0;
 
     private static double Round2(double value) =>
-        double.IsFinite(value) ? Math.Round(value, 2, MidpointRounding.AwayFromZero) : value;
+        double.IsFinite(value) ? Math.Round(value, 2, MidpointRounding.AwayFromZero) : 0.0;
 }

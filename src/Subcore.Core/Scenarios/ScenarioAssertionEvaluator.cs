@@ -237,25 +237,23 @@ public static class ScenarioAssertionEvaluator
                 numericValue = snapshot.MeanTps;
                 return true;
             case "max_method_ms":
-                if (snapshot.MethodProfile is null)
-                {
-                    isNumeric = false;
-                    stringValue = null;
-                    return true;
-                }
-
-                numericValue = ResolveMethodMetric(snapshot.MethodProfile, target, static e => e.MeanMs);
-                return true;
+                return TryResolveMethodMetric(
+                    snapshot.MethodProfile,
+                    target,
+                    static e => e.MeanMs,
+                    snapshot.MethodProfile?.MaxMeanMs,
+                    out numericValue,
+                    out stringValue,
+                    out isNumeric);
             case "max_alloc_bytes_per_tick":
-                if (snapshot.MethodProfile is null)
-                {
-                    isNumeric = false;
-                    stringValue = null;
-                    return true;
-                }
-
-                numericValue = ResolveMethodMetric(snapshot.MethodProfile, target, static e => e.BytesPerTick);
-                return true;
+                return TryResolveMethodMetric(
+                    snapshot.MethodProfile,
+                    target,
+                    static e => e.BytesPerTick,
+                    snapshot.MethodProfile?.MaxBytesPerTick,
+                    out numericValue,
+                    out stringValue,
+                    out isNumeric);
             case "ticks_elapsed":
                 numericValue = snapshot.TicksElapsed;
                 return true;
@@ -327,16 +325,44 @@ public static class ScenarioAssertionEvaluator
         return null;
     }
 
+    private static bool TryResolveMethodMetric(
+        MethodProfileResult? profile,
+        string? target,
+        Func<MethodProfileEntry, double> selector,
+        double? overallMax,
+        out double numericValue,
+        out string? stringValue,
+        out bool isNumeric)
+    {
+        numericValue = 0.0;
+        stringValue = null;
+
+        if (profile is null)
+        {
+            isNumeric = false;
+            return true;
+        }
+
+        if (profile.InstrumentedCount == 0
+            && profile.TopMethods.Count == 0
+            && !string.IsNullOrWhiteSpace(profile.Note))
+        {
+            isNumeric = false;
+            stringValue = profile.Note;
+            return true;
+        }
+
+        isNumeric = true;
+        numericValue = ResolveMethodMetric(profile, target, selector, overallMax);
+        return true;
+    }
+
     private static double ResolveMethodMetric(
         MethodProfileResult profile,
         string? target,
-        Func<MethodProfileEntry, double> selector)
+        Func<MethodProfileEntry, double> selector,
+        double? overallMax)
     {
-        if (profile.TopMethods.Count == 0)
-        {
-            return 0.0;
-        }
-
         if (string.IsNullOrWhiteSpace(target))
         {
             var worst = 0.0;
@@ -349,7 +375,17 @@ public static class ScenarioAssertionEvaluator
                 }
             }
 
+            if (overallMax is { } max && double.IsFinite(max))
+            {
+                worst = Math.Max(worst, max);
+            }
+
             return worst;
+        }
+
+        if (profile.TopMethods.Count == 0)
+        {
+            return 0.0;
         }
 
         var trimmed = target.Trim();

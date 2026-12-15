@@ -307,6 +307,142 @@ public class MethodProfilerTests
     }
 
     [Test]
+    public void Evaluator_fails_method_perf_assertions_when_profiling_degraded_instead_of_passing_with_zero()
+    {
+        const string yaml = """
+            name: degraded-profile-scenario
+            allow_errors: true
+            assertions:
+              - metric: max_method_ms
+                max: 2.0
+              - metric: max_method_ms
+                target: MyMod.HeavyComp.CompTick
+                max: 1.5
+              - metric: max_alloc_bytes_per_tick
+                max: 2048
+              - metric: max_alloc_bytes_per_tick
+                target: MyMod.HeavyComp.CompTick
+                max: 512
+              - metric: min_tps
+                min: 45
+            """;
+
+        var scenario = ScenarioParser.Parse(yaml);
+        const string degradationNote = "Harmony is not loaded; degraded to window-only timing.";
+
+        var degradedProfile = new MethodProfileResult(
+            Enabled: true,
+            Mode: "components_only",
+            InstrumentedCount: 0,
+            TotalTrackedMethods: 0,
+            TicksSampled: 60,
+            SampledElapsedMs: 1000.0,
+            AttributedTotalMs: 0.0,
+            UnattributedMs: 1000.0,
+            UnattributedPct: 100.0,
+            UnattributedBytesPerTick: 100.0,
+            UnattributedSummary: "Unattributed/vanilla: 1000.00 ms (100.0% of 1000.00 ms), 100 B/tick",
+            TopMethods: [],
+            Note: degradationNote,
+            MaxMeanMs: 0.0,
+            MaxBytesPerTick: 0.0);
+
+        var degradedResults = ScenarioAssertionEvaluator.Evaluate(
+            scenario,
+            CreateSnapshot(minTps: 60.0, methodProfile: degradedProfile));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(degradedResults, Has.Count.EqualTo(5));
+            Assert.That(degradedResults[0].Passed, Is.False);
+            Assert.That(degradedResults[0].Actual, Is.EqualTo(degradationNote));
+            Assert.That(degradedResults[1].Passed, Is.False);
+            Assert.That(degradedResults[1].Actual, Is.EqualTo(degradationNote));
+            Assert.That(degradedResults[2].Passed, Is.False);
+            Assert.That(degradedResults[2].Actual, Is.EqualTo(degradationNote));
+            Assert.That(degradedResults[3].Passed, Is.False);
+            Assert.That(degradedResults[3].Actual, Is.EqualTo(degradationNote));
+            Assert.That(degradedResults[4].Passed, Is.True);
+        }
+
+        // Healthy empty profile (instrumented > 0, no note) still evaluates to 0.0 and passes.
+        var healthyEmptyProfile = degradedProfile with { InstrumentedCount = 3, Note = null };
+        var healthyResults = ScenarioAssertionEvaluator.Evaluate(
+            scenario,
+            CreateSnapshot(minTps: 60.0, methodProfile: healthyEmptyProfile));
+
+        Assert.That(healthyResults.All(r => r.Passed), Is.True,
+            string.Join("\n", healthyResults.Select(r => r.Summary)));
+    }
+
+    [Test]
+    public void Unscoped_method_perf_assertions_catch_outliers_outside_top_n_by_total_ms()
+    {
+        var agg = new MethodProfileAggregator(stopwatchFrequency: 1_000_000);
+
+        // 10 frequent methods dominate TotalMs (100 calls * 0.5 ms = 50.0 ms total, low mean, low alloc).
+        for (var i = 1; i <= 10; i++)
+        {
+            var slot = agg.RegisterMethod($"BusyMod.Comp{i}.CompTick", $"author.busy{i}");
+            for (var c = 0; c < 100; c++)
+                agg.RecordSample(slot, elapsedStopwatchTicks: 500, allocatedBytes: 10);
+        }
+
+        // Outlier 1: Rare slow method (1 call * 12.0 ms = 12.0 ms total -> outside top-10 by TotalMs!).
+        var slowRareSlot = agg.RegisterMethod("RareSlowMod.Burst.Run", "author.rareslow");
+        agg.RecordSample(slowRareSlot, elapsedStopwatchTicks: 12_000, allocatedBytes: 64);
+
+        // Outlier 2: High allocator with tiny TotalMs (1 call * 0.1 ms = 0.1 ms total, 100,000 B over 10 ticks = 10,000 B/tick).
+        var heavyAllocSlot = agg.RegisterMethod("LeakyMod.Cache.Rebuild", "author.leaky");
+        agg.RecordSample(heavyAllocSlot, elapsedStopwatchTicks: 100, allocatedBytes: 100_000);
+
+        var report = agg.BuildReport(ticksSampled: 10, sampledElapsedMs: 600.0, topN: 10);
+
+        // Round-trip through JSON with LinkProtocol.JsonOptions to verify snake_case serialization and parsing.
+        var json = JsonSerializer.Serialize(new { method_profile = report }, LinkProtocol.JsonOptions);
+        using var doc = JsonDocument.Parse(json);
+        var parsed = MethodProfileFormatter.TryParseFromPerfJson(doc.RootElement);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.TotalTrackedMethods, Is.EqualTo(12));
+            Assert.That(report.TopMethods, Has.Count.EqualTo(10));
+            Assert.That(report.TopMethods.Any(m => m.Symbol == "RareSlowMod.Burst.Run"), Is.False);
+            Assert.That(report.TopMethods.Any(m => m.Symbol == "LeakyMod.Cache.Rebuild"), Is.False);
+
+            Assert.That(report.MaxMeanMs, Is.EqualTo(12.0).Within(1e-4));
+            Assert.That(report.MaxBytesPerTick, Is.EqualTo(10_000.0).Within(1e-2));
+
+            Assert.That(parsed, Is.Not.Null);
+            Assert.That(parsed!.MaxMeanMs, Is.EqualTo(12.0).Within(1e-4));
+            Assert.That(parsed.MaxBytesPerTick, Is.EqualTo(10_000.0).Within(1e-2));
+        }
+
+        var scenario = ScenarioParser.Parse("""
+            name: outlier-budget-scenario
+            allow_errors: true
+            assertions:
+              - metric: max_method_ms
+                max: 5.0
+              - metric: max_alloc_bytes_per_tick
+                max: 1000
+            """);
+
+        var results = ScenarioAssertionEvaluator.Evaluate(
+            scenario,
+            CreateSnapshot(minTps: 60.0, methodProfile: parsed));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(results, Has.Count.EqualTo(2));
+            Assert.That(results[0].Passed, Is.False, results[0].Summary);
+            Assert.That(results[0].Actual, Is.EqualTo("12"));
+            Assert.That(results[1].Passed, Is.False, results[1].Summary);
+            Assert.That(results[1].Actual, Is.EqualTo("10000"));
+        }
+    }
+
+    [Test]
     [SupportedOSPlatform("linux")]
     public async Task ScenarioRunner_automatically_requests_profile_methods_for_perf_assertions()
     {

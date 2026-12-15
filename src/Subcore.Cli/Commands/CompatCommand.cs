@@ -37,37 +37,44 @@ public static class CompatCommand
         command.SetAction(args =>
         {
             var reporter = Reporter.For(args);
-            var host = HostEnvironment.Current;
-            var config = GlobalOptions.Config();
-            var overrides = new PathOverrides(
-                args.GetValue<string?>("--projects-dir"),
-                args.GetValue<string?>("--game-dir"),
-                args.GetValue<string?>("--mods-dir"));
+            try
+            {
+                var host = HostEnvironment.Current;
+                var config = GlobalOptions.Config();
+                var overrides = new PathOverrides(
+                    args.GetValue<string?>("--projects-dir"),
+                    args.GetValue<string?>("--game-dir"),
+                    args.GetValue<string?>("--mods-dir"));
 
-            var modRoot = ResolveModRoot(host, config, overrides, args.GetValue(modArg));
-            var profileNames = ParseCsvList(args.GetValue(profilesOpt));
-            var strict = args.GetValue(strictOpt);
+                var modRoot = ResolveModRoot(host, config, overrides, args.GetValue(modArg));
+                var profileNames = ParseCsvList(args.GetValue(profilesOpt));
+                var strict = args.GetValue(strictOpt);
 
-            var gameDir = TryResolveGameDir(host, config, overrides);
-            var sourceIndex = TryOpenExistingSourceIndex(host, config, overrides);
-            var defDatabase = TryOpenExistingDefDatabase(host, config, overrides);
+                var gameDir = TryResolveGameDir(host, config, overrides);
+                var sourceIndex = TryOpenExistingSourceIndex(host, config, overrides);
+                var defDatabase = TryOpenExistingDefDatabase(host, config, overrides);
 
-            var options = new ModCompatOptions(
-                Profiles: profileNames,
-                Config: config,
-                GameDir: gameDir,
-                SourceIndex: sourceIndex,
-                DefDatabase: defDatabase);
+                var options = new ModCompatOptions(
+                    Profiles: profileNames,
+                    Config: config,
+                    GameDir: gameDir,
+                    SourceIndex: sourceIndex,
+                    DefDatabase: defDatabase);
 
-            var report = ModCompatService.Analyze(modRoot, options);
+                var report = ModCompatService.Analyze(modRoot, options);
 
-            var passed = report.Ok && (!strict || report.WarningCount == 0);
-            var exitCode = passed ? ExitCodes.Success : ExitCodes.Failure;
-            var error = !passed && strict && report.Ok && report.WarningCount > 0
-                ? $"Compat check failed in --strict mode with {report.WarningCount} warning(s)."
-                : null;
+                var passed = report.Ok && (!strict || report.WarningCount == 0);
+                var exitCode = passed ? ExitCodes.Success : ExitCodes.Failure;
+                var error = !passed && strict && report.Ok && report.WarningCount > 0
+                    ? $"Compat check failed in --strict mode with {report.WarningCount} warning(s)."
+                    : null;
 
-            return reporter.Finish(ModCompatService.FormatReport(report), BuildPayload(report), exitCode, error);
+                return reporter.Finish(ModCompatService.FormatReport(report), BuildPayload(report), exitCode, error);
+            }
+            catch (Exception e) when (Reporter.IsExpected(e))
+            {
+                return reporter.Error(e.Message);
+            }
         });
 
         return command;

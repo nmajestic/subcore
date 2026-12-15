@@ -1122,8 +1122,7 @@ public static class ModCompatService
                     continue;
 
                 var rawValue = li.Value.Trim();
-                var parts = rawValue.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Contains(".."))
+                if (!ModLinter.TryResolveLoadFolder(modRoot, rawValue, out var normalized, out var fullPath))
                 {
                     issues.Add(new ProfileFinding(
                         LintSeverity.Error,
@@ -1135,12 +1134,6 @@ public static class ModCompatService
                         "Use a relative path inside the mod folder."));
                     continue;
                 }
-
-                var cleanParts = parts.Where(p => p != ".").ToList();
-                var normalized = string.Join('/', cleanParts);
-                var fullPath = normalized.Length == 0
-                    ? modRoot
-                    : Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(modRoot, normalized.Replace('/', Path.DirectorySeparatorChar))));
 
                 if (normalized.Length > 0 && !Directory.Exists(fullPath))
                 {
@@ -1996,9 +1989,10 @@ public static class ModCompatService
         if (!Path.IsPathRooted(path))
             return path.Replace('\\', '/');
 
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var full = Path.GetFullPath(path);
-        if (full.StartsWith(modRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            || string.Equals(full, modRoot, StringComparison.Ordinal))
+        if (full.StartsWith(modRoot + Path.DirectorySeparatorChar, comparison)
+            || string.Equals(full, modRoot, comparison))
         {
             return Path.GetRelativePath(modRoot, full).Replace('\\', '/');
         }

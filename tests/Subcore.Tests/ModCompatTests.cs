@@ -635,6 +635,74 @@ public class ModCompatTests
         }
     }
 
+    [Test]
+    public void LoadFolders_rejects_drive_rooted_drive_relative_and_symlink_traversal()
+    {
+        var modRoot = Path.Combine(_tempRoot, "TraversalMod");
+        var outsideDir = Path.Combine(_tempRoot, "OutsideTarget");
+        Directory.CreateDirectory(outsideDir);
+        WriteAbout(modRoot, "test.traversal", "Traversal Mod");
+        Directory.CreateDirectory(Path.Combine(modRoot, "Common"));
+
+        var symlinkCreated = false;
+        var symlinkPath = Path.Combine(modRoot, "LinkedOut");
+        try
+        {
+            Directory.CreateSymbolicLink(symlinkPath, outsideDir);
+            symlinkCreated = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // Symlink creation may require elevation on Windows; still test textual path escapes.
+        }
+
+        var symlinkEntry = symlinkCreated ? "\n    <li>LinkedOut</li>" : string.Empty;
+        WriteFile(modRoot, "LoadFolders.xml", $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <loadFolders>
+              <v1.7>
+                <li>/</li>
+                <li>Common</li>
+                <li>C:\Windows\System32</li>
+                <li>D:OtherMod</li>
+                <li>/etc/passwd</li>
+                <li>\\server\share</li>
+                <li>../OutsideTarget</li>{symlinkEntry}
+              </v1.7>
+            </loadFolders>
+            """);
+
+        var compatReport = ModCompatService.Analyze(modRoot, new ModCompatOptions(Profiles: ["core-only"]));
+        var lintReport = ModLinter.Lint(modRoot);
+
+        var compatTraversals = compatReport.Issues.Where(i => i.Code == "load_folder_traversal").ToList();
+        var lintTraversals = lintReport.Issues.Where(i => i.Code == "load_folder_traversal").ToList();
+        var expectedCount = symlinkCreated ? 6 : 5;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(compatReport.Ok, Is.False);
+            Assert.That(compatTraversals, Has.Count.EqualTo(expectedCount), () => ModCompatService.FormatReport(compatReport));
+            Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains(@"C:\Windows\System32"));
+            Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains("D:OtherMod"));
+            Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains("/etc/passwd"));
+            Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains(@"\\server\share"));
+            Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains("../OutsideTarget"));
+            Assert.That(compatReport.Profiles.Single().ActiveFolders, Is.EqualTo(new[] { "/", "Common" }));
+
+            Assert.That(lintReport.Ok, Is.False);
+            Assert.That(lintTraversals, Has.Count.EqualTo(expectedCount), () => ModLinter.FormatReport(lintReport));
+            Assert.That(lintTraversals.Select(i => i.Message), Has.One.Contains(@"C:\Windows\System32"));
+            Assert.That(lintTraversals.Select(i => i.Message), Has.One.Contains("D:OtherMod"));
+
+            if (symlinkCreated)
+            {
+                Assert.That(compatTraversals.Select(i => i.Message), Has.One.Contains("LinkedOut"));
+                Assert.That(lintTraversals.Select(i => i.Message), Has.One.Contains("LinkedOut"));
+            }
+        }
+    }
+
     private string CompileAssembly(
         string assemblyName,
         string sourceCode,

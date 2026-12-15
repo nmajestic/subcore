@@ -17,6 +17,6 @@ internal static class ModContent
     public static IEnumerable<string> Files(string root, string pattern, params string[] folders) =>
         Directory.Exists(root)
             ? Directory.EnumerateFiles(root, pattern, Everywhere)
-                .Where(file => Path.GetRelativePath(root, file).Split('/').SkipLast(1).Any(folders.Contains))
+                .Where(file => Path.GetRelativePath(root, file).Split('/', '\\').SkipLast(1).Any(folders.Contains))
             : [];
 }

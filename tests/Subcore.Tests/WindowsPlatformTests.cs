@@ -6,6 +6,7 @@ using NUnit.Framework;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.Hosts;
+using Subcore.Core.Launch;
 using Subcore.Core.Link;
 using Subcore.Core.Release;
 
@@ -440,6 +441,129 @@ public class WindowsPlatformTests
     }
 
     [Test]
+    public void ProfileLock_appends_windows_isolation_args_and_respects_caller_overrides()
+    {
+        var winHost = WindowsHost(new Dictionary<string, string>
+        {
+            ["APPDATA"] = _appData,
+            ["LOCALAPPDATA"] = _localAppData,
+        });
+        var linuxHost = new HostEnvironment(_home, _ => null) { IsWindows = false };
+
+        var winProfile = TestProfile.Open(winHost, "win-iso");
+        var linuxProfile = TestProfile.Open(linuxHost, "linux-iso");
+
+        var winArgs = ProfileLock.BuildEffectiveArgs(winProfile, ["-NoCrashDialog", "-quicktest"]);
+        var overriddenWinArgs = ProfileLock.BuildEffectiveArgs(
+            winProfile,
+            ["-SaveDataFolder=C:\\CustomData", "-logfile", "C:\\custom\\Player.log"]);
+        var linuxArgs = ProfileLock.BuildEffectiveArgs(linuxProfile, ["-NoCrashDialog", "-quicktest"]);
+
+        var logFileIdx = -1;
+        for (var i = 0; i < winArgs.Count; i++)
+        {
+            if (winArgs[i] == "-logFile")
+            {
+                logFileIdx = i;
+                break;
+            }
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(winArgs, Does.Contain("-NoCrashDialog"));
+            Assert.That(winArgs, Does.Contain("-quicktest"));
+            Assert.That(winArgs, Does.Contain($"-savedatafolder={winProfile.DataFolder}"));
+            Assert.That(logFileIdx, Is.GreaterThanOrEqualTo(0));
+            Assert.That(winArgs[logFileIdx + 1], Is.EqualTo(winProfile.PlayerLog));
+
+            Assert.That(overriddenWinArgs, Is.EqualTo(new[]
+            {
+                "-SaveDataFolder=C:\\CustomData",
+                "-logfile",
+                "C:\\custom\\Player.log",
+            }));
+
+            Assert.That(linuxArgs, Is.EqualTo(new[] { "-NoCrashDialog", "-quicktest" }));
+        }
+    }
+
+    [Test]
+    public async Task ReleaseUpdater_rejects_drive_relative_and_backslash_traversal_zip_entries()
+    {
+        string installDir = Path.Combine(_localAppData, "subcore", "bin");
+        Directory.CreateDirectory(installDir);
+        TouchFile(Path.Combine(installDir, "subcore.exe"), "original-subcore");
+        TouchFile(Path.Combine(installDir, "subcore-mcp.exe"), "original-mcp");
+
+        string driveRelativeZip = Path.Combine(_root, "drive-relative.zip");
+        CreateTestZip(driveRelativeZip,
+        [
+            ("C:evil.exe", "pwned"),
+            ("subcore.exe", "x"),
+            ("subcore-mcp.exe", "y"),
+        ]);
+
+        string driveAbsoluteZip = Path.Combine(_root, "drive-absolute.zip");
+        CreateTestZip(driveAbsoluteZip,
+        [
+            (@"C:\Windows\evil.exe", "pwned"),
+            ("subcore.exe", "x"),
+            ("subcore-mcp.exe", "y"),
+        ]);
+
+        string backslashTraversalZip = Path.Combine(_root, "backslash-traversal.zip");
+        CreateTestZip(backslashTraversalZip,
+        [
+            (@"..\evil.exe", "pwned"),
+            ("subcore.exe", "x"),
+            ("subcore-mcp.exe", "y"),
+        ]);
+
+        var driveRelativeResult = await ReleaseUpdater.ApplyFromArchiveAsync(
+            driveRelativeZip,
+            ComputeSha256(driveRelativeZip),
+            installDir,
+            installDir,
+            "1.0.0",
+            "1.2.0",
+            isWindows: true);
+
+        var driveAbsoluteResult = await ReleaseUpdater.ApplyFromArchiveAsync(
+            driveAbsoluteZip,
+            ComputeSha256(driveAbsoluteZip),
+            installDir,
+            installDir,
+            "1.0.0",
+            "1.2.0",
+            isWindows: true);
+
+        var backslashTraversalResult = await ReleaseUpdater.ApplyFromArchiveAsync(
+            backslashTraversalZip,
+            ComputeSha256(backslashTraversalZip),
+            installDir,
+            installDir,
+            "1.0.0",
+            "1.2.0",
+            isWindows: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(driveRelativeResult.Ok, Is.False);
+            Assert.That(driveRelativeResult.Error, Does.Contain("drive"));
+
+            Assert.That(driveAbsoluteResult.Ok, Is.False);
+            Assert.That(driveAbsoluteResult.Error, Does.Contain("drive").Or.Contain("absolute"));
+
+            Assert.That(backslashTraversalResult.Ok, Is.False);
+            Assert.That(backslashTraversalResult.Error, Does.Contain(".."));
+
+            Assert.That(File.ReadAllText(Path.Combine(installDir, "subcore.exe")), Is.EqualTo("original-subcore"));
+            Assert.That(File.ReadAllText(Path.Combine(installDir, "subcore-mcp.exe")), Is.EqualTo("original-mcp"));
+        }
+    }
+
+    [Test]
     public void InstallPs1_script_exists_and_handles_zip_sha256_path_and_host_install()
     {
         var scriptPath = Path.Combine(Repo.Root, "scripts", "install.ps1");
@@ -455,6 +579,8 @@ public class WindowsPlatformTests
             Assert.That(content, Does.Contain("subcore.exe"));
             Assert.That(content, Does.Contain("subcore-mcp.exe"));
             Assert.That(content, Does.Contain("SetEnvironmentVariable"));
+            Assert.That(content, Does.Contain("Tls12"));
+            Assert.That(content, Does.Contain("LASTEXITCODE"));
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -31,7 +32,9 @@ public sealed record MethodProfileResult(
     double UnattributedBytesPerTick,
     string UnattributedSummary,
     IReadOnlyList<MethodProfileEntry> TopMethods,
-    string? Note = null);
+    string? Note = null,
+    double? MaxMeanMs = null,
+    double? MaxBytesPerTick = null);
 
 /// <summary>Helpers for attributing profiled symbols to their owning RimWorld mod or vanilla assembly.</summary>
 public static class MethodAttributionResolver
@@ -287,6 +290,8 @@ public sealed class MethodProfileAggregator
         var entries = new List<MethodProfileEntry>();
         var attributedTotalMs = 0.0;
         var attributedTotalBytes = 0L;
+        var maxMeanMs = 0.0;
+        var maxBytesPerTick = 0.0;
         int registered;
 
         lock (_sync)
@@ -302,6 +307,13 @@ public sealed class MethodProfileAggregator
                 var p99Ms = bucket.ComputeP99StopwatchTicks() * tickMsFactor;
                 var bytesPerTick = safeTicks > 0 ? bucket.TotalAllocatedBytes / (double)safeTicks : 0.0;
 
+                var roundedMeanMs = Math.Round(meanMs, 4);
+                var roundedBytesPerTick = Math.Round(bytesPerTick, 2);
+                if (roundedMeanMs > maxMeanMs)
+                    maxMeanMs = roundedMeanMs;
+                if (roundedBytesPerTick > maxBytesPerTick)
+                    maxBytesPerTick = roundedBytesPerTick;
+
                 attributedTotalMs += totalMs;
                 attributedTotalBytes += bucket.TotalAllocatedBytes;
 
@@ -309,10 +321,10 @@ public sealed class MethodProfileAggregator
                     Symbol: bucket.Symbol,
                     Mod: bucket.Mod,
                     Calls: bucket.Calls,
-                    MeanMs: Math.Round(meanMs, 4),
+                    MeanMs: roundedMeanMs,
                     P99Ms: Math.Round(p99Ms, 4),
                     TotalMs: Math.Round(totalMs, 4),
-                    BytesPerTick: Math.Round(bytesPerTick, 2)));
+                    BytesPerTick: roundedBytesPerTick));
             }
         }
 
@@ -366,7 +378,9 @@ public sealed class MethodProfileAggregator
             UnattributedBytesPerTick: unattributedBytesPerTick,
             UnattributedSummary: unattributedSummary,
             TopMethods: topMethods,
-            Note: note);
+            Note: note,
+            MaxMeanMs: maxMeanMs,
+            MaxBytesPerTick: maxBytesPerTick);
     }
 
     public static int ClampTopN(int requested) =>
@@ -465,7 +479,9 @@ public static class MethodProfileFormatter
             UnattributedBytesPerTick: ReadDouble(profileObj, "unattributed_bytes_per_tick"),
             UnattributedSummary: ReadString(profileObj, "unattributed_summary") ?? string.Empty,
             TopMethods: topMethods,
-            Note: ReadString(profileObj, "note"));
+            Note: ReadString(profileObj, "note"),
+            MaxMeanMs: ReadNullableDouble(profileObj, "max_mean_ms"),
+            MaxBytesPerTick: ReadNullableDouble(profileObj, "max_bytes_per_tick"));
     }
 
     private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
@@ -512,6 +528,13 @@ public static class MethodProfileFormatter
             ? val
             : defaultValue;
 
+    private static double? ReadNullableDouble(JsonElement obj, string name) =>
+        TryGetPropertyIgnoreCase(obj, name, out var prop)
+        && prop.ValueKind == JsonValueKind.Number
+        && prop.TryGetDouble(out var val)
+            ? val
+            : null;
+
     private static bool ReadBool(JsonElement obj, string name, bool defaultValue = false)
     {
         if (!TryGetPropertyIgnoreCase(obj, name, out var prop))
@@ -543,10 +566,10 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
 
     private sealed class ActiveDispatch(
         MethodProfileAggregator aggregator,
-        Dictionary<MethodBase, int> methodSlots)
+        ConcurrentDictionary<MethodBase, int> methodSlots)
     {
         public MethodProfileAggregator Aggregator { get; } = aggregator;
-        public Dictionary<MethodBase, int> MethodSlots { get; } = methodSlots;
+        public ConcurrentDictionary<MethodBase, int> MethodSlots { get; } = methodSlots;
     }
 
     private static readonly MethodInfo PrefixMethodInfo =
@@ -690,7 +713,7 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         ArgumentNullException.ThrowIfNull(aggregator);
         ArgumentNullException.ThrowIfNull(targets);
 
-        var slots = new Dictionary<MethodBase, int>();
+        var slots = new ConcurrentDictionary<MethodBase, int>();
         var dispatch = new ActiveDispatch(aggregator, slots);
 
         var harmonyType = FindHarmonyType();
@@ -770,7 +793,7 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
                 }
                 catch
                 {
-                    slots.Remove(method);
+                    slots.TryRemove(method, out _);
                 }
             }
 

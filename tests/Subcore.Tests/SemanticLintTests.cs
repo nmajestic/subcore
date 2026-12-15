@@ -575,6 +575,185 @@ public class SemanticLintTests
         }
     }
 
+    [Test]
+    public void Exposable_ThingComp_PostExposeData_and_MapComponent_detect_unscribed_fields()
+    {
+        var modRoot = CreateValidMod("ExposableTypesMod");
+        WriteFile(modRoot, "Source/ExposableTypesMod/Comps.cs", """
+            using Verse;
+
+            namespace ExposableTypesMod;
+
+            public class Comp_WithSave : ThingComp
+            {
+                private int savedCharge;
+                private int forgottenCooldown;
+                [Unsaved]
+                private int cachedTick;
+
+                public override void PostExposeData()
+                {
+                    base.PostExposeData();
+                    Scribe_Values.Look(ref savedCharge, "savedCharge");
+                }
+            }
+
+            public class Comp_WithoutSave : ThingComp
+            {
+                private int transientState;
+            }
+
+            public class TrackerMapComponent : MapComponent
+            {
+                private int trackedCount;
+                private bool missedFlag;
+
+                public TrackerMapComponent(Map map) : base(map) { }
+
+                public override void ExposeData()
+                {
+                    base.ExposeData();
+                    Scribe_Values.Look(ref trackedCount, "trackedCount");
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+        var exposeIssues = report.Issues.Where(i => i.Code == "missing_expose_data_field").ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exposeIssues, Has.Count.EqualTo(2), () => ModLinter.FormatReport(report));
+            Assert.That(
+                exposeIssues.Select(i => i.Message),
+                Has.One.Contains("forgottenCooldown").And.One.Contains("in PostExposeData()"));
+            Assert.That(
+                exposeIssues.Select(i => i.Message),
+                Has.One.Contains("missedFlag").And.One.Contains("in ExposeData()"));
+            Assert.That(exposeIssues.Select(i => i.Message), Has.None.Contains("transientState"));
+        }
+    }
+
+    [Test]
+    public void Scoped_PatchAll_helper_does_not_suppress_real_harmony_PatchAll()
+    {
+        var modRoot = CreateValidMod("ScopedPatchAllMod");
+        WriteFile(modRoot, "Source/ScopedPatchAllMod/PatchSetup.cs", """
+            using HarmonyLib;
+
+            namespace ScopedPatchAllMod;
+
+            public class PatchHelper
+            {
+                public static void PatchAll()
+                {
+                    var h = new Harmony("scoped.good");
+                    h.PatchAll(typeof(PatchHelper).Assembly);
+                }
+
+                public static void RunStaticHelper()
+                {
+                    PatchAll();
+                }
+            }
+
+            public class InstancePatchHelper
+            {
+                public void PatchAll()
+                {
+                }
+
+                public void RunInstanceHelper()
+                {
+                    PatchAll();
+                    this.PatchAll();
+                }
+            }
+
+            public class RealBugBootstrap
+            {
+                public void Init()
+                {
+                    PatchHelper.PatchAll();
+                    var helper = new InstancePatchHelper();
+                    helper.PatchAll();
+
+                    var harmony = new Harmony("scoped.bad");
+                    harmony.PatchAll();
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+        var patchAllIssues = report.Issues.Where(i => i.Code == "harmony_parameterless_patchall").ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(patchAllIssues, Has.Count.EqualTo(1), () => ModLinter.FormatReport(report));
+            Assert.That(patchAllIssues[0].Severity, Is.EqualTo(LintSeverity.Error));
+            Assert.That(patchAllIssues[0].Area, Is.EqualTo("harmony"));
+        }
+    }
+
+    [Test]
+    public void TicksGame_modulo_guard_avoids_false_positive_while_CompTickRare_and_interpolated_strings_flagged()
+    {
+        var modRoot = CreateValidMod("TickThrottleMod");
+        WriteFile(modRoot, "Source/TickThrottleMod/Tickers.cs", """
+            using System.Collections.Generic;
+            using Verse;
+
+            namespace TickThrottleMod;
+
+            public class ThrottledComp : ThingComp
+            {
+                public override void CompTick()
+                {
+                    if (Find.TickManager.TicksGame % 60 == 0)
+                    {
+                        var okList = new List<int>();
+                        var okText = $"tick {parent.thingIDNumber}";
+                    }
+
+                    // Non-interpolated $"..." is folded at compile time.
+                    var constText = $"constant";
+                }
+
+                public void Tick()
+                {
+                    if (Find.TickManager.TicksGame % 60 != 0)
+                        return;
+
+                    var okList = new List<string>();
+                    var okText = $"throttled {okList.Count}";
+                }
+            }
+
+            public class UnthrottledComp : ThingComp
+            {
+                public override void CompTickRare()
+                {
+                    var rareList = new List<int>();
+                }
+
+                public override void CompTick()
+                {
+                    var msg = $"tick {parent.thingIDNumber}";
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+        var perfIssues = report.Issues.Where(i => i.Code == "per_tick_allocation").ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(perfIssues, Has.Count.EqualTo(2), () => ModLinter.FormatReport(report));
+            Assert.That(perfIssues.Select(i => i.Message), Has.One.Contains("CompTickRare()"));
+            Assert.That(perfIssues.Select(i => i.Message), Has.One.Contains("string interpolation").And.One.Contains("CompTick()"));
+        }
+    }
+
     private string CreateValidMod(string name)
     {
         var modRoot = Path.Combine(_tempRoot, name);

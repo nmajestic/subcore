@@ -45,7 +45,7 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
             0,
             MaxWidgetsCap);
 
-        var uiScale = Prefs.UIScale > 0f ? Prefs.UIScale : 1f;
+        var uiScale = float.IsFinite(Prefs.UIScale) && Prefs.UIScale > 0f ? Prefs.UIScale : 1f;
         var screenWidth = UI.screenWidth > 0
             ? (double)UI.screenWidth
             : (Screen.width > 0 ? Screen.width / uiScale : 0d);
@@ -230,10 +230,14 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
         rect.x == 0f && rect.y == 0f && rect.width == 0f && rect.height == 0f;
 
     private static UiRect ToUiRect(Rect rect) =>
-        new(Round1(rect.x), Round1(rect.y), Round1(rect.width), Round1(rect.height));
+        new(
+            float.IsFinite(rect.x) ? Round1(rect.x) : rect.x,
+            float.IsFinite(rect.y) ? Round1(rect.y) : rect.y,
+            float.IsFinite(rect.width) ? Round1(rect.width) : rect.width,
+            float.IsFinite(rect.height) ? Round1(rect.height) : rect.height);
 
     private static double Round1(float value) =>
-        float.IsFinite(value) ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : value;
+        float.IsFinite(value) ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : 0.0;
 
     private static string? Truncate(string? text, int maxLength)
     {

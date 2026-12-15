@@ -5,6 +5,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 using Subcore.Core.Build;
+using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
 using Subcore.Core.Mods;
 using Subcore.Core.Patching;
@@ -358,22 +359,21 @@ public static partial class ModLinter
 
             foreach (var li in versionEl.Elements("li"))
             {
-                var parts = li.Value.Trim().Split('/', '\\').Where(p => p is not ("" or ".")).ToList();
-                if (parts.Contains(".."))
+                var rawValue = li.Value.Trim();
+                if (!TryResolveLoadFolder(root, rawValue, out var normalized, out var fullPath))
                 {
                     issues.Add(new LintIssue(
                         LintSeverity.Error,
                         "layout",
                         "load_folder_traversal",
-                        $"LoadFolders.xml entry '{li.Value.Trim()}' escapes the mod root.",
+                        $"LoadFolders.xml entry '{rawValue}' escapes the mod root.",
                         rel,
                         LineOf(li),
                         "Use a relative path inside the mod folder."));
                     continue;
                 }
 
-                var normalized = string.Join('/', parts);
-                if (normalized.Length > 0 && !Directory.Exists(Path.Combine(root, normalized)))
+                if (normalized.Length > 0 && !Directory.Exists(fullPath))
                 {
                     issues.Add(new LintIssue(
                         LintSeverity.Error,
@@ -404,6 +404,77 @@ public static partial class ModLinter
 
         CheckVersionKeyOrdering(versionKeys, rel, issues);
         return result;
+    }
+
+    internal static bool TryResolveLoadFolder(
+        string modRoot,
+        string rawValue,
+        out string normalized,
+        out string fullPath)
+    {
+        var canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modRoot));
+        var trimmed = rawValue.Trim();
+
+        // RimWorld uses "/" (or empty / ".") in LoadFolders.xml to refer to the mod root itself.
+        if (trimmed.Length == 0 || trimmed == "/" || trimmed == ".")
+        {
+            normalized = string.Empty;
+            fullPath = canonicalRoot;
+            return true;
+        }
+
+        var parts = trimmed.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        var isDriveRelative = trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':';
+        if (parts.Contains("..")
+            || trimmed.StartsWith('/')
+            || trimmed.StartsWith('\\')
+            || Path.IsPathRooted(trimmed)
+            || HostEnvironment.IsRootedPath(trimmed, isWindows: true)
+            || isDriveRelative)
+        {
+            normalized = string.Empty;
+            fullPath = string.Empty;
+            return false;
+        }
+
+        var cleanParts = parts.Where(p => p != ".").ToList();
+        normalized = string.Join('/', cleanParts);
+        fullPath = normalized.Length == 0
+            ? canonicalRoot
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(
+                canonicalRoot,
+                normalized.Replace('/', Path.DirectorySeparatorChar))));
+
+        if (!IsPathWithinRoot(fullPath, canonicalRoot))
+        {
+            normalized = string.Empty;
+            fullPath = string.Empty;
+            return false;
+        }
+
+        if (Directory.Exists(fullPath)
+            && !IsPathWithinRoot(ModInstaller.RealPath(fullPath), ModInstaller.RealPath(canonicalRoot)))
+        {
+            normalized = string.Empty;
+            fullPath = string.Empty;
+            return false;
+        }
+
+        return true;
+    }
+
+    internal static bool IsPathWithinRoot(string candidatePath, string rootPath)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(rootPath);
+        var normalizedCandidate = Path.TrimEndingDirectorySeparator(candidatePath);
+        if (string.Equals(normalizedCandidate, normalizedRoot, comparison))
+            return true;
+
+        var prefix = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedRoot
+            : normalizedRoot + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(prefix, comparison);
     }
 
     private static void CheckVersionKeyOrdering(List<(string Raw, Version Parsed, int? Line)> versionKeys, string rel, List<LintIssue> issues)
@@ -450,15 +521,22 @@ public static partial class ModLinter
     {
         if (mod is not null)
         {
-            var files = PlayerFiles.List(mod);
-            foreach (var warning in AssemblyHygiene.Warnings(mod, files))
+            try
             {
-                issues.Add(new LintIssue(
-                    LintSeverity.Warning,
-                    "layout",
-                    "assembly_layout",
-                    warning,
-                    FixHint: "Place compiled mod DLLs under 1.7/Assemblies/."));
+                var files = PlayerFiles.List(mod);
+                foreach (var warning in AssemblyHygiene.Warnings(mod, files))
+                {
+                    issues.Add(new LintIssue(
+                        LintSeverity.Warning,
+                        "layout",
+                        "assembly_layout",
+                        warning,
+                        FixHint: "Place compiled mod DLLs under 1.7/Assemblies/."));
+                }
+            }
+            catch (SubcoreException)
+            {
+                // Already reported by ReadLoadFoldersSafe.
             }
         }
         else
@@ -514,17 +592,24 @@ public static partial class ModLinter
     {
         if (mod is not null)
         {
-            var files = PlayerFiles.List(mod);
-            foreach (var err in AssemblyHygiene.Errors(files))
+            try
             {
-                var rel = err.Split(' ', 2)[0];
-                issues.Add(new LintIssue(
-                    LintSeverity.Error,
-                    "assemblies",
-                    "forbidden_assembly",
-                    err,
-                    rel,
-                    FixHint: "Set <Private>false</Private> (or ExcludeAssets=runtime) on game/Harmony/system references."));
+                var files = PlayerFiles.List(mod);
+                foreach (var err in AssemblyHygiene.Errors(files))
+                {
+                    var rel = err.Split(' ', 2)[0];
+                    issues.Add(new LintIssue(
+                        LintSeverity.Error,
+                        "assemblies",
+                        "forbidden_assembly",
+                        err,
+                        rel,
+                        FixHint: "Set <Private>false</Private> (or ExcludeAssets=runtime) on game/Harmony/system references."));
+                }
+            }
+            catch (SubcoreException)
+            {
+                // Already reported by ReadLoadFoldersSafe.
             }
         }
 
@@ -900,12 +985,19 @@ public static partial class ModLinter
                 }
             : null;
 
-            var result = ShaderCheck.Run(mod, new ToolRunner(capture: true), findGameShaders, required: false);
-            foreach (var warn in result.Warnings)
-                issues.Add(new LintIssue(LintSeverity.Warning, "shaders", "shader_warning", warn));
+            try
+            {
+                var result = ShaderCheck.Run(mod, new ToolRunner(capture: true), findGameShaders, required: false);
+                foreach (var warn in result.Warnings)
+                    issues.Add(new LintIssue(LintSeverity.Warning, "shaders", "shader_warning", warn));
 
-            if (result.Status == StepStatus.Failed && !string.IsNullOrWhiteSpace(result.Output))
-                issues.Add(new LintIssue(LintSeverity.Error, "shaders", "shader_compile_error", result.Output));
+                if (result.Status == StepStatus.Failed && !string.IsNullOrWhiteSpace(result.Output))
+                    issues.Add(new LintIssue(LintSeverity.Error, "shaders", "shader_compile_error", result.Output));
+            }
+            catch (SubcoreException)
+            {
+                // Already reported by ReadLoadFoldersSafe.
+            }
         }
 
         var modShaderFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

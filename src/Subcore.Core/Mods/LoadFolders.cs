@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Mods;
 
@@ -30,9 +31,22 @@ public static class LoadFolders
 
     private static string Normalize(XElement li, string file)
     {
-        var parts = li.Value.Trim().Split('/', '\\').Where(part => part is not ("" or ".")).ToList();
-        return parts.Contains("..")
-            ? throw new SubcoreException($"{file} lists {li.Value.Trim()}, which is outside the mod.")
-            : string.Join('/', parts);
+        var raw = li.Value.Trim();
+        if (raw is "" or "/" or ".")
+            return "";
+
+        var isDriveRelative = raw.Length >= 2 && char.IsAsciiLetter(raw[0]) && raw[1] == ':';
+        var parts = raw.Split('/', '\\').Where(part => part is not ("" or ".")).ToList();
+        if (parts.Contains("..")
+            || raw.StartsWith('/')
+            || raw.StartsWith('\\')
+            || Path.IsPathRooted(raw)
+            || HostEnvironment.IsRootedPath(raw, isWindows: true)
+            || isDriveRelative)
+        {
+            throw new SubcoreException($"{file} lists {raw}, which is outside the mod.");
+        }
+
+        return string.Join('/', parts);
     }
 }

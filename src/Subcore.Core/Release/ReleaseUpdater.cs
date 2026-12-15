@@ -507,28 +507,43 @@ public static class ReleaseUpdater
             : stagingFull + Path.DirectorySeparatorChar;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+        using ZipArchive archive = ZipFile.OpenRead(zipPath);
+        foreach (ZipArchiveEntry entry in archive.Entries)
         {
-            foreach (ZipArchiveEntry entry in archive.Entries)
+            string entryName = entry.FullName.Replace('\\', '/');
+            if (string.IsNullOrEmpty(entryName) || entryName == "." || entryName == "./")
+                continue;
+
+            if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' uses an absolute path.");
+
+            string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+                continue;
+
+            if (segments.Any(static s => s.Contains(':')))
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' uses a drive-qualified path.");
+
+            if (segments.Any(static s => s == ".."))
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' contains path traversal ('..').");
+
+            string destinationPath = Path.GetFullPath(Path.Combine(stagingFull, Path.Combine(segments)));
+            if (!destinationPath.StartsWith(stagingWithSep, comparison))
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' escapes staging directory.");
+
+            bool isDirectory = entryName.EndsWith('/') || string.IsNullOrEmpty(entry.Name);
+            if (isDirectory)
             {
-                string entryName = entry.FullName.Replace('\\', '/');
-                if (string.IsNullOrEmpty(entryName) || entryName == "." || entryName == "./")
-                    continue;
-
-                if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
-                    throw new InvalidDataException($"Archive entry '{entry.FullName}' uses an absolute path.");
-
-                string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
-                if (segments.Any(static s => s == ".."))
-                    throw new InvalidDataException($"Archive entry '{entry.FullName}' contains path traversal ('..').");
-
-                string destinationPath = Path.GetFullPath(Path.Combine(stagingFull, Path.Combine(segments)));
-                if (!destinationPath.StartsWith(stagingWithSep, comparison))
-                    throw new InvalidDataException($"Archive entry '{entry.FullName}' escapes staging directory.");
+                Directory.CreateDirectory(destinationPath);
+                continue;
             }
-        }
 
-        ZipFile.ExtractToDirectory(zipPath, stagingFull, overwriteFiles: true);
+            string? parentDir = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            entry.ExtractToFile(destinationPath, overwrite: true);
+        }
     }
 
     private static void ReplaceBinaryOnWindows(string stagedPath, string targetPath)

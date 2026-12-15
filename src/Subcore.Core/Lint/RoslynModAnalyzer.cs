@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -19,6 +20,7 @@ public static class RoslynModAnalyzer
         "Tick",
         "TickRare",
         "CompTick",
+        "CompTickRare",
         "MapComponentTick",
         "GameComponentTick",
         "WorldComponentTick",
@@ -45,6 +47,26 @@ public static class RoslynModAnalyzer
     {
         "IExposable",
         "ModSettings",
+        "ThingComp",
+        "MapComponent",
+        "GameComponent",
+        "WorldComponent",
+        "HediffComp",
+        "Hediff",
+        "Thing",
+        "Building",
+        "JobDriver",
+    };
+
+    private static readonly HashSet<string> ExposeMethodNames = new(StringComparer.Ordinal)
+    {
+        "ExposeData",
+        "PostExposeData",
+    };
+
+    private static readonly HashSet<string> HarmonyBaseTypes = new(StringComparer.Ordinal)
+    {
+        "Harmony",
     };
 
     private static readonly HashSet<string> HarmonyPatchMethodNames = new(StringComparer.Ordinal)
@@ -194,7 +216,8 @@ public static class RoslynModAnalyzer
         var classGroups = new Dictionary<string, ClassGroup>(StringComparer.Ordinal);
         var baseTypesBySimpleName = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var declaredClassNames = new HashSet<string>(StringComparer.Ordinal);
-        var declaresParameterlessPatchAll = false;
+        var typeKeysWithParameterlessPatchAll = new HashSet<string>(StringComparer.Ordinal);
+        var typeSimpleNamesWithParameterlessPatchAll = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var file in files)
         {
@@ -229,17 +252,26 @@ public static class RoslynModAnalyzer
                 }
             }
 
-            foreach (var method in file.Root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            foreach (var typeDecl in file.Root.DescendantNodes().OfType<TypeDeclarationSyntax>())
             {
-                if (method.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal)
-                    && method.ParameterList.Parameters.Count == 0)
+                var hasParameterlessPatchAll = typeDecl.Members
+                    .OfType<MethodDeclarationSyntax>()
+                    .Any(m => m.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal)
+                        && m.ParameterList.Parameters.Count == 0);
+                if (hasParameterlessPatchAll)
                 {
-                    declaresParameterlessPatchAll = true;
+                    typeKeysWithParameterlessPatchAll.Add(GetTypeKey(typeDecl));
+                    typeSimpleNamesWithParameterlessPatchAll.Add(typeDecl.Identifier.ValueText);
                 }
             }
         }
 
-        return new ModAnalysisContext(classGroups, baseTypesBySimpleName, declaredClassNames, declaresParameterlessPatchAll);
+        return new ModAnalysisContext(
+            classGroups,
+            baseTypesBySimpleName,
+            declaredClassNames,
+            typeKeysWithParameterlessPatchAll,
+            typeSimpleNamesWithParameterlessPatchAll);
     }
 
     // -------------------------------------------------------------------------
@@ -354,7 +386,52 @@ public static class RoslynModAnalyzer
                     LineOf(addAssign),
                     "Use a reusable StringBuilder or guard with IsHashIntervalTick."));
             }
+
+            // 1d. Standalone interpolated strings ($"...{expr}...") inside tick methods
+            foreach (var interpolated in body.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>())
+            {
+                if (!interpolated.Contents.OfType<InterpolationSyntax>().Any())
+                    continue;
+
+                if (interpolated.Ancestors().TakeWhile(a => a != body).OfType<InterpolatedStringExpressionSyntax>().Any())
+                    continue;
+
+                if (interpolated.Ancestors().TakeWhile(a => a != body).OfType<LocalDeclarationStatementSyntax>()
+                    .Any(d => d.Modifiers.Any(SyntaxKind.ConstKeyword)))
+                {
+                    continue;
+                }
+
+                if (IsDirectOperandOfStringConcat(interpolated))
+                    continue;
+
+                if (IsGuardedByHashIntervalTick(interpolated, method))
+                    continue;
+
+                issues.Add(new LintIssue(
+                    LintSeverity.Warning,
+                    "performance",
+                    "per_tick_allocation",
+                    $"Per-tick string interpolation inside {methodName}().",
+                    file.RelPath,
+                    LineOf(interpolated),
+                    "Cache the string, use a StringBuilder, or guard with IsHashIntervalTick."));
+            }
         }
+    }
+
+    private static bool IsDirectOperandOfStringConcat(InterpolatedStringExpressionSyntax interpolated)
+    {
+        SyntaxNode current = interpolated;
+        while (current.Parent is ParenthesizedExpressionSyntax paren)
+            current = paren;
+
+        if (current.Parent is BinaryExpressionSyntax bin && bin.IsKind(SyntaxKind.AddExpression))
+            return true;
+
+        return current.Parent is AssignmentExpressionSyntax assign
+            && assign.IsKind(SyntaxKind.AddAssignmentExpression)
+            && assign.Right == current;
     }
 
     private static bool TryGetLinqMethodName(InvocationExpressionSyntax invocation, out string methodName)
@@ -588,8 +665,11 @@ public static class RoslynModAnalyzer
     private static bool IsPositiveHashIntervalCondition(ExpressionSyntax expr)
     {
         expr = UnwrapParentheses(expr);
-        if (IsHashIntervalTickCall(expr))
+        if (IsHashIntervalTickCall(expr) || IsPositiveTicksModuloCondition(expr))
             return true;
+
+        if (expr is PrefixUnaryExpressionSyntax prefix && prefix.IsKind(SyntaxKind.LogicalNotExpression))
+            return IsNegatedHashIntervalCondition(prefix.Operand);
 
         if (expr is BinaryExpressionSyntax bin)
         {
@@ -618,6 +698,9 @@ public static class RoslynModAnalyzer
         if (expr is PrefixUnaryExpressionSyntax prefix && prefix.IsKind(SyntaxKind.LogicalNotExpression))
             return IsPositiveHashIntervalCondition(prefix.Operand);
 
+        if (IsNegatedTicksModuloCondition(expr))
+            return true;
+
         if (expr is BinaryExpressionSyntax bin)
         {
             if (bin.IsKind(SyntaxKind.LogicalOrExpression))
@@ -636,6 +719,72 @@ public static class RoslynModAnalyzer
             }
         }
 
+        return false;
+    }
+
+    private static bool IsPositiveTicksModuloCondition(ExpressionSyntax expr)
+    {
+        expr = UnwrapParentheses(expr);
+        return expr is BinaryExpressionSyntax bin
+            && bin.IsKind(SyntaxKind.EqualsExpression)
+            && (IsTicksModuloExpression(bin.Left) || IsTicksModuloExpression(bin.Right));
+    }
+
+    private static bool IsNegatedTicksModuloCondition(ExpressionSyntax expr)
+    {
+        expr = UnwrapParentheses(expr);
+        if (expr is not BinaryExpressionSyntax bin)
+            return false;
+
+        if (bin.IsKind(SyntaxKind.NotEqualsExpression))
+            return IsTicksModuloExpression(bin.Left) || IsTicksModuloExpression(bin.Right);
+
+        if (bin.IsKind(SyntaxKind.GreaterThanExpression))
+            return IsTicksModuloExpression(bin.Left) && IsZeroLiteral(bin.Right);
+
+        if (bin.IsKind(SyntaxKind.LessThanExpression))
+            return IsZeroLiteral(bin.Left) && IsTicksModuloExpression(bin.Right);
+
+        return false;
+    }
+
+    private static bool IsTicksModuloExpression(ExpressionSyntax expr)
+    {
+        expr = UnwrapParentheses(expr);
+        if (expr is not BinaryExpressionSyntax bin || !bin.IsKind(SyntaxKind.ModuloExpression))
+            return false;
+
+        var right = UnwrapParentheses(bin.Right);
+        if (TryGetIntegerLiteral(right, out var divisor) && divisor <= 1)
+            return false;
+
+        return bin.Left.DescendantNodesAndSelf()
+            .OfType<IdentifierNameSyntax>()
+            .Any(id => id.Identifier.ValueText.Equals("TicksGame", StringComparison.Ordinal)
+                || id.Identifier.ValueText.Equals("TicksAbs", StringComparison.Ordinal));
+    }
+
+    private static bool IsZeroLiteral(ExpressionSyntax expr) =>
+        TryGetIntegerLiteral(UnwrapParentheses(expr), out var value) && value == 0;
+
+    private static bool TryGetIntegerLiteral(ExpressionSyntax expr, out long value)
+    {
+        if (expr is LiteralExpressionSyntax lit
+            && lit.IsKind(SyntaxKind.NumericLiteralExpression)
+            && lit.Token.Value is IConvertible convertible)
+        {
+            try
+            {
+                value = Convert.ToInt64(convertible, CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException)
+            {
+                // Ignore non-integer literals.
+            }
+        }
+
+        value = 0;
         return false;
     }
 
@@ -682,7 +831,7 @@ public static class RoslynModAnalyzer
 
                 list.Add(method);
 
-                if (name.Equals("ExposeData", StringComparison.Ordinal)
+                if (ExposeMethodNames.Contains(name)
                     && method.ParameterList.Parameters.Count == 0
                     && (method.Body is not null || method.ExpressionBody is not null))
                 {
@@ -694,6 +843,10 @@ public static class RoslynModAnalyzer
         if (exposeMethods.Count == 0)
             return;
 
+        var exposeMethodLabel = exposeMethods.Any(m => m.Identifier.ValueText.Equals("ExposeData", StringComparison.Ordinal))
+            ? "ExposeData()"
+            : "PostExposeData()";
+
         var referencedIdentifiers = new HashSet<string>(StringComparer.Ordinal);
         var helperNamesCalled = new HashSet<string>(StringComparer.Ordinal);
 
@@ -703,10 +856,10 @@ public static class RoslynModAnalyzer
             CollectReferencedFieldNames(body, referencedIdentifiers, helperNamesCalled);
         }
 
-        // Also follow 1-level local helper methods invoked from ExposeData().
+        // Also follow 1-level local helper methods invoked from ExposeData()/PostExposeData().
         foreach (var helperName in helperNamesCalled)
         {
-            if (helperName.Equals("ExposeData", StringComparison.Ordinal))
+            if (ExposeMethodNames.Contains(helperName))
                 continue;
 
             if (!methodsByName.TryGetValue(helperName, out var helpers))
@@ -745,10 +898,10 @@ public static class RoslynModAnalyzer
                         LintSeverity.Warning,
                         "csharp",
                         "missing_expose_data_field",
-                        $"Field '{fieldName}' in '{group.SimpleName}' is not referenced in ExposeData().",
+                        $"Field '{fieldName}' in '{group.SimpleName}' is not referenced in {exposeMethodLabel}.",
                         file.RelPath,
                         LineOf(variable),
-                        $"Scribe '{fieldName}' in ExposeData() or mark it [Unsaved] / readonly."));
+                        $"Scribe '{fieldName}' in {exposeMethodLabel} or mark it [Unsaved] / readonly."));
                 }
             }
         }
@@ -959,18 +1112,45 @@ public static class RoslynModAnalyzer
 
     private static void AnalyzeHarmonyInvocations(ParsedFile file, ModAnalysisContext context, List<LintIssue> issues)
     {
-        if (context.DeclaresParameterlessPatchAll)
-            return;
-
         foreach (var invocation in file.Root.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
             if (invocation.ArgumentList.Arguments.Count != 0)
                 continue;
 
+            if (invocation.Expression is IdentifierNameSyntax unqualifiedId)
+            {
+                if (!unqualifiedId.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal))
+                    continue;
+
+                var enclosingType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                if (enclosingType is null)
+                    continue;
+
+                var enclosingKey = GetTypeKey(enclosingType);
+                if (context.TypeKeysWithParameterlessPatchAll.Contains(enclosingKey))
+                    continue;
+
+                if (!InheritsAny(enclosingType.Identifier.ValueText, HarmonyBaseTypes, context.BaseTypesBySimpleName))
+                    continue;
+
+                issues.Add(new LintIssue(
+                    LintSeverity.Error,
+                    "harmony",
+                    "harmony_parameterless_patchall",
+                    "Parameterless Harmony.PatchAll() is deprecated/removed in Harmony 3.0.",
+                    file.RelPath,
+                    LineOf(unqualifiedId),
+                    "Pass the assembly explicitly: harmony.PatchAll(typeof(ModEntry).Assembly)."));
+                continue;
+            }
+
             if (invocation.Expression is not MemberAccessExpressionSyntax access)
                 continue;
 
             if (!access.Name.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal))
+                continue;
+
+            if (IsNonHarmonyPatchAllReceiver(UnwrapParentheses(access.Expression), invocation, context))
                 continue;
 
             issues.Add(new LintIssue(
@@ -982,6 +1162,129 @@ public static class RoslynModAnalyzer
                 LineOf(access.Name),
                 "Pass the assembly explicitly: harmony.PatchAll(typeof(ModEntry).Assembly)."));
         }
+    }
+
+    private static bool IsNonHarmonyPatchAllReceiver(
+        ExpressionSyntax receiver,
+        InvocationExpressionSyntax invocation,
+        ModAnalysisContext context)
+    {
+        if (receiver is ThisExpressionSyntax or BaseExpressionSyntax)
+        {
+            var enclosingType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+            if (enclosingType is null)
+                return false;
+
+            if (receiver is ThisExpressionSyntax
+                && context.TypeKeysWithParameterlessPatchAll.Contains(GetTypeKey(enclosingType)))
+            {
+                return true;
+            }
+
+            return !InheritsAny(enclosingType.Identifier.ValueText, HarmonyBaseTypes, context.BaseTypesBySimpleName);
+        }
+
+        if (receiver is ObjectCreationExpressionSyntax creation)
+        {
+            var createdType = ExtractSimpleTypeName(creation.Type);
+            return !string.IsNullOrEmpty(createdType)
+                && !IsHarmonyTypeName(createdType, context)
+                && (context.TypeSimpleNamesWithParameterlessPatchAll.Contains(createdType)
+                    || context.DeclaredClassNames.Contains(createdType));
+        }
+
+        var simpleReceiver = ExtractSimpleReceiverName(receiver);
+        if (!string.IsNullOrEmpty(simpleReceiver)
+            && !IsHarmonyTypeName(simpleReceiver, context)
+            && context.TypeSimpleNamesWithParameterlessPatchAll.Contains(simpleReceiver))
+        {
+            return true;
+        }
+
+        if (receiver is IdentifierNameSyntax id)
+        {
+            var declaredType = TryResolveReceiverTypeName(id.Identifier.ValueText, invocation, context);
+            if (!string.IsNullOrEmpty(declaredType)
+                && !IsHarmonyTypeName(declaredType, context)
+                && (context.TypeSimpleNamesWithParameterlessPatchAll.Contains(declaredType)
+                    || context.DeclaredClassNames.Contains(declaredType)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsHarmonyTypeName(string typeName, ModAnalysisContext context) =>
+        typeName.Equals("Harmony", StringComparison.Ordinal)
+        || InheritsAny(typeName, HarmonyBaseTypes, context.BaseTypesBySimpleName);
+
+    private static string? TryResolveReceiverTypeName(
+        string identifierName,
+        InvocationExpressionSyntax invocation,
+        ModAnalysisContext context)
+    {
+        var enclosingMethod = invocation.Ancestors().OfType<BaseMethodDeclarationSyntax>().FirstOrDefault();
+        if (enclosingMethod is not null)
+        {
+            foreach (var param in enclosingMethod.ParameterList.Parameters)
+            {
+                if (param.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal) && param.Type is not null)
+                    return ExtractSimpleTypeName(param.Type);
+            }
+
+            SyntaxNode? body = (SyntaxNode?)enclosingMethod.Body ?? enclosingMethod.ExpressionBody;
+            if (body is not null)
+            {
+                foreach (var decl in body.DescendantNodes().OfType<VariableDeclarationSyntax>())
+                {
+                    foreach (var variable in decl.Variables)
+                    {
+                        if (!variable.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal))
+                            continue;
+
+                        if (!decl.Type.IsVar)
+                            return ExtractSimpleTypeName(decl.Type);
+
+                        if (variable.Initializer is not null)
+                        {
+                            var initExpr = UnwrapParentheses(variable.Initializer.Value);
+                            if (initExpr is ObjectCreationExpressionSyntax objCreate)
+                                return ExtractSimpleTypeName(objCreate.Type);
+                            if (initExpr is CastExpressionSyntax cast)
+                                return ExtractSimpleTypeName(cast.Type);
+                        }
+                    }
+                }
+            }
+        }
+
+        var enclosingType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+        if (enclosingType is not null)
+        {
+            var typeKey = GetTypeKey(enclosingType);
+            IEnumerable<TypeDeclarationSyntax> decls = context.ClassGroups.TryGetValue(typeKey, out var group)
+                ? group.Declarations.Select(d => (TypeDeclarationSyntax)d.Decl)
+                : [enclosingType];
+
+            foreach (var decl in decls)
+            {
+                foreach (var field in decl.Members.OfType<FieldDeclarationSyntax>())
+                {
+                    if (field.Declaration.Variables.Any(v => v.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal)))
+                        return ExtractSimpleTypeName(field.Declaration.Type);
+                }
+
+                foreach (var prop in decl.Members.OfType<PropertyDeclarationSyntax>())
+                {
+                    if (prop.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal))
+                        return ExtractSimpleTypeName(prop.Type);
+                }
+            }
+        }
+
+        return null;
     }
 
     // -------------------------------------------------------------------------
@@ -1296,5 +1599,6 @@ public static class RoslynModAnalyzer
         Dictionary<string, ClassGroup> ClassGroups,
         Dictionary<string, HashSet<string>> BaseTypesBySimpleName,
         HashSet<string> DeclaredClassNames,
-        bool DeclaresParameterlessPatchAll);
+        HashSet<string> TypeKeysWithParameterlessPatchAll,
+        HashSet<string> TypeSimpleNamesWithParameterlessPatchAll);
 }

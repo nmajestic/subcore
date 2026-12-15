@@ -77,6 +77,7 @@ try {
         $checksumsPath = Join-Path $downloadDir $ChecksumsName
 
         Write-Host "Downloading Subcore ($Version) from $baseUrl..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri "$baseUrl/$AssetName" -OutFile $zipPath -UseBasicParsing
         Invoke-WebRequest -Uri "$baseUrl/$ChecksumsName" -OutFile $checksumsPath -UseBasicParsing
 
@@ -169,6 +170,9 @@ try {
 
     if (-not $SkipHostInstall) {
         & (Join-Path $InstallDir "subcore.exe") install
+        if ($LASTEXITCODE -ne 0) {
+            throw "subcore.exe install failed with exit code $LASTEXITCODE"
+        }
     }
 }
 finally {

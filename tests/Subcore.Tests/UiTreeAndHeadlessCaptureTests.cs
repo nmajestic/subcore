@@ -166,6 +166,78 @@ public class UiTreeAndHeadlessCaptureTests
     }
 
     [Test]
+    public void UiLayoutAnalyzer_flags_nan_and_infinity_rects_and_sanitizes_report_for_json_serialization()
+    {
+        var snapshot = new UiLayoutSnapshot(
+            ScreenWidth: 1280,
+            ScreenHeight: 720,
+            UiScale: 1.0,
+            Windows:
+            [
+                new UiWindowNode(0, "MyMod.NanOrigin", "NanOrigin", new UiRect(double.NaN, 50, 300, 200), "Dialog", true, false, false, false),
+                new UiWindowNode(1, "MyMod.InfiniteWidth", "InfiniteWidth", new UiRect(10, 20, double.PositiveInfinity, 150), "Dialog", true, false, false, false),
+                new UiWindowNode(
+                    Index: 2,
+                    Type: "MyMod.BadWidgetHost",
+                    Name: "BadWidgetHost",
+                    Rect: new UiRect(100, 100, 500, 400),
+                    Layer: "SubSuper",
+                    DoCloseX: true,
+                    ForcePause: false,
+                    Draggable: false,
+                    Resizeable: false,
+                    Widgets:
+                    [
+                        new UiWidgetNode("rect", "infHeightRect", Rect: new UiRect(10, 20, 120, double.NegativeInfinity)),
+                        new UiWidgetNode("scroll_view", "nanScroll", ScrollX: double.NaN, ScrollY: double.PositiveInfinity),
+                    ]),
+            ]);
+
+        var report = UiLayoutAnalyzer.Analyze(snapshot);
+        var degenerate = report.Warnings.Where(w => w.Code == UiLayoutAnalyzer.CodeZeroOrNegativeRect).ToList();
+
+        string json = string.Empty;
+        Assert.DoesNotThrow(() => json = JsonSerializer.Serialize(report, LinkProtocol.JsonOptions));
+
+        using var doc = JsonDocument.Parse(json);
+        var roundTripped = UiLayoutAnalyzer.TryDeserializeReport(doc.RootElement);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(degenerate, Has.Count.EqualTo(3));
+            Assert.That(degenerate.All(w => w.Severity == "error"), Is.True);
+            Assert.That(degenerate.Select(w => w.Target), Is.EquivalentTo(new[]
+            {
+                "[0] NanOrigin",
+                "[1] InfiniteWidth",
+                "[2] BadWidgetHost.infHeightRect",
+            }));
+
+            Assert.That(report.Windows[0].Rect, Is.EqualTo(new UiRect(0, 50, 300, 200)));
+            Assert.That(report.Windows[1].Rect, Is.EqualTo(new UiRect(10, 20, 0, 150)));
+            Assert.That(report.Windows[2].Widgets![0].Rect, Is.EqualTo(new UiRect(10, 20, 120, 0)));
+            Assert.That(report.Windows[2].Widgets![1].ScrollX, Is.EqualTo(0.0));
+            Assert.That(report.Windows[2].Widgets![1].ScrollY, Is.EqualTo(0.0));
+            Assert.That(roundTripped, Is.Not.Null);
+        }
+
+        // Non-finite viewport/scale inputs must also serialize cleanly without throwing.
+        var nonFiniteViewportReport = UiLayoutAnalyzer.Analyze(new UiLayoutSnapshot(
+            ScreenWidth: double.NaN,
+            ScreenHeight: double.PositiveInfinity,
+            UiScale: double.NegativeInfinity,
+            Windows: []));
+
+        Assert.DoesNotThrow(() => JsonSerializer.Serialize(nonFiniteViewportReport, LinkProtocol.JsonOptions));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nonFiniteViewportReport.ScreenWidth, Is.EqualTo(0.0));
+            Assert.That(nonFiniteViewportReport.ScreenHeight, Is.EqualTo(0.0));
+            Assert.That(nonFiniteViewportReport.UiScale, Is.EqualTo(0.0));
+        }
+    }
+
+    [Test]
     public void UiLayoutAnalyzer_caps_windows_and_widgets_with_left_out_counts_and_compact_json()
     {
         var windows = Enumerable.Range(0, 25)

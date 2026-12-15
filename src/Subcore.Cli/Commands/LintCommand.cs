@@ -27,42 +27,49 @@ public static class LintCommand
         command.SetAction(args =>
         {
             var reporter = Reporter.For(args);
-            var modRoot = Path.GetFullPath(args.GetValue(modArg) ?? ".");
-            var onlySet = ParseCsvSet(args.GetValue(onlyOpt));
-            var skipSet = ParseCsvSet(args.GetValue(skipOpt));
-            var strict = args.GetValue(strictOpt);
-            var fix = args.GetValue(fixOpt);
-
-            var gameDir = TryResolveGameDir(args);
-            var options = new ModLintOptions(GameDir: gameDir);
-
-            if (fix)
+            try
             {
-                var fixReport = ModLintFixer.Fix(modRoot, options, onlySet, skipSet);
-                var remaining = fixReport.RemainingReport;
-                var fixPassed = remaining.Ok && (!strict || remaining.WarningCount == 0);
-                var fixExitCode = fixPassed ? ExitCodes.Success : ExitCodes.Failure;
-                var fixError = !fixPassed && strict && remaining.Ok && remaining.WarningCount > 0
-                    ? $"Lint failed in --strict mode with {remaining.WarningCount} warning(s)."
+                var modRoot = Path.GetFullPath(args.GetValue(modArg) ?? ".");
+                var onlySet = ParseCsvSet(args.GetValue(onlyOpt));
+                var skipSet = ParseCsvSet(args.GetValue(skipOpt));
+                var strict = args.GetValue(strictOpt);
+                var fix = args.GetValue(fixOpt);
+
+                var gameDir = TryResolveGameDir(args);
+                var options = new ModLintOptions(GameDir: gameDir);
+
+                if (fix)
+                {
+                    var fixReport = ModLintFixer.Fix(modRoot, options, onlySet, skipSet);
+                    var remaining = fixReport.RemainingReport;
+                    var fixPassed = remaining.Ok && (!strict || remaining.WarningCount == 0);
+                    var fixExitCode = fixPassed ? ExitCodes.Success : ExitCodes.Failure;
+                    var fixError = !fixPassed && strict && remaining.Ok && remaining.WarningCount > 0
+                        ? $"Lint failed in --strict mode with {remaining.WarningCount} warning(s)."
+                        : null;
+
+                    return reporter.Finish(
+                        ModLintFixer.FormatReport(fixReport),
+                        BuildFixPayload(fixReport),
+                        fixExitCode,
+                        fixError);
+                }
+
+                var report = ModLinter.Lint(modRoot, options);
+                report = ModLinter.FilterReport(report, onlySet, skipSet);
+
+                var passed = report.Ok && (!strict || report.WarningCount == 0);
+                var exitCode = passed ? ExitCodes.Success : ExitCodes.Failure;
+                var error = !passed && strict && report.Ok && report.WarningCount > 0
+                    ? $"Lint failed in --strict mode with {report.WarningCount} warning(s)."
                     : null;
 
-                return reporter.Finish(
-                    ModLintFixer.FormatReport(fixReport),
-                    BuildFixPayload(fixReport),
-                    fixExitCode,
-                    fixError);
+                return reporter.Finish(ModLinter.FormatReport(report), BuildPayload(report), exitCode, error);
             }
-
-            var report = ModLinter.Lint(modRoot, options);
-            report = ModLinter.FilterReport(report, onlySet, skipSet);
-
-            var passed = report.Ok && (!strict || report.WarningCount == 0);
-            var exitCode = passed ? ExitCodes.Success : ExitCodes.Failure;
-            var error = !passed && strict && report.Ok && report.WarningCount > 0
-                ? $"Lint failed in --strict mode with {report.WarningCount} warning(s)."
-                : null;
-
-            return reporter.Finish(ModLinter.FormatReport(report), BuildPayload(report), exitCode, error);
+            catch (Exception e) when (Reporter.IsExpected(e))
+            {
+                return reporter.Error(e.Message);
+            }
         });
 
         return command;

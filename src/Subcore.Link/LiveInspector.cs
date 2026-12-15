@@ -373,30 +373,38 @@ public static class LiveObjectInspector
         if (MeasureUtf8Bytes(envelope) <= clampedMax)
             return ParseElement(envelope);
 
-        // Pass 2: replace payload with a compact truncated preview string fitted to remaining budget.
+        // Pass 2: keep empty array for array payloads (e.g. trace "calls") or replace with compact truncated preview.
         var existingPayload = envelope[payloadKey];
-        var previewRaw = existingPayload?.ToJsonString() ?? string.Empty;
+        var isArrayPayload = existingPayload is JsonArray;
         var removedCount = CountPayloadItems(existingPayload);
         if (removedCount > 0)
             AddLeftOut(envelope, removedCount);
 
-        envelope[payloadKey] = string.Empty;
-        var overhead = MeasureUtf8Bytes(envelope);
-        var available = clampedMax - overhead - 24;
-
-        if (available > 16)
+        if (isArrayPayload)
         {
-            var preview = TruncateUtf8(previewRaw, available) + "...(truncated)";
-            envelope[payloadKey] = preview;
-            while (MeasureUtf8Bytes(envelope) > clampedMax && preview.Length > 16)
-            {
-                preview = preview[..(preview.Length / 2)] + "...";
-                envelope[payloadKey] = preview;
-            }
+            envelope[payloadKey] = new JsonArray();
         }
         else
         {
-            envelope[payloadKey] = "<truncated>";
+            var previewRaw = existingPayload?.ToJsonString() ?? string.Empty;
+            envelope[payloadKey] = string.Empty;
+            var overhead = MeasureUtf8Bytes(envelope);
+            var available = clampedMax - overhead - 24;
+
+            if (available > 16)
+            {
+                var preview = TruncateUtf8(previewRaw, available) + "...(truncated)";
+                envelope[payloadKey] = preview;
+                while (MeasureUtf8Bytes(envelope) > clampedMax && preview.Length > 16)
+                {
+                    preview = preview[..(preview.Length / 2)] + "...";
+                    envelope[payloadKey] = preview;
+                }
+            }
+            else
+            {
+                envelope[payloadKey] = "<truncated>";
+            }
         }
 
         if (MeasureUtf8Bytes(envelope) <= clampedMax)
@@ -406,8 +414,11 @@ public static class LiveObjectInspector
         var minimal = new JsonObject
         {
             ["truncated"] = true,
-            ["left_out"] = GetIntNode(envelope, "left_out") + 1,
+            ["left_out"] = GetIntNode(envelope, "left_out") + (isArrayPayload ? 0 : 1),
         };
+        if (isArrayPayload)
+            minimal[payloadKey] = new JsonArray();
+
         return ParseElement(minimal);
     }
 
@@ -489,7 +500,7 @@ public static class LiveObjectInspector
         }
     }
 
-    internal static (object Root, int NextIndex) ResolveStaticRoot(
+    internal static (object? Root, int NextIndex) ResolveStaticRoot(
         string initialTypePart,
         IReadOnlyList<PathSegment> segments,
         LiveInspectRootResolver roots)
@@ -499,12 +510,41 @@ public static class LiveObjectInspector
 
         var resolveType = roots.ResolveType ?? LiveTypeResolver.ResolveType;
 
-        // Explicit :: delimiter (e.g. static:MyNs.MyType::StaticField).
-        var doubleColon = initialTypePart.IndexOf("::", StringComparison.Ordinal);
-        if (doubleColon > 0)
+        // Explicit :: delimiter (e.g. static:MyType::StaticField or static:MyNs.MyType::StaticField).
+        var doubleColonSeg = -1;
+        for (var i = 0; i < segments.Count; i++)
         {
-            var explicitTypeName = initialTypePart[..doubleColon];
-            var memberAfter = initialTypePart[(doubleColon + 2)..];
+            var segText = i == 0 ? initialTypePart : segments[i].Text;
+            if (segments[i].Kind != PathSegmentKind.Member
+                || (i > 0 && segText.StartsWith("comp:", StringComparison.OrdinalIgnoreCase)))
+            {
+                break;
+            }
+
+            if (segText.Contains("::", StringComparison.Ordinal))
+            {
+                doubleColonSeg = i;
+                break;
+            }
+        }
+
+        if (doubleColonSeg >= 0)
+        {
+            var segText = doubleColonSeg == 0 ? initialTypePart : segments[doubleColonSeg].Text;
+            var doubleColon = segText.IndexOf("::", StringComparison.Ordinal);
+            var typePrefixSb = new StringBuilder();
+            for (var i = 0; i < doubleColonSeg; i++)
+            {
+                if (i > 0)
+                    typePrefixSb.Append('.');
+                typePrefixSb.Append(i == 0 ? initialTypePart : segments[i].Text);
+            }
+            if (doubleColonSeg > 0)
+                typePrefixSb.Append('.');
+            typePrefixSb.Append(segText[..doubleColon]);
+
+            var explicitTypeName = typePrefixSb.ToString();
+            var memberAfter = segText[(doubleColon + 2)..];
             var explicitType = resolveType(explicitTypeName)
                 ?? throw new LinkTransportException(LinkErrorCodes.InvalidParams, $"Type '{explicitTypeName}' not found.");
 
@@ -512,7 +552,7 @@ public static class LiveObjectInspector
             if (!string.IsNullOrWhiteSpace(memberAfter))
                 target = ReadMember(target, memberAfter);
 
-            return (target ?? new StaticTypeTarget(explicitType), 1);
+            return (target, doubleColonSeg + 1);
         }
 
         // Collect contiguous plain member segments to find the longest valid Type name.
@@ -622,15 +662,75 @@ public static class LiveObjectInspector
         if (current is StaticTypeTarget)
             throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Cannot index a static type directly.");
 
-        var keyText = Unquote(rawIndex.Trim());
-        var isQuoted = rawIndex.Trim().Length >= 2
-            && ((rawIndex.Trim()[0] == '"' && rawIndex.Trim()[^1] == '"')
-                || (rawIndex.Trim()[0] == '\'' && rawIndex.Trim()[^1] == '\''));
+        var trimmed = rawIndex.Trim();
+        var keyText = Unquote(trimmed);
+        var isQuoted = trimmed.Length >= 2
+            && ((trimmed[0] == '"' && trimmed[^1] == '"')
+                || (trimmed[0] == '\'' && trimmed[^1] == '\''));
+
+        if (isQuoted)
+            return ApplyIndex(current, (object?)keyText, roots, fullPath, rawIndex);
+
+        if (long.TryParse(keyText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLong))
+        {
+            object numKey = parsedLong is >= int.MinValue and <= int.MaxValue ? (int)parsedLong : parsedLong;
+            return ApplyIndex(current, numKey, roots, fullPath, rawIndex);
+        }
+
+        return ApplyIndex(current, (object?)keyText, roots, fullPath, rawIndex);
+    }
+
+    internal static object? ApplyIndex(
+        object current,
+        object? indexValue,
+        LiveInspectRootResolver? roots = null,
+        string? fullPath = null,
+        string? rawIndex = null)
+    {
+        if (current is StaticTypeTarget)
+            throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Cannot index a static type directly.");
+
+        if (indexValue is null)
+            throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Index cannot be null.");
+
+        var isStringKey = indexValue is string;
+        var keyText = indexValue as string ?? Convert.ToString(indexValue, CultureInfo.InvariantCulture) ?? string.Empty;
+        var displayIndex = rawIndex ?? keyText;
 
         if (current is IDictionary dict)
         {
-            if (!isQuoted && int.TryParse(keyText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var intKey) && dict.Contains(intKey))
+            if (isStringKey)
+            {
+                if (dict.Contains(keyText))
+                    return dict[keyText];
+
+                foreach (DictionaryEntry entry in dict)
+                {
+                    if (entry.Key is string entryKey && string.Equals(entryKey, keyText, StringComparison.OrdinalIgnoreCase))
+                        return entry.Value;
+                }
+
+                foreach (DictionaryEntry entry in dict)
+                {
+                    if (entry.Key is not null
+                        && entry.Key is not (byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal)
+                        && string.Equals(entry.Key.ToString(), keyText, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return entry.Value;
+                    }
+                }
+
+                throw new LinkTransportException(LinkErrorCodes.InvalidParams, $"Dictionary key '{keyText}' not found.");
+            }
+
+            if (dict.Contains(indexValue))
+                return dict[indexValue];
+
+            if (TryGetIntegerIndex(indexValue, out var intKey) && dict.Contains(intKey))
                 return dict[intKey];
+
+            if (indexValue is int i32 && dict.Contains((long)i32))
+                return dict[(long)i32];
 
             if (dict.Contains(keyText))
                 return dict[keyText];
@@ -644,7 +744,7 @@ public static class LiveObjectInspector
             throw new LinkTransportException(LinkErrorCodes.InvalidParams, $"Dictionary key '{keyText}' not found.");
         }
 
-        if (!isQuoted && int.TryParse(keyText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+        if (!isStringKey && TryGetIntegerIndex(indexValue, out var index))
         {
             if (current is IList list)
             {
@@ -682,8 +782,42 @@ public static class LiveObjectInspector
 
         throw new LinkTransportException(
             LinkErrorCodes.InvalidParams,
-            $"Cannot index '{LiveTypeResolver.FormatTypeName(current.GetType())}' with '[{rawIndex}]'"
+            $"Cannot index '{LiveTypeResolver.FormatTypeName(current.GetType())}' with '[{displayIndex}]'"
             + (fullPath is null ? "." : $" while resolving '{fullPath}'."));
+    }
+
+    private static bool TryGetIntegerIndex(object value, out int index)
+    {
+        switch (value)
+        {
+            case int i:
+                index = i;
+                return true;
+            case long l when l is >= int.MinValue and <= int.MaxValue:
+                index = (int)l;
+                return true;
+            case short s:
+                index = s;
+                return true;
+            case byte b:
+                index = b;
+                return true;
+            case sbyte sb:
+                index = sb;
+                return true;
+            case ushort us:
+                index = us;
+                return true;
+            case uint ui when ui <= int.MaxValue:
+                index = (int)ui;
+                return true;
+            case double d when !double.IsNaN(d) && !double.IsInfinity(d) && Math.Floor(d) == d && d is >= int.MinValue and <= int.MaxValue:
+                index = (int)d;
+                return true;
+            default:
+                index = 0;
+                return false;
+        }
     }
 
     internal static bool TryReadInstanceMember(object instance, Type type, string name, out object? value)
@@ -755,8 +889,8 @@ public static class LiveObjectInspector
         BindingFlags flags,
         out object? value)
     {
-        var prop = type.GetProperty(name, flags);
-        if (prop is not null && prop.GetIndexParameters().Length == 0 && prop.GetMethod is not null)
+        var prop = FindProperty(type, name, flags);
+        if (prop is not null)
         {
             try
             {
@@ -771,7 +905,7 @@ public static class LiveObjectInspector
             }
         }
 
-        var field = type.GetField(name, flags);
+        var field = FindField(type, name, flags);
         if (field is not null)
         {
             value = field.GetValue(instance);
@@ -780,6 +914,95 @@ public static class LiveObjectInspector
 
         value = null;
         return false;
+    }
+
+    private static PropertyInfo? FindProperty(Type type, string name, BindingFlags flags)
+    {
+        var ignoreCase = (flags & BindingFlags.IgnoreCase) != 0;
+        var searchFlags = flags & ~BindingFlags.IgnoreCase;
+
+        PropertyInfo? bestExact = null;
+        var bestExactDepth = int.MaxValue;
+        PropertyInfo? bestInsensitive = null;
+        var bestInsensitiveDepth = int.MaxValue;
+
+        foreach (var prop in type.GetProperties(searchFlags))
+        {
+            if (prop.GetIndexParameters().Length != 0 || prop.GetMethod is null)
+                continue;
+
+            var exact = string.Equals(prop.Name, name, StringComparison.Ordinal);
+            if (!exact && (!ignoreCase || !string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            var depth = GetInheritanceDistance(type, prop.DeclaringType);
+            if (exact)
+            {
+                if (bestExact is null || depth < bestExactDepth)
+                {
+                    bestExact = prop;
+                    bestExactDepth = depth;
+                }
+            }
+            else if (bestInsensitive is null || depth < bestInsensitiveDepth)
+            {
+                bestInsensitive = prop;
+                bestInsensitiveDepth = depth;
+            }
+        }
+
+        return bestExact ?? bestInsensitive;
+    }
+
+    private static FieldInfo? FindField(Type type, string name, BindingFlags flags)
+    {
+        var ignoreCase = (flags & BindingFlags.IgnoreCase) != 0;
+        var searchFlags = flags & ~BindingFlags.IgnoreCase;
+
+        FieldInfo? bestExact = null;
+        var bestExactDepth = int.MaxValue;
+        FieldInfo? bestInsensitive = null;
+        var bestInsensitiveDepth = int.MaxValue;
+
+        foreach (var field in type.GetFields(searchFlags))
+        {
+            var exact = string.Equals(field.Name, name, StringComparison.Ordinal);
+            if (!exact && (!ignoreCase || !string.Equals(field.Name, name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            var depth = GetInheritanceDistance(type, field.DeclaringType);
+            if (exact)
+            {
+                if (bestExact is null || depth < bestExactDepth)
+                {
+                    bestExact = field;
+                    bestExactDepth = depth;
+                }
+            }
+            else if (bestInsensitive is null || depth < bestInsensitiveDepth)
+            {
+                bestInsensitive = field;
+                bestInsensitiveDepth = depth;
+            }
+        }
+
+        return bestExact ?? bestInsensitive;
+    }
+
+    private static int GetInheritanceDistance(Type derived, Type? declaringType)
+    {
+        if (declaringType is null)
+            return int.MaxValue;
+
+        var distance = 0;
+        for (var t = derived; t is not null; t = t.BaseType)
+        {
+            if (t == declaringType)
+                return distance;
+            distance++;
+        }
+
+        return int.MaxValue;
     }
 
     private static bool TryResolveNamedCollectionElement(object current, string key, out object? value)
@@ -962,7 +1185,18 @@ public static class LiveObjectInspector
 
     private static JsonNode SerializeDictionary(IDictionary dict, int depth, TraversalState state)
     {
-        var total = dict.Count;
+        int total;
+        try
+        {
+            total = dict.Count;
+        }
+        catch (Exception ex)
+        {
+            var err = $"<error:{ex.GetType().Name}>";
+            state.EstimatedBytes += err.Length + 4;
+            return JsonValue.Create(err)!;
+        }
+
         if (depth >= state.Options.MaxDepth)
         {
             if (total > 0)
@@ -978,21 +1212,43 @@ public static class LiveObjectInspector
         var obj = new JsonObject();
         var taken = 0;
 
-        foreach (DictionaryEntry entry in dict)
+        try
         {
-            if (taken >= state.Options.MaxItems)
-                break;
+            foreach (DictionaryEntry entry in dict)
+            {
+                if (taken >= state.Options.MaxItems)
+                    break;
 
-            var key = entry.Key?.ToString() ?? "<null>";
-            if (key.Length > 64)
-                key = key[..64] + "...";
+                string key;
+                try
+                {
+                    key = entry.Key?.ToString() ?? "<null>";
+                }
+                catch (Exception ex)
+                {
+                    key = $"<error:{ex.GetType().Name}>";
+                }
 
-            if (obj.ContainsKey(key))
-                key = $"{key}#{taken}";
+                if (key.Length > 64)
+                    key = key[..64] + "...";
 
-            state.EstimatedBytes += key.Length + 4;
-            obj[key] = SerializeValue(entry.Value, depth + 1, state);
-            taken++;
+                if (obj.ContainsKey(key))
+                    key = $"{key}#{taken}";
+
+                state.EstimatedBytes += key.Length + 4;
+                obj[key] = SerializeValue(entry.Value, depth + 1, state);
+                taken++;
+            }
+        }
+        catch (Exception ex)
+        {
+            var err = $"<error:{ex.GetType().Name}>";
+            state.EstimatedBytes += err.Length + 4;
+            if (taken == 0)
+                return JsonValue.Create(err)!;
+
+            obj["$error"] = err;
+            return obj;
         }
 
         var omitted = Math.Max(0, total - taken);
@@ -1008,7 +1264,20 @@ public static class LiveObjectInspector
 
     private static JsonNode SerializeEnumerable(IEnumerable enumerable, Type runtimeType, int depth, TraversalState state)
     {
-        var knownCount = enumerable is ICollection col ? col.Count : (int?)null;
+        int? knownCount = null;
+        if (enumerable is ICollection col)
+        {
+            try
+            {
+                knownCount = col.Count;
+            }
+            catch (Exception ex)
+            {
+                var err = $"<error:{ex.GetType().Name}>";
+                state.EstimatedBytes += err.Length + 4;
+                return JsonValue.Create(err)!;
+            }
+        }
 
         if (depth >= state.Options.MaxDepth)
         {
@@ -1028,23 +1297,40 @@ public static class LiveObjectInspector
         var scanLimit = state.Options.MaxItems + MaxCountScan;
         var hitScanCap = false;
 
-        foreach (var item in enumerable)
+        try
         {
-            seen++;
-            if (items.Count < state.Options.MaxItems)
+            foreach (var item in enumerable)
             {
-                items.Add(SerializeValue(item, depth + 1, state));
+                seen++;
+                if (items.Count < state.Options.MaxItems)
+                {
+                    items.Add(SerializeValue(item, depth + 1, state));
+                }
+                else if (knownCount.HasValue)
+                {
+                    seen = knownCount.Value;
+                    break;
+                }
+                else if (seen >= scanLimit)
+                {
+                    hitScanCap = true;
+                    break;
+                }
             }
-            else if (knownCount.HasValue)
+        }
+        catch (Exception ex)
+        {
+            var err = $"<error:{ex.GetType().Name}>";
+            state.EstimatedBytes += err.Length + 4;
+            if (items.Count == 0)
+                return JsonValue.Create(err)!;
+
+            return new JsonObject
             {
-                seen = knownCount.Value;
-                break;
-            }
-            else if (seen >= scanLimit)
-            {
-                hitScanCap = true;
-                break;
-            }
+                ["$type"] = LiveTypeResolver.FormatTypeName(runtimeType),
+                ["$error"] = err,
+                ["$items"] = items,
+            };
         }
 
         var total = knownCount ?? seen;
@@ -1513,13 +1799,18 @@ public static class LiveExpressionEvaluator
 
     private static readonly string[] BlockedNamespacePrefixes =
     [
+        "System.Diagnostics",
         "System.IO",
+        "System.Linq.Expressions",
         "System.Net",
         "System.Reflection",
+        "System.Runtime.CompilerServices",
         "System.Runtime.InteropServices",
         "System.Runtime.Loader",
         "System.Security",
         "System.Threading",
+        "Microsoft.Win32",
+        "UnityEngine.SceneManagement",
         "HarmonyLib",
     ];
 
@@ -1533,6 +1824,14 @@ public static class LiveExpressionEvaluator
         "System.Type",
         "UnityEngine.Application",
         "UnityEngine.Object",
+        "UnityEngine.PlayerPrefs",
+        "UnityEngine.Resources",
+    };
+
+    private static readonly HashSet<string> DisallowedMethodNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GetType",
+        "GetUniqueLoadID",
     };
 
     private static readonly string[] DisallowedMethodPrefixes =
@@ -1545,7 +1844,8 @@ public static class LiveExpressionEvaluator
         "Enqueue", "Dequeue", "Swap", "Sort", "Reverse", "Resize", "Dispose", "Quit",
         "Exit", "Send", "Post", "Put", "Download", "Upload", "Mutate", "Increment",
         "Decrement", "Modify", "Update", "Change", "Assign", "Draft", "Undraft", "Pause",
-        "Unpause", "Tick", "GetOrCreate", "GetAndRemove", "GetNext",
+        "Unpause", "Tick", "GetOrCreate", "GetOrAdd", "GetOrGenerate", "FindOrCreate",
+        "GetAndRemove", "GetNext",
     ];
 
     private static readonly string[] AllowedReadOnlyMethodPrefixes =
@@ -1580,6 +1880,7 @@ public static class LiveExpressionEvaluator
 
         var evalCtx = new EvalContext(roots, sw, normalized.TimeoutMs);
         var rawResult = EvaluateNode(ast, evalCtx, scope: null);
+        CheckNotBlocked(rawResult);
         sw.Stop();
 
         var typeName = rawResult switch
@@ -1600,11 +1901,60 @@ public static class LiveExpressionEvaluator
         return LiveObjectInspector.BuildBoundedResult(envelope, "value", rawResult, inspectOpts);
     }
 
-    internal static bool IsBlockedType(Type? type)
+    internal static bool IsBlockedType(Type? type) =>
+        type is not null && IsBlockedTypeCore(type, visited: null);
+
+    private static bool IsBlockedTypeCore(Type type, HashSet<Type>? visited)
     {
-        if (type is null)
+        while (type.HasElementType && type.GetElementType() is { } elem)
+            type = elem;
+
+        if (visited is not null && !visited.Add(type))
             return false;
 
+        if (typeof(Type).IsAssignableFrom(type) || typeof(Delegate).IsAssignableFrom(type))
+            return true;
+
+        if (IsTypeDirectlyBlocked(type))
+            return true;
+
+        if (type.IsGenericType)
+        {
+            var def = type.GetGenericTypeDefinition();
+            if (def != type && IsTypeDirectlyBlocked(def))
+                return true;
+        }
+
+        if (type.DeclaringType is { } declaring)
+        {
+            visited ??= [type];
+            if (IsBlockedTypeCore(declaring, visited))
+                return true;
+        }
+
+        var genericArgs = type.GenericTypeArguments;
+        if (genericArgs.Length > 0)
+        {
+            visited ??= [type];
+            foreach (var arg in genericArgs)
+            {
+                if (IsBlockedTypeCore(arg, visited))
+                    return true;
+            }
+        }
+
+        for (var baseType = type.BaseType; baseType is not null && baseType != typeof(object) && baseType != typeof(ValueType); baseType = baseType.BaseType)
+        {
+            visited ??= [type];
+            if (IsBlockedTypeCore(baseType, visited))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTypeDirectlyBlocked(Type type)
+    {
         var fullName = type.FullName ?? type.Name;
         if (BlockedTypeFullNames.Contains(fullName))
             return true;
@@ -1634,11 +1984,25 @@ public static class LiveExpressionEvaluator
                 $"Unsafe or blocked type '{LiveTypeResolver.FormatTypeName(method.DeclaringType)}' is not allowed in read-only eval.");
         }
 
+        if (DisallowedMethodNames.Contains(method.Name))
+        {
+            throw new LinkTransportException(
+                LinkErrorCodes.InvalidParams,
+                $"Method '{method.Name}' is not allowed in read-only eval.");
+        }
+
         if (method.ReturnType == typeof(void))
         {
             throw new LinkTransportException(
                 LinkErrorCodes.InvalidParams,
                 $"Method '{method.Name}' returns void and is not allowed in read-only eval.");
+        }
+
+        if (IsBlockedType(method.ReturnType))
+        {
+            throw new LinkTransportException(
+                LinkErrorCodes.InvalidParams,
+                $"Method '{method.Name}' returns blocked type '{LiveTypeResolver.FormatTypeName(method.ReturnType)}' and is not allowed in read-only eval.");
         }
 
         var parameters = method.GetParameters();
@@ -2331,10 +2695,18 @@ public static class LiveExpressionEvaluator
 
             case IdentNode ident:
                 if (scope is not null && scope.TryLookup(ident.Name, out var scopedValue))
+                {
+                    CheckNotBlocked(scopedValue);
                     return scopedValue;
+                }
 
                 if (scope?.Value is not null)
-                    return LiveObjectInspector.ReadMember(scope.Value, ident.Name, ctx.Roots);
+                {
+                    CheckNotBlocked(scope.Value);
+                    var implicitResult = LiveObjectInspector.ReadMember(scope.Value, ident.Name, ctx.Roots);
+                    CheckNotBlocked(implicitResult);
+                    return implicitResult;
+                }
 
                 throw new LinkTransportException(
                     LinkErrorCodes.InvalidParams,
@@ -2383,6 +2755,7 @@ public static class LiveExpressionEvaluator
                             $"Cannot select component '{comp.TypeName}' on null.");
                     }
 
+                    CheckNotBlocked(target);
                     var result = LiveObjectInspector.ResolveComponent(target, comp.TypeName, ctx.Roots);
                     CheckNotBlocked(result);
                     return result;
@@ -2394,9 +2767,18 @@ public static class LiveExpressionEvaluator
                     if (target is null)
                         throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Cannot index null.");
 
-                    var indexVal = idx.IndexExpr is IdentNode identIdx && (scope is null || !scope.TryLookup(identIdx.Name, out _))
-                        ? identIdx.Name
-                        : EvaluateNode(idx.IndexExpr, ctx, scope)?.ToString() ?? string.Empty;
+                    CheckNotBlocked(target);
+
+                    object? indexVal;
+                    if (idx.IndexExpr is IdentNode identIdx && (scope is null || !scope.TryLookup(identIdx.Name, out _)))
+                    {
+                        indexVal = identIdx.Name;
+                    }
+                    else
+                    {
+                        indexVal = EvaluateNode(idx.IndexExpr, ctx, scope);
+                        CheckNotBlocked(indexVal);
+                    }
 
                     var result = LiveObjectInspector.ApplyIndex(target, indexVal, ctx.Roots);
                     CheckNotBlocked(result);
@@ -2488,6 +2870,7 @@ public static class LiveExpressionEvaluator
         if (target is IEnumerable enumerable and not string
             && TryEvaluateCollectionOperator(enumerable, call.MethodName, call.Args, ctx, scope, out var opResult))
         {
+            CheckNotBlocked(opResult);
             return opResult;
         }
 
@@ -2636,6 +3019,7 @@ public static class LiveExpressionEvaluator
                         {
                             if (pred is null || ToBool(EvaluateNode(pred.Body, ctx, new EvalScope(pred.ParamName, item, scope))))
                             {
+                                CheckNotBlocked(item);
                                 result = item;
                                 return true;
                             }
@@ -2672,6 +3056,7 @@ public static class LiveExpressionEvaluator
 
                         if (found || allowDefault)
                         {
+                            CheckNotBlocked(last);
                             result = last;
                             return true;
                         }
@@ -2689,7 +3074,10 @@ public static class LiveExpressionEvaluator
                     foreach (var item in IterateBounded(enumerable, ctx))
                     {
                         if (ToBool(EvaluateNode(pred.Body, ctx, new EvalScope(pred.ParamName, item, scope))))
+                        {
+                            CheckNotBlocked(item);
                             matched.Add(item);
+                        }
                     }
                     result = matched;
                     return true;
@@ -2702,7 +3090,11 @@ public static class LiveExpressionEvaluator
                     var proj = ExpectLambda(args[0], "Select");
                     var projected = new List<object?>();
                     foreach (var item in IterateBounded(enumerable, ctx))
-                        projected.Add(EvaluateNode(proj.Body, ctx, new EvalScope(proj.ParamName, item, scope)));
+                    {
+                        var projectedItem = EvaluateNode(proj.Body, ctx, new EvalScope(proj.ParamName, item, scope));
+                        CheckNotBlocked(projectedItem);
+                        projected.Add(projectedItem);
+                    }
                     result = projected;
                     return true;
                 }
@@ -2711,12 +3103,13 @@ public static class LiveExpressionEvaluator
             case "take":
                 if (args.Count == 1)
                 {
-                    var count = Convert.ToInt32(EvaluateNode(args[0], ctx, scope), CultureInfo.InvariantCulture);
+                    var count = EvaluateIntArg(args[0], "Take", ctx, scope);
                     var taken = new List<object?>();
                     if (count > 0)
                     {
                         foreach (var item in IterateBounded(enumerable, ctx))
                         {
+                            CheckNotBlocked(item);
                             taken.Add(item);
                             if (taken.Count >= count)
                                 break;
@@ -2730,13 +3123,16 @@ public static class LiveExpressionEvaluator
             case "skip":
                 if (args.Count == 1)
                 {
-                    var count = Math.Max(0, Convert.ToInt32(EvaluateNode(args[0], ctx, scope), CultureInfo.InvariantCulture));
+                    var count = Math.Max(0, EvaluateIntArg(args[0], "Skip", ctx, scope));
                     var remaining = new List<object?>();
                     var i = 0;
                     foreach (var item in IterateBounded(enumerable, ctx))
                     {
                         if (i++ >= count)
+                        {
+                            CheckNotBlocked(item);
                             remaining.Add(item);
+                        }
                     }
                     result = remaining;
                     return true;
@@ -2803,12 +3199,32 @@ public static class LiveExpressionEvaluator
         return new LambdaNode("_", node);
     }
 
+    private static int EvaluateIntArg(ExprNode arg, string opName, EvalContext ctx, EvalScope? scope)
+    {
+        var raw = EvaluateNode(arg, ctx, scope);
+        if (raw is null)
+        {
+            throw new LinkTransportException(
+                LinkErrorCodes.InvalidParams,
+                $"'{opName}' requires an integer argument (got null).");
+        }
+
+        try
+        {
+            return Convert.ToInt32(raw, CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+        {
+            throw new LinkTransportException(
+                LinkErrorCodes.InvalidParams,
+                $"'{opName}' requires an integer argument (got '{raw}'): {ex.Message}");
+        }
+    }
+
     private static MethodInfo? FindMatchingMethod(Type type, string name, object?[] args, bool isStatic)
     {
-        var flags = (isStatic ? BindingFlags.Static : BindingFlags.Instance)
-            | BindingFlags.Public
-            | BindingFlags.NonPublic
-            | BindingFlags.FlattenHierarchy;
+        var flags = (isStatic ? BindingFlags.Static | BindingFlags.FlattenHierarchy : BindingFlags.Instance)
+            | BindingFlags.Public;
 
         MethodInfo? fallbackCaseInsensitive = null;
         foreach (var m in type.GetMethods(flags))

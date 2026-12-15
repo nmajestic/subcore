@@ -96,7 +96,7 @@ public static class ModLintFixer
         XDocument doc;
         try
         {
-            doc = XDocument.Load(aboutPath);
+            doc = LoadXml(aboutPath);
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -235,7 +235,7 @@ public static class ModLintFixer
         {
             try
             {
-                doc = XDocument.Load(targetPath);
+                doc = LoadXml(targetPath);
                 rootEl = doc.Root ?? new XElement("LanguageData");
                 if (doc.Root is null)
                     doc.Add(rootEl);
@@ -292,7 +292,7 @@ public static class ModLintFixer
         XDocument doc;
         try
         {
-            doc = XDocument.Load(loadFoldersPath);
+            doc = LoadXml(loadFoldersPath);
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -398,7 +398,7 @@ public static class ModLintFixer
             {
                 try
                 {
-                    var doc = XDocument.Load(xml);
+                    var doc = LoadXml(xml);
                     if (doc.Root is null)
                         continue;
 
@@ -440,6 +440,17 @@ public static class ModLintFixer
         }
     }
 
+    private static XDocument LoadXml(string path)
+    {
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+        };
+        using var reader = XmlReader.Create(path, settings);
+        return XDocument.Load(reader);
+    }
+
     private static void SaveXml(string path, XDocument doc)
     {
         var settings = new XmlWriterSettings
@@ -461,6 +472,25 @@ public static class ModLintFixer
         if (!content.EndsWith('\n'))
             content += "\n";
 
-        File.WriteAllText(path, content, Utf8NoBom);
+        var tempPath = $"{path}.tmp.{Guid.NewGuid():N}";
+        try
+        {
+            File.WriteAllText(tempPath, content, Utf8NoBom);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of temp file.
+            }
+
+            throw;
+        }
     }
 }

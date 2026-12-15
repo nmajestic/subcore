@@ -26,18 +26,21 @@ public sealed class LogTool(HostEnvironment host)
         {
             if (!string.IsNullOrWhiteSpace(save_file))
             {
+                var cfg = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                var paths = new PathResolver(host, cfg, new PathOverrides());
+                var resolvedSavePath = ValidateSaveFilePath(save_file, host, paths);
+
                 string? gameDir = null;
                 try
                 {
-                    var cfg = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-                    gameDir = new PathResolver(host, cfg, new PathOverrides()).GameDir().Path;
+                    gameDir = paths.GameDir().Path;
                 }
                 catch (SubcoreException)
                 {
                 }
 
                 return SaveMcpAdapter.InspectJson(
-                    host.FullPath(save_file.Trim(), Environment.CurrentDirectory),
+                    resolvedSavePath,
                     mod,
                     limit: null,
                     gameDir: gameDir);
@@ -75,5 +78,87 @@ public sealed class LogTool(HostEnvironment host)
         {
             return McpErrors.Fail("log", e.Message, "loop");
         }
+    }
+
+    private static string ValidateSaveFilePath(string saveFile, HostEnvironment host, PathResolver paths)
+    {
+        var fullPath = host.FullPath(saveFile.Trim(), Environment.CurrentDirectory);
+        var canonicalPath = ResolveRealPath(fullPath);
+
+        if (!HasSaveExtension(fullPath) || !HasSaveExtension(canonicalPath))
+            throw new SubcoreException("save_file must point to a .rws or .rws.old RimWorld save file.");
+
+        var allowOutside = string.Equals(
+            host.Variable("SUBCORE_ALLOW_OUTSIDE_PROJECTS")
+                ?? Environment.GetEnvironmentVariable("SUBCORE_ALLOW_OUTSIDE_PROJECTS"),
+            "1",
+            StringComparison.Ordinal);
+
+        if (!allowOutside)
+        {
+            var allowedRoots = new List<string>();
+            try
+            {
+                allowedRoots.Add(paths.ProjectsDir().Path);
+            }
+            catch (SubcoreException)
+            {
+            }
+
+            allowedRoots.Add(PlatformPaths.RimWorldSavesDir(host));
+            allowedRoots.Add(host.SubcoreCacheDir);
+
+            var insideAllowedRoot = allowedRoots.Any(root =>
+                ProjectsBoundary.IsInsideRoot(canonicalPath, ResolveRealPath(root)));
+            if (!insideAllowedRoot)
+            {
+                throw new SubcoreException(
+                    $"Refusing to inspect save_file outside allowed roots ({string.Join(", ", allowedRoots)}): '{fullPath}'. Place the save under your projects folder, RimWorld Saves directory, or Subcore cache, or set SUBCORE_ALLOW_OUTSIDE_PROJECTS=1.");
+            }
+        }
+
+        return canonicalPath;
+    }
+
+    private static bool HasSaveExtension(string path) =>
+        path.EndsWith(".rws", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".rws.old", StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveRealPath(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var root = Path.GetPathRoot(full);
+        if (string.IsNullOrEmpty(root))
+            return full;
+
+        var relative = full[root.Length..];
+        var parts = relative.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        var current = root;
+        foreach (var part in parts)
+        {
+            current = Path.Combine(current, part);
+            if (File.Exists(current))
+            {
+                var target = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                if (!string.IsNullOrEmpty(target))
+                    current = Path.GetFullPath(target);
+            }
+            else if (Directory.Exists(current))
+            {
+                var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                if (!string.IsNullOrEmpty(target))
+                    current = Path.GetFullPath(target);
+            }
+            else if (new FileInfo(current).LinkTarget is { Length: > 0 } danglingTarget)
+            {
+                var baseDir = Path.GetDirectoryName(current) ?? root;
+                current = Path.GetFullPath(danglingTarget, baseDir);
+            }
+        }
+
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(current));
     }
 }

@@ -20,8 +20,7 @@ public class ModAdoptTests
     [TearDown]
     public void TearDown()
     {
-        if (Directory.Exists(_root))
-            Directory.Delete(_root, recursive: true);
+        DeleteDirectory(_root);
     }
 
     [Test]
@@ -272,5 +271,37 @@ public class ModAdoptTests
         process.WaitForExit();
         Assert.That(process.ExitCode, Is.EqualTo(0), $"git {string.Join(' ', args)} failed: {stderr}");
         return stdout.Trim();
+    }
+
+    private static void DeleteDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                File.SetAttributes(entry, FileAttributes.Normal);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        try
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 }

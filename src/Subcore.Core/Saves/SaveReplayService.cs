@@ -166,84 +166,108 @@ public sealed class SaveReplayService
                 Error: $"Cannot replay save: {missingLocalMods.Count} mod(s) are not installed locally ({preview}{suffix}).");
         }
 
-        // Prepare isolated TestProfile (writes ONLY under $XDG_CACHE_HOME/subcore/profiles/<profile>).
-        var savesDir = Directory.CreateDirectory(Path.Combine(profile.DataFolder, "Saves")).FullName;
-        var copiedSavePath = Path.Combine(savesDir, $"{saveName}.rws");
+        ProfileLock? heldLock = profile.TryLock();
+        if (heldLock is null)
+            throw new SubcoreException($"Replay profile '{profile.Name}' ({profile.Root}) is already in use.");
 
-        profile.Write(activeModIds, knownExpansions, game.Version);
-        File.Copy(metadata.SavePath, copiedSavePath, overwrite: true);
-
-        var primaryMod = logMods
-            .LastOrDefault(m =>
-                !m.PackageId.StartsWith("ludeon.rimworld", StringComparison.OrdinalIgnoreCase)
-                && !m.PackageId.Equals(LinkMarkers.PackageId, StringComparison.OrdinalIgnoreCase))
-            ?.PackageId ?? "ludeon.rimworld";
-
-        new TestRun(primaryMod, logMods).Save(profile);
-
-        if (options.DryRun)
+        try
         {
+            // Prepare isolated TestProfile (writes ONLY under SubcoreCacheDir/profiles/<profile>).
+            var savesDir = Directory.CreateDirectory(Path.Combine(profile.DataFolder, "Saves")).FullName;
+            var copiedSavePath = Path.Combine(savesDir, $"{saveName}.rws");
+
+            profile.Write(activeModIds, knownExpansions, game.Version);
+            File.Copy(metadata.SavePath, copiedSavePath, overwrite: true);
+
+            var primaryMod = logMods
+                .LastOrDefault(m =>
+                    !m.PackageId.StartsWith("ludeon.rimworld", StringComparison.OrdinalIgnoreCase)
+                    && !m.PackageId.Equals(LinkMarkers.PackageId, StringComparison.OrdinalIgnoreCase))
+                ?.PackageId ?? "ludeon.rimworld";
+
+            new TestRun(primaryMod, logMods).Save(profile);
+
+            if (options.DryRun)
+            {
+                return new SaveReplayReport(
+                    Ok: true,
+                    SavePath: metadata.SavePath,
+                    ProfileName: profile.Name,
+                    ProfileRoot: profile.Root,
+                    CopiedSavePath: copiedSavePath,
+                    SaveName: saveName,
+                    DryRun: true,
+                    ActiveMods: activeModIds,
+                    MissingLocalMods: [],
+                    LaunchArgs: launchArgs,
+                    TicksRequested: options.Ticks,
+                    TicksAdvanced: 0,
+                    RunState: "dry_run",
+                    ErrorCount: 0,
+                    WarningCount: 0,
+                    Errors: [],
+                    Warnings: [],
+                    LeftOutCount: 0,
+                    ReplayWarnings: replayWarnings,
+                    Error: null);
+            }
+
+            var request = new SaveReplayLaunchRequest(
+                profile,
+                game,
+                saveName,
+                copiedSavePath,
+                activeModIds,
+                logMods,
+                launchArgs,
+                options);
+
+            SaveReplayLaunchOutcome outcome;
+            if (_launcher is DefaultSaveReplayLauncher defaultLauncher)
+            {
+                var transferLock = heldLock;
+                heldLock = null;
+                outcome = await defaultLauncher.RunWithLockAsync(request, transferLock, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                heldLock.Dispose();
+                heldLock = null;
+                outcome = await _launcher.RunAsync(request, ct).ConfigureAwait(false);
+            }
+
+            replayWarnings.AddRange(outcome.Warnings);
+
+            var (errors, warnings, totalErrors, totalWarnings, leftOut, runState) = ScrubLogSummary(outcome.LogSummary, limit);
+            var crashed = outcome.LogSummary?.State == Logs.RunState.Crashed;
+            var ok = outcome.Error is null && !crashed && totalErrors == 0;
+
             return new SaveReplayReport(
-                Ok: true,
+                Ok: ok,
                 SavePath: metadata.SavePath,
                 ProfileName: profile.Name,
                 ProfileRoot: profile.Root,
                 CopiedSavePath: copiedSavePath,
                 SaveName: saveName,
-                DryRun: true,
+                DryRun: false,
                 ActiveMods: activeModIds,
                 MissingLocalMods: [],
                 LaunchArgs: launchArgs,
                 TicksRequested: options.Ticks,
-                TicksAdvanced: 0,
-                RunState: "dry_run",
-                ErrorCount: 0,
-                WarningCount: 0,
-                Errors: [],
-                Warnings: [],
-                LeftOutCount: 0,
+                TicksAdvanced: outcome.TicksAdvanced,
+                RunState: runState,
+                ErrorCount: totalErrors,
+                WarningCount: totalWarnings,
+                Errors: errors,
+                Warnings: warnings,
+                LeftOutCount: leftOut,
                 ReplayWarnings: replayWarnings,
-                Error: null);
+                Error: outcome.Error);
         }
-
-        var request = new SaveReplayLaunchRequest(
-            profile,
-            game,
-            saveName,
-            copiedSavePath,
-            activeModIds,
-            logMods,
-            launchArgs,
-            options);
-
-        var outcome = await _launcher.RunAsync(request, ct).ConfigureAwait(false);
-        replayWarnings.AddRange(outcome.Warnings);
-
-        var (errors, warnings, totalErrors, totalWarnings, leftOut, runState) = ScrubLogSummary(outcome.LogSummary, limit);
-        var crashed = outcome.LogSummary?.State == Logs.RunState.Crashed;
-        var ok = outcome.Error is null && !crashed && totalErrors == 0;
-
-        return new SaveReplayReport(
-            Ok: ok,
-            SavePath: metadata.SavePath,
-            ProfileName: profile.Name,
-            ProfileRoot: profile.Root,
-            CopiedSavePath: copiedSavePath,
-            SaveName: saveName,
-            DryRun: false,
-            ActiveMods: activeModIds,
-            MissingLocalMods: [],
-            LaunchArgs: launchArgs,
-            TicksRequested: options.Ticks,
-            TicksAdvanced: outcome.TicksAdvanced,
-            RunState: runState,
-            ErrorCount: totalErrors,
-            WarningCount: totalWarnings,
-            Errors: errors,
-            Warnings: warnings,
-            LeftOutCount: leftOut,
-            ReplayWarnings: replayWarnings,
-            Error: outcome.Error);
+        finally
+        {
+            heldLock?.Dispose();
+        }
     }
 
     /// <summary>Builds RimWorld launch arguments for save replay (explicitly omitting <c>-quicktest</c>).</summary>
@@ -382,105 +406,123 @@ public sealed class SaveReplayService
         private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
         private readonly RuntimeSessionStore _session = new(host);
 
-        public async Task<SaveReplayLaunchOutcome> RunAsync(SaveReplayLaunchRequest request, CancellationToken ct)
+        public Task<SaveReplayLaunchOutcome> RunAsync(SaveReplayLaunchRequest request, CancellationToken ct)
+        {
+            var held = request.Profile.TryLock()
+                ?? throw new SubcoreException(
+                    $"Replay profile '{request.Profile.Name}' ({request.Profile.Root}) is already in use.");
+            return RunWithLockAsync(request, held, ct);
+        }
+
+        public async Task<SaveReplayLaunchOutcome> RunWithLockAsync(
+            SaveReplayLaunchRequest request,
+            ProfileLock held,
+            CancellationToken ct)
         {
             var profile = request.Profile;
             var warnings = new List<string>();
             var socketPath = LinkSocketPaths.CreateSocketPath(host, profile.Name);
-            int pid;
+            int? startedPid = null;
             var before = DateTimeOffset.UtcNow;
-
-            using (var held = profile.TryLock())
-            {
-                if (held is null)
-                    throw new SubcoreException($"Replay profile '{profile.Name}' ({profile.Root}) is already in use.");
-
-                pid = held.Start(
-                    Path.Combine(request.Game.Dir, "RimWorld"),
-                    request.LaunchArgs,
-                    request.Game.Dir,
-                    new Dictionary<string, string>
-                    {
-                        [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled,
-                        [LinkMarkers.SocketEnvironmentVariable] = socketPath,
-                    });
-
-                var primaryMod = request.LogMods.LastOrDefault()?.PackageId ?? "ludeon.rimworld";
-                _session.RecordGameStarted(profile, pid, primaryMod, modRoot: null, socketPath);
-            }
 
             LinkClient? linkClient = null;
             var ticksAdvanced = 0;
             string? error = null;
+            LogSummary? logSummary = null;
 
             try
             {
-                linkClient = await WaitForSaveLoadedAsync(profile, pid, socketPath, before, request, ct).ConfigureAwait(false);
-
-                if (request.Options.Ticks > 0)
+                using (held)
                 {
-                    if (linkClient is null)
-                    {
-                        warnings.Add($"Could not advance {request.Options.Ticks} tick(s): Subcore Link socket was not connected.");
-                    }
-                    else
-                    {
-                        var result = await linkClient.CallAsync(
-                            LinkMethods.ActTime,
-                            new { ticks = request.Options.Ticks },
-                            request.Options.Timeout,
-                            ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
 
-                        if (result.ValueKind == JsonValueKind.Object
-                            && result.TryGetProperty("ticks_advanced", out var prop)
-                            && prop.TryGetInt32(out var advanced))
+                    startedPid = held.Start(
+                        GameInstall.ExecutablePath(request.Game.Dir, host),
+                        request.LaunchArgs,
+                        request.Game.Dir,
+                        new Dictionary<string, string>
                         {
-                            ticksAdvanced = advanced;
+                            [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled,
+                            [LinkMarkers.SocketEnvironmentVariable] = socketPath,
+                        });
+
+                    var primaryMod = request.LogMods.LastOrDefault()?.PackageId ?? "ludeon.rimworld";
+                    _session.RecordGameStarted(profile, startedPid.Value, primaryMod, modRoot: null, socketPath);
+                }
+
+                try
+                {
+                    linkClient = await WaitForSaveLoadedAsync(profile, startedPid.Value, socketPath, before, request, ct).ConfigureAwait(false);
+
+                    if (request.Options.Ticks > 0)
+                    {
+                        if (linkClient is null)
+                        {
+                            warnings.Add($"Could not advance {request.Options.Ticks} tick(s): Subcore Link socket was not connected.");
                         }
                         else
                         {
-                            ticksAdvanced = request.Options.Ticks;
+                            var result = await linkClient.CallAsync(
+                                LinkMethods.ActTime,
+                                new { ticks = request.Options.Ticks },
+                                request.Options.Timeout,
+                                ct).ConfigureAwait(false);
+
+                            if (result.ValueKind == JsonValueKind.Object
+                                && result.TryGetProperty("ticks_advanced", out var prop)
+                                && prop.TryGetInt32(out var advanced))
+                            {
+                                ticksAdvanced = advanced;
+                            }
+                            else
+                            {
+                                ticksAdvanced = request.Options.Ticks;
+                            }
                         }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is SubcoreException or IOException or OperationCanceledException)
-            {
-                if (ex is OperationCanceledException && ct.IsCancellationRequested)
-                    throw;
-                error = ex.Message;
-            }
-            finally
-            {
-                if (linkClient is not null)
-                    await linkClient.DisposeAsync().ConfigureAwait(false);
-            }
+                catch (Exception ex) when (ex is SubcoreException or IOException or OperationCanceledException)
+                {
+                    if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                        throw;
+                    error = ex.Message;
+                }
+                finally
+                {
+                    if (linkClient is not null)
+                        await linkClient.DisposeAsync().ConfigureAwait(false);
+                }
 
-            LogSummary? logSummary = null;
-            try
-            {
-                logSummary = RunLog.Open(profile).Read();
-            }
-            catch (SubcoreException ex)
-            {
-                warnings.Add($"Could not read replay log: {ex.Message}");
-            }
-
-            if (!request.Options.KeepOpen)
-            {
                 try
                 {
-                    GameStopper.Stop(profile, pid);
+                    logSummary = RunLog.Open(profile).Read();
                 }
                 catch (SubcoreException ex)
                 {
-                    warnings.Add($"Failed to stop replayed game cleanly: {ex.Message}");
+                    warnings.Add($"Could not read replay log: {ex.Message}");
                 }
+            }
+            finally
+            {
+                if (!request.Options.KeepOpen)
+                {
+                    if (startedPid is { } pid)
+                    {
+                        try
+                        {
+                            GameStopper.Stop(profile, pid);
+                        }
+                        catch (SubcoreException ex)
+                        {
+                            warnings.Add($"Failed to stop replayed game cleanly: {ex.Message}");
+                        }
+                    }
 
-                LinkClient.TryCleanupSocketFile(socketPath);
+                    LinkClient.TryCleanupSocketFile(socketPath);
+                }
             }
 
-            return new SaveReplayLaunchOutcome(pid, ticksAdvanced, logSummary, warnings, error);
+            return new SaveReplayLaunchOutcome(startedPid!.Value, ticksAdvanced, logSummary, warnings, error);
         }
 
         private async Task<LinkClient?> WaitForSaveLoadedAsync(
@@ -498,58 +540,67 @@ public sealed class SaveReplayService
             var mapReadyViaLink = false;
             LinkClient? linkClient = null;
 
-            while (true)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-
-                var running = profile.GamePid == pid;
-                var entries = log.Read(flush: quiet || !running).ToList();
-                quiet = entries.Count == 0;
-
-                if (log.Pid == pid && log.Started >= before)
+                while (true)
                 {
-                    foreach (var entry in entries)
-                    {
-                        if (entry.Time >= log.Started)
-                            progress.Add(entry);
-                    }
-                }
+                    ct.ThrowIfCancellationRequested();
 
-                if (linkClient is null && File.Exists(socketPath))
-                {
-                    try
+                    var running = profile.GamePid == pid;
+                    var entries = log.Read(flush: quiet || !running).ToList();
+                    quiet = entries.Count == 0;
+
+                    if (log.Pid == pid && log.Started >= before)
                     {
-                        linkClient = await LinkClient.ConnectAsync(socketPath, TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-                        linkClient.EventReceived += evt =>
+                        foreach (var entry in entries)
                         {
-                            if (string.Equals(evt.Event, LinkEvents.MapReady, StringComparison.Ordinal))
-                                Volatile.Write(ref mapReadyViaLink, true);
-                        };
+                            if (entry.Time >= log.Started)
+                                progress.Add(entry);
+                        }
                     }
-                    catch (Exception) when (!ct.IsCancellationRequested)
+
+                    if (linkClient is null && File.Exists(socketPath))
                     {
-                        // Socket may not be ready yet; retry on next poll.
+                        try
+                        {
+                            linkClient = await LinkClient.ConnectAsync(socketPath, TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                            linkClient.EventReceived += evt =>
+                            {
+                                if (string.Equals(evt.Event, LinkEvents.MapReady, StringComparison.Ordinal))
+                                    Volatile.Write(ref mapReadyViaLink, true);
+                            };
+                        }
+                        catch (Exception) when (!ct.IsCancellationRequested)
+                        {
+                            // Socket may not be ready yet; retry on next poll.
+                        }
                     }
+
+                    if (progress.Problem is { } problem)
+                        throw new SubcoreException(problem);
+                    if (GameStopper.FindReport(profile) is not null)
+                        throw new SubcoreException("The game crashed while loading the save.");
+                    if (!running)
+                        throw new SubcoreException("The game exited before the save finished loading.");
+
+                    if (progress.ReadyAt is not null || Volatile.Read(ref mapReadyViaLink))
+                        return linkClient;
+
+                    if (stopwatch.Elapsed > request.Options.Timeout)
+                    {
+                        var msg = $"Save replay timed out after {request.Options.Timeout.TotalSeconds:0}s waiting for '{request.SaveName}' to load.";
+                        warn(msg);
+                        throw new SubcoreException(msg);
+                    }
+
+                    await Task.Delay(PollInterval, ct).ConfigureAwait(false);
                 }
-
-                if (progress.Problem is { } problem)
-                    throw new SubcoreException(problem);
-                if (GameStopper.FindReport(profile) is not null)
-                    throw new SubcoreException("The game crashed while loading the save.");
-                if (!running)
-                    throw new SubcoreException("The game exited before the save finished loading.");
-
-                if (progress.ReadyAt is not null || Volatile.Read(ref mapReadyViaLink))
-                    return linkClient;
-
-                if (stopwatch.Elapsed > request.Options.Timeout)
-                {
-                    var msg = $"Save replay timed out after {request.Options.Timeout.TotalSeconds:0}s waiting for '{request.SaveName}' to load.";
-                    warn(msg);
-                    throw new SubcoreException(msg);
-                }
-
-                await Task.Delay(PollInterval, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (linkClient is not null)
+                    await linkClient.DisposeAsync().ConfigureAwait(false);
+                throw;
             }
         }
     }

@@ -104,13 +104,14 @@ public class ModRepoTests
 
         File.SetLastWriteTimeUtc(Path.Combine(_root, "Defs/Things.xml"), DateTime.UnixEpoch.AddYears(40));
         ModPackage.Create(mod, PlayerFiles.List(mod));
+        var second = File.ReadAllBytes(zip);
 
         using var archive = ZipFile.OpenRead(zip);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(Path.GetRelativePath(_root, zip), Is.EqualTo("artifacts/Test.Mod-1.2.0.zip"));
+            Assert.That(Path.GetRelativePath(_root, zip).Replace('\\', '/'), Is.EqualTo("artifacts/Test.Mod-1.2.0.zip"));
             Assert.That(archive.Entries.Select(e => e.FullName), Is.EqualTo(new[] { "Test.Mod/About/About.xml", "Test.Mod/Defs/Things.xml" }));
-            Assert.That(File.ReadAllBytes(zip), Is.EqualTo(first));
+            Assert.That(second, Is.EqualTo(first));
         }
     }
 
@@ -127,7 +128,7 @@ public class ModRepoTests
     }
 
     private IEnumerable<string> Targets() =>
-        ModRepo.Open(_root).BuildTargets().Select(target => Path.GetRelativePath(_root, target)).ToList();
+        ModRepo.Open(_root).BuildTargets().Select(target => Path.GetRelativePath(_root, target).Replace('\\', '/')).ToList();
 
     private void Write(string path, string text = "")
     {

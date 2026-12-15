@@ -1,9 +1,12 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using System.CommandLine;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HarmonyLib;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -12,6 +15,7 @@ using Subcore.Cli.Commands;
 using Subcore.Core.Configuration;
 using Subcore.Core.Link;
 using Subcore.Link;
+using TraceOptions = Subcore.Link.TraceOptions;
 
 namespace Subcore.Tests;
 
@@ -111,11 +115,51 @@ public class LinkInspectTraceTests
         public bool IsHealthy() => !Dead && HitPoints > 50;
         public void Kill() => Dead = true;
         public int MutateState() => ++HitPoints;
+        public int GetOrAddTag() => ++HitPoints;
+        public int GetOrGenerateId() => ++HitPoints;
+        public int FindOrCreateSlot() => ++HitPoints;
+        public string GetUniqueLoadID() => $"Pawn_{thingIDNumber}";
+        private int GetPrivateSecret() => 999;
         public int SetHealth(int value)
         {
             HitPoints = value;
             return HitPoints;
         }
+    }
+
+    private sealed class ThrowingEnumerable : IEnumerable
+    {
+        public IEnumerator GetEnumerator() => throw new ObjectDisposedException("DestroyedThing");
+    }
+
+    private sealed class ThrowingMidEnumerable : IEnumerable
+    {
+        public IEnumerator GetEnumerator()
+        {
+            yield return "first";
+            throw new InvalidOperationException("collection mutated");
+        }
+    }
+
+    private class BaseShadowed
+    {
+        public string Value => "base";
+    }
+
+    private sealed class DerivedShadowed : BaseShadowed
+    {
+        public new string Value => "derived";
+        public string this[int index] => $"idx-{index}";
+    }
+
+    public class BaseStaticHolder
+    {
+        public static string ShadowedProp => "base-static";
+    }
+
+    public sealed class DerivedStaticHolder : BaseStaticHolder
+    {
+        public new static string ShadowedProp => "derived-static";
     }
 
     private sealed class SampleThing
@@ -146,6 +190,17 @@ public class LinkInspectTraceTests
             .ToList();
         public Dictionary<string, int> LargeDict { get; } = Enumerable.Range(0, 40)
             .ToDictionary(i => $"k{i:D2}", i => i);
+        public Dictionary<object, string> MixedKeyDict { get; } = new()
+        {
+            [0] = "int-zero",
+            ["0"] = "str-zero",
+        };
+        public ThrowingEnumerable BrokenList { get; } = new();
+        public ThrowingMidEnumerable BrokenMidList { get; } = new();
+        public DerivedShadowed Shadowed { get; } = new();
+        public List<object> MixedObjects { get; } = [typeof(int), (Action)(() => { })];
+        public Process[] EmptyProcesses { get; } = [];
+        public List<Process> ProcessList { get; } = [];
         public WideObject Wide { get; } = new();
         public CycleNode CyclicRoot { get; }
         public DeepNode DeepRoot { get; }
@@ -176,6 +231,7 @@ public class LinkInspectTraceTests
         public static string StaticTag { get; } = "subcore-static-ok";
         public static int StaticCount = 99;
         public static SampleStaticChild Child { get; } = new("nested-static-value");
+        public static string? NullMember => null;
     }
 
     public sealed class SampleStaticChild(string label)
@@ -204,6 +260,15 @@ public class LinkInspectTraceTests
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static string Overloaded(string s) => s + "!";
+
+        private static int _refSlot = 7;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static ref int GetRefSlot(int add)
+        {
+            _refSlot += add;
+            return ref _refSlot;
+        }
     }
 
     private string _temp = null!;
@@ -381,7 +446,23 @@ public class LinkInspectTraceTests
     [TestCase("map.Pawns.Count(); map.Things.Count()")]
     [TestCase("static:System.IO.File.ReadAllText(\"/etc/passwd\")")]
     [TestCase("static:System.Diagnostics.Process.Start(\"ls\")")]
+    [TestCase("static:System.Diagnostics.Stopwatch.GetTimestamp()")]
+    [TestCase("static:System.Linq.Expressions.Expression.Empty()")]
     [TestCase("static:System.Environment.Exit(0)")]
+    [TestCase("game.GetType()")]
+    [TestCase("pawn:Bob.GetOrAddTag()")]
+    [TestCase("pawn:Bob.GetOrGenerateId()")]
+    [TestCase("pawn:Bob.FindOrCreateSlot()")]
+    [TestCase("pawn:Bob.GetUniqueLoadID()")]
+    [TestCase("pawn:Bob.GetPrivateSecret()")]
+    [TestCase("map.EmptyProcesses")]
+    [TestCase("map.ProcessList")]
+    [TestCase("map.MixedObjects[0]")]
+    [TestCase("map.MixedObjects[1]")]
+    [TestCase("map.MixedObjects.First()")]
+    [TestCase("map.MixedObjects.Where(x => true)")]
+    [TestCase("map.MixedObjects.Select(x => x)")]
+    [TestCase("map.MixedObjects.Take(1)")]
     public void Eval_rejects_mutating_and_unsafe_expressions(string unsafeExpr)
     {
         var bobBefore = (_map.Pawns[0].Dead, _map.Pawns[0].HitPoints, _map.Pawns.Count);
@@ -409,6 +490,127 @@ public class LinkInspectTraceTests
             Assert.That(bytes, Is.LessThanOrEqualTo(1024));
             Assert.That(result.GetProperty("truncated").GetBoolean(), Is.True);
             Assert.That(result.GetProperty("left_out").GetInt32(), Is.GreaterThan(0));
+        }
+    }
+
+    [Test]
+    public void Inspect_handles_null_static_member_throwing_enumerators_and_shadowed_properties()
+    {
+        var nullStatic = LiveObjectInspector.Inspect($"static:{typeof(SampleStaticHolder).FullName}::NullMember", _roots);
+        var nullStaticShort = LiveObjectInspector.Inspect("static:SampleStaticHolder::NullMember", _roots);
+        var brokenList = LiveObjectInspector.Inspect("map.BrokenList", _roots);
+        var brokenMidList = LiveObjectInspector.Inspect("map.BrokenMidList", _roots);
+        var shadowedInstance = LiveObjectInspector.Inspect("map.Shadowed.Value", _roots);
+        var shadowedStatic = LiveObjectInspector.Inspect($"static:{typeof(DerivedStaticHolder).FullName}.ShadowedProp", _roots);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nullStatic.GetProperty("type").GetString(), Is.EqualTo("null"));
+            Assert.That(nullStatic.GetProperty("value").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(nullStaticShort.GetProperty("type").GetString(), Is.EqualTo("null"));
+            Assert.That(nullStaticShort.GetProperty("value").ValueKind, Is.EqualTo(JsonValueKind.Null));
+
+            Assert.That(brokenList.GetProperty("value").GetString(), Is.EqualTo("<error:ObjectDisposedException>"));
+            Assert.That(brokenMidList.GetProperty("value").GetProperty("$error").GetString(), Is.EqualTo("<error:InvalidOperationException>"));
+            Assert.That(brokenMidList.GetProperty("value").GetProperty("$items")[0].GetString(), Is.EqualTo("first"));
+
+            Assert.That(shadowedInstance.GetProperty("value").GetString(), Is.EqualTo("derived"));
+            Assert.That(shadowedStatic.GetProperty("value").GetString(), Is.EqualTo("derived-static"));
+        }
+    }
+
+    [Test]
+    public void Eval_preserves_string_index_keys_and_validates_take_skip_arguments()
+    {
+        var strKey = LiveExpressionEvaluator.Evaluate("map.MixedKeyDict[\"0\"]", _roots);
+        var intKey = LiveExpressionEvaluator.Evaluate("map.MixedKeyDict[0]", _roots);
+
+        var badTake = Assert.Throws<LinkTransportException>(() => LiveExpressionEvaluator.Evaluate("map.Pawns.Take(\"abc\")", _roots));
+        var badSkip = Assert.Throws<LinkTransportException>(() => LiveExpressionEvaluator.Evaluate("map.Pawns.Skip(\"abc\")", _roots));
+        var overflowTake = Assert.Throws<LinkTransportException>(() => LiveExpressionEvaluator.Evaluate("map.Pawns.Take(999999999999)", _roots));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(strKey.GetProperty("value").GetString(), Is.EqualTo("str-zero"));
+            Assert.That(intKey.GetProperty("value").GetString(), Is.EqualTo("int-zero"));
+            Assert.That(badTake?.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+            Assert.That(badSkip?.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+            Assert.That(overflowTake?.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+        }
+    }
+
+    [Test]
+    public void Trace_handles_byref_return_and_enforce_max_bytes_keeps_calls_array()
+    {
+        var byRefTarget = $"{typeof(TraceTargetFixture).FullName}.{nameof(TraceTargetFixture.GetRefSlot)}";
+        using (var session = LiveTraceEngine.StartTrace(byRefTarget, new TraceOptions(Limit: 1, TimeoutMs: 5000)))
+        {
+            ref var slot = ref TraceTargetFixture.GetRefSlot(3);
+            var captured = slot;
+            var res = session.CompleteAndBuildResult();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(captured, Is.GreaterThanOrEqualTo(10));
+                Assert.That(res.GetProperty("unpatched").GetBoolean(), Is.True);
+                Assert.That(Harmony.HasAnyPatches(session.HarmonyId), Is.False);
+                Assert.That(res.GetProperty("calls").ValueKind, Is.EqualTo(JsonValueKind.Array));
+                Assert.That(res.GetProperty("calls").GetArrayLength(), Is.EqualTo(1));
+                Assert.That(res.GetProperty("calls")[0].TryGetProperty("return", out _), Is.False);
+            }
+        }
+
+        // Force EnforceMaxBytes Pass 2 (more than 256 calls) and verify "calls" stays [].
+        var manyCalls = new JsonArray();
+        for (var i = 0; i < 300; i++)
+        {
+            manyCalls.Add(new JsonObject
+            {
+                ["timestamp_ms"] = i,
+                ["duration_ms"] = 0.5,
+                ["args"] = new JsonArray("arg-" + new string('x', 20)),
+            });
+        }
+
+        var pass2Envelope = new JsonObject
+        {
+            ["target"] = "T.M()",
+            ["harmony_loaded"] = true,
+            ["unpatched"] = true,
+            ["timed_out"] = false,
+            ["limit_reached"] = true,
+            ["elapsed_ms"] = 1.0,
+            ["total_observed"] = 300,
+            ["left_out"] = 0,
+            ["truncated"] = false,
+            ["calls"] = manyCalls,
+        };
+
+        var cappedPass2 = LiveObjectInspector.EnforceMaxBytes(pass2Envelope, "calls", 256);
+
+        // Force Pass 3 (metadata itself exceeds 256 bytes) and verify "calls" still stays [].
+        var pass3Envelope = new JsonObject
+        {
+            ["target"] = new string('T', 300),
+            ["left_out"] = 0,
+            ["truncated"] = false,
+            ["calls"] = new JsonArray(new JsonObject { ["timestamp_ms"] = 1 }),
+        };
+
+        var cappedPass3 = LiveObjectInspector.EnforceMaxBytes(pass3Envelope, "calls", 256);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Encoding.UTF8.GetByteCount(cappedPass2.GetRawText()), Is.LessThanOrEqualTo(256));
+            Assert.That(cappedPass2.GetProperty("truncated").GetBoolean(), Is.True);
+            Assert.That(cappedPass2.GetProperty("left_out").GetInt32(), Is.EqualTo(300));
+            Assert.That(cappedPass2.GetProperty("calls").ValueKind, Is.EqualTo(JsonValueKind.Array));
+            Assert.That(cappedPass2.GetProperty("calls").GetArrayLength(), Is.EqualTo(0));
+
+            Assert.That(Encoding.UTF8.GetByteCount(cappedPass3.GetRawText()), Is.LessThanOrEqualTo(256));
+            Assert.That(cappedPass3.GetProperty("truncated").GetBoolean(), Is.True);
+            Assert.That(cappedPass3.GetProperty("calls").ValueKind, Is.EqualTo(JsonValueKind.Array));
+            Assert.That(cappedPass3.GetProperty("calls").GetArrayLength(), Is.EqualTo(0));
         }
     }
 

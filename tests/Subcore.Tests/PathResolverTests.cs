@@ -99,9 +99,9 @@ public class PathResolverTests
 
     private string AddSteamGame(string library)
     {
-        library = Path.Combine(_home, library);
-        var game = AddGame(Path.Combine(library, "steamapps/common/RimWorld"));
-        File.WriteAllText(Path.Combine(library, "steamapps/appmanifest_294100.acf"), """
+        library = Path.GetFullPath(Path.Combine(_home, library));
+        var game = AddGame(Path.Combine(library, "steamapps", "common", "RimWorld"));
+        File.WriteAllText(Path.Combine(library, "steamapps", "appmanifest_294100.acf"), """
             "AppState"
             {
             	"appid"		"294100"
@@ -110,18 +110,20 @@ public class PathResolverTests
             """);
 
         // The first entry is stale: it lists the game, but there is no manifest in it.
-        var steam = Directory.CreateDirectory(Path.Combine(_home, ".local/share/Steam/steamapps")).FullName;
+        var steam = Directory.CreateDirectory(Path.Combine(_home, ".local", "share", "Steam", "steamapps")).FullName;
+        var escapedMoved = Path.Combine(_home, "moved").Replace("\\", "\\\\");
+        var escapedLibrary = library.Replace("\\", "\\\\");
         File.WriteAllText(Path.Combine(steam, "libraryfolders.vdf"), $$"""
             "libraryfolders"
             {
             	"0"
             	{
-            		"path"		"{{_home}}/moved"
+            		"path"		"{{escapedMoved}}"
             		"apps" { "294100" "1" }
             	}
             	"1"
             	{
-            		"path"		"{{library}}"
+            		"path"		"{{escapedLibrary}}"
             		"apps" { "294100" "1" }
             	}
             }
@@ -131,7 +133,7 @@ public class PathResolverTests
 
     private string AddGame(string folder)
     {
-        var game = Path.Combine(_home, folder);
+        var game = Path.GetFullPath(Path.Combine(_home, folder));
         foreach (var file in new[] { "Version.txt", "Assembly-CSharp.dll", "Data/Core/About/About.xml" })
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(game, file))!);

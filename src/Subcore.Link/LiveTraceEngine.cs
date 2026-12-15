@@ -290,14 +290,27 @@ public static class LiveTraceEngine
         try
         {
             var prefixHm = CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, PrefixHook, PriorityFirst);
-            var hasReturnValue = targetMethod is MethodInfo mi && mi.ReturnType != typeof(void);
-            var postfixHm = hasReturnValue
+            var canCaptureReturn = targetMethod is MethodInfo mi
+                && mi.ReturnType != typeof(void)
+                && !mi.ReturnType.IsByRef
+                && !mi.ReturnType.IsByRefLike
+                && !mi.ReturnType.IsPointer;
+            var postfixHm = canCaptureReturn
                 ? CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, PostfixHook, PriorityLast)
                 : null;
             var finalizerHm = CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, FinalizerHook, PriorityLast);
 
             var patchParams = patchMethod.GetParameters();
             var invokeArgs = new object?[patchParams.Length];
+            for (var i = 0; i < patchParams.Length; i++)
+            {
+                invokeArgs[i] = patchParams[i].HasDefaultValue
+                    ? patchParams[i].DefaultValue
+                    : patchParams[i].ParameterType.IsValueType
+                        ? Activator.CreateInstance(patchParams[i].ParameterType)
+                        : null;
+            }
+
             invokeArgs[0] = targetMethod;
             if (invokeArgs.Length > 1)
                 invokeArgs[1] = prefixHm;
@@ -455,57 +468,78 @@ public static class LiveTraceEngine
 
     private static void TracePrefix(MethodBase __originalMethod, object[] __args)
     {
-        if (!ActiveSessions.TryGetValue(__originalMethod, out var session))
-            return;
+        try
+        {
+            if (!ActiveSessions.TryGetValue(__originalMethod, out var session))
+                return;
 
-        if (!session.TryEnterCall())
-            return;
+            if (!session.TryEnterCall())
+                return;
 
-        var argSummaries = SummarizeArgs(__args);
-        var frame = new TraceFrame(
-            session,
-            __originalMethod,
-            Stopwatch.GetTimestamp(),
-            session.GetRelativeTimestampMs(),
-            argSummaries);
+            var argSummaries = SummarizeArgs(__args);
+            var frame = new TraceFrame(
+                session,
+                __originalMethod,
+                Stopwatch.GetTimestamp(),
+                session.GetRelativeTimestampMs(),
+                argSummaries);
 
-        _callStack ??= new Stack<TraceFrame>(4);
-        _callStack.Push(frame);
+            _callStack ??= new Stack<TraceFrame>(4);
+            _callStack.Push(frame);
+        }
+        catch
+        {
+            // Never let trace bookkeeping errors interfere with target game methods.
+        }
     }
 
     private static void TracePostfix(MethodBase __originalMethod, object? __result)
     {
-        if (_callStack is not { Count: > 0 } stack)
-            return;
+        try
+        {
+            if (_callStack is not { Count: > 0 } stack)
+                return;
 
-        var top = stack.Peek();
-        if (!ReferenceEquals(top.Method, __originalMethod))
-            return;
+            var top = stack.Peek();
+            if (!ReferenceEquals(top.Method, __originalMethod))
+                return;
 
-        top.ReturnSummary = LiveObjectInspector.FormatCompactSummary(__result, MaxReturnSummaryChars);
+            top.ReturnSummary = LiveObjectInspector.FormatCompactSummary(__result, MaxReturnSummaryChars);
+        }
+        catch
+        {
+            // Never let trace bookkeeping errors interfere with target game methods.
+        }
     }
 
     private static Exception? TraceFinalizer(MethodBase __originalMethod, Exception? __exception)
     {
-        if (_callStack is { Count: > 0 } stack && ReferenceEquals(stack.Peek().Method, __originalMethod))
+        try
         {
-            var frame = stack.Pop();
-            var durationMs = Math.Round(Stopwatch.GetElapsedTime(frame.StartTimestamp).TotalMilliseconds, 4);
-            string? exceptionSummary = null;
-            if (__exception is not null)
+            if (_callStack is { Count: > 0 } stack && ReferenceEquals(stack.Peek().Method, __originalMethod))
             {
-                var msg = __exception.Message ?? string.Empty;
-                if (msg.Length > MaxExceptionSummaryChars)
-                    msg = string.Concat(msg.AsSpan(0, MaxExceptionSummaryChars - 3), "...");
-                exceptionSummary = $"{__exception.GetType().Name}: {msg}";
-            }
+                var frame = stack.Pop();
+                var durationMs = Math.Round(Stopwatch.GetElapsedTime(frame.StartTimestamp).TotalMilliseconds, 4);
+                string? exceptionSummary = null;
+                if (__exception is not null)
+                {
+                    var msg = __exception.Message ?? string.Empty;
+                    if (msg.Length > MaxExceptionSummaryChars)
+                        msg = string.Concat(msg.AsSpan(0, MaxExceptionSummaryChars - 3), "...");
+                    exceptionSummary = $"{__exception.GetType().Name}: {msg}";
+                }
 
-            frame.Session.TryRecord(new TraceCallRecord(
-                frame.TimestampMs,
-                durationMs,
-                frame.Args,
-                frame.ReturnSummary,
-                exceptionSummary));
+                frame.Session.TryRecord(new TraceCallRecord(
+                    frame.TimestampMs,
+                    durationMs,
+                    frame.Args,
+                    frame.ReturnSummary,
+                    exceptionSummary));
+            }
+        }
+        catch
+        {
+            // Never let trace bookkeeping errors interfere with target game methods.
         }
 
         return __exception;
