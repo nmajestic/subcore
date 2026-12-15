@@ -514,15 +514,15 @@ public static class ReleaseUpdater
             if (string.IsNullOrEmpty(entryName) || entryName == "." || entryName == "./")
                 continue;
 
-            if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
-                throw new InvalidDataException($"Archive entry '{entry.FullName}' uses an absolute path.");
-
             string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (segments.Length == 0)
                 continue;
 
             if (segments.Any(static s => s.Contains(':')))
                 throw new InvalidDataException($"Archive entry '{entry.FullName}' uses a drive-qualified path.");
+
+            if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' uses an absolute path.");
 
             if (segments.Any(static s => s == ".."))
                 throw new InvalidDataException($"Archive entry '{entry.FullName}' contains path traversal ('..').");
