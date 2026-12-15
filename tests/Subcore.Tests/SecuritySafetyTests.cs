@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 
 namespace Subcore.Tests;
@@ -156,6 +158,206 @@ public class SecuritySafetyTests
                 defShow.GetProperty("untrusted_data_notice").GetString(),
                 Is.EqualTo(ProjectsBoundary.UntrustedDataNotice));
         }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_allows_real_linked_git_worktree_at_root_and_nested_paths()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "my-mod")).FullName;
+        var nestedSource = Directory.CreateDirectory(Path.Combine(repoDir, "Source")).FullName;
+        File.WriteAllText(Path.Combine(nestedSource, "Mod.cs"), "// mod");
+
+        RunGit(repoDir, "init");
+        RunGit(repoDir, "config", "user.email", "test@example.com");
+        RunGit(repoDir, "config", "user.name", "Test");
+        RunGit(repoDir, "add", ".");
+        RunGit(repoDir, "commit", "-m", "init");
+
+        var worktreeDir = Path.Combine(_game.Temp, "worktrees", "my-mod", "feat-x");
+        Directory.CreateDirectory(Path.GetDirectoryName(worktreeDir)!);
+        RunGit(repoDir, "worktree", "add", "-b", "feat-x", worktreeDir);
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir, paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(worktreeDir, "Source"), paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(worktreeDir, "Source", "Mod.cs"), paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(worktreeDir, "Source", "NewDir", "Future.cs"), paths, "new"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_allows_relative_gitdir_in_valid_linked_worktree()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "rel-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "rel-wt")).FullName;
+        var adminDir = CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "rel-wt", useRelativeGitDir: true);
+
+        Assert.That(Directory.Exists(adminDir), Is.True);
+        var paths = CreatePathResolver(_projectsDir);
+
+        Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir, paths, "build"));
+        Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(worktreeDir, "Source", "Foo.cs"), paths, "build"));
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_forged_git_files_and_backpointer_mismatches()
+    {
+        var legitRepo = Directory.CreateDirectory(Path.Combine(_projectsDir, "legit-mod")).FullName;
+        var legitWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "legit-wt")).FullName;
+        var legitAdminDir = CreateLinkedWorktreeMetadata(legitRepo, legitWorktree, "legit-wt");
+
+        var outsideRepo = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-repo")).FullName;
+        var outsideWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "outside-wt")).FullName;
+        CreateLinkedWorktreeMetadata(outsideRepo, outsideWorktree, "outside-wt");
+
+        // 1. Forged .git pointing to an existing worktree admin dir of a legit repo, but back-pointer doesn't match.
+        var forgedBackpointer = Directory.CreateDirectory(Path.Combine(_game.Temp, "forged-backpointer")).FullName;
+        File.WriteAllText(Path.Combine(forgedBackpointer, ".git"), $"gitdir: {legitAdminDir}\n");
+
+        // 2. Forged .git pointing directly to a main repo's .git dir (not a worktree admin dir).
+        var forgedMainGit = Directory.CreateDirectory(Path.Combine(_game.Temp, "forged-main-git")).FullName;
+        File.WriteAllText(Path.Combine(forgedMainGit, ".git"), $"gitdir: {Path.Combine(legitRepo, ".git")}\n");
+
+        // 3. Forged .git pointing to a valid worktree whose parent repo is outside projects_dir.
+        // 4. Path traversal in commondir inside worktree admin dir.
+        var traversalWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "traversal-wt")).FullName;
+        var traversalAdminDir = CreateLinkedWorktreeMetadata(legitRepo, traversalWorktree, "traversal-wt");
+        File.WriteAllText(Path.Combine(traversalAdminDir, "commondir"), "../../../../outside-repo/.git\n");
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(forgedBackpointer, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(forgedMainGit, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(outsideWorktree, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(traversalWorktree, paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_symlink_escapes_and_symlinked_dot_git_in_worktree()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "sym-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "sym-wt")).FullName;
+        CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "sym-wt");
+
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-target")).FullName;
+        var escapeLink = Path.Combine(worktreeDir, "escape");
+        Directory.CreateSymbolicLink(escapeLink, outsideDir);
+
+        var symlinkedDotGitWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "sym-dotgit-wt")).FullName;
+        var symlinkedDotGitAdmin = CreateLinkedWorktreeMetadata(repoDir, symlinkedDotGitWorktree, "sym-dotgit-wt");
+        var dotGitPath = Path.Combine(symlinkedDotGitWorktree, ".git");
+        File.Delete(dotGitPath);
+        var realPointerFile = Path.Combine(_game.Temp, "real-git-pointer");
+        File.WriteAllText(realPointerFile, $"gitdir: {symlinkedDotGitAdmin}\n");
+        File.CreateSymbolicLink(dotGitPath, realPointerFile);
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(escapeLink, "Secret.cs"), paths, "build"));
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(symlinkedDotGitWorktree, paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_linked_worktree_for_ignored_project()
+    {
+        var ignoredRepo = Directory.CreateDirectory(Path.Combine(_projectsDir, "ignored-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "ignored-wt")).FullName;
+        CreateLinkedWorktreeMetadata(ignoredRepo, worktreeDir, "ignored-wt");
+
+        var paths = CreatePathResolver(_projectsDir, ignoreProjects: ["ignored-mod"]);
+
+        var ex = Assert.Throws<SubcoreException>(() =>
+            ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir, paths, "build"));
+        Assert.That(ex!.Message, Does.Contain("configured projects root"));
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_malformed_or_empty_dot_git_files()
+    {
+        var emptyGitDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "empty-dotgit")).FullName;
+        File.WriteAllText(Path.Combine(emptyGitDir, ".git"), "");
+
+        var badPrefixDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "bad-prefix")).FullName;
+        File.WriteAllText(Path.Combine(badPrefixDir, ".git"), "notgitdir: /some/path\n");
+
+        var emptyTargetDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "empty-target")).FullName;
+        File.WriteAllText(Path.Combine(emptyTargetDir, ".git"), "gitdir:   \n");
+
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "multi-mod")).FullName;
+        var multiLineDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "multi-line")).FullName;
+        var multiAdmin = CreateLinkedWorktreeMetadata(repoDir, multiLineDir, "multi-wt");
+        File.WriteAllText(Path.Combine(multiLineDir, ".git"), $"gitdir: {multiAdmin}\nextra: line\n");
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(emptyGitDir, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(badPrefixDir, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(emptyTargetDir, paths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(multiLineDir, paths, "build"));
+        }
+    }
+
+    private PathResolver CreatePathResolver(string projectsDir, IReadOnlyList<string>? ignoreProjects = null)
+    {
+        var host = new HostEnvironment(_game.Temp, _ => null);
+        var config = new SubcoreConfig
+        {
+            ProjectsDir = projectsDir,
+            IgnoreProjects = ignoreProjects ?? [],
+        };
+        return new PathResolver(host, config, new PathOverrides());
+    }
+
+    private static string CreateLinkedWorktreeMetadata(
+        string repoRoot,
+        string worktreeRoot,
+        string worktreeName,
+        bool useRelativeGitDir = false)
+    {
+        var commonGitDir = Directory.CreateDirectory(Path.Combine(repoRoot, ".git")).FullName;
+        var adminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", worktreeName)).FullName;
+        var dotGitPath = Path.Combine(worktreeRoot, ".git");
+
+        var gitDirValue = useRelativeGitDir
+            ? Path.GetRelativePath(worktreeRoot, adminDir)
+            : adminDir;
+
+        File.WriteAllText(dotGitPath, $"gitdir: {gitDirValue}\n");
+        File.WriteAllText(Path.Combine(adminDir, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(adminDir, "gitdir"), $"{dotGitPath}\n");
+        return adminDir;
+    }
+
+    private static void RunGit(string workingDirectory, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in args)
+            psi.ArgumentList.Add(arg);
+
+        using var process = Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.That(process.ExitCode, Is.EqualTo(0), $"git {string.Join(' ', args)} failed:\n{stdout}\n{stderr}");
     }
 
     private static async Task<JsonElement> CallJsonAsync(
