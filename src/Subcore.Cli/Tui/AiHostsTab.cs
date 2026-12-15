@@ -62,7 +62,7 @@ internal sealed class AiHostsTab : IConfigTuiTab
 
         SyncInputsFromDraftIfNeeded(state);
 
-        var inspected = ModelRoutingDiagnostics.InspectHostsWithoutMcpProbe(state.Host, state.DraftConfig, state.System);
+        var inspected = InspectHostsSafely(state);
         var byId = inspected.ToDictionary(h => h.Id, StringComparer.OrdinalIgnoreCase);
 
         var selectedSpec = CanonicalHosts[Math.Clamp(_selectedHostIndex, 0, CanonicalHosts.Count - 1)];
@@ -105,7 +105,7 @@ internal sealed class AiHostsTab : IConfigTuiTab
                     row.Text(" "),
                     row.Button("Reset mcp_command").OnClick(_ =>
                     {
-                        _mcpCommandState.Text = string.Empty;
+                        SetTextBoxState(_mcpCommandState, string.Empty);
                         _lastSeenMcpCommand = null;
                         state.UpdateGlobal(c => c with { McpCommand = null }, "Reset mcp_command to auto-detect");
                         invalidate();
@@ -139,7 +139,11 @@ internal sealed class AiHostsTab : IConfigTuiTab
                         .FillHeight(),
                 ]).Title("AI Hosts (9)").FixedWidth(44).FillHeight(),
 
-                split.Border(right => BuildDetailPane(right, state, invalidate, selectedSpec, selectedDoctor, selectedOverride))
+                split.Border(right =>
+                    [
+                        right.VScrollPanel(body => BuildDetailPane(body, state, invalidate, selectedSpec, selectedDoctor, selectedOverride))
+                            .FillHeight(),
+                    ])
                     .Title($"Host Details: {selectedSpec.DisplayName}")
                     .FillWidth()
                     .FillHeight(),
@@ -251,9 +255,9 @@ internal sealed class AiHostsTab : IConfigTuiTab
             actions.Text(" "),
             actions.Button("Reset Host to Default").OnClick(_ =>
             {
-                _binaryState.Text = string.Empty;
-                _pluginDirState.Text = string.Empty;
-                _configFileState.Text = string.Empty;
+                SetTextBoxState(_binaryState, string.Empty);
+                SetTextBoxState(_pluginDirState, string.Empty);
+                SetTextBoxState(_configFileState, string.Empty);
                 ApplyHostOverride(state, spec, overrideValue: null, $"Reset {spec.DisplayName} to default");
                 invalidate();
             }),
@@ -270,7 +274,7 @@ internal sealed class AiHostsTab : IConfigTuiTab
         if (!_initialized)
         {
             _initialized = true;
-            _mcpCommandState.Text = state.DraftConfig.McpCommand ?? string.Empty;
+            SetTextBoxState(_mcpCommandState, state.DraftConfig.McpCommand ?? string.Empty);
             _lastSeenMcpCommand = state.DraftConfig.McpCommand;
             LoadHostOverrideInputs(state, selectedSpec);
             return;
@@ -278,7 +282,7 @@ internal sealed class AiHostsTab : IConfigTuiTab
 
         if (!string.Equals(_lastSeenMcpCommand, state.DraftConfig.McpCommand, StringComparison.Ordinal))
         {
-            _mcpCommandState.Text = state.DraftConfig.McpCommand ?? string.Empty;
+            SetTextBoxState(_mcpCommandState, state.DraftConfig.McpCommand ?? string.Empty);
             _lastSeenMcpCommand = state.DraftConfig.McpCommand;
         }
 
@@ -299,11 +303,18 @@ internal sealed class AiHostsTab : IConfigTuiTab
     private void LoadHostOverrideInputs(ConfigTuiState state, HostSpec spec)
     {
         var ovr = state.DraftConfig.Hosts is { } hosts ? spec.GetOverride(hosts) : null;
-        _binaryState.Text = ovr?.Binary ?? string.Empty;
-        _pluginDirState.Text = ovr?.PluginDir ?? string.Empty;
-        _configFileState.Text = ovr?.ConfigFile ?? string.Empty;
+        SetTextBoxState(_binaryState, ovr?.Binary ?? string.Empty);
+        SetTextBoxState(_pluginDirState, ovr?.PluginDir ?? string.Empty);
+        SetTextBoxState(_configFileState, ovr?.ConfigFile ?? string.Empty);
         _lastSeenHostKind = spec.Kind;
         _lastSeenHostOverride = ovr;
+    }
+
+    private static void SetTextBoxState(TextBoxState state, string value)
+    {
+        state.Text = value;
+        state.ClearSelection();
+        state.CursorPosition = value.Length;
     }
 
     private void CommitHostOverrideInputs(
@@ -372,6 +383,18 @@ internal sealed class AiHostsTab : IConfigTuiTab
         return "[synced]";
     }
 
+    private static IReadOnlyList<HostDoctorItem> InspectHostsSafely(ConfigTuiState state)
+    {
+        try
+        {
+            return ModelRoutingDiagnostics.InspectHostsWithoutMcpProbe(state.Host, state.DraftConfig, state.System);
+        }
+        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return [];
+        }
+    }
+
     private static string ResolveMcpHint(ConfigTuiState state)
     {
         if (!string.IsNullOrWhiteSpace(state.DraftConfig.McpCommand))
@@ -386,6 +409,10 @@ internal sealed class AiHostsTab : IConfigTuiTab
         catch (SubcoreException)
         {
             return "(auto-detect subcore-mcp)";
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return $"Invalid mcp_command path: {ex.Message}";
         }
     }
 }

@@ -73,6 +73,7 @@ public class ConfigTuiAiHostsAndSyncTests
         await harness.Automator.TabAsync(); // Save & Sync Hosts (S)
         await harness.Automator.TabAsync(); // Save Only (s)
         await harness.Automator.TabAsync(); // Host List
+        await harness.Automator.TabAsync(); // VScrollPanel
         await harness.Automator.TabAsync(); // binary TextBox
         await harness.Automator.TypeAsync(customBin);
 
@@ -96,7 +97,7 @@ public class ConfigTuiAiHostsAndSyncTests
         Assert.That(saved.Hosts.ClaudeCode.PluginDir, Is.EqualTo(customPluginDir));
 
         // Tab from TabPanel to Reset Host to Default button and activate it.
-        for (var i = 0; i < 9; i++)
+        for (var i = 0; i < 10; i++)
             await harness.Automator.TabAsync();
         await harness.Automator.EnterAsync();
 
@@ -133,6 +134,7 @@ public class ConfigTuiAiHostsAndSyncTests
         // Return to Claude Code and tab to binary TextBox.
         await harness.Automator.UpAsync();
         await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+        await harness.Automator.TabAsync(); // VScrollPanel
         await harness.Automator.TabAsync(); // binary TextBox
 
         await harness.Automator.TypeAsync("/usr/bin/my-claude");
@@ -257,15 +259,84 @@ public class ConfigTuiAiHostsAndSyncTests
         }
     }
 
+    [Test]
+    public async Task AiHostsTab_renders_cleanly_with_malformed_mcp_command_and_binary_paths()
+    {
+        var malformedConfig = new SubcoreConfig
+        {
+            McpCommand = "/tmp/bad\0path",
+            Hosts = new HostOverridesConfig
+            {
+                ClaudeCode = new HostOverride { Binary = "/tmp/bad\0path" },
+            },
+        };
+
+        await using var harness = CreateIsolatedGlobalHarness(malformedConfig);
+
+        await harness.Automator.WaitUntilTextAsync("AI Hosts (9)");
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+        Assert.That(harness.RunTask.IsFaulted, Is.False);
+    }
+
+    [Test]
+    public async Task AiHostsTab_switching_to_configured_host_positions_cursor_at_end_for_appending()
+    {
+        var config = new SubcoreConfig
+        {
+            Hosts = new HostOverridesConfig
+            {
+                ClaudeDesktop = new HostOverride { Binary = "/usr/bin/claude-desktop" },
+            },
+        };
+
+        await using var harness = CreateIsolatedGlobalHarness(config);
+
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+
+        // Tab from TabPanel tab bar to Host List and switch from empty Claude Code to configured Claude Desktop.
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.TabAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Desktop");
+
+        // Tab past VScrollPanel into binary TextBox and type; text must append at the end.
+        await harness.Automator.TabAsync(); // VScrollPanel
+        await harness.Automator.TabAsync(); // binary TextBox
+        await harness.Automator.TypeAsync("-v2");
+
+        await harness.Automator.WaitUntilTextAsync("[unsaved]");
+        Assert.That(harness.State.DraftConfig.Hosts?.ClaudeDesktop?.Binary, Is.EqualTo("/usr/bin/claude-desktop-v2"));
+    }
+
+    [Test]
+    public async Task AiHostsTab_renders_cleanly_at_80x24()
+    {
+        await using var harness = CreateIsolatedGlobalHarness(width: 80, height: 24);
+
+        await harness.Automator.WaitUntilTextAsync("AI Hosts (9)");
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+
+        // Switch to T3 Code (has both plugin_dir and config_file) and verify 80x24 renders cleanly.
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.TabAsync();
+        for (var i = 0; i < 8; i++)
+            await harness.Automator.DownAsync();
+
+        await harness.Automator.WaitUntilTextAsync("Host Details: T3 Code");
+        Assert.That(harness.RunTask.IsFaulted, Is.False);
+    }
+
     private static IsolatedGlobalHarness CreateIsolatedGlobalHarness(
         SubcoreConfig? config = null,
-        IReadOnlyList<IConfigTuiTab>? tabs = null)
+        IReadOnlyList<IConfigTuiTab>? tabs = null,
+        int width = 120,
+        int height = 36)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-hosts-test-").FullName;
         var (host, system) = CreateIsolatedEnvironment(tempDir);
         var configPath = SubcoreConfig.FilePath(host);
         var state = ConfigTuiState.CreateGlobal(host, configPath, config ?? new SubcoreConfig(), system);
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width: 120, height: 36, tabs: tabs ?? [new AiHostsTab()]);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width: width, height: height, tabs: tabs ?? [new AiHostsTab()]);
         return new IsolatedGlobalHarness(tempDir, host, system, state, terminal);
     }
 
