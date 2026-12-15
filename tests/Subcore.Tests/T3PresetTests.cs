@@ -169,6 +169,40 @@ public class T3PresetTests
     }
 
     [Test]
+    public void Non_destructive_noop_merge_preserves_custom_formatting_byte_for_byte()
+    {
+        var repoDir = Path.Combine(_tempDir, "NoopFormatMod");
+        Directory.CreateDirectory(repoDir);
+        var t3Path = Path.Combine(repoDir, "t3.json");
+
+        // 4-space indented JSON with CRLF and all required keys + 4 preset scripts.
+        const string customFormattedJson =
+            "{\r\n" +
+            "    \"$schema\": \"https://t3.codes/schema/t3.json\",\r\n" +
+            "    \"defaultThreadEnvMode\": \"local\",\r\n" +
+            "    \"scripts\": [\r\n" +
+            "        { \"name\": \"Build & Check\", \"command\": \"subcore check\", \"icon\": \"build\" },\r\n" +
+            "        { \"name\": \"Deploy & Launch\", \"command\": \"subcore deploy --launch\", \"icon\": \"play\" },\r\n" +
+            "        { \"name\": \"Run Scenarios\", \"command\": \"subcore scenario run\", \"icon\": \"test\" },\r\n" +
+            "        { \"name\": \"Hot Reload\", \"command\": \"subcore deploy --watch --hot-reload\", \"icon\": \"debug\" }\r\n" +
+            "    ]\r\n" +
+            "}\r\n";
+        var originalBytes = System.Text.Encoding.UTF8.GetBytes(customFormattedJson);
+        File.WriteAllBytes(t3Path, originalBytes);
+
+        var plan = T3PresetGenerator.ValidateOrPlan(repoDir, overwrite: false);
+        Assert.That(plan.Created, Is.False);
+        Assert.That(plan.Updated, Is.False);
+        Assert.That(plan.Changed, Is.False);
+
+        var result = T3PresetGenerator.Apply(repoDir, overwrite: false);
+        Assert.That(result.Created, Is.False);
+        Assert.That(result.Updated, Is.False);
+        Assert.That(result.Changed, Is.False);
+        Assert.That(File.ReadAllBytes(t3Path), Is.EqualTo(originalBytes));
+    }
+
+    [Test]
     public void Overwrite_replaces_existing_and_malformed_t3_json()
     {
         var repoDir = Path.Combine(_tempDir, "OverwriteMod");
@@ -330,7 +364,7 @@ public class T3PresetTests
         RunGit(dir, "config", "user.name", "Subcore Test");
         RunGit(dir, "config", "user.email", "test@subcore.local");
         RunGit(dir, "add", ".");
-        RunGit(dir, "commit", "-m", "initial");
+        RunGit(dir, "-c", "commit.gpgsign=false", "commit", "-m", "initial");
     }
 
     private static string RunGit(string dir, params string[] args)

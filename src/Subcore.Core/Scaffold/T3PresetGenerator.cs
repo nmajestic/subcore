@@ -55,8 +55,28 @@ public static class T3PresetGenerator
         var (result, content) = ComputePlan(repoRoot, overwrite);
         if (result.Changed && content is not null)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(result.Path)!);
-            File.WriteAllText(result.Path, content, Utf8NoBom);
+            var dir = Path.GetDirectoryName(result.Path)!;
+            Directory.CreateDirectory(dir);
+            var tmp = Path.Combine(dir, $".{Path.GetFileName(result.Path)}.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.WriteAllText(tmp, content, Utf8NoBom);
+                File.Move(tmp, result.Path, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tmp))
+                        File.Delete(tmp);
+                }
+                catch
+                {
+                    // Best-effort cleanup of temp file.
+                }
+
+                throw;
+            }
         }
 
         return result;
@@ -101,11 +121,19 @@ public static class T3PresetGenerator
             throw new SubcoreException($"Existing '{targetPath}' is malformed JSON: {ex.Message}");
         }
 
+        var modified = false;
+
         if (!rootObj.ContainsKey("$schema"))
+        {
             rootObj["$schema"] = SchemaUrl;
+            modified = true;
+        }
 
         if (!rootObj.ContainsKey("defaultThreadEnvMode"))
+        {
             rootObj["defaultThreadEnvMode"] = DefaultThreadEnvMode;
+            modified = true;
+        }
 
         JsonArray scriptsArray;
         if (rootObj.TryGetPropertyValue("scripts", out var scriptsNode))
@@ -118,6 +146,7 @@ public static class T3PresetGenerator
         {
             scriptsArray = [];
             rootObj["scripts"] = scriptsArray;
+            modified = true;
         }
 
         var existingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -139,20 +168,30 @@ public static class T3PresetGenerator
             {
                 scriptsArray.Add(CreateScriptObject(name, command, icon));
                 existingNames.Add(name);
+                modified = true;
             }
         }
 
+        if (!modified)
+        {
+            return (
+                new T3PresetResult(
+                    Path: targetPath,
+                    Created: false,
+                    Updated: false,
+                    Changed: false),
+                null);
+        }
+
         var mergedJson = Serialize(rootObj);
-        var normalizedRaw = NormalizeLf(raw);
-        var updated = !string.Equals(normalizedRaw, mergedJson, StringComparison.Ordinal);
 
         return (
             new T3PresetResult(
                 Path: targetPath,
                 Created: false,
-                Updated: updated,
-                Changed: updated),
-            updated ? mergedJson : null);
+                Updated: true,
+                Changed: true),
+            mergedJson);
     }
 
     public static JsonObject BuildPresetObject()

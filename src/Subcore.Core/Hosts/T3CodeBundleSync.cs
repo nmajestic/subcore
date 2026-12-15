@@ -415,7 +415,7 @@ public static class T3CodeBundleSync
         if (string.IsNullOrWhiteSpace(target))
             return false;
 
-        if (!Path.IsPathRooted(target))
+        if (!Path.IsPathFullyQualified(target))
             return false;
 
         try
