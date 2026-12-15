@@ -153,17 +153,19 @@ public static class AgentsFileGenerator
             totalBytes = Utf8NoBom.GetByteCount(existingRaw);
 
             var startIdx = existingRaw.IndexOf(StartMarker, StringComparison.Ordinal);
+            var lastStartIdx = existingRaw.LastIndexOf(StartMarker, StringComparison.Ordinal);
             var endIdx = existingRaw.IndexOf(EndMarker, StringComparison.Ordinal);
+            var lastEndIdx = existingRaw.LastIndexOf(EndMarker, StringComparison.Ordinal);
 
             if (startIdx < 0 && endIdx < 0)
             {
                 status = AgentsCheckStatus.Drifted;
                 reasons.Add("AGENTS.md does not contain Subcore managed markers.");
             }
-            else if (startIdx < 0 || endIdx < 0 || endIdx < startIdx)
+            else if (startIdx < 0 || endIdx < 0 || endIdx < startIdx || startIdx != lastStartIdx || endIdx != lastEndIdx)
             {
                 status = AgentsCheckStatus.Drifted;
-                reasons.Add("AGENTS.md has malformed Subcore managed markers.");
+                reasons.Add("AGENTS.md has malformed or duplicate Subcore managed markers.");
             }
             else
             {
@@ -214,6 +216,9 @@ public static class AgentsFileGenerator
                 }
             }
         }
+
+        if (managedBytes > MaxManagedUtf8Bytes)
+            warnings.Add($"Managed AGENTS.md block is {managedBytes} bytes (exceeds {MaxManagedUtf8Bytes}-byte budget).");
 
         var ok = status == AgentsCheckStatus.UpToDate && reasons.Count == 0;
         return new AgentsActionResult(
@@ -517,10 +522,7 @@ public static class AgentsFileGenerator
 
         var agentsChanged = !string.Equals(existingContent, merged, StringComparison.Ordinal);
         if (agentsChanged)
-        {
-            Directory.CreateDirectory(targetDir);
-            File.WriteAllText(agentsPath, merged, Utf8NoBom);
-        }
+            WriteFileAtomic(agentsPath, merged);
 
         var warnings = new List<string>();
         var shimResults = new List<AgentsShimResult>(requestedShims.Count);
@@ -534,8 +536,7 @@ public static class AgentsFileGenerator
 
             if (!File.Exists(fullPath))
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-                File.WriteAllText(fullPath, expected, Utf8NoBom);
+                WriteFileAtomic(fullPath, expected);
                 shimResults.Add(new AgentsShimResult(shim, relPath, AgentsShimStatus.Created));
                 anyShimChanged = true;
             }
@@ -548,7 +549,7 @@ public static class AgentsFileGenerator
                 }
                 else if (request.Overwrite)
                 {
-                    File.WriteAllText(fullPath, expected, Utf8NoBom);
+                    WriteFileAtomic(fullPath, expected);
                     shimResults.Add(new AgentsShimResult(shim, relPath, AgentsShimStatus.Updated, "Replaced existing file (--overwrite)."));
                     anyShimChanged = true;
                 }
@@ -563,6 +564,8 @@ public static class AgentsFileGenerator
 
         var managedBytes = Utf8NoBom.GetByteCount(managedBlock + "\n");
         var totalBytes = Utf8NoBom.GetByteCount(merged);
+        if (managedBytes > MaxManagedUtf8Bytes)
+            warnings.Add($"Managed AGENTS.md block is {managedBytes} bytes (exceeds {MaxManagedUtf8Bytes}-byte budget).");
 
         return new AgentsActionResult(
             Ok: true,
@@ -1118,11 +1121,16 @@ public static class AgentsFileGenerator
             return normalizedBlock + "\n";
 
         var startIdx = normalizedExisting.IndexOf(StartMarker, StringComparison.Ordinal);
+        var lastStartIdx = normalizedExisting.LastIndexOf(StartMarker, StringComparison.Ordinal);
         var endIdx = normalizedExisting.IndexOf(EndMarker, StringComparison.Ordinal);
+        var lastEndIdx = normalizedExisting.LastIndexOf(EndMarker, StringComparison.Ordinal);
 
-        if ((startIdx >= 0) != (endIdx >= 0) || (startIdx >= 0 && endIdx < startIdx))
+        if ((startIdx >= 0) != (endIdx >= 0)
+            || (startIdx >= 0 && endIdx < startIdx)
+            || startIdx != lastStartIdx
+            || endIdx != lastEndIdx)
         {
-            error = "AGENTS.md has malformed Subcore managed markers; fix markers or run with --overwrite.";
+            error = "AGENTS.md has malformed or duplicate Subcore managed markers; fix markers or run with --overwrite.";
             return normalizedExisting;
         }
 
@@ -1282,6 +1290,34 @@ public static class AgentsFileGenerator
         string.IsNullOrWhiteSpace(path)
             ? string.Empty
             : Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static void WriteFileAtomic(string path, string content)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var tmp = Path.Combine(dir ?? ".", $".{Path.GetFileName(path)}.tmp.{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllText(tmp, content, Utf8NoBom);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+            catch
+            {
+                // Ignore temp cleanup failures.
+            }
+
+            throw;
+        }
+    }
 
     private static string NormalizeLf(string value) => value.Replace("\r\n", "\n");
 

@@ -112,6 +112,8 @@ internal static class ModCommands
 
         DefDatabaseHandle? defHandle = null;
         SourceIndexHandle? sourceHandle = null;
+        string? defSkipReason = null;
+        string? indexSkipReason = null;
         if (!string.IsNullOrWhiteSpace(gameDir) && Directory.Exists(gameDir))
         {
             try
@@ -119,19 +121,19 @@ internal static class ModCommands
                 defHandle = new DefDatabaseManager(host, config, overrides)
                     .EnsureReady(includeMods: true, extraModPaths: [modRoot]);
             }
-            catch (SubcoreException)
+            catch (SubcoreException ex)
             {
-                // Keep going so static lint still reports.
+                defSkipReason = ex.Message;
             }
 
             try
             {
                 sourceHandle = new IndexManager(host, config, overrides)
-                    .EnsureReady(includeMods: includeConflicts);
+                    .EnsureReady(includeMods: true);
             }
-            catch (SubcoreException)
+            catch (SubcoreException ex)
             {
-                // Keep going so static lint still reports.
+                indexSkipReason = ex.Message;
             }
         }
 
@@ -146,7 +148,9 @@ internal static class ModCommands
             IncludeMods: true,
             IncludeConflicts: includeConflicts,
             Strict: strict,
-            Redirects: redirects));
+            Redirects: redirects,
+            DefSkipReason: defSkipReason,
+            IndexSkipReason: indexSkipReason));
 
         var payload = new
         {

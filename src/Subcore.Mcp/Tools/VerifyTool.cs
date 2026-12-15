@@ -100,24 +100,26 @@ public sealed class VerifyTool(
 
         DefDatabaseHandle? defHandle = null;
         SourceIndexHandle? sourceHandle = null;
+        string? defSkipReason = null;
+        string? indexSkipReason = null;
         if (gameDir is not null)
         {
             try
             {
                 defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: [modRoot]);
             }
-            catch (SubcoreException)
+            catch (SubcoreException ex)
             {
-                // Run remaining static checks if def database cannot be prepared.
+                defSkipReason = ex.Message;
             }
 
             try
             {
                 sourceHandle = indexProvider.EnsureReady(includeMods: includeMods || includeConflicts);
             }
-            catch (SubcoreException)
+            catch (SubcoreException ex)
             {
-                // Run remaining static checks if symbol index cannot be prepared.
+                indexSkipReason = ex.Message;
             }
         }
 
@@ -129,7 +131,9 @@ public sealed class VerifyTool(
             IncludeMods: includeMods,
             IncludeConflicts: includeConflicts,
             Strict: strict,
-            Redirects: redirects));
+            Redirects: redirects,
+            DefSkipReason: defSkipReason,
+            IndexSkipReason: indexSkipReason));
 
         return JsonSerializer.Serialize(new
         {

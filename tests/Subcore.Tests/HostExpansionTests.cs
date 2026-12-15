@@ -653,6 +653,71 @@ public class HostExpansionTests
         }
     }
 
+    [Test]
+    public void Codex_toml_rejects_invalid_unicode_escapes_root_inline_table_and_duplicate_keys_and_preserves_following_table_comments()
+    {
+        TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "codex"));
+        var mcp = new McpServerCommand("/opt/subcore/subcore-mcp", []);
+        var codexPath = Path.Combine(_home, ".codex", "config.toml");
+
+        // 1. Out-of-range \U, surrogate \u, root inline table, and duplicate keys must return Manual without modifying the file.
+        foreach (var badToml in new[]
+        {
+            "[mcp_servers.subcore]\ncommand = \"\\U99999999\"\nargs = []\n",
+            "[mcp_servers.subcore]\ncommand = \"\\uD800\"\nargs = []\n",
+            "mcp_servers = { other = { command = \"other\", args = [] } }\n",
+            "[mcp_servers.subcore]\ncommand = \"first\"\ncommand = \"second\"\nargs = []\n",
+        })
+        {
+            TouchFile(codexPath, badToml);
+            var install = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+                .Single(h => h.Kind == HostKind.CodexCli);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(install.Status, Is.EqualTo(InstallStatus.Manual), badToml);
+                Assert.That(File.ReadAllText(codexPath), Is.EqualTo(badToml), badToml);
+            }
+
+            if (!badToml.Contains("command = \"second\"", StringComparison.Ordinal))
+            {
+                var uninstall = HostUninstaller.UninstallAll(Host(), new SubcoreConfig(), purge: false, FakeSystem())
+                    .Single(e => e.Target == "codex-cli-mcp");
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(uninstall.Status, Is.EqualTo(UninstallStatus.Manual), badToml);
+                    Assert.That(File.ReadAllText(codexPath), Is.EqualTo(badToml), badToml);
+                }
+            }
+        }
+
+        // 2. Removing [mcp_servers.subcore] must preserve comments directly above the following [table].
+        var withFollowingComments = """
+            [mcp_servers.subcore]
+            command = "/opt/subcore/subcore-mcp"
+            args = []
+
+            # Keep this comment attached to other server
+            # Second comment line
+            [mcp_servers.other]
+            command = "other-mcp"
+            """;
+        TouchFile(codexPath, withFollowingComments + "\n");
+
+        var removeResult = HostUninstaller.UninstallAll(Host(), new SubcoreConfig(), purge: false, FakeSystem())
+            .Single(e => e.Target == "codex-cli-mcp");
+        var cleaned = File.ReadAllText(codexPath);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(removeResult.Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(cleaned, Does.Not.Contain("[mcp_servers.subcore]"));
+            Assert.That(cleaned, Does.Contain("# Keep this comment attached to other server"));
+            Assert.That(cleaned, Does.Contain("# Second comment line"));
+            Assert.That(cleaned, Does.Contain("[mcp_servers.other]"));
+        }
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];

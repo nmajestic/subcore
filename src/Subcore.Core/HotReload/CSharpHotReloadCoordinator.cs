@@ -691,9 +691,26 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             // Ensure compiler inputs are resolved and cached in session.json.
             if (meta.CompilerInputs is null)
             {
-                var extracted = _compilerInputsResolver(fullProjectPath);
-                meta.CompilerInputs = ToPersistedCompilerInputs(extracted);
-                SaveMetadata(sessionDir, meta);
+                try
+                {
+                    var extracted = _compilerInputsResolver(fullProjectPath);
+                    meta.CompilerInputs = ToPersistedCompilerInputs(extracted);
+                    SaveMetadata(sessionDir, meta);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    var reason = $"Could not extract C# compiler inputs for '{project.AssemblyName}': {ex.Message}";
+                    return new CSharpHotReloadResult(
+                        Ok: false,
+                        Reloaded: false,
+                        RestartRequired: true,
+                        UpdatedMethodsCount: 0,
+                        RudeEdits: [reason],
+                        ElapsedSeconds: 0,
+                        Error: reason,
+                        AssemblyName: project.AssemblyName,
+                        Summary: reason);
+                }
             }
 
             // Hydrate or synchronize the in-memory Roslyn session to latestGen.Generation.
@@ -905,7 +922,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         {
             for (var i = managed.AppliedGeneration + 1; i < meta.Generations.Count; i++)
             {
-                var genContents = ReadGenerationSourceContents(sessionDir, meta.Generations[i]);
+                var genContents = BuildReplaySourceContents(sessionDir, meta.Generations[i - 1], meta.Generations[i]);
                 var replay = managed.RoslynSession.EmitDelta(genContents, ct);
                 if (!replay.Ok)
                 {
@@ -945,7 +962,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
 
         for (var i = 1; i < meta.Generations.Count; i++)
         {
-            var genContents = ReadGenerationSourceContents(sessionDir, meta.Generations[i]);
+            var genContents = BuildReplaySourceContents(sessionDir, meta.Generations[i - 1], meta.Generations[i]);
             var replay = roslyn.EmitDelta(genContents, ct);
             if (!replay.Ok)
             {
@@ -958,6 +975,22 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         managed.Mvid = meta.Mvid;
         managed.AppliedGeneration = targetGen;
         return roslyn;
+    }
+
+    private static Dictionary<string, string> BuildReplaySourceContents(
+        string sessionDir,
+        PersistedGeneration previousGen,
+        PersistedGeneration nextGen)
+    {
+        var contents = ReadGenerationSourceContents(sessionDir, nextGen);
+        foreach (var prev in previousGen.Sources)
+        {
+            var fullPrev = Path.GetFullPath(prev.OriginalPath);
+            if (!contents.ContainsKey(fullPrev))
+                contents[fullPrev] = string.Empty;
+        }
+
+        return contents;
     }
 
     private static PersistedSessionMetadata PromoteBaselineToSession(

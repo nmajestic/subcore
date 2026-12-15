@@ -15,7 +15,9 @@ public sealed record PreflightOptions(
     bool IncludeConflicts = false,
     bool Strict = false,
     int MaxIssues = PreflightService.DefaultMaxIssues,
-    AssemblyRedirects? Redirects = null);
+    AssemblyRedirects? Redirects = null,
+    string? DefSkipReason = null,
+    string? IndexSkipReason = null);
 
 public sealed record PreflightIssue(
     LintSeverity Severity,
@@ -161,7 +163,17 @@ public static class PreflightService
     {
         if (options.DefDatabase is null || options.SourceIndex is null)
         {
-            sections.Add(new PreflightSectionStatus("defs", "skipped", 0, 0, "skipped"));
+            var reason = options.DefDatabase is null ? options.DefSkipReason : options.IndexSkipReason;
+            if (!string.IsNullOrWhiteSpace(reason))
+            {
+                issues.Add(new PreflightIssue(LintSeverity.Warning, "defs", "preflight_defs_skipped", $"Defs check skipped: {reason}"));
+                sections.Add(new PreflightSectionStatus("defs", "skipped", 0, 1, "skipped (1W)"));
+            }
+            else
+            {
+                sections.Add(new PreflightSectionStatus("defs", "skipped", 0, 0, "skipped"));
+            }
+
             return;
         }
 
@@ -220,7 +232,16 @@ public static class PreflightService
     {
         if (options.DefDatabase is null)
         {
-            sections.Add(new PreflightSectionStatus("patches", "skipped", 0, 0, "skipped"));
+            if (!string.IsNullOrWhiteSpace(options.DefSkipReason))
+            {
+                issues.Add(new PreflightIssue(LintSeverity.Warning, "patches", "preflight_patches_skipped", $"Patch dry-run skipped: {options.DefSkipReason}"));
+                sections.Add(new PreflightSectionStatus("patches", "skipped", 0, 1, "skipped (1W)"));
+            }
+            else
+            {
+                sections.Add(new PreflightSectionStatus("patches", "skipped", 0, 0, "skipped"));
+            }
+
             return;
         }
 
@@ -296,7 +317,16 @@ public static class PreflightService
     {
         if (options.SourceIndex is null)
         {
-            sections.Add(new PreflightSectionStatus("harmony", "skipped", 0, 0, "skipped"));
+            if (!string.IsNullOrWhiteSpace(options.IndexSkipReason))
+            {
+                issues.Add(new PreflightIssue(LintSeverity.Warning, "harmony", "preflight_harmony_skipped", $"Harmony check skipped: {options.IndexSkipReason}"));
+                sections.Add(new PreflightSectionStatus("harmony", "skipped", 0, 1, "skipped (1W)"));
+            }
+            else
+            {
+                sections.Add(new PreflightSectionStatus("harmony", "skipped", 0, 0, "skipped"));
+            }
+
             return;
         }
 
@@ -373,7 +403,16 @@ public static class PreflightService
     {
         if (options.SourceIndex is null)
         {
-            sections.Add(new PreflightSectionStatus("conflicts", "skipped", 0, 0, "skipped"));
+            if (!string.IsNullOrWhiteSpace(options.IndexSkipReason))
+            {
+                issues.Add(new PreflightIssue(LintSeverity.Warning, "conflicts", "preflight_conflicts_skipped", $"Conflict check skipped: {options.IndexSkipReason}"));
+                sections.Add(new PreflightSectionStatus("conflicts", "skipped", 0, 1, "skipped (1W)"));
+            }
+            else
+            {
+                sections.Add(new PreflightSectionStatus("conflicts", "skipped", 0, 0, "skipped"));
+            }
+
             return;
         }
 

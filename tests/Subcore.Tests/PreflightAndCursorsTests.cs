@@ -420,6 +420,31 @@ public class PreflightAndCursorsTests
     }
 
     [Test]
+    public void Preflight_surfaces_skip_reason_warnings_when_index_or_def_init_fails()
+    {
+        var temp = CreateTempDir();
+        try
+        {
+            var modDir = CreateCleanMod(temp, includeHarmonyDll: false);
+            var report = PreflightService.Run(modDir, new PreflightOptions(
+                DefSkipReason: "Def cache locked",
+                IndexSkipReason: "Decompiler failed"));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(report.WarningCount, Is.GreaterThanOrEqualTo(3));
+                Assert.That(report.Issues.Any(i => i.Code == "preflight_defs_skipped" && i.Message.Contains("Def cache locked")), Is.True);
+                Assert.That(report.Issues.Any(i => i.Code == "preflight_patches_skipped" && i.Message.Contains("Def cache locked")), Is.True);
+                Assert.That(report.Issues.Any(i => i.Code == "preflight_harmony_skipped" && i.Message.Contains("Decompiler failed")), Is.True);
+            }
+        }
+        finally
+        {
+            CleanupDir(temp);
+        }
+    }
+
+    [Test]
     public async Task Log_cli_and_mcp_include_cursor_and_handle_since_delta_and_reset()
     {
         var temp = CreateTempDir();

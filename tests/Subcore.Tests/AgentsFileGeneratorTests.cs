@@ -472,6 +472,35 @@ public class AgentsFileGeneratorTests
         }
     }
 
+    [Test]
+    public void Duplicate_managed_markers_are_rejected_by_check_and_sync()
+    {
+        var modDir = CreateMod("DupMarkers", "author.dupmarkers", "Dup Markers Mod", ModTemplateKind.Xml);
+        var agentsPath = Path.Combine(modDir, "AGENTS.md");
+        File.WriteAllText(agentsPath, $"""
+            {AgentsFileGenerator.StartMarker}
+            First block
+            {AgentsFileGenerator.EndMarker}
+
+            {AgentsFileGenerator.StartMarker}
+            Second block
+            {AgentsFileGenerator.EndMarker}
+            """);
+
+        var check = AgentsFileGenerator.Check(new AgentsRequest(modDir, Shims: []));
+        var sync = AgentsFileGenerator.Sync(new AgentsRequest(modDir, Shims: []));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(check.Ok, Is.False);
+            Assert.That(check.Status, Is.EqualTo(AgentsCheckStatus.Drifted));
+            Assert.That(check.Reasons, Has.Some.Contains("duplicate").IgnoreCase);
+
+            Assert.That(sync.Ok, Is.False);
+            Assert.That(sync.Error, Does.Contain("duplicate").IgnoreCase);
+        }
+    }
+
     private string CreateMod(
         string folderName,
         string packageId,

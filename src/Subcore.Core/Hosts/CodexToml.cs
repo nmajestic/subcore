@@ -41,7 +41,7 @@ internal static class CodexToml
 
     public static CodexServerInfo TryReadServer(string content)
     {
-        if (!TryScan(content, out var doc))
+        if (!TryScan(content, out var doc) || doc.HasConflictingInlineSubcore)
             return new CodexServerInfo(null, false);
 
         var subcoreSections = doc.Sections
@@ -55,6 +55,9 @@ internal static class CodexToml
         string? command = null;
         IReadOnlyList<string>? args = null;
         var disabled = false;
+        var seenCommand = false;
+        var seenArgs = false;
+        var seenEnabled = false;
 
         foreach (var entry in section.Entries)
         {
@@ -64,18 +67,27 @@ internal static class CodexToml
             var key = entry.KeyPath[0];
             if (string.Equals(key, "command", StringComparison.Ordinal))
             {
+                if (seenCommand)
+                    return new CodexServerInfo(null, false);
+                seenCommand = true;
                 if (!TryParseStringValue(entry.RawValue, out var cmd) || string.IsNullOrWhiteSpace(cmd))
                     return new CodexServerInfo(null, false);
                 command = cmd;
             }
             else if (string.Equals(key, "args", StringComparison.Ordinal))
             {
+                if (seenArgs)
+                    return new CodexServerInfo(null, false);
+                seenArgs = true;
                 if (!TryParseStringArrayValue(entry.RawValue, out var parsedArgs))
                     return new CodexServerInfo(null, false);
                 args = parsedArgs;
             }
             else if (string.Equals(key, "enabled", StringComparison.Ordinal))
             {
+                if (seenEnabled)
+                    return new CodexServerInfo(null, false);
+                seenEnabled = true;
                 var trimmed = StripInlineComment(entry.RawValue).Trim();
                 if (string.Equals(trimmed, "false", StringComparison.Ordinal))
                     disabled = true;
@@ -139,8 +151,13 @@ internal static class CodexToml
         if (subcoreSections.Count == 1)
         {
             var section = subcoreSections[0];
-            var commandEntry = section.Entries.LastOrDefault(e => e.KeyPath.Count == 1 && e.KeyPath[0] == "command");
-            var argsEntry = section.Entries.LastOrDefault(e => e.KeyPath.Count == 1 && e.KeyPath[0] == "args");
+            var commandEntries = section.Entries.Where(e => e.KeyPath.Count == 1 && e.KeyPath[0] == "command").ToList();
+            var argsEntries = section.Entries.Where(e => e.KeyPath.Count == 1 && e.KeyPath[0] == "args").ToList();
+            if (commandEntries.Count > 1 || argsEntries.Count > 1)
+                return false;
+
+            var commandEntry = commandEntries.FirstOrDefault();
+            var argsEntry = argsEntries.FirstOrDefault();
 
             var replacements = new List<(int Start, int End, string Replacement)>();
             if (commandEntry is not null)
@@ -214,6 +231,13 @@ internal static class CodexToml
         {
             var start = section.HeaderLine;
             var endExclusive = section.EndLineExclusive;
+
+            // Preserve leading comment blocks attached directly to the following [table] header.
+            if (endExclusive < lines.Count)
+            {
+                while (endExclusive > start + 1 && lines[endExclusive - 1].TrimStart().StartsWith('#'))
+                    endExclusive--;
+            }
 
             // Remove the section lines.
             lines.RemoveRange(start, endExclusive - start);
@@ -390,9 +414,9 @@ internal static class CodexToml
     {
         if (sectionPath is null || sectionPath.Count == 0)
         {
-            return keyPath.Count >= 2 &&
-                string.Equals(keyPath[0], "mcp_servers", StringComparison.Ordinal) &&
-                string.Equals(keyPath[1], "subcore", StringComparison.Ordinal);
+            return keyPath.Count >= 1
+                && string.Equals(keyPath[0], "mcp_servers", StringComparison.Ordinal)
+                && (keyPath.Count == 1 || string.Equals(keyPath[1], "subcore", StringComparison.Ordinal));
         }
 
         if (sectionPath.Count == 1 &&
@@ -783,13 +807,19 @@ internal static class CodexToml
                     case 'r': sb.Append('\r'); break;
                     case 't': sb.Append('\t'); break;
                     case 'u':
-                        if (pos + 4 > text.Length || !int.TryParse(text.AsSpan(pos, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var u4))
+                        if (pos + 4 > text.Length
+                            || !int.TryParse(text.AsSpan(pos, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var u4)
+                            || (u4 is >= 0xD800 and <= 0xDFFF))
                             return false;
                         sb.Append((char)u4);
                         pos += 4;
                         break;
                     case 'U':
-                        if (pos + 8 > text.Length || !int.TryParse(text.AsSpan(pos, 8), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var u8))
+                        if (pos + 8 > text.Length
+                            || !int.TryParse(text.AsSpan(pos, 8), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var u8)
+                            || u8 < 0
+                            || u8 > 0x10FFFF
+                            || (u8 is >= 0xD800 and <= 0xDFFF))
                             return false;
                         sb.Append(char.ConvertFromUtf32(u8));
                         pos += 8;

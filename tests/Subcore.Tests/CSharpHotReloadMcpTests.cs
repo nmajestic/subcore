@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.Emit;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.HotReload;
 using Subcore.Core.Mods;
@@ -991,6 +992,180 @@ public class CSharpHotReloadMcpTests
             Assert.That(syncRude.GetProperty("mode").GetString(), Is.EqualTo("restart_required"));
             Assert.That(syncRude.GetProperty("restart_required").GetBoolean(), Is.True);
             Assert.That(syncRude.GetProperty("rude_edits").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
+        }
+    }
+
+    [Test]
+    public async Task Mcp_link_act_reload_csharp_rejects_mod_outside_projects_root()
+    {
+        var outsideDir = Path.Combine(_game.Temp, "outside-mod");
+        Directory.CreateDirectory(Path.Combine(outsideDir, "About"));
+        File.WriteAllText(Path.Combine(outsideDir, "About", "About.xml"), """
+            <ModMetaData>
+              <name>Outside Mod</name>
+              <author>Test</author>
+              <packageId>test.outside</packageId>
+              <supportedVersions><li>1.7</li></supportedVersions>
+            </ModMetaData>
+            """, Encoding.UTF8);
+
+        await using var client = await ConnectMcpAsync();
+        var result = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "reload_csharp",
+            ["mod"] = outsideDir,
+            ["socket"] = _socketPath,
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.GetProperty("ok").GetBoolean(), Is.False, result.ToString());
+            Assert.That(result.GetProperty("error").GetString(), Does.Contain("projects").IgnoreCase);
+        }
+    }
+
+    [Test]
+    public void ParseCscCommandLineArgs_handles_quoted_csc_path_and_extracts_all_inputs()
+    {
+        var projectDir = Path.Combine(_projectsDir, "quoted-csc");
+        var diagLine =
+            """  "/usr/share/dotnet/sdk/10.0.100/Roslyn/bincore/csc.dll" /noconfig /unsafe+ /langversion:12.0 /define:TRACE;DEBUG /reference:"/opt/game/Assembly-CSharp.dll" /reference:"/opt/game/With Space/UnityEngine.dll" "Source/Mod Main.cs" Source/Other.cs""";
+
+        var inputs = CSharpHotReloadSession.ParseCscCommandLineArgs(diagLine, projectDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(inputs.CompilationOptions.AllowUnsafe, Is.True);
+            Assert.That(inputs.ParseOptions.PreprocessorSymbolNames, Does.Contain("TRACE"));
+            Assert.That(inputs.ParseOptions.PreprocessorSymbolNames, Does.Contain("DEBUG"));
+            Assert.That(inputs.ReferencePaths, Has.Count.EqualTo(2));
+            Assert.That(inputs.ReferencePaths, Does.Contain(Path.GetFullPath("/opt/game/Assembly-CSharp.dll", projectDir)));
+            Assert.That(inputs.ReferencePaths, Does.Contain(Path.GetFullPath("/opt/game/With Space/UnityEngine.dll", projectDir)));
+            Assert.That(inputs.SourceFiles, Has.Count.EqualTo(2));
+            Assert.That(inputs.SourceFiles, Does.Contain(Path.GetFullPath("Source/Mod Main.cs", projectDir)));
+        }
+    }
+
+    [Test]
+    public async Task ReloadCSharp_returns_structured_error_when_compiler_input_extraction_fails()
+    {
+        const string v1 = "namespace FailExtract; public class C { public int X() => 1; }";
+        const string v2 = "namespace FailExtract; public class C { public int X() => 2; }";
+
+        var fixture = CreateSyntheticCSharpMod("failextract", "test.failextract", "FailExtract", v1);
+        var host = CreateTestHost();
+        var mod = ModRepo.Open(fixture.ModRoot);
+
+        using var coordinator = new CSharpHotReloadCoordinator(_ => throw new SubcoreException("Simulated MSBuild failure."));
+        var baseline = coordinator.CaptureSessionBaseline(
+            host,
+            mod,
+            "default",
+            Environment.ProcessId,
+            _socketPath,
+            fixture.ProjectPath,
+            fixture.DllPath,
+            fixture.PdbPath,
+            compilerInputs: null);
+
+        using var transport = CreateMockTransport(_socketPath, (req, _) =>
+        {
+            if (req.Method == LinkMethods.ReloadCapabilities)
+            {
+                return Task.FromResult<object?>(new
+                {
+                    is_supported = true,
+                    capabilities = new[] { "Baseline" },
+                    harmony_regenerate_available = true,
+                    loaded_assemblies = new[]
+                    {
+                        new { mod_package_id = "test.failextract", name = "FailExtract", mvid = baseline.Mvid.ToString("D") },
+                    },
+                });
+            }
+
+            return Task.FromResult<object?>(null);
+        });
+        transport.Start();
+
+        File.WriteAllText(fixture.SourcePath, v2, Encoding.UTF8);
+        var result = await coordinator.ReloadCSharpAsync(host, mod, "default", _socketPath);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Ok, Is.False);
+            Assert.That(result.RestartRequired, Is.True);
+            Assert.That(result.Error, Does.Contain("Simulated MSBuild failure."));
+        }
+    }
+
+    [Test]
+    public void EmitDelta_handles_ref_overloads_conversion_operators_and_explicit_property_getters()
+    {
+        const string v1 = """
+            namespace OverloadMod;
+
+            public sealed class ValueBox
+            {
+                private int _v;
+
+                public int Value
+                {
+                    get { return _v + 1; }
+                    set { _v = value; }
+                }
+
+                public int Compute(int x) => x + 1;
+                public int Compute(ref int x) => x + 2;
+
+                public static implicit operator int(ValueBox box) => box._v;
+                public static implicit operator string(ValueBox box) => box._v.ToString();
+            }
+            """;
+
+        const string v2 = """
+            namespace OverloadMod;
+
+            public sealed class ValueBox
+            {
+                private int _v;
+
+                public int Value
+                {
+                    get { return _v + 10; }
+                    set { _v = value; }
+                }
+
+                public int Compute(int x) => x + 1;
+                public int Compute(ref int x) => x + 20;
+
+                public static implicit operator int(ValueBox box) => box._v;
+                public static implicit operator string(ValueBox box) => box._v.ToString();
+            }
+            """;
+
+        var fixture = CreateSyntheticCSharpMod("overloads", "test.overloads", "OverloadMod", v1);
+        using var session = new CSharpHotReloadSession();
+        session.CaptureBaselineFromContents(
+            fixture.ProjectPath,
+            fixture.DllPath,
+            fixture.PdbPath,
+            Path.Combine(_game.Temp, "baseline-overloads"),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [fixture.SourcePath] = v1 },
+            fixture.CompilerInputs.ReferencePaths,
+            fixture.CompilerInputs.ParseOptions,
+            fixture.CompilerInputs.CompilationOptions);
+
+        var delta = session.EmitDelta(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [fixture.SourcePath] = v2,
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(delta.Ok, Is.True, delta.Error);
+            Assert.That(delta.RestartRequired, Is.False);
+            Assert.That(delta.UpdatedMethodTokens, Has.Count.EqualTo(2));
         }
     }
 

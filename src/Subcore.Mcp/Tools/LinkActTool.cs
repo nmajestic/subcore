@@ -49,7 +49,10 @@ public sealed class LinkActTool(HostEnvironment host)
         {
             if (normalized == "reload_csharp")
             {
-                var modRepo = CSharpHotReloadCoordinator.ResolveMod(host, mod, profile);
+                var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                var paths = new PathResolver(host, config, new PathOverrides());
+                var modRepo = CSharpHotReloadCoordinator.ResolveMod(host, mod, profile, paths);
+                ProjectsBoundary.RequireInsideProjectsRoot(modRepo.Root, paths, "reload_csharp");
                 var reloadResult = await CSharpHotReloadCoordinator.Shared
                     .ReloadCSharpAsync(host, modRepo, profile, socket, ct: cancellationToken)
                     .ConfigureAwait(false);
