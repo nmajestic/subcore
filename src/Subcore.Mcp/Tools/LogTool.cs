@@ -97,9 +97,11 @@ public sealed class LogTool(HostEnvironment host)
         if (!allowOutside)
         {
             var allowedRoots = new List<string>();
+            var hasProjectsDir = false;
             try
             {
                 allowedRoots.Add(paths.ProjectsDir().Path);
+                hasProjectsDir = true;
             }
             catch (SubcoreException)
             {
@@ -110,6 +112,18 @@ public sealed class LogTool(HostEnvironment host)
 
             var insideAllowedRoot = allowedRoots.Any(root =>
                 ProjectsBoundary.IsInsideRoot(canonicalPath, ResolveRealPath(root)));
+            if (!insideAllowedRoot && hasProjectsDir)
+            {
+                try
+                {
+                    ProjectsBoundary.RequireInsideProjectsRoot(canonicalPath, paths, "save_file");
+                    insideAllowedRoot = true;
+                }
+                catch (SubcoreException)
+                {
+                }
+            }
+
             if (!insideAllowedRoot)
             {
                 throw new SubcoreException(

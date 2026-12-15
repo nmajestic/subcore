@@ -148,6 +148,13 @@ public class McpGatewayResolutionTests
         });
         AssertActionableNonModError(project, _nonModCwd);
 
+        var scenarioOmitted = await CallJsonAsync(client, "subcore_scenario", new Dictionary<string, object?>
+        {
+            ["action"] = "run",
+            ["file"] = scenarioFile,
+        });
+        AssertActionableNonModError(scenarioOmitted, _nonModCwd);
+
         var scenarioDot = await CallJsonAsync(client, "subcore_scenario", new Dictionary<string, object?>
         {
             ["action"] = "run",
@@ -155,6 +162,12 @@ public class McpGatewayResolutionTests
             ["mod"] = ".",
         });
         AssertActionableNonModError(scenarioDot, _nonModCwd);
+
+        var reloadCSharp = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "reload_csharp",
+        });
+        AssertActionableNonModError(reloadCSharp, _nonModCwd);
 
         var diff = await CallJsonAsync(client, "subcore_diff", new Dictionary<string, object?>
         {
@@ -269,6 +282,106 @@ public class McpGatewayResolutionTests
                 ["action"] = "lint",
             });
             AssertActionableNonModError(res, _nonModCwd);
+        }
+    }
+
+    [Test]
+    public async Task Scenario_run_with_omitted_mod_resolves_single_mcp_root()
+    {
+        var modDir = WriteCompleteMod("projects/scenario-root-mod");
+        var scenarioFile = Path.Combine(_nonModCwd, "root-scenario.yaml");
+        await File.WriteAllTextAsync(scenarioFile, "name: root-scenario\n");
+
+        await using var client = await ConnectAsync(
+            _nonModCwd,
+            rootsHandler: (_, _) => ValueTask.FromResult(new ListRootsResult
+            {
+                Roots = [new Root { Uri = new Uri(modDir).AbsoluteUri, Name = "mod" }],
+            }));
+
+        var res = await CallJsonAsync(client, "subcore_scenario", new Dictionary<string, object?>
+        {
+            ["action"] = "run",
+            ["file"] = scenarioFile,
+        });
+
+        var error = res.TryGetProperty("error", out var errProp) ? errProp.GetString() ?? "" : "";
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(error, Does.Not.Contain("A ModRepo is required"));
+            Assert.That(error, Does.Not.Contain("No RimWorld mod repository found"));
+        }
+    }
+
+    [Test]
+    public async Task Log_save_file_allows_linked_git_worktree_and_rejects_forged_out_of_root_worktree()
+    {
+        const string minimalSaveXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <savegame>
+              <meta>
+                <gameVersion>1.7.5028 rev893</gameVersion>
+                <modIds><li>ludeon.rimworld</li></modIds>
+                <modSteamIds><li>0</li></modSteamIds>
+                <modNames><li>Core</li></modNames>
+              </meta>
+              <game />
+            </savegame>
+            """;
+
+        var modDir = WriteCompleteMod("projects/in-root-save-mod");
+        InitGitRepo(modDir);
+
+        var worktreesParent = Directory.CreateDirectory(Path.Combine(_game.Temp, "save-worktrees")).FullName;
+        var validWorktree = Path.Combine(worktreesParent, "wt-valid");
+        RunGit(modDir, "worktree", "add", "-b", "feature/save-wt", validWorktree);
+
+        var validSaveDir = Directory.CreateDirectory(Path.Combine(validWorktree, "fixtures")).FullName;
+        var validSave = Path.Combine(validSaveDir, "test.rws");
+        await File.WriteAllTextAsync(validSave, minimalSaveXml);
+
+        var rogueMod = _game.WriteMod("outside/rogue-save-mod");
+        InitGitRepo(rogueMod);
+        var rogueWorktree = Path.Combine(worktreesParent, "wt-rogue");
+        RunGit(rogueMod, "worktree", "add", "-b", "feature/rogue-wt", rogueWorktree);
+
+        var rogueSaveDir = Directory.CreateDirectory(Path.Combine(rogueWorktree, "fixtures")).FullName;
+        var rogueSave = Path.Combine(rogueSaveDir, "test.rws");
+        await File.WriteAllTextAsync(rogueSave, minimalSaveXml);
+
+        var forgedDir = Directory.CreateDirectory(Path.Combine(worktreesParent, "forged-wt")).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(forgedDir, ".git"),
+            $"gitdir: {Path.Combine(modDir, ".git", "worktrees", "nonexistent")}\n");
+        var forgedSave = Path.Combine(forgedDir, "forged.rws");
+        await File.WriteAllTextAsync(forgedSave, minimalSaveXml);
+
+        await using var client = await ConnectAsync(_nonModCwd);
+
+        var allowed = await CallJsonAsync(client, "subcore_log", new Dictionary<string, object?>
+        {
+            ["save_file"] = validSave,
+        });
+        Assert.That(allowed.GetProperty("ok").GetBoolean(), Is.True, allowed.ToString());
+
+        var rejectedRogue = await CallJsonAsync(client, "subcore_log", new Dictionary<string, object?>
+        {
+            ["save_file"] = rogueSave,
+        });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rejectedRogue.GetProperty("ok").GetBoolean(), Is.False, rejectedRogue.ToString());
+            Assert.That(rejectedRogue.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
+        }
+
+        var rejectedForged = await CallJsonAsync(client, "subcore_log", new Dictionary<string, object?>
+        {
+            ["save_file"] = forgedSave,
+        });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rejectedForged.GetProperty("ok").GetBoolean(), Is.False, rejectedForged.ToString());
+            Assert.That(rejectedForged.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
         }
     }
 

@@ -65,7 +65,7 @@ public sealed class ScenarioTool(HostEnvironment host)
             }
 
             ModRepo? modRepo = null;
-            if (!string.IsNullOrWhiteSpace(mod))
+            if (!string.IsNullOrWhiteSpace(mod) || (!running && string.IsNullOrWhiteSpace(socket)))
                 modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
 
             var runOptions = new ScenarioRunOptions(
