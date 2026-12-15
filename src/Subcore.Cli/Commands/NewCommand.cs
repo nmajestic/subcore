@@ -22,10 +22,11 @@ public static class NewCommand
         var descriptionOpt = new Option<string?>("--description") { Description = "Short mod description.", HelpName = "text" };
         var dirOpt = new Option<string?>("--dir") { Description = "Parent directory for the new mod folder (defaults to projects-dir or '.').", HelpName = "folder" };
         var forceOpt = new Option<bool>("--force", "--overwrite") { Description = "Overwrite files if the target directory is not empty." };
+        var t3Opt = new Option<bool>("--t3") { Description = "Generate an opt-in t3.json preset for T3 Code." };
 
         var command = new Command("new", "Scaffold a new RimWorld 1.7 mod repository.")
         {
-            nameArg, templateOpt, authorOpt, packageIdOpt, descriptionOpt, dirOpt, forceOpt,
+            nameArg, templateOpt, authorOpt, packageIdOpt, descriptionOpt, dirOpt, forceOpt, t3Opt,
         };
 
         command.SetAction(args =>
@@ -49,6 +50,7 @@ public static class NewCommand
             var folderName = ModScaffoldGenerator.SanitizeIdentifier(name);
             var outputDir = Path.Combine(parentDir, folderName);
             var overwrite = args.GetValue(forceOpt);
+            var t3 = args.GetValue(t3Opt);
 
             var request = new ModScaffoldRequest(
                 OutputDir: outputDir,
@@ -57,7 +59,8 @@ public static class NewCommand
                 PackageId: packageId,
                 Template: template,
                 Description: description,
-                Overwrite: overwrite);
+                Overwrite: overwrite,
+                T3: t3);
 
             var result = ModScaffoldGenerator.Generate(request);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;

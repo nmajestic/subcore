@@ -26,10 +26,11 @@ public static class AdoptCommand
         var noBranchOpt = new Option<bool>("--no-branch") { Description = "Skip creating a new git branch when adopting." };
         var allowUnrecognizedOpt = new Option<bool>("--allow-unrecognized") { Description = "Allow unrecognized top-level items instead of failing." };
         var docsSlugOpt = new Option<string?>("--docs-slug") { Description = "Override docs_slug in subcore.json.", HelpName = "slug" };
+        var t3Opt = new Option<bool>("--t3") { Description = "Generate or merge an opt-in t3.json preset for T3 Code." };
 
         var command = new Command("adopt", "Adopt an existing RimWorld mod repository into Subcore.")
         {
-            modArg, dryRunOpt, branchOpt, noBranchOpt, allowUnrecognizedOpt, docsSlugOpt,
+            modArg, dryRunOpt, branchOpt, noBranchOpt, allowUnrecognizedOpt, docsSlugOpt, t3Opt,
         };
 
         command.SetAction(args =>
@@ -41,6 +42,7 @@ public static class AdoptCommand
             var noBranch = args.GetValue(noBranchOpt);
             var allowUnrecognized = args.GetValue(allowUnrecognizedOpt);
             var docsSlug = args.GetValue(docsSlugOpt);
+            var t3 = args.GetValue(t3Opt);
 
             var hasGit = Directory.Exists(Path.Combine(repoRoot, ".git")) || File.Exists(Path.Combine(repoRoot, ".git"));
             if (!dryRun && noBranch && hasGit)
@@ -54,7 +56,8 @@ public static class AdoptCommand
                     RepoRoot: repoRoot,
                     DryRun: true,
                     Confirm: false,
-                    BranchName: branch));
+                    BranchName: branch,
+                    T3: t3));
 
                 if (!precheck.Ok)
                     return reporter.Finish(null, BuildPayload(precheck), ExitCodes.Failure, precheck.Error);
@@ -70,7 +73,8 @@ public static class AdoptCommand
                 RepoRoot: repoRoot,
                 DryRun: dryRun,
                 Confirm: !dryRun,
-                BranchName: branch));
+                BranchName: branch,
+                T3: t3));
 
             if (!result.Ok)
                 return reporter.Finish(null, BuildPayload(result), ExitCodes.Failure, result.Error);
