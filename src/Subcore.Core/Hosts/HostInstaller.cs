@@ -18,6 +18,24 @@ public static class HostInstaller
         var detected = HostDetector.DetectAll(host, config, system);
         var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
         var t3ManagesMcp = t3Detected is not null && T3CodeSettings.CanManageSettings(t3Detected.TargetPath);
+
+        string? t3BaseDir = null;
+        var t3AgProvider = false;
+        var t3ClaudeProvider = false;
+        var t3CodexProvider = false;
+        string? t3CodexAgentsMdPath = null;
+        if (t3Detected is not null)
+        {
+            t3BaseDir = T3CodeSettings.ResolveBaseDir(host, t3Detected.TargetPath);
+            (t3AgProvider, t3ClaudeProvider, t3CodexProvider) =
+                T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, t3Detected.TargetPath);
+            t3AgProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
+            t3ClaudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
+            t3CodexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+            if (t3CodexProvider && !string.IsNullOrWhiteSpace(t3Detected.SecondaryTargetPath))
+                t3CodexAgentsMdPath = Path.GetFullPath(Path.Combine(host.Home, ".codex", "AGENTS.md"));
+        }
+
         var synced = new Dictionary<string, InstallStatus>(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var results = new List<HostInstallResult>(detected.Count);
 
@@ -91,7 +109,17 @@ public static class HostInstaller
 
                 case HostKind.CodexCli:
                     {
-                        results.Add(InstallCodexCli(item, mcp, config.Models));
+                        var codexDir = Path.GetDirectoryName(item.TargetPath);
+                        var codexAgentsMdPath = !string.IsNullOrEmpty(codexDir)
+                            ? Path.GetFullPath(Path.Combine(codexDir, "AGENTS.md"))
+                            : null;
+                        var t3OwnsCodexAgentsMd = t3CodexAgentsMdPath is not null
+                            && codexAgentsMdPath is not null
+                            && string.Equals(
+                                codexAgentsMdPath,
+                                t3CodexAgentsMdPath,
+                                host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+                        results.Add(InstallCodexCli(item, mcp, config.Models, t3OwnsCodexAgentsMd));
                         break;
                     }
 
@@ -125,23 +153,16 @@ public static class HostInstaller
 
                 case HostKind.T3Code:
                     {
-                        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, item.TargetPath);
-                        var (agProvider, claudeProvider, codexProvider) =
-                            T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
-                        agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
-                        claudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
-                        codexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
-
                         var bundleStatus = InstallStatus.UpToDate;
                         if (!string.IsNullOrWhiteSpace(item.SecondaryTargetPath))
                         {
                             var bundleResult = T3CodeBundleSync.Sync(
                                 host,
                                 item.SecondaryTargetPath,
-                                t3BaseDir,
-                                agProvider,
-                                claudeProvider,
-                                codexProvider,
+                                t3BaseDir!,
+                                t3AgProvider,
+                                t3ClaudeProvider,
+                                t3CodexProvider,
                                 config.Models);
                             if (bundleResult.Changed)
                                 bundleStatus = InstallStatus.Installed;
@@ -177,7 +198,11 @@ public static class HostInstaller
         return status;
     }
 
-    private static HostInstallResult InstallCodexCli(DetectedHost host, McpServerCommand mcp, ModelsConfig? models)
+    private static HostInstallResult InstallCodexCli(
+        DetectedHost host,
+        McpServerCommand mcp,
+        ModelsConfig? models,
+        bool t3OwnsCodexAgentsMd)
     {
         var configPath = host.TargetPath;
         string? existingText = null;
@@ -215,13 +240,17 @@ public static class HostInstaller
         }
 
         var agentsChanged = false;
-        if (models is { Enabled: true })
+        var codexDir = Path.GetDirectoryName(configPath);
+        if (!string.IsNullOrEmpty(codexDir))
         {
-            var codexDir = Path.GetDirectoryName(configPath);
-            if (!string.IsNullOrEmpty(codexDir))
+            var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
+            if (models is { Enabled: true })
             {
-                var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
                 agentsChanged = T3CodeBundleSync.UpsertManagedBlock(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
+            }
+            else if (!t3OwnsCodexAgentsMd)
+            {
+                agentsChanged = T3CodeBundleSync.StripManagedBlock(agentsMdPath);
             }
         }
 

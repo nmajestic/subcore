@@ -236,7 +236,8 @@ public class ModelRoutingBundleTests
         };
 
         var config = new SubcoreConfig { Models = models };
-        var first = HostInstaller.InstallAll(host, config, mcp);
+        var sys = FakeSystem();
+        var first = HostInstaller.InstallAll(host, config, mcp, sys);
         var openCodeFirst = first.Single(r => r.Kind == HostKind.OpenCode);
         var codexFirst = first.Single(r => r.Kind == HostKind.CodexCli);
 
@@ -256,14 +257,21 @@ public class ModelRoutingBundleTests
             Assert.That(File.ReadAllText(codexAgentsMd), Does.Contain("## Role Routing"));
         }
 
-        var second = HostInstaller.InstallAll(host, config, mcp);
+        var second = HostInstaller.InstallAll(host, config, mcp, sys);
         Assert.That(second.Single(r => r.Kind == HostKind.OpenCode).Status, Is.EqualTo(InstallStatus.UpToDate));
         Assert.That(second.Single(r => r.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.UpToDate));
 
-        // Disabling models removes subcore-* agents from opencode.json while preserving custom-user
+        // Disabling models removes subcore-* agents from opencode.json while preserving custom-user,
+        // and strips the standalone Codex CLI AGENTS.md managed block
         var disabledConfig = new SubcoreConfig { Models = new ModelsConfig { Enabled = false } };
-        var disabledInstall = HostInstaller.InstallAll(host, disabledConfig, mcp);
+        var disabledInstall = HostInstaller.InstallAll(host, disabledConfig, mcp, sys);
         Assert.That(disabledInstall.Single(r => r.Kind == HostKind.OpenCode).Status, Is.EqualTo(InstallStatus.Installed));
+        Assert.That(disabledInstall.Single(r => r.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.Installed));
+        Assert.That(File.Exists(codexAgentsMd), Is.False);
+
+        var disabledRepeat = HostInstaller.InstallAll(host, disabledConfig, mcp, sys);
+        Assert.That(disabledRepeat.Single(r => r.Kind == HostKind.OpenCode).Status, Is.EqualTo(InstallStatus.UpToDate));
+        Assert.That(disabledRepeat.Single(r => r.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.UpToDate));
 
         var afterDisableRoot = JsonNode.Parse(File.ReadAllText(openCodePath))!.AsObject();
         var afterDisableAgents = afterDisableRoot["agent"]!.AsObject();
@@ -271,8 +279,8 @@ public class ModelRoutingBundleTests
         Assert.That(afterDisableAgents.ContainsKey("subcore-architect"), Is.False);
 
         // Re-enable and then uninstall all
-        HostInstaller.InstallAll(host, config, mcp);
-        var uninstall = HostUninstaller.UninstallAll(host, config, purge: false);
+        HostInstaller.InstallAll(host, config, mcp, sys);
+        var uninstall = HostUninstaller.UninstallAll(host, config, purge: false, sys);
         Assert.That(uninstall.Single(u => u.Target == "opencode-mcp").Status, Is.EqualTo(UninstallStatus.Removed));
         Assert.That(uninstall.Single(u => u.Target == "codex-cli-mcp").Status, Is.EqualTo(UninstallStatus.Removed));
 
@@ -361,12 +369,184 @@ public class ModelRoutingBundleTests
         Assert.That(check2.UpToDate, Is.True, string.Join("; ", check2.Issues));
     }
 
+    [Test]
+    public void Providerless_foreign_models_do_not_leak_across_claude_and_antigravity()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["implementer"] = new()
+                {
+                    Model = "gpt-5.4",
+                    Fallback = new RoleFallbackConfig { Provider = "claude", Tier = "balanced" },
+                },
+                ["reviewer"] = new() { Model = "claude-opus-4-6" },
+                ["designer"] = new() { Model = "gemini-4-neon" },
+            },
+        };
+
+        var cc = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true, models);
+        var ag = PluginBundle.Antigravity(mcp, models);
+        var t3Cc = PluginBundle.T3CodeClaudeAgentFiles(models);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cc.Files["agents/implementer.md"], Does.Contain("\nmodel: sonnet\n"));
+            Assert.That(t3Cc["subcore-implementer.md"], Does.Contain("\nmodel: sonnet\n"));
+            Assert.That(ag.Files["agents/implementer.md"], Does.Not.Contain("\nmodel:"));
+
+            Assert.That(cc.Files["agents/reviewer.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
+            Assert.That(ag.Files["agents/reviewer.md"], Does.Not.Contain("\nmodel:"));
+
+            Assert.That(ag.Files["agents/designer.md"], Does.Contain("\nmodel: gemini-4-neon\n"));
+            Assert.That(cc.Files["agents/designer.md"], Does.Not.Contain("\nmodel:"));
+        }
+    }
+
+    [Test]
+    public void RenderT3RoleRoutingSection_uses_lf_only_respects_byte_budget_and_omits_empty_table_header()
+    {
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = BuiltInRoles.All.ToDictionary(
+                r => r.Name,
+                _ => new RoleBindingConfig
+                {
+                    Provider = "claude",
+                    Model = "claude-opus-4-6",
+                    Effort = "high",
+                    Fallback = new RoleFallbackConfig { Provider = "antigravity", Tier = "balanced" },
+                },
+                StringComparer.Ordinal),
+        };
+
+        var resolved = ModelRoutingCompiler.Resolve(models);
+
+        var tight = ModelRoutingCompiler.RenderT3RoleRoutingSection(resolved, maxSectionBytes: 250);
+        var veryTight = ModelRoutingCompiler.RenderT3RoleRoutingSection(resolved, maxSectionBytes: 40);
+        var normal = ModelRoutingCompiler.RenderT3RoleRoutingSection(resolved, maxSectionBytes: 600);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normal, Does.Not.Contain("\r"));
+            Assert.That(Encoding.UTF8.GetByteCount(normal), Is.LessThanOrEqualTo(600));
+
+            Assert.That(tight, Does.Not.Contain("\r"));
+            Assert.That(tight, Does.Not.Contain("| Role | Target | Fallback | Bounds |"));
+            Assert.That(tight, Does.Contain("Configured via `config.json`"));
+            Assert.That(Encoding.UTF8.GetByteCount(tight), Is.LessThanOrEqualTo(250));
+
+            Assert.That(veryTight, Is.EqualTo(string.Empty));
+        }
+    }
+
+    [Test]
+    public void ReadOnly_override_on_mutating_role_strips_mutating_tools_and_emits_disallowedTools()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["implementer"] = new() { Provider = "claude", Tier = "balanced", ReadOnly = true },
+            },
+        };
+
+        var cc = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true, models);
+        var ag = PluginBundle.Antigravity(mcp, models);
+        var t3Cc = PluginBundle.T3CodeClaudeAgentFiles(models);
+
+        var ccImpl = cc.Files["agents/implementer.md"];
+        var t3Impl = t3Cc["subcore-implementer.md"];
+        var agImpl = ag.Files["agents/implementer.md"];
+
+        static string GetToolsLine(string markdown) =>
+            markdown.Split('\n').Single(l => l.StartsWith("tools:", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            var ccTools = GetToolsLine(ccImpl);
+            Assert.That(ccTools, Does.Not.Contain("Write"));
+            Assert.That(ccTools, Does.Not.Contain("Edit"));
+            Assert.That(ccTools, Does.Not.Contain("MultiEdit"));
+            Assert.That(ccTools, Does.Not.Contain("Bash"));
+            Assert.That(ccTools, Does.Not.Contain("subcore_dev"));
+            Assert.That(ccTools, Does.Contain("Read"));
+            Assert.That(ccTools, Does.Contain("mcp__subcore__subcore_src"));
+            Assert.That(ccImpl, Does.Contain("disallowedTools: Write, Edit, MultiEdit, Bash\n"));
+            Assert.That(ccImpl, Does.Contain("permissionMode: plan\n"));
+
+            var t3Tools = GetToolsLine(t3Impl);
+            Assert.That(t3Tools, Does.Not.Contain("Write"));
+            Assert.That(t3Tools, Does.Not.Contain("Edit"));
+            Assert.That(t3Tools, Does.Not.Contain("MultiEdit"));
+            Assert.That(t3Tools, Does.Not.Contain("Bash"));
+            Assert.That(t3Tools, Does.Not.Contain("subcore_dev"));
+            Assert.That(t3Tools, Does.Contain("Read"));
+            Assert.That(t3Tools, Does.Contain("mcp__subcore__subcore_src"));
+            Assert.That(t3Impl, Does.Contain("disallowedTools: Write, Edit, MultiEdit, Bash\n"));
+            Assert.That(t3Impl, Does.Contain("permissionMode: plan\n"));
+
+            Assert.That(agImpl, Does.Not.Contain("  - subcore_dev"));
+            Assert.That(agImpl, Does.Contain("  - subcore_src"));
+        }
+    }
+
+    [Test]
+    public void OpenCode_with_non_object_agent_is_idempotent_when_models_disabled()
+    {
+        var openCodeConfigDir = Path.Combine(_configHome, "opencode");
+        Directory.CreateDirectory(openCodeConfigDir);
+        var openCodePath = Path.Combine(openCodeConfigDir, "opencode.json");
+        File.WriteAllText(openCodePath, """{"agent": ["legacy"]}""");
+
+        var host = CreateHost();
+        var sys = FakeSystem();
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var disabledConfig = new SubcoreConfig { Models = new ModelsConfig { Enabled = false } };
+
+        var first = HostInstaller.InstallAll(host, disabledConfig, mcp, sys);
+        var second = HostInstaller.InstallAll(host, disabledConfig, mcp, sys);
+
+        var backupFiles = Directory.GetFiles(openCodeConfigDir, "opencode.json.bak*");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Single(r => r.Kind == HostKind.OpenCode).Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(second.Single(r => r.Kind == HostKind.OpenCode).Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(backupFiles.Length, Is.EqualTo(1));
+        }
+    }
+
     private HostEnvironment CreateHost() => new(
         _home,
         name => name switch
         {
             "XDG_CONFIG_HOME" => _configHome,
+            "APPDATA" => _configHome,
+            "LOCALAPPDATA" => _configHome,
             "PATH" => string.Empty,
             _ => null,
         });
+
+    private SystemPaths FakeSystem() => new(
+        PathDirs: [Path.Combine(_sysRoot, "usr", "local", "bin"), Path.Combine(_sysRoot, "usr", "bin")],
+        ApplicationDirs:
+        [
+            Path.Combine(_sysRoot, "usr", "share", "applications"),
+            Path.Combine(_sysRoot, "usr", "local", "share", "applications"),
+            Path.Combine(_home, ".local", "share", "applications"),
+        ],
+        OptDir: Path.Combine(_sysRoot, "opt"),
+        UsrBinDir: Path.Combine(_sysRoot, "usr", "bin"),
+        UsrLocalBinDir: Path.Combine(_sysRoot, "usr", "local", "bin"),
+        UsrLibDir: Path.Combine(_sysRoot, "usr", "lib"),
+        UsrShareDocDir: Path.Combine(_sysRoot, "usr", "share", "doc"),
+        UsrShareLicensesDir: Path.Combine(_sysRoot, "usr", "share", "licenses"),
+        EtcDir: Path.Combine(_sysRoot, "etc"));
 }

@@ -18,6 +18,14 @@ public static class PluginBundle
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    private static readonly HashSet<string> MutatingMcpTools = new(
+        ["subcore_dev", "subcore_link_act", "subcore_project", "subcore_scenario"],
+        StringComparer.Ordinal);
+
+    private static readonly HashSet<string> MutatingClaudeFileTools = new(
+        ["Write", "Edit", "MultiEdit", "Bash"],
+        StringComparer.Ordinal);
+
     private enum SkillMode
     {
         AgentOnly,
@@ -418,10 +426,8 @@ public static class PluginBundle
             var existingAgentNode = root["agent"];
             if (expected is null)
             {
-                if (existingAgentNode is null)
-                    return true;
                 if (existingAgentNode is not JsonObject existingObj)
-                    return false;
+                    return true;
                 return !existingObj.Any(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal));
             }
 
@@ -847,12 +853,23 @@ public static class PluginBundle
         if (claudeModel is not null)
             sb.Append("model: ").AppendLine(claudeModel);
 
-        var claudeTools = agent.McpTools.Select(t => $"mcp__subcore__{t}");
+        var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
+        var mcpTools = effectiveReadOnly
+            ? agent.McpTools.Where(t => !MutatingMcpTools.Contains(t)).ToArray()
+            : agent.McpTools;
+        if (mcpTools.Length == 0)
+            mcpTools = agent.McpTools;
+
+        var claudeTools = mcpTools.Select(t => $"mcp__subcore__{t}");
         if (agent.ClaudeFileTools is { Length: > 0 })
-            claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
+        {
+            var fileTools = effectiveReadOnly
+                ? agent.ClaudeFileTools.Where(t => !MutatingClaudeFileTools.Contains(t))
+                : agent.ClaudeFileTools;
+            claudeTools = claudeTools.Concat(fileTools);
+        }
 
         sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
-        var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
         if (effectiveReadOnly)
         {
             sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
@@ -871,6 +888,13 @@ public static class PluginBundle
         sb.AppendLine("description: >-");
         sb.Append("  ").AppendLine(agent.Description);
 
+        var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
+        var mcpTools = effectiveReadOnly
+            ? agent.McpTools.Where(t => !MutatingMcpTools.Contains(t)).ToArray()
+            : agent.McpTools;
+        if (mcpTools.Length == 0)
+            mcpTools = agent.McpTools;
+
         if (isAntigravity)
         {
             sb.AppendLine("subagent: true");
@@ -880,7 +904,7 @@ public static class PluginBundle
                 sb.Append("model: ").AppendLine(agModel);
 
             sb.AppendLine("tools:");
-            foreach (var tool in agent.McpTools)
+            foreach (var tool in mcpTools)
                 sb.Append("  - ").AppendLine(tool);
         }
         else
@@ -889,16 +913,20 @@ public static class PluginBundle
             if (claudeModel is not null)
                 sb.Append("model: ").AppendLine(claudeModel);
 
-            var claudeTools = agent.McpTools.SelectMany(t => new[]
+            var claudeTools = mcpTools.SelectMany(t => new[]
             {
                 $"mcp__subcore__{t}",
                 $"mcp__plugin_subcore_subcore__{t}",
             });
             if (agent.ClaudeFileTools is { Length: > 0 })
-                claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
+            {
+                var fileTools = effectiveReadOnly
+                    ? agent.ClaudeFileTools.Where(t => !MutatingClaudeFileTools.Contains(t))
+                    : agent.ClaudeFileTools;
+                claudeTools = claudeTools.Concat(fileTools);
+            }
 
             sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
-            var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
             if (effectiveReadOnly)
             {
                 sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
