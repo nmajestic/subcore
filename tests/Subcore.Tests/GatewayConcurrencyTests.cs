@@ -52,7 +52,7 @@ public class GatewayConcurrencyTests
         Directory.Delete(_temp, recursive: true);
     }
 
-    private HostEnvironment CreateIsolatedHost(Func<string, string?>? overrides = null, bool isWindows = false)
+    private HostEnvironment CreateIsolatedHost(Func<string, string?>? overrides = null, bool? isWindows = null)
     {
         var runDir = Path.Combine(_temp, "run");
         var configDir = Path.Combine(_temp, "config");
@@ -70,7 +70,7 @@ public class GatewayConcurrencyTests
                 _ => null,
             })
         {
-            IsWindows = isWindows,
+            IsWindows = isWindows ?? OperatingSystem.IsWindows(),
         };
     }
 

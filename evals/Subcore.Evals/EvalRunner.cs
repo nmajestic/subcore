@@ -1236,6 +1236,7 @@ public static class EvalRunner
             try
             {
                 proc.Kill(entireProcessTree: true);
+                proc.WaitForExit(5000);
             }
             catch
             {

@@ -415,6 +415,7 @@ public class EvalHarnessTests
     }
 
     [Test]
+    [NonParallelizable]
     public void CreateT3ServeStartInfo_sets_base_dir_cwd_disables_auto_bootstrap_and_clears_t3code_port()
     {
         var originalT3Port = Environment.GetEnvironmentVariable("T3CODE_PORT");

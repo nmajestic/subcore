@@ -54,9 +54,12 @@ public static class ProjectsBoundary
         string targetModPath,
         PathResolver paths,
         string operation,
-        IReadOnlyList<string>? ignoreProjects)
+        IReadOnlyList<string>? ignoreProjects,
+        HostEnvironment? host = null)
     {
-        if (string.Equals(Environment.GetEnvironmentVariable(AllowOutsideEnvVar), "1", StringComparison.Ordinal))
+        var allowOutside = host?.Variable(AllowOutsideEnvVar)
+            ?? Environment.GetEnvironmentVariable(AllowOutsideEnvVar);
+        if (string.Equals(allowOutside, "1", StringComparison.Ordinal))
             return;
 
         ResolvedPath projectsDir;

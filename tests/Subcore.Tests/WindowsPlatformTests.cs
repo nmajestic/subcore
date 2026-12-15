@@ -9,6 +9,7 @@ using Subcore.Core.Hosts;
 using Subcore.Core.Launch;
 using Subcore.Core.Link;
 using Subcore.Core.Release;
+using Subcore.Mcp;
 
 namespace Subcore.Tests;
 
@@ -821,6 +822,76 @@ public class WindowsPlatformTests
             Assert.That(Directory.Exists(agPluginDir), Is.False);
             Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore")), Is.False);
             Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.False);
+        }
+    }
+
+    [Test]
+    public void ModPathResolver_ExtractRawFilePath_normalizes_vscode_encoded_drive_and_localhost_uris()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///c%3A/Users/Alice/Projects/MyMod"), isWindows: true),
+                Is.EqualTo("c:/Users/Alice/Projects/MyMod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///C:/Users/Alice/My%20Mods/Mod"), isWindows: true).Replace('\\', '/'),
+                Is.EqualTo("C:/Users/Alice/My Mods/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/C:/Users/Alice/My%20Mods/Mod"), isWindows: true),
+                Is.EqualTo("C:/Users/Alice/My Mods/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/c%3A/Users/Alice/Mod"), isWindows: true),
+                Is.EqualTo("c:/Users/Alice/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/home/alice/My%20Mod"), isWindows: false),
+                Is.EqualTo("/home/alice/My Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///c%3A"), isWindows: true),
+                Is.EqualTo("c:"));
+        }
+
+        // Native OS round-trip (runs on both Linux and Windows CI).
+        var spacedDir = Path.Combine(_root, "My RimWorld Mod");
+        Directory.CreateDirectory(spacedDir);
+        var nativeUri = new Uri(spacedDir).AbsoluteUri;
+        var localhostUri = nativeUri.Replace("file:///", "file://localhost/", StringComparison.Ordinal);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModPathResolver.TryConvertFileUriToPath(nativeUri, out var nativePath), Is.True);
+            Assert.That(nativePath, Is.EqualTo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(spacedDir))));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath(localhostUri, out var localhostPath), Is.True);
+            Assert.That(localhostPath, Is.EqualTo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(spacedDir))));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("https://example.com/mod", out _), Is.False);
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("not-a-uri", out _), Is.False);
+        }
+    }
+
+    [Test]
+    [Platform("Win")]
+    public void ModPathResolver_TryConvertFileUriToPath_handles_windows_vscode_localhost_and_unc_uris()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///C:/Users/Alice/My%20Mods/Mod/", out var stdPath), Is.True);
+            Assert.That(stdPath, Is.EqualTo(@"C:\Users\Alice\My Mods\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///c%3A/Users/Alice/Projects/MyMod", out var vscodePath), Is.True);
+            Assert.That(vscodePath, Is.EqualTo(@"c:\Users\Alice\Projects\MyMod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://localhost/C:/Users/Alice/Mod", out var localhostPath), Is.True);
+            Assert.That(localhostPath, Is.EqualTo(@"C:\Users\Alice\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://localhost/c%3A/Users/Alice/Mod", out var localhostEncodedPath), Is.True);
+            Assert.That(localhostEncodedPath, Is.EqualTo(@"c:\Users\Alice\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://server/share/My%20Mod", out var uncPath), Is.True);
+            Assert.That(uncPath, Is.EqualTo(@"\\server\share\My Mod"));
+
+            // Bare drive-relative URI must be rejected.
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///c%3A", out _), Is.False);
         }
     }
 

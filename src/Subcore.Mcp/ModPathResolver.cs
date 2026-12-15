@@ -9,7 +9,7 @@ using Subcore.Core.Mods;
 namespace Subcore.Mcp;
 
 #pragma warning disable MCP9005 // MCP roots capability is intentionally supported for clients that advertise it.
-internal static class ModPathResolver
+public static class ModPathResolver
 {
     private static readonly TimeSpan RootsTimeout = TimeSpan.FromSeconds(2);
 
@@ -150,7 +150,7 @@ internal static class ModPathResolver
         return (matchingRepos, fileRoots);
     }
 
-    internal static bool TryConvertFileUriToPath(string? rawUri, out string localPath)
+    public static bool TryConvertFileUriToPath(string? rawUri, out string localPath)
     {
         localPath = string.Empty;
         if (string.IsNullOrWhiteSpace(rawUri))
@@ -161,7 +161,7 @@ internal static class ModPathResolver
 
         try
         {
-            var rawLocalPath = uri.LocalPath;
+            var rawLocalPath = ExtractRawFilePath(uri, OperatingSystem.IsWindows());
             if (string.IsNullOrWhiteSpace(rawLocalPath) || !Path.IsPathFullyQualified(rawLocalPath))
                 return false;
 
@@ -172,6 +172,24 @@ internal static class ModPathResolver
         {
             return false;
         }
+    }
+
+    public static string ExtractRawFilePath(Uri uri, bool isWindows)
+    {
+        var rawLocalPath = string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            ? Uri.UnescapeDataString(uri.AbsolutePath)
+            : uri.LocalPath;
+
+        if (isWindows
+            && rawLocalPath.Length >= 3
+            && rawLocalPath[0] is '/' or '\\'
+            && char.IsAsciiLetter(rawLocalPath[1])
+            && rawLocalPath[2] == ':')
+        {
+            rawLocalPath = rawLocalPath[1..];
+        }
+
+        return rawLocalPath;
     }
 
     internal static ModRepo? TryFindModRepo(string folder)

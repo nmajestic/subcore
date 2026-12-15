@@ -122,7 +122,12 @@ public sealed class LogTool(HostEnvironment host)
             {
                 try
                 {
-                    ProjectsBoundary.RequireInsideProjectsRoot(canonicalPath, paths, "save_file");
+                    ProjectsBoundary.RequireInsideProjectsRoot(
+                        canonicalPath,
+                        paths,
+                        "save_file",
+                        ignoreProjects: null,
+                        host: host);
                     insideAllowedRoot = true;
                 }
                 catch (SubcoreException)

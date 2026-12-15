@@ -32,11 +32,23 @@ public class T3CodeBundleTests
         if (!Directory.Exists(_root))
             return;
 
-        foreach (var entry in Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories))
+        var options = new EnumerationOptions
         {
-            var attrs = File.GetAttributes(entry);
-            if ((attrs & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+        };
+        foreach (var entry in Directory.EnumerateFileSystemEntries(_root, "*", options))
+        {
+            try
+            {
+                var attrs = File.GetAttributes(entry);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
         }
 
         var rootAttrs = File.GetAttributes(_root);
@@ -533,5 +545,94 @@ public class T3CodeBundleTests
 
         T3CodeBundleSync.Remove(_host, _bundleRoot);
         Assert.That(File.ReadAllText(codexAgentsMd), Is.EqualTo(orphanedContent));
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public void Remove_and_sync_do_not_traverse_symlinked_manifest_target_or_nested_symlink_directory()
+    {
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false);
+
+        var externalDir = Directory.CreateDirectory(Path.Combine(_root, "external-important")).FullName;
+        var externalFile = Path.Combine(externalDir, "secret.txt");
+        File.WriteAllText(externalFile, "untouched");
+
+        // 1. Nested directory symlink inside a managed skill directory must be unlinked without deleting external files.
+        var nestedLink = Path.Combine(_home, ".claude", "skills", "subcore-loop", "extra-link");
+        Directory.CreateSymbolicLink(nestedLink, externalDir);
+
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(nestedLink), Is.False);
+            Assert.That(File.Exists(externalFile), Is.True);
+            Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
+        }
+
+        // 2. Tampered manifest pointing at a symlinked subcore-* target must not follow or remove external files.
+        var symlinkTarget = Path.Combine(_home, ".claude", "skills", "subcore-symlinked");
+        Directory.CreateSymbolicLink(symlinkTarget, externalDir);
+
+        var manifestPath = Path.Combine(_bundleRoot, "manifest.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest["managed_targets"] = new JsonArray(JsonValue.Create(symlinkTarget));
+        File.WriteAllText(manifestPath, manifest.ToJsonString());
+
+        T3CodeBundleSync.Remove(_host, _bundleRoot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(externalDir), Is.True);
+            Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
+            // IsAllowedManifestTarget rejected the symlinked target so it remained un-traversed.
+            Assert.That(new FileInfo(symlinkTarget).LinkTarget, Is.Not.Null);
+        }
+    }
+
+    [Test]
+    [Platform("Win")]
+    public void Sync_preserves_files_when_existing_windows_casing_differs()
+    {
+        var loopDir = Directory.CreateDirectory(Path.Combine(_home, ".claude", "skills", "subcore-loop")).FullName;
+        File.WriteAllText(Path.Combine(loopDir, "skill.md"), "stale lowercase skill");
+
+        var harmonyRefsDir = Directory.CreateDirectory(Path.Combine(_home, ".claude", "skills", "subcore-harmony", "References")).FullName;
+        File.WriteAllText(Path.Combine(harmonyRefsDir, "harmony3-patterns.md"), "stale");
+
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false);
+
+        var check = T3CodeBundleSync.Check(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(Path.Combine(loopDir, "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-harmony", "references", "harmony3-patterns.md")), Is.True);
+            Assert.That(check.UpToDate, Is.True, string.Join("; ", check.Issues));
+        }
     }
 }

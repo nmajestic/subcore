@@ -441,6 +441,9 @@ public static class T3CodeBundleSync
             return true;
         }
 
+        if (IsReparsePoint(fullTarget))
+            return false;
+
         var fullBundleRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(bundleRoot));
         if (fullTarget.StartsWith(fullBundleRoot + Path.DirectorySeparatorChar, pathComparison))
             return true;
@@ -719,17 +722,22 @@ public static class T3CodeBundleSync
         foreach (var emptyDir in layout.EmptyDirs)
             Directory.CreateDirectory(Path.Combine(dir, emptyDir));
 
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
         var expectedFiles = new HashSet<string>(
             layout.Files.Keys.Select(NormalizeRel),
-            StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            relComparer);
+        var (existingFiles, existingDirs) = WalkWithoutFollowingReparsePoints(dir);
+        foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
                 DeleteFileClearingReadOnly(file);
         }
 
-        var expectedDirs = new HashSet<string>(StringComparer.Ordinal);
+        var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in layout.EmptyDirs)
             AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
         foreach (var rel in expectedFiles)
@@ -739,7 +747,7 @@ public static class T3CodeBundleSync
                 AddDirAndParents(expectedDirs, parent);
         }
 
-        var allDirs = Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories)
+        var allDirs = existingDirs
             .OrderByDescending(d => d.Length)
             .ToList();
         foreach (var subDir in allDirs)
@@ -752,28 +760,101 @@ public static class T3CodeBundleSync
         return true;
     }
 
-    private static void DeleteFileClearingReadOnly(string path)
+    internal static bool IsReparsePoint(string path)
     {
-        if (!File.Exists(path))
+        try
+        {
+            var fi = new FileInfo(path);
+            if (fi.LinkTarget is not null)
+                return true;
+
+            var attrs = File.GetAttributes(path);
+            return (attrs & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static (List<string> Files, List<string> Directories) WalkWithoutFollowingReparsePoints(string rootDir)
+    {
+        var files = new List<string>();
+        var dirs = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(rootDir);
+
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            foreach (var file in Directory.EnumerateFiles(current))
+                files.Add(file);
+
+            foreach (var subDir in Directory.EnumerateDirectories(current))
+            {
+                dirs.Add(subDir);
+                if (!IsReparsePoint(subDir))
+                    pending.Push(subDir);
+            }
+        }
+
+        return (files, dirs);
+    }
+
+    internal static void DeleteFileClearingReadOnly(string path)
+    {
+        if (!File.Exists(path) && !IsReparsePoint(path))
             return;
 
-        var attrs = File.GetAttributes(path);
-        if ((attrs & FileAttributes.ReadOnly) != 0)
-            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        if (!IsReparsePoint(path))
+        {
+            var attrs = File.GetAttributes(path);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        }
 
         File.Delete(path);
     }
 
-    private static void DeleteDirectoryClearingReadOnly(string path)
+    internal static void DeleteDirectoryClearingReadOnly(string path)
     {
-        if (!Directory.Exists(path))
+        var isReparse = IsReparsePoint(path);
+        if (!isReparse && !Directory.Exists(path))
             return;
 
-        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        if (isReparse)
         {
-            var attrs = File.GetAttributes(entry);
-            if ((attrs & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+            try
+            {
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            Directory.Delete(path, recursive: false);
+            return;
+        }
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+        };
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", options))
+        {
+            try
+            {
+                var attrs = File.GetAttributes(entry);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
         }
 
         var rootAttrs = File.GetAttributes(path);

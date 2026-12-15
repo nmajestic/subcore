@@ -391,7 +391,11 @@ public static class PluginBundle
                 return false;
         }
 
-        var expectedDirs = new HashSet<string>(StringComparer.Ordinal);
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in expected.EmptyDirs)
         {
             var norm = NormalizeRel(emptyDir);
@@ -407,15 +411,16 @@ public static class PluginBundle
                 AddDirAndParents(expectedDirs, parent);
         }
 
-        var expectedFiles = new HashSet<string>(expected.Files.Keys.Select(NormalizeRel), StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        var expectedFiles = new HashSet<string>(expected.Files.Keys.Select(NormalizeRel), relComparer);
+        var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(directory);
+        foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(directory, file));
             if (!expectedFiles.Contains(rel))
                 return false;
         }
 
-        foreach (var dir in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
+        foreach (var dir in existingDirs)
         {
             var rel = NormalizeRel(Path.GetRelativePath(directory, dir));
             if (!expectedDirs.Contains(rel))

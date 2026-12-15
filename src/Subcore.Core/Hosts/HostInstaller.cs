@@ -358,17 +358,22 @@ public static class HostInstaller
         foreach (var emptyDir in layout.EmptyDirs)
             Directory.CreateDirectory(Path.Combine(dir, emptyDir));
 
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
         var expectedFiles = new HashSet<string>(
             layout.Files.Keys.Select(NormalizeRel),
-            StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            relComparer);
+        var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(dir);
+        foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
-                File.Delete(file);
+                T3CodeBundleSync.DeleteFileClearingReadOnly(file);
         }
 
-        var expectedDirs = new HashSet<string>(StringComparer.Ordinal);
+        var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in layout.EmptyDirs)
             AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
         foreach (var rel in expectedFiles)
@@ -378,14 +383,14 @@ public static class HostInstaller
                 AddDirAndParents(expectedDirs, parent);
         }
 
-        var allDirs = Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories)
+        var allDirs = existingDirs
             .OrderByDescending(d => d.Length)
             .ToList();
         foreach (var subDir in allDirs)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, subDir));
             if (!expectedDirs.Contains(rel))
-                Directory.Delete(subDir, recursive: true);
+                T3CodeBundleSync.DeleteDirectoryClearingReadOnly(subDir);
         }
 
         return InstallStatus.Installed;
@@ -414,12 +419,31 @@ public static class HostInstaller
         try
         {
             File.WriteAllText(tmp, content, Utf8NoBom);
-            File.Move(tmp, path, overwrite: true);
+            const int maxMoveAttempts = 5;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < maxMoveAttempts)
+                {
+                    Thread.Sleep(15);
+                }
+            }
         }
         catch
         {
-            if (File.Exists(tmp))
-                File.Delete(tmp);
+            try
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
             throw;
         }
     }
