@@ -12,4 +12,19 @@
     <InternalsVisibleTo Include="Subcore.Tests" />
   </ItemGroup>
 
+  <!--
+    Hex1b 0.176.0 packages both native/arm64/OpenConsole.exe and native/x64/OpenConsole.exe under
+    runtimes/win-x64/native/, which collide on relative path OpenConsole.exe under PublishSingleFile.
+    Exclude the mismatched arm64 OpenConsole.exe when publishing for win-x64.
+  -->
+  <Target Name="DeduplicateHex1bWinX64NativeAssets"
+          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="_HandleFileConflictsForPublish;GenerateSingleFileBundle"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(Identity)').Replace('\', '/').EndsWith('/runtimes/win-x64/native/arm64/OpenConsole.exe', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
+
 </Project>
