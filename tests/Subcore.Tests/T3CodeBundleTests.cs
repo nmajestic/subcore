@@ -27,12 +27,29 @@ public class T3CodeBundleTests
     }
 
     [TearDown]
-    public void TearDown() => Directory.Delete(_root, recursive: true);
+    public void TearDown()
+    {
+        if (!Directory.Exists(_root))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+        }
+
+        var rootAttrs = File.GetAttributes(_root);
+        if ((rootAttrs & FileAttributes.ReadOnly) != 0)
+            File.SetAttributes(_root, rootAttrs & ~FileAttributes.ReadOnly);
+
+        Directory.Delete(_root, recursive: true);
+    }
 
     [Test]
     public void ClaudeCode_without_mcp_config_omits_mcp_json_while_preserving_plugin_skills_rules_and_agents()
     {
-        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var mcp = new McpServerCommand(Path.Combine(_root, "bin", _host.IsWindows ? "subcore-mcp.exe" : "subcore-mcp"), []);
         var withMcp = PluginBundle.ClaudeCode(mcp);
         var withMcpExplicit = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true);
         var withoutMcp = PluginBundle.ClaudeCode(mcp, includeMcpConfig: false);
@@ -279,7 +296,7 @@ public class T3CodeBundleTests
         var userRules = "# User Gemini Rules\nKeep me.\n";
         File.WriteAllText(Path.Combine(_home, ".gemini", "AGENTS.md"), userRules);
 
-        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var mcp = new McpServerCommand(Path.Combine(_root, "bin", _host.IsWindows ? "subcore-mcp.exe" : "subcore-mcp"), []);
         var config = new SubcoreConfig { McpCommand = mcp.Command };
 
         var firstInstall = HostInstaller.InstallAll(_host, config, mcp, sys);
@@ -392,6 +409,7 @@ public class T3CodeBundleTests
     }
 
     [Test]
+    [NonParallelizable]
     public void Remove_ignores_relative_manifest_targets()
     {
         T3CodeBundleSync.Sync(
@@ -407,21 +425,76 @@ public class T3CodeBundleTests
         var victimFile = Path.Combine(victimDir, "SKILL.md");
         File.WriteAllText(victimFile, "do not delete via relative path");
 
-        var relativeVictim = Path.GetRelativePath(Environment.CurrentDirectory, victimDir);
-        Assert.That(Path.IsPathRooted(relativeVictim), Is.False);
+        var savedCwd = Environment.CurrentDirectory;
+        try
+        {
+            Environment.CurrentDirectory = _home;
+            var relativeVictim = Path.GetRelativePath(_home, victimDir);
+            Assert.That(Path.IsPathRooted(relativeVictim), Is.False);
+            Assert.That(Path.IsPathFullyQualified(relativeVictim), Is.False);
 
-        var manifestPath = Path.Combine(_bundleRoot, "manifest.json");
-        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
-        manifest["managed_targets"] = new JsonArray(JsonValue.Create(relativeVictim));
-        File.WriteAllText(manifestPath, manifest.ToJsonString());
+            var manifestPath = Path.Combine(_bundleRoot, "manifest.json");
+            var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+            manifest["managed_targets"] = new JsonArray(JsonValue.Create(relativeVictim));
+            File.WriteAllText(manifestPath, manifest.ToJsonString());
 
-        T3CodeBundleSync.Remove(_host, _bundleRoot);
+            T3CodeBundleSync.Remove(_host, _bundleRoot);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = savedCwd;
+        }
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Directory.Exists(victimDir), Is.True);
             Assert.That(File.ReadAllText(victimFile), Is.EqualTo("do not delete via relative path"));
         }
+    }
+
+    [Test]
+    public void Sync_check_and_remove_preserve_crlf_line_endings_in_agents_md()
+    {
+        var geminiAgentsMd = Path.Combine(_home, ".gemini", "AGENTS.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(geminiAgentsMd)!);
+        const string crlfUserRules = "# My Windows Rules\r\n\r\nKeep CRLF line endings.\r\n";
+        File.WriteAllText(geminiAgentsMd, crlfUserRules);
+
+        var first = T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: false,
+            includeCodex: false);
+        Assert.That(first.Changed, Is.True);
+
+        var syncedContent = File.ReadAllText(geminiAgentsMd);
+        Assert.That(syncedContent, Does.Contain("# My Windows Rules\r\n"));
+        Assert.That(syncedContent, Does.Contain($"{T3CodeBundleSync.BeginMarker}\r\n"));
+        Assert.That(syncedContent.Replace("\r\n", string.Empty, StringComparison.Ordinal), Does.Not.Contain("\n"));
+
+        var second = T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: false,
+            includeCodex: false);
+        Assert.That(second.Changed, Is.False);
+
+        var check = T3CodeBundleSync.Check(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: false,
+            includeCodex: false);
+        Assert.That(check.UpToDate, Is.True);
+        Assert.That(check.Issues, Is.Empty);
+
+        T3CodeBundleSync.Remove(_host, _bundleRoot);
+        Assert.That(File.ReadAllText(geminiAgentsMd), Is.EqualTo(crlfUserRules));
     }
 
     [Test]

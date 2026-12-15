@@ -261,8 +261,9 @@ public static class T3CodeBundleSync
 
     public static T3BundleUninstallResult Remove(HostEnvironment host, string bundleRoot)
     {
+        var pathComparer = host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var removedPaths = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(pathComparer);
 
         void Record(string path)
         {
@@ -274,7 +275,7 @@ public static class T3CodeBundleSync
 
         if (Directory.Exists(bundleRoot))
         {
-            Directory.Delete(bundleRoot, recursive: true);
+            DeleteDirectoryClearingReadOnly(bundleRoot);
             Record(bundleRoot);
         }
 
@@ -286,7 +287,7 @@ public static class T3CodeBundleSync
             Path.Combine(host.Home, ".claude", "skills"),
         ];
 
-        var removedSkillOrAgentDirs = new HashSet<string>(StringComparer.Ordinal);
+        var removedSkillOrAgentDirs = new HashSet<string>(pathComparer);
         foreach (var root in skillRoots)
         {
             foreach (var named in skillNames)
@@ -294,7 +295,7 @@ public static class T3CodeBundleSync
                 var skillDir = Path.Combine(root, named);
                 if (Directory.Exists(skillDir))
                 {
-                    Directory.Delete(skillDir, recursive: true);
+                    DeleteDirectoryClearingReadOnly(skillDir);
                     Record(skillDir);
                     removedSkillOrAgentDirs.Add(root);
                 }
@@ -307,7 +308,7 @@ public static class T3CodeBundleSync
             var agentPath = Path.Combine(claudeAgentsRoot, fileName);
             if (File.Exists(agentPath))
             {
-                File.Delete(agentPath);
+                DeleteFileClearingReadOnly(agentPath);
                 Record(agentPath);
                 removedSkillOrAgentDirs.Add(claudeAgentsRoot);
             }
@@ -353,7 +354,7 @@ public static class T3CodeBundleSync
             }
             else if (File.Exists(fullTarget))
             {
-                File.Delete(fullTarget);
+                DeleteFileClearingReadOnly(fullTarget);
                 Record(fullTarget);
                 var parent = Path.GetDirectoryName(fullTarget);
                 if (!string.IsNullOrEmpty(parent))
@@ -361,7 +362,7 @@ public static class T3CodeBundleSync
             }
             else if (Directory.Exists(fullTarget))
             {
-                Directory.Delete(fullTarget, recursive: true);
+                DeleteDirectoryClearingReadOnly(fullTarget);
                 Record(fullTarget);
                 var parent = Path.GetDirectoryName(fullTarget);
                 if (!string.IsNullOrEmpty(parent))
@@ -428,7 +429,7 @@ public static class T3CodeBundleSync
         }
 
         var normalizedTarget = fullTarget;
-        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var pathComparison = host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         string[] exactAgentsMd =
         [
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(host.Home, ".gemini", "AGENTS.md"))),
@@ -479,10 +480,10 @@ public static class T3CodeBundleSync
             Path.Combine(host.Home, ".agents"),
         ];
 
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var comparison = host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var normalizedCandidates = new HashSet<string>(
             candidateParents.Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p))),
-            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         foreach (var dir in managedTree)
         {
@@ -621,7 +622,8 @@ public static class T3CodeBundleSync
         }
 
         var original = File.ReadAllText(path, Utf8NoBom);
-        var normalized = original.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var usesCrLf = original.Contains("\r\n", StringComparison.Ordinal);
+        var normalized = usesCrLf ? original.Replace("\r\n", "\n", StringComparison.Ordinal) : original;
         var begin = normalized.IndexOf(BeginMarker, StringComparison.Ordinal);
         var end = begin >= 0 ? normalized.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
 
@@ -648,6 +650,9 @@ public static class T3CodeBundleSync
             updated = normalized.TrimEnd('\n') + "\n\n" + block + "\n";
         }
 
+        if (usesCrLf)
+            updated = updated.Replace("\n", "\r\n", StringComparison.Ordinal);
+
         if (string.Equals(original, updated, StringComparison.Ordinal))
             return false;
 
@@ -660,7 +665,9 @@ public static class T3CodeBundleSync
         if (!File.Exists(path))
             return false;
 
-        var original = File.ReadAllText(path, Utf8NoBom).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var raw = File.ReadAllText(path, Utf8NoBom);
+        var usesCrLf = raw.Contains("\r\n", StringComparison.Ordinal);
+        var original = usesCrLf ? raw.Replace("\r\n", "\n", StringComparison.Ordinal) : raw;
         var begin = original.IndexOf(BeginMarker, StringComparison.Ordinal);
         var end = begin >= 0 ? original.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
         if (begin < 0 || end < 0)
@@ -672,7 +679,7 @@ public static class T3CodeBundleSync
         string updated;
         if (string.IsNullOrWhiteSpace(before) && string.IsNullOrWhiteSpace(after))
         {
-            File.Delete(path);
+            DeleteFileClearingReadOnly(path);
             return true;
         }
 
@@ -682,6 +689,9 @@ public static class T3CodeBundleSync
             updated = before + "\n";
         else
             updated = before + "\n\n" + after.TrimEnd('\n') + "\n";
+
+        if (usesCrLf)
+            updated = updated.Replace("\n", "\r\n", StringComparison.Ordinal);
 
         HostInstaller.WriteAtomic(path, updated);
         return true;
@@ -716,7 +726,7 @@ public static class T3CodeBundleSync
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
-                File.Delete(file);
+                DeleteFileClearingReadOnly(file);
         }
 
         var expectedDirs = new HashSet<string>(StringComparer.Ordinal);
@@ -736,10 +746,41 @@ public static class T3CodeBundleSync
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, subDir));
             if (!expectedDirs.Contains(rel))
-                Directory.Delete(subDir, recursive: true);
+                DeleteDirectoryClearingReadOnly(subDir);
         }
 
         return true;
+    }
+
+    private static void DeleteFileClearingReadOnly(string path)
+    {
+        if (!File.Exists(path))
+            return;
+
+        var attrs = File.GetAttributes(path);
+        if ((attrs & FileAttributes.ReadOnly) != 0)
+            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+
+        File.Delete(path);
+    }
+
+    private static void DeleteDirectoryClearingReadOnly(string path)
+    {
+        if (!Directory.Exists(path))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+        }
+
+        var rootAttrs = File.GetAttributes(path);
+        if ((rootAttrs & FileAttributes.ReadOnly) != 0)
+            File.SetAttributes(path, rootAttrs & ~FileAttributes.ReadOnly);
+
+        Directory.Delete(path, recursive: true);
     }
 
     private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');
