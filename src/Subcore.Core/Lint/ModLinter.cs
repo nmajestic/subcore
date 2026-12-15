@@ -25,7 +25,7 @@ public static partial class ModLinter
     private static readonly string[] SourceFolders = ["Source", "Tests", "obj", "bin", "artifacts", "docs"];
 
     private static readonly string[] AreaOrder =
-        ["about", "layout", "assemblies", "defs", "patches", "harmony", "textures", "shaders", "translations", "docs"];
+        ["about", "layout", "assemblies", "csharp", "performance", "defs", "patches", "harmony", "textures", "shaders", "translations", "docs"];
 
     public static ModLintReport Lint(string modRoot, ModLintOptions? options = null)
     {
@@ -52,6 +52,7 @@ public static partial class ModLinter
 
         CheckLayout(root, mod, loadFolders, issues);
         CheckAssemblies(root, mod, issues);
+        RoslynModAnalyzer.Analyze(root, issues);
         CheckDefs(root, mod, packageId, activeFolders, options, issues);
         CheckPatches(root, mod, packageId, activeFolders, options, issues);
         CheckHarmony(root, packageId, options, issues);
@@ -83,6 +84,37 @@ public static partial class ModLinter
             WarningCount: warningCount,
             Issues: sorted,
             CountsByArea: countsByArea);
+    }
+
+    public static ModLintReport FilterReport(
+        ModLintReport report,
+        IReadOnlySet<string>? onlyAreas,
+        IReadOnlySet<string>? skipAreas)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        if (onlyAreas is null && skipAreas is null)
+            return report;
+
+        var filtered = report.Issues
+            .Where(i => onlyAreas is null || onlyAreas.Contains(i.Area))
+            .Where(i => skipAreas is null || !skipAreas.Contains(i.Area))
+            .ToList();
+
+        var errorCount = filtered.Count(i => i.Severity == LintSeverity.Error);
+        var warningCount = filtered.Count(i => i.Severity == LintSeverity.Warning);
+        var countsByArea = filtered
+            .GroupBy(i => i.Area, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+        return report with
+        {
+            Ok = errorCount == 0,
+            ErrorCount = errorCount,
+            WarningCount = warningCount,
+            Issues = filtered,
+            CountsByArea = countsByArea,
+        };
     }
 
     public static string FormatReport(ModLintReport report)
@@ -356,6 +388,18 @@ public static partial class ModLinter
                 var conditional = li.Attributes().Any(a => a.Name.LocalName.StartsWith("If", StringComparison.Ordinal));
                 result.Add(new LoadFolder(versionStr, normalized, conditional));
             }
+        }
+
+        if (!rootEl.Elements().Any(e => e.Name.LocalName.TrimStart('v').Equals("1.7", StringComparison.Ordinal)))
+        {
+            issues.Add(new LintIssue(
+                LintSeverity.Warning,
+                "layout",
+                "missing_v1_7_load_folder",
+                "LoadFolders.xml does not define a <v1.7> section.",
+                rel,
+                LineOf(rootEl),
+                "Add a <v1.7> section to LoadFolders.xml."));
         }
 
         CheckVersionKeyOrdering(versionKeys, rel, issues);

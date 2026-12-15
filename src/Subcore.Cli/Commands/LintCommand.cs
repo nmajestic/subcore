@@ -17,10 +17,11 @@ public static class LintCommand
         var onlyOpt = new Option<string?>("--only") { Description = "Comma-separated lint categories to include.", HelpName = "csv" };
         var skipOpt = new Option<string?>("--skip") { Description = "Comma-separated lint categories to skip.", HelpName = "csv" };
         var strictOpt = new Option<bool>("--strict") { Description = "Fail on warnings as well as errors." };
+        var fixOpt = new Option<bool>("--fix") { Description = "Apply safe, deterministic auto-fixes and re-run lint." };
 
         var command = new Command("lint", "Run static checks on a RimWorld 1.7 mod repository.")
         {
-            modArg, onlyOpt, skipOpt, strictOpt,
+            modArg, onlyOpt, skipOpt, strictOpt, fixOpt,
         };
 
         command.SetAction(args =>
@@ -30,10 +31,30 @@ public static class LintCommand
             var onlySet = ParseCsvSet(args.GetValue(onlyOpt));
             var skipSet = ParseCsvSet(args.GetValue(skipOpt));
             var strict = args.GetValue(strictOpt);
+            var fix = args.GetValue(fixOpt);
 
             var gameDir = TryResolveGameDir(args);
-            var report = ModLinter.Lint(modRoot, new ModLintOptions(GameDir: gameDir));
-            report = FilterReport(report, onlySet, skipSet);
+            var options = new ModLintOptions(GameDir: gameDir);
+
+            if (fix)
+            {
+                var fixReport = ModLintFixer.Fix(modRoot, options, onlySet, skipSet);
+                var remaining = fixReport.RemainingReport;
+                var fixPassed = remaining.Ok && (!strict || remaining.WarningCount == 0);
+                var fixExitCode = fixPassed ? ExitCodes.Success : ExitCodes.Failure;
+                var fixError = !fixPassed && strict && remaining.Ok && remaining.WarningCount > 0
+                    ? $"Lint failed in --strict mode with {remaining.WarningCount} warning(s)."
+                    : null;
+
+                return reporter.Finish(
+                    ModLintFixer.FormatReport(fixReport),
+                    BuildFixPayload(fixReport),
+                    fixExitCode,
+                    fixError);
+            }
+
+            var report = ModLinter.Lint(modRoot, options);
+            report = ModLinter.FilterReport(report, onlySet, skipSet);
 
             var passed = report.Ok && (!strict || report.WarningCount == 0);
             var exitCode = passed ? ExitCodes.Success : ExitCodes.Failure;
@@ -62,35 +83,6 @@ public static class LintCommand
         return set.Count > 0 ? set : null;
     }
 
-    private static ModLintReport FilterReport(
-        ModLintReport report,
-        HashSet<string>? onlySet,
-        HashSet<string>? skipSet)
-    {
-        if (onlySet is null && skipSet is null)
-            return report;
-
-        var filtered = report.Issues
-            .Where(i => onlySet is null || onlySet.Contains(i.Area))
-            .Where(i => skipSet is null || !skipSet.Contains(i.Area))
-            .ToList();
-
-        var errorCount = filtered.Count(i => i.Severity == LintSeverity.Error);
-        var warningCount = filtered.Count(i => i.Severity == LintSeverity.Warning);
-        var countsByArea = filtered
-            .GroupBy(i => i.Area, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-
-        return report with
-        {
-            Ok = errorCount == 0,
-            ErrorCount = errorCount,
-            WarningCount = warningCount,
-            Issues = filtered,
-            CountsByArea = countsByArea,
-        };
-    }
-
     private static string? TryResolveGameDir(ParseResult args)
     {
         try
@@ -112,4 +104,22 @@ public static class LintCommand
         r.Issues,
         r.CountsByArea,
     };
+
+    private static object BuildFixPayload(ModLintFixReport fix)
+    {
+        var r = fix.RemainingReport;
+        return new
+        {
+            r.ModRoot,
+            r.PackageId,
+            r.ErrorCount,
+            r.WarningCount,
+            r.Issues,
+            r.CountsByArea,
+            fix.InitialErrorCount,
+            fix.InitialWarningCount,
+            AppliedFixCount = fix.AppliedFixes.Count,
+            fix.AppliedFixes,
+        };
+    }
 }
