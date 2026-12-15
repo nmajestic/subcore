@@ -20,7 +20,8 @@ public sealed record VisualCaptureResult(
     string Kind,
     IReadOnlyList<CaptureImageResult> Images,
     string Summary,
-    JsonElement? RawMetadata = null);
+    JsonElement? RawMetadata = null,
+    string? CaptureMode = null);
 
 /// <summary>Metadata describing an open RimWorld window returned by <c>capture.windows</c>.</summary>
 public sealed record OpenWindowInfo(
@@ -131,12 +132,15 @@ public sealed class VisualCaptureService(HostEnvironment host)
             maxWidth: maxWidth > 0 ? maxWidth : null,
             includeBase64: includeBase64);
 
+        var captureMode = GetString(raw, "capture_mode");
+        var modeSuffix = FormatCaptureModeSuffix(captureMode);
         return new VisualCaptureResult(
             Ok: GetBool(raw, "ok", defaultValue: true),
             Kind: "screen",
             Images: [image],
-            Summary: $"Captured screen ({image.Width}x{image.Height}, {image.Bytes} bytes).",
-            RawMetadata: raw);
+            Summary: $"Captured screen ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
+            RawMetadata: raw,
+            CaptureMode: captureMode);
     }
 
     /// <summary>
@@ -168,12 +172,15 @@ public sealed class VisualCaptureService(HostEnvironment host)
             includeBase64: includeBase64);
 
         var windowType = GetString(raw, "window_type") ?? window ?? "window";
+        var captureMode = GetString(raw, "capture_mode");
+        var modeSuffix = FormatCaptureModeSuffix(captureMode);
         return new VisualCaptureResult(
             Ok: GetBool(raw, "ok", defaultValue: true),
             Kind: "window",
             Images: [image],
-            Summary: $"Captured window '{windowType}' ({image.Width}x{image.Height}, {image.Bytes} bytes).",
-            RawMetadata: raw);
+            Summary: $"Captured window '{windowType}' ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
+            RawMetadata: raw,
+            CaptureMode: captureMode);
     }
 
     /// <summary>Renders a ThingDef or PawnKindDef to PNG for one or all four cardinal rotations.</summary>
@@ -254,12 +261,15 @@ public sealed class VisualCaptureService(HostEnvironment host)
             maxWidth: maxWidth > 0 ? maxWidth : null,
             includeBase64: includeBase64);
 
+        var captureMode = GetString(raw, "capture_mode");
+        var modeSuffix = FormatCaptureModeSuffix(captureMode);
         return new VisualCaptureResult(
             Ok: GetBool(raw, "ok", defaultValue: true),
             Kind: "map",
             Images: [image],
-            Summary: $"Captured map ({image.Width}x{image.Height}, {image.Bytes} bytes).",
-            RawMetadata: raw);
+            Summary: $"Captured map ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
+            RawMetadata: raw,
+            CaptureMode: captureMode);
     }
 
     /// <summary>Allocates a unique PNG path under <see cref="CacheDirectory"/>.</summary>
@@ -371,6 +381,12 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var result = new string(chars);
         return string.IsNullOrEmpty(result) ? "capture" : result;
     }
+
+    private static string FormatCaptureModeSuffix(string? captureMode) =>
+        !string.IsNullOrWhiteSpace(captureMode)
+        && captureMode.StartsWith("offscreen", StringComparison.OrdinalIgnoreCase)
+            ? $" [{captureMode}]"
+            : string.Empty;
 
     private static string? GetString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String

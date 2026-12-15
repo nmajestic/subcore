@@ -26,7 +26,7 @@ internal static class LaunchCommand
 
     private static readonly Option<string> Window = new("--window")
     {
-        Description = "Whether the game gets a window.",
+        Description = "How the game window is shown: hidden (-NoWindow), visible, or virtual (Xvfb on Linux).",
         DefaultValueFactory = _ => "hidden",
     };
 
@@ -39,7 +39,7 @@ internal static class LaunchCommand
 
     static LaunchCommand()
     {
-        Window.AcceptOnlyFromAmong("hidden", "visible");
+        Window.AcceptOnlyFromAmong("hidden", "visible", "virtual");
         Timeout.Validators.Add(result =>
         {
             if (result.Tokens.Count == 1 && int.TryParse(result.Tokens[0].Value, out var seconds) && seconds <= 0)
@@ -85,13 +85,20 @@ internal static class LaunchCommand
     /// <summary>Launches the game as the command line says. Prints that it is ready, and any warnings, unless the output is JSON.</summary>
     public static LaunchResult Launch(ParseResult args, ModRepo mod, bool restart, CancellationToken stop)
     {
+        var windowMode = args.GetValue(Window) switch
+        {
+            "visible" => WindowMode.Visible,
+            "virtual" => WindowMode.Virtual,
+            _ => WindowMode.Hidden,
+        };
         var options = new LaunchOptions
         {
             Profile = args.GetValue(Profile)!,
             Map = !args.GetValue(NoMap),
             Strict = args.GetValue(Strict),
             Restart = restart,
-            ShowWindow = args.GetValue(Window) == "visible",
+            ShowWindow = windowMode == WindowMode.Visible,
+            Window = windowMode,
             Timeout = TimeSpan.FromSeconds(args.GetValue(Timeout)),
         };
 

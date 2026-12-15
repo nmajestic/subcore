@@ -42,6 +42,7 @@ public static class LinkMethods
     public const string StateInspect = "state.inspect";
     public const string StateEval = "state.eval";
     public const string StateTrace = "state.trace";
+    public const string StateUiTree = "state.ui_tree";
 
     public const string ActSpawn = "act.spawn";
     public const string ActIncident = "act.incident";

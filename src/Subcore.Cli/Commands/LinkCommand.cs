@@ -52,6 +52,7 @@ public static class LinkCommand
         command.Subcommands.Add(CreateSimple("storyteller", "Inspect storyteller, difficulty, queued, and recent incidents.", LinkMethods.StateStoryteller));
         command.Subcommands.Add(CreateMessages());
         command.Subcommands.Add(CreatePerf());
+        command.Subcommands.Add(CreateUiTree());
         command.Subcommands.Add(CreateSpawn());
         command.Subcommands.Add(CreateIncident());
         command.Subcommands.Add(CreateTime());
@@ -220,6 +221,36 @@ public static class LinkCommand
                 p["top"] = MethodProfileAggregator.ClampTopN(top);
             return p;
         }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateUiTree()
+    {
+        var windowOpt = new Option<string?>("--window")
+        {
+            Description = "Filter open windows by type name, class name, or title substring.",
+            HelpName = "name",
+        };
+        var limitOpt = new Option<int?>("--limit")
+        {
+            Description = "Maximum number of windows to return (default 20).",
+            HelpName = "n",
+        };
+
+        var sub = new Command("ui-tree", "Inspect live IMGUI windows, widget bounds, and layout warnings.")
+        {
+            windowOpt,
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateUiTree, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "window", a.GetValue(windowOpt));
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct, formatHuman: FormatUiTreeHuman));
 
         return sub;
     }
@@ -692,7 +723,8 @@ public static class LinkCommand
         string method,
         Func<ParseResult, object?> buildParams,
         CancellationToken ct,
-        int defaultTimeoutSeconds = 30)
+        int defaultTimeoutSeconds = 30,
+        Func<JsonElement, string>? formatHuman = null)
     {
         var wantsJson = WantsJson(args);
         try
@@ -718,7 +750,10 @@ public static class LinkCommand
             }
             else
             {
-                Console.WriteLine(FormatHumanReadable(result));
+                var text = formatHuman is not null
+                    ? formatHuman(result)
+                    : FormatHumanReadable(result);
+                Console.WriteLine(text);
             }
 
             return ExitCodes.Success;
@@ -758,6 +793,14 @@ public static class LinkCommand
         {
             return false;
         }
+    }
+
+    private static string FormatUiTreeHuman(JsonElement result)
+    {
+        if (UiLayoutAnalyzer.TryDeserializeReport(result) is { } report)
+            return UiLayoutAnalyzer.FormatHumanSummary(report);
+
+        return FormatHumanReadable(result);
     }
 
     private static string FormatHumanReadable(JsonElement result)

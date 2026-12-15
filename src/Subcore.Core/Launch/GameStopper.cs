@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Subcore.Core.Launch;
 
@@ -128,7 +129,10 @@ public static class GameStopper
         // The header ends at the first empty line. Without this pid in it, the log is from an earlier game.
         var isCurrent = false;
         while (reader.ReadLine() is { Length: > 0 } line)
-            isCurrent = isCurrent || (line.StartsWith("Process:", StringComparison.Ordinal) && line.EndsWith($" pid {pid}", StringComparison.Ordinal));
+        {
+            if (IsCurrentProcessLine(line, pid))
+                isCurrent = true;
+        }
 
         while (isCurrent && reader.ReadLine() is { } line)
         {
@@ -137,6 +141,23 @@ public static class GameStopper
         }
 
         return false;
+    }
+
+    private static bool IsCurrentProcessLine(string line, int pid)
+    {
+        if (!line.StartsWith("Process:", StringComparison.Ordinal))
+            return false;
+
+        if (line.EndsWith($" pid {pid}", StringComparison.Ordinal))
+            return true;
+
+        var markerIndex = line.LastIndexOf(" pid ", StringComparison.Ordinal);
+        if (markerIndex < 0)
+            return false;
+
+        var pidSpan = line.AsSpan(markerIndex + 5).Trim();
+        return int.TryParse(pidSpan, CultureInfo.InvariantCulture, out var loggedPid)
+            && GameProcesses.IsInProcessGroup(loggedPid, pid);
     }
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan limit)

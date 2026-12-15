@@ -51,6 +51,10 @@ internal sealed class GameProcesses
             _ = kill(-group, signal); // Fails when the group has just ended, which is fine.
     }
 
+    /// <summary>Whether <paramref name="processId"/> currently belongs to process group <paramref name="groupId"/>.</summary>
+    public static bool IsInProcessGroup(int processId, int groupId) =>
+        processId > 0 && groupId > 0 && getpgid(processId) == groupId;
+
     /// <summary>
     /// Whether the system hides what the process has open. It does that to the game once a crash dump
     /// was made, and the game can survive that.

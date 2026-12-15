@@ -1,5 +1,25 @@
 namespace Subcore.Core.Launch;
 
+/// <summary>How the game's display window is configured.</summary>
+public enum WindowMode
+{
+    /// <summary>Runs with <c>-NoWindow</c> (no OS window; fastest default).</summary>
+    Hidden,
+
+    /// <summary>Shows a normal visible window on the user's compositor/display.</summary>
+    Visible,
+
+    /// <summary>Runs inside an isolated virtual X11 display via <c>xvfb-run</c> for headless visual captures on Linux.</summary>
+    Virtual,
+}
+
+/// <summary>Resolved executable, arguments, and environment variables for launching RimWorld.</summary>
+public sealed record LaunchCommandSpec(
+    string FileName,
+    IReadOnlyList<string> Arguments,
+    IReadOnlyDictionary<string, string> Environment,
+    bool UsesVirtualDisplay);
+
 /// <summary>How to launch a test game. The defaults load a test map without showing a window.</summary>
 public sealed record LaunchOptions
 {
@@ -17,15 +37,36 @@ public sealed record LaunchOptions
 
     public bool ShowWindow { get; init; }
 
+    /// <summary>Explicit window display mode. When null, derived from <see cref="ShowWindow"/>.</summary>
+    public WindowMode? Window { get; init; }
+
+    /// <summary>
+    /// When true on Linux with a hidden window, automatically wraps the launch in <c>xvfb-run</c>
+    /// if <c>xvfb-run</c> and <c>Xvfb</c> are available on <c>PATH</c>.
+    /// </summary>
+    public bool HeadlessCapture { get; init; }
+
+    /// <summary>Virtual framebuffer geometry passed to <c>xvfb-run</c> (WIDTHxHEIGHTxDEPTH).</summary>
+    public string VirtualScreenSpec { get; init; } = "1280x720x24";
+
     /// <summary>How long loading may take before the game counts as hung.</summary>
     public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>Resolves the effective <see cref="WindowMode"/>, preserving backwards compatibility with <see cref="ShowWindow"/>.</summary>
+    public WindowMode EffectiveWindowMode => Window ?? (ShowWindow ? WindowMode.Visible : WindowMode.Hidden);
 }
 
 /// <summary>A test game that finished loading.</summary>
 /// <param name="Pid">The process id, which is also the process group.</param>
 /// <param name="LoadSeconds">From the start of the game's log to the line that says it is ready.</param>
 /// <param name="ActiveMods">What the game itself reports, in load order.</param>
-public sealed record LaunchedGame(TestProfile Profile, int Pid, double LoadSeconds, IReadOnlyList<string> ActiveMods, string? SocketPath = null);
+public sealed record LaunchedGame(
+    TestProfile Profile,
+    int Pid,
+    double LoadSeconds,
+    IReadOnlyList<string> ActiveMods,
+    string? SocketPath = null,
+    bool UsesVirtualDisplay = false);
 
 /// <summary>The game did not start, did not finish loading, or crashed later. It is no longer running.</summary>
 /// <param name="problem">What went wrong. The message adds where to find the log and the crash report.</param>

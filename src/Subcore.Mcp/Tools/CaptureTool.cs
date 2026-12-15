@@ -89,6 +89,7 @@ public sealed class CaptureTool(HostEnvironment host)
                 Action = normalized,
                 result.Kind,
                 result.Summary,
+                result.CaptureMode,
                 Images = result.Images.Select(i => new
                 {
                     i.Path,
