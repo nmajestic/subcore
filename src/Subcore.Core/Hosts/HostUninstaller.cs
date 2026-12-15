@@ -22,7 +22,7 @@ public static class HostUninstaller
         var antigravityDirs = detected
             .Where(h => h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli)
             .Select(h => NormalizeDir(h.TargetPath))
-            .Distinct(StringComparer.Ordinal);
+            .Distinct(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var dir in antigravityDirs)
             entries.Add(RemovePluginDir("antigravity-plugin", dir));
 
@@ -31,7 +31,7 @@ public static class HostUninstaller
             .Select(h => h.Kind == HostKind.ClaudeCode ? h.TargetPath : h.SecondaryTargetPath)
             .Where(p => !string.IsNullOrEmpty(p))
             .Select(p => NormalizeDir(p!))
-            .Distinct(StringComparer.Ordinal);
+            .Distinct(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var dir in claudeCodeDirs)
             entries.Add(RemovePluginDir("claude-code-plugin", dir));
 

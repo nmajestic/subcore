@@ -19,7 +19,7 @@ public static class HostInstaller
         var detected = HostDetector.DetectAll(host, config, system);
         var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
         var t3ManagesMcp = t3Detected is not null && T3CodeSettings.CanManageSettings(t3Detected.TargetPath);
-        var synced = new Dictionary<string, InstallStatus>(StringComparer.Ordinal);
+        var synced = new Dictionary<string, InstallStatus>(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var results = new List<HostInstallResult>(detected.Count);
 
         foreach (var item in detected)
@@ -156,7 +156,7 @@ public static class HostInstaller
                             item,
                             mcp,
                             containerKey: "mcpServers",
-                            T3CodeSettings.HasCanonicalServer,
+                            (path, expected) => T3CodeSettings.HasCanonicalServer(path, expected, host.IsWindows),
                             T3CodeSettings.CreateServerNode,
                             detail: "T3 Code watches settings.json and hot-reloads MCP changes for new threads (existing running threads may need a new thread or restart).",
                             secondaryStatus: bundleStatus));

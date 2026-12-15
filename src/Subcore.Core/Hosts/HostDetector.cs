@@ -50,7 +50,7 @@ public static class HostDetector
         string? detectedBy = ovr?.Binary is not null || ovr?.PluginDir is not null ? "config override"
             : binary is not null ? $"binary ({binary})"
             : hasVersions ? $"versions ({versionsDir})"
-            : Directory.Exists(claudeDir) && HasStandaloneClaudeState(claudeDir) ? $"directory ({claudeDir})"
+            : Directory.Exists(claudeDir) && HasStandaloneClaudeState(claudeDir, host.IsWindows) ? $"directory ({claudeDir})"
             : File.Exists(claudeJson) ? $"state file ({claudeJson})"
             : desktop is not null ? $"desktop entry ({desktop})"
             : null;
@@ -418,7 +418,7 @@ public static class HostDetector
         var binary = overrideBin ?? FindCommand("codex", searchDirs, host);
 
         var codexDir = Path.Combine(host.Home, ".codex");
-        var hasCodexDir = Directory.Exists(codexDir) && HasStandaloneCodexState(codexDir);
+        var hasCodexDir = Directory.Exists(codexDir) && HasStandaloneCodexState(codexDir, host.IsWindows);
 
         string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null ? "config override"
             : binary is not null ? $"binary ({binary})"
@@ -690,6 +690,7 @@ public static class HostDetector
             string[] winInstallDirs =
             [
                 Path.Combine(host.LocalAppData, "Programs", "T3 Code"),
+                Path.Combine(host.LocalAppData, "Programs", "T3Code"),
                 Path.Combine(host.LocalAppData, "T3Code"),
                 Path.Combine(WindowsProgramFiles(host), "T3 Code"),
             ];
@@ -1053,7 +1054,7 @@ public static class HostDetector
         return false;
     }
 
-    private static bool HasStandaloneClaudeState(string claudeDir)
+    private static bool HasStandaloneClaudeState(string claudeDir, bool isWindows)
     {
         try
         {
@@ -1061,7 +1062,7 @@ public static class HostDetector
             if (topEntries.Count == 0)
                 return true;
 
-            var nameComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var nameComparison = isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             foreach (var entry in topEntries)
             {
                 var name = Path.GetFileName(entry);
@@ -1111,7 +1112,7 @@ public static class HostDetector
         }
     }
 
-    private static bool HasStandaloneCodexState(string codexDir)
+    private static bool HasStandaloneCodexState(string codexDir, bool isWindows)
     {
         try
         {
@@ -1119,9 +1120,10 @@ public static class HostDetector
             if (topEntries.Count == 0)
                 return true;
 
+            var nameComparison = isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (topEntries.Count == 1 &&
                 File.Exists(topEntries[0]) &&
-                string.Equals(Path.GetFileName(topEntries[0]), "AGENTS.md", StringComparison.OrdinalIgnoreCase))
+                string.Equals(Path.GetFileName(topEntries[0]), "AGENTS.md", nameComparison))
             {
                 return !T3CodeBundleSync.IsManagedBlockOnly(topEntries[0]);
             }

@@ -315,7 +315,7 @@ public static class DoctorChecker
                     var (cmd, disabled, _, _) = T3CodeSettings.TryReadServer(item.TargetPath);
                     var registered = cmd is not null;
                     var upToDate = expectedMcp is not null &&
-                        T3CodeSettings.HasCanonicalServer(item.TargetPath, expectedMcp);
+                        T3CodeSettings.HasCanonicalServer(item.TargetPath, expectedMcp, host.IsWindows);
                     return (registered, upToDate, cmd, disabled);
                 }
 

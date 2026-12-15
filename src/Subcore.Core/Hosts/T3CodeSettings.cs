@@ -23,7 +23,7 @@ public static class T3CodeSettings
     {
         if (!string.IsNullOrWhiteSpace(settingsPath))
         {
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var comparison = host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             var full = Path.GetFullPath(settingsPath);
             if (string.Equals(Path.GetFileName(full), "settings.json", comparison))
             {
@@ -167,15 +167,25 @@ public static class T3CodeSettings
         return (null, disabled, disabledByAgentList, false);
     }
 
-    public static bool HasCanonicalServer(string settingsPath, McpServerCommand expected)
+    public static bool HasCanonicalServer(string settingsPath, McpServerCommand expected) =>
+        HasCanonicalServer(settingsPath, expected, OperatingSystem.IsWindows());
+
+    public static bool HasCanonicalServer(string settingsPath, McpServerCommand expected, bool isWindows)
     {
         var (cmd, disabled, _, isCanonical) = TryReadServer(settingsPath);
         if (!isCanonical || disabled || cmd is null)
             return false;
 
-        return string.Equals(cmd.Command, expected.Command, StringComparison.Ordinal) &&
+        var commandMatches = isWindows
+            ? string.Equals(NormalizeWindowsCommand(cmd.Command), NormalizeWindowsCommand(expected.Command), StringComparison.OrdinalIgnoreCase)
+            : string.Equals(cmd.Command, expected.Command, StringComparison.Ordinal);
+
+        return commandMatches &&
             cmd.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
     }
+
+    private static string NormalizeWindowsCommand(string command) =>
+        command.Replace('/', '\\');
 
     public static IReadOnlyList<string> FindDuplicateSources(
         HostEnvironment host,
