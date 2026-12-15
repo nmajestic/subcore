@@ -855,6 +855,103 @@ public class DoctorModelRoutingTests
         Assert.That(report.ModelRouting!.Single(m => m.Name == "models-sync").Status, Is.EqualTo(CheckStatus.Ok));
     }
 
+    [Test]
+    public void Invalid_mod_subcore_json_without_agents_md_still_emits_models_mod_warning()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+        var modDir = Directory.CreateDirectory(Path.Combine(projectsDir, "CoolMod")).FullName;
+        TouchFile(Path.Combine(modDir, "About", "About.xml"), """
+            <ModMetaData>
+              <name>Cool Mod</name>
+              <author>Tester</author>
+              <packageId>tester.coolmod</packageId>
+              <supportedVersions><li>1.7</li></supportedVersions>
+            </ModMetaData>
+            """);
+
+        new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Use = "deleted-alias" },
+                },
+            },
+        }.Save(Path.Combine(modDir, ModConfig.FileName));
+
+        var globalConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            ProjectsDir = projectsDir,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Tier = "deep" },
+                },
+            },
+        };
+
+        var report = DoctorChecker.Run(
+            Host(),
+            globalConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var modWarn = report.ModelRouting!.Single(m => m.Name == "models-mod:CoolMod");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(modWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(modWarn.Detail, Does.Contain("deleted-alias"));
+        }
+    }
+
+    [Test]
+    public void Standalone_codex_with_orphaned_begin_marker_and_disabled_models_stays_up_to_date()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "codex"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        var disabledConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig { Enabled = false },
+        };
+
+        var mcp = McpServerLocator.Resolve(Host(), disabledConfig, system: FakeSystem());
+        HostInstaller.InstallAll(Host(), disabledConfig, mcp, FakeSystem());
+
+        TouchFile(
+            Path.Combine(_home, ".codex", "AGENTS.md"),
+            "# Custom Notes\n<!-- subcore:begin -->\norphaned without end marker\n");
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+
+        var report = DoctorChecker.Run(
+            Host(),
+            disabledConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var codexHost = report.Hosts.Single(h => h.Id == "codex-cli");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(codexHost.UpToDate, Is.True);
+            Assert.That(codexHost.Status, Is.EqualTo(CheckStatus.Ok));
+        }
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];

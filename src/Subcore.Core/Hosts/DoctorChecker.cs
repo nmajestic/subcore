@@ -925,13 +925,15 @@ public static class DoctorChecker
                 if (!File.Exists(modConfigPath) || !ModRepo.IsRepo(dir))
                     continue;
 
-                if (!File.Exists(Path.Combine(dir, "AGENTS.md")))
-                    continue;
-
                 try
                 {
                     var modConfig = ModConfig.Load(modConfigPath);
                     if (modConfig.Models is null)
+                        continue;
+
+                    _ = ModelRoutingResolver.Resolve(config, modConfig);
+
+                    if (!File.Exists(Path.Combine(dir, "AGENTS.md")))
                         continue;
 
                     AgentsToolMode[] modes = [AgentsToolMode.Mcp, AgentsToolMode.Cli, AgentsToolMode.Both];
@@ -1005,7 +1007,12 @@ public static class DoctorChecker
 
         try
         {
-            return File.ReadAllText(path, Utf8NoBom).Contains(T3CodeBundleSync.BeginMarker, StringComparison.Ordinal);
+            var text = File.ReadAllText(path, Utf8NoBom);
+            var begin = text.IndexOf(T3CodeBundleSync.BeginMarker, StringComparison.Ordinal);
+            var end = begin >= 0
+                ? text.IndexOf(T3CodeBundleSync.EndMarker, begin + T3CodeBundleSync.BeginMarker.Length, StringComparison.Ordinal)
+                : -1;
+            return begin >= 0 && end > begin;
         }
         catch (IOException)
         {
