@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json.Nodes;
-using NUnit.Framework;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
@@ -388,6 +387,39 @@ public class T3CodeBundleTests
             Assert.That(Directory.Exists(userDir), Is.True);
             Assert.That(File.ReadAllText(userFile), Is.EqualTo("do not delete"));
             Assert.That(File.ReadAllText(claudeUserSkill), Is.EqualTo("keep custom skill"));
+        }
+    }
+
+    [Test]
+    public void Remove_ignores_relative_manifest_targets()
+    {
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false);
+
+        var victimDir = Path.Combine(_home, ".claude", "skills", "subcore-relative-victim");
+        Directory.CreateDirectory(victimDir);
+        var victimFile = Path.Combine(victimDir, "SKILL.md");
+        File.WriteAllText(victimFile, "do not delete via relative path");
+
+        var relativeVictim = Path.GetRelativePath(Environment.CurrentDirectory, victimDir);
+        Assert.That(Path.IsPathRooted(relativeVictim), Is.False);
+
+        var manifestPath = Path.Combine(_bundleRoot, "manifest.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest["managed_targets"] = new JsonArray(JsonValue.Create(relativeVictim));
+        File.WriteAllText(manifestPath, manifest.ToJsonString());
+
+        T3CodeBundleSync.Remove(_host, _bundleRoot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(victimDir), Is.True);
+            Assert.That(File.ReadAllText(victimFile), Is.EqualTo("do not delete via relative path"));
         }
     }
 

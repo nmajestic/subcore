@@ -75,8 +75,6 @@ public static class DoctorChecker
         var t3HasSubcoreMcp = t3Detected is not null &&
             t3Server.Command is not null &&
             !t3Server.Disabled;
-        var t3ManagesMcp = t3HasSubcoreMcp &&
-            !t3Server.DisabledByAgentList;
         var probeCache = new Dictionary<string, McpProbeResult>(StringComparer.Ordinal);
         var items = new List<HostDoctorItem>(detected.Count);
 

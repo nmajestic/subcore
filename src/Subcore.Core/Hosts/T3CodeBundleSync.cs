@@ -415,6 +415,9 @@ public static class T3CodeBundleSync
         if (string.IsNullOrWhiteSpace(target))
             return false;
 
+        if (!Path.IsPathRooted(target))
+            return false;
+
         try
         {
             fullTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
