@@ -73,7 +73,14 @@ public sealed record TaskRunResult(
     [property: JsonPropertyName("verifier_checks")] IReadOnlyList<VerifierCheck> VerifierChecks,
     [property: JsonPropertyName("error")] string? Error);
 
-/// <summary>Headless CLI evaluation runner for Subcore (Claude Code, Antigravity CLI, and mock).</summary>
+public sealed record T3ThreadStartPayload(
+    string? ThreadId,
+    string? RunId,
+    string? Status,
+    string? Reply,
+    string? Error);
+
+/// <summary>Headless CLI evaluation runner for Subcore (Claude Code, Antigravity CLI, T3 Code, and mock).</summary>
 public static class EvalRunner
 {
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -294,6 +301,128 @@ public static class EvalRunner
             durationMs);
     }
 
+    public static T3ThreadStartPayload ParseT3StartPayload(string rawOutput)
+    {
+        foreach (var ev in ParseJsonLinesOrBlob(rawOutput))
+        {
+            if (ev.ContainsKey("threadId") || ev.ContainsKey("status") || ev.ContainsKey("reply"))
+            {
+                return new T3ThreadStartPayload(
+                    GetString(ev, "threadId"),
+                    GetString(ev, "runId"),
+                    GetString(ev, "status"),
+                    GetString(ev, "reply"),
+                    GetString(ev, "error"));
+            }
+        }
+
+        return new T3ThreadStartPayload(null, null, null, null, null);
+    }
+
+    public static ParsedTranscript ParseT3Transcript(string rawOutput)
+    {
+        var events = ParseJsonLinesOrBlob(rawOutput);
+        var toolCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var triggeredSkills = new List<string>();
+        var triggeredSubagents = new List<string>();
+
+        (int Inp, int Out, int Cache)? resultUsage = null;
+        var turnUsages = new List<(int Inp, int Out, int Cache)>();
+        int? durationMs = null;
+
+        void ExtractTelemetryFromObject(JsonObject obj)
+        {
+            if (obj["tool_calls"] is JsonArray toolCalls)
+            {
+                foreach (var tc in toolCalls.OfType<JsonObject>())
+                {
+                    RecordToolUse(
+                        GetString(tc, "name") ?? GetString(tc, "tool") ?? string.Empty,
+                        tc["input"] as JsonObject ?? tc["arguments"] as JsonObject,
+                        toolCounts,
+                        triggeredSkills,
+                        triggeredSubagents);
+                }
+            }
+
+            if (obj["toolCalls"] is JsonArray camelToolCalls)
+            {
+                foreach (var tc in camelToolCalls.OfType<JsonObject>())
+                {
+                    RecordToolUse(
+                        GetString(tc, "name") ?? GetString(tc, "tool") ?? string.Empty,
+                        tc["input"] as JsonObject ?? tc["arguments"] as JsonObject,
+                        toolCounts,
+                        triggeredSkills,
+                        triggeredSubagents);
+                }
+            }
+
+            if (obj["content"] is JsonArray content)
+            {
+                foreach (var block in content.OfType<JsonObject>())
+                {
+                    var btype = GetString(block, "type");
+                    if (btype is "tool_use" or "tool_call")
+                    {
+                        RecordToolUse(
+                            GetString(block, "name") ?? GetString(block, "tool") ?? string.Empty,
+                            block["input"] as JsonObject ?? block["arguments"] as JsonObject,
+                            toolCounts,
+                            triggeredSkills,
+                            triggeredSubagents);
+                    }
+                }
+            }
+
+            AddStringArray(obj["skills"] as JsonArray ?? obj["triggered_skills"] as JsonArray, triggeredSkills);
+            AddStringArray(obj["subagents"] as JsonArray ?? obj["triggered_subagents"] as JsonArray, triggeredSubagents);
+        }
+
+        foreach (var ev in events)
+        {
+            ExtractTelemetryFromObject(ev);
+
+            if (ev["messages"] is JsonArray messages)
+            {
+                foreach (var msg in messages.OfType<JsonObject>())
+                {
+                    ExtractTelemetryFromObject(msg);
+                    if (msg["usage"] is JsonObject msgUsage)
+                        turnUsages.Add(ParseUsage(msgUsage));
+                }
+            }
+
+            if (ev["usage"] is JsonObject usage)
+                resultUsage = ParseUsage(usage);
+
+            if (TryGetInt(ev, "duration_ms", out var dur))
+                durationMs = dur;
+        }
+
+        int inp, outTok, cache;
+        if (resultUsage is { } r)
+        {
+            (inp, outTok, cache) = r;
+        }
+        else
+        {
+            inp = turnUsages.Sum(u => u.Inp);
+            outTok = turnUsages.Sum(u => u.Out);
+            cache = turnUsages.Sum(u => u.Cache);
+        }
+
+        return new ParsedTranscript(
+            inp,
+            outTok,
+            cache,
+            inp + outTok + cache,
+            new ToolCallSummary(toolCounts.Values.Sum(), toolCounts),
+            DedupePreserveOrder(triggeredSkills),
+            DedupePreserveOrder(triggeredSubagents),
+            durationMs);
+    }
+
     public static string ComputeSkillMatchStatus(
         IReadOnlyList<string> expectedSkills,
         IReadOnlyList<string> triggeredSkills)
@@ -422,11 +551,116 @@ public static class EvalRunner
         return string.Join('\n', lines);
     }
 
+    public static string NormalizeHostName(string host) =>
+        string.Equals(host.Trim(), "t3code", StringComparison.OrdinalIgnoreCase)
+            ? "t3-code"
+            : host.Trim();
+
+    public static string BuildT3SettingsJson(string mode, string? subcoreMcpPath = null)
+    {
+        JsonObject root;
+        if (mode == "with-subcore")
+        {
+            var mcpCommand = string.IsNullOrWhiteSpace(subcoreMcpPath) ? "subcore-mcp" : subcoreMcpPath;
+            root = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    ["subcore"] = new JsonObject
+                    {
+                        ["enabled"] = true,
+                        ["transport"] = new JsonObject
+                        {
+                            ["type"] = "stdio",
+                            ["command"] = mcpCommand,
+                            ["args"] = new JsonArray(),
+                            ["env"] = new JsonArray(),
+                        },
+                    },
+                },
+                ["disabledAgentMcpServers"] = new JsonArray(),
+            };
+        }
+        else if (mode == "without-subcore")
+        {
+            root = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    ["subcore"] = new JsonObject
+                    {
+                        ["enabled"] = false,
+                    },
+                },
+                ["disabledAgentMcpServers"] = new JsonArray("subcore"),
+            };
+        }
+        else
+        {
+            throw new ArgumentException($"Unsupported mode for T3 settings: {mode}", nameof(mode));
+        }
+
+        return root.ToJsonString(JsonOptions) + "\n";
+    }
+
+    public static string WriteT3Settings(string baseDir, string mode, string? subcoreMcpPath = null)
+    {
+        var userDataDir = Path.Combine(baseDir, "userdata");
+        Directory.CreateDirectory(userDataDir);
+        var settingsPath = Path.Combine(userDataDir, "settings.json");
+        File.WriteAllText(settingsPath, BuildT3SettingsJson(mode, subcoreMcpPath), Utf8NoBom);
+        return settingsPath;
+    }
+
+    public static IReadOnlyList<string> BuildT3ThreadStartCommand(
+        string projectPath,
+        string prompt,
+        string baseDir,
+        string? provider = null,
+        string? model = null,
+        string? worktree = null)
+    {
+        var hasProvider = !string.IsNullOrWhiteSpace(provider);
+        var hasModel = !string.IsNullOrWhiteSpace(model);
+        if (hasProvider != hasModel)
+            throw new ArgumentException("T3 Code requires both --provider and --model when either is specified.");
+
+        var cmd = new List<string>
+        {
+            "t3",
+            "thread",
+            "start",
+            "--base-dir",
+            baseDir,
+        };
+
+        if (hasProvider && hasModel)
+        {
+            cmd.Add("--provider");
+            cmd.Add(provider!);
+            cmd.Add("--model");
+            cmd.Add(model!);
+        }
+
+        if (!string.IsNullOrWhiteSpace(worktree))
+        {
+            cmd.Add("--worktree");
+            cmd.Add(worktree);
+        }
+
+        cmd.Add("--wait");
+        cmd.Add("--json");
+        cmd.Add(projectPath);
+        cmd.Add(prompt);
+        return cmd;
+    }
+
     public static IReadOnlyList<string> BuildHostCommand(string host, string mode, string prompt, string? homeDir = null)
     {
+        var normalizedHost = NormalizeHostName(host);
         var home = homeDir ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        if (host == "claude-code")
+        if (normalizedHost == "claude-code")
         {
             var cmd = new List<string>
             {
@@ -460,7 +694,7 @@ public static class EvalRunner
             return cmd;
         }
 
-        if (host == "antigravity-cli")
+        if (normalizedHost == "antigravity-cli")
         {
             var cmd = new List<string>
             {
@@ -478,6 +712,9 @@ public static class EvalRunner
             return cmd;
         }
 
+        if (normalizedHost == "t3-code")
+            return BuildT3ThreadStartCommand(".", prompt, home);
+
         throw new ArgumentException($"Unsupported host for CLI command: {host}", nameof(host));
     }
 
@@ -488,8 +725,12 @@ public static class EvalRunner
         string tasksFilePath,
         string repoRoot,
         string outputDir,
-        string? subcoreBin)
+        string? subcoreBin,
+        string? provider = null,
+        string? model = null,
+        string? worktree = null)
     {
+        var normalizedHost = NormalizeHostName(host);
         var transcriptDir = Path.Combine(outputDir, "transcripts");
         Directory.CreateDirectory(transcriptDir);
         var transcriptPath = Path.Combine(transcriptDir, $"{task.Id}__{mode}.jsonl");
@@ -519,15 +760,28 @@ public static class EvalRunner
             if (errorMsg is null)
             {
                 var sw = Stopwatch.StartNew();
-                if (host == "mock")
+                if (normalizedHost == "mock")
                 {
                     rawOutput = GenerateMockTranscript(task, mode);
                 }
+                else if (normalizedHost == "t3-code")
+                {
+                    (rawOutput, errorMsg) = RunT3Task(
+                        task,
+                        mode,
+                        workdir,
+                        tmpRoot,
+                        repoRoot,
+                        subcoreBin,
+                        provider,
+                        model,
+                        worktree);
+                }
                 else
                 {
-                    var cmd = BuildHostCommand(host, mode, task.Prompt);
+                    var cmd = BuildHostCommand(normalizedHost, mode, task.Prompt);
                     var restoreAgy = false;
-                    if (host == "antigravity-cli" && mode == "without-subcore")
+                    if (normalizedHost == "antigravity-cli" && mode == "without-subcore")
                     {
                         restoreAgy = IsAgySubcoreEnabled();
                         if (restoreAgy)
@@ -551,7 +805,7 @@ public static class EvalRunner
                             var err = stderr.Trim();
                             if (err.Length > 400)
                                 err = err[..400];
-                            errorMsg = $"{host} exited with code {exitCode}: {err}";
+                            errorMsg = $"{normalizedHost} exited with code {exitCode}: {err}";
                         }
                     }
                     catch (Exception ex)
@@ -571,9 +825,12 @@ public static class EvalRunner
 
             File.WriteAllText(transcriptPath, rawOutput, Utf8NoBom);
 
-            var parsed = host == "antigravity-cli"
-                ? ParseAgyTranscript(rawOutput)
-                : ParseClaudeTranscript(rawOutput);
+            var parsed = normalizedHost switch
+            {
+                "antigravity-cli" => ParseAgyTranscript(rawOutput),
+                "t3-code" => ParseT3Transcript(rawOutput),
+                _ => ParseClaudeTranscript(rawOutput),
+            };
 
             if (errorMsg is null)
             {
@@ -624,8 +881,12 @@ public static class EvalRunner
         string repoRoot,
         string outputDir,
         string? subcoreBin,
-        int maxParallel)
+        int maxParallel,
+        string? provider = null,
+        string? model = null,
+        string? worktree = null)
     {
+        var normalizedHost = NormalizeHostName(host);
         Directory.CreateDirectory(outputDir);
         string[] modes = mode == "compare" ? ["with-subcore", "without-subcore"] : [mode];
         var jobs = (from t in tasks from m in modes select (Task: t, Mode: m)).ToList();
@@ -638,12 +899,15 @@ public static class EvalRunner
             {
                 ordered[i] = RunSingleTask(
                     jobs[i].Task,
-                    host,
+                    normalizedHost,
                     jobs[i].Mode,
                     tasksFilePath,
                     repoRoot,
                     outputDir,
-                    subcoreBin);
+                    subcoreBin,
+                    provider,
+                    model,
+                    worktree);
             }
         }
         else
@@ -656,12 +920,15 @@ public static class EvalRunner
                 {
                     ordered[i] = RunSingleTask(
                         jobs[i].Task,
-                        host,
+                        normalizedHost,
                         jobs[i].Mode,
                         tasksFilePath,
                         repoRoot,
                         outputDir,
-                        subcoreBin);
+                        subcoreBin,
+                        provider,
+                        model,
+                        worktree);
                 });
         }
 
@@ -672,15 +939,64 @@ public static class EvalRunner
         {
             schema_version = 1,
             generated_at = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-            host,
+            host = normalizedHost,
             mode,
             results = ordered,
         };
 
         File.WriteAllText(resultsJsonPath, JsonSerializer.Serialize(report, JsonOptions) + "\n", Utf8NoBom);
-        File.WriteAllText(resultsMdPath, RenderResultsMarkdown(ordered, host, mode), Utf8NoBom);
+        File.WriteAllText(resultsMdPath, RenderResultsMarkdown(ordered, normalizedHost, mode), Utf8NoBom);
 
         return (resultsJsonPath, resultsMdPath);
+    }
+
+    public static IReadOnlyList<VerifierCheck> RunT3SelfTests()
+    {
+        var checks = new List<VerifierCheck>();
+
+        var withSettings = JsonNode.Parse(BuildT3SettingsJson("with-subcore", "/abs/subcore-mcp"))?.AsObject();
+        var subcoreEntry = withSettings?["mcpServers"]?["subcore"]?.AsObject();
+        var transport = subcoreEntry?["transport"]?.AsObject();
+        var withDisabled = withSettings?["disabledAgentMcpServers"]?.AsArray();
+        var withOk = subcoreEntry?["enabled"]?.GetValue<bool>() == true
+            && transport?["type"]?.GetValue<string>() == "stdio"
+            && transport?["command"]?.GetValue<string>() == "/abs/subcore-mcp"
+            && withDisabled is not null
+            && !withDisabled.Any(x => x?.GetValue<string>() == "subcore");
+        checks.Add(new VerifierCheck("t3_settings_with_subcore", withOk, "Validated stdio transport and enabled subcore MCP"));
+
+        var withoutSettings = JsonNode.Parse(BuildT3SettingsJson("without-subcore"))?.AsObject();
+        var withoutEnabled = withoutSettings?["mcpServers"]?["subcore"]?["enabled"]?.GetValue<bool>() == false;
+        var withoutDisabled = withoutSettings?["disabledAgentMcpServers"]?.AsArray()
+            .Any(x => x?.GetValue<string>() == "subcore") == true;
+        checks.Add(new VerifierCheck("t3_settings_without_subcore", withoutEnabled && withoutDisabled, "Validated disabled subcore and disabledAgentMcpServers"));
+
+        var cmd = BuildT3ThreadStartCommand("/tmp/work", "hello", "/tmp/t3-base", "claudeAgent", "claude-sonnet-4-6", "main");
+        var cmdOk = cmd.Count >= 14
+            && cmd[0] == "t3"
+            && cmd[1] == "thread"
+            && cmd[2] == "start"
+            && cmd.Contains("--base-dir")
+            && cmd.Contains("--provider")
+            && cmd.Contains("--model")
+            && cmd.Contains("--worktree")
+            && cmd.Contains("--wait")
+            && cmd.Contains("--json")
+            && cmd[^2] == "/tmp/work"
+            && cmd[^1] == "hello";
+        checks.Add(new VerifierCheck("t3_command_construction", cmdOk, string.Join(' ', cmd.Take(10))));
+
+        var sampleStart = """{"threadId":"th_1","runId":"run_1","status":"completed","reply":"Done","error":null}""";
+        var sampleShow = """{"thread":{"id":"th_1"},"messages":[{"role":"assistant","runId":"run_1","text":"Done","tool_calls":[{"name":"Skill","input":{"skill":"rimworld-mod"}}]}],"usage":{"input_tokens":120,"output_tokens":45,"cache_read_input_tokens":30}}""";
+        var startPayload = ParseT3StartPayload(sampleStart);
+        var parsedTranscript = ParseT3Transcript($"{sampleStart}\n{sampleShow}");
+        var parseOk = startPayload.ThreadId == "th_1"
+            && startPayload.Status == "completed"
+            && parsedTranscript.TotalTokens == 195
+            && parsedTranscript.TriggeredSkills.SequenceEqual(["rimworld-mod"]);
+        checks.Add(new VerifierCheck("t3_transcript_parsing", parseOk, $"tokens={parsedTranscript.TotalTokens}, skills={string.Join(',', parsedTranscript.TriggeredSkills)}"));
+
+        return checks;
     }
 
     private static string ResolveStartingRepo(string startingRepo, string tasksFilePath, string repoRoot)
@@ -1006,6 +1322,176 @@ public static class EvalRunner
         }
 
         return false;
+    }
+
+    private static (string RawOutput, string? Error) RunT3Task(
+        EvalTaskSpec task,
+        string mode,
+        string workdir,
+        string tmpRoot,
+        string repoRoot,
+        string? subcoreBin,
+        string? provider,
+        string? model,
+        string? worktree)
+    {
+        var t3BaseDir = Path.Combine(tmpRoot, "t3-home", mode);
+        var subcoreMcpPath = mode == "with-subcore" ? ResolveSubcoreMcpPath(repoRoot, subcoreBin) : null;
+        WriteT3Settings(t3BaseDir, mode, subcoreMcpPath);
+
+        var servePsi = new ProcessStartInfo("t3")
+        {
+            WorkingDirectory = workdir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        servePsi.ArgumentList.Add("serve");
+        servePsi.ArgumentList.Add("--base-dir");
+        servePsi.ArgumentList.Add(t3BaseDir);
+        servePsi.ArgumentList.Add("--port");
+        servePsi.ArgumentList.Add("0");
+        servePsi.ArgumentList.Add("--no-browser");
+
+        using var serveProc = Process.Start(servePsi)
+            ?? throw new InvalidOperationException("Failed to start t3 serve");
+
+        try
+        {
+            var runtimeFile = Path.Combine(t3BaseDir, "userdata", "server-runtime.json");
+            var readyDeadline = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < readyDeadline)
+            {
+                if (File.Exists(runtimeFile) && new FileInfo(runtimeFile).Length > 0)
+                    break;
+                if (serveProc.HasExited)
+                {
+                    var serveErr = serveProc.StandardError.ReadToEnd().Trim();
+                    return (string.Empty, $"t3 serve exited prematurely ({serveProc.ExitCode}): {serveErr}");
+                }
+
+                Thread.Sleep(100);
+            }
+
+            if (!File.Exists(runtimeFile))
+                return (string.Empty, "Timed out waiting for t3 serve server-runtime.json");
+
+            var (addExit, _, addErr, addTimedOut) = RunCommand(
+                "t3",
+                ["project", "add", "--base-dir", t3BaseDir, workdir],
+                workdir,
+                TimeSpan.FromSeconds(30));
+            if (addTimedOut || addExit != 0)
+            {
+                var detail = addTimedOut ? "timed out" : addErr.Trim();
+                return (string.Empty, $"t3 project add failed ({addExit}): {detail}");
+            }
+
+            var startCmd = BuildT3ThreadStartCommand(workdir, task.Prompt, t3BaseDir, provider, model, worktree);
+            var timeout = TimeSpan.FromSeconds(task.TimeoutSeconds > 0 ? task.TimeoutSeconds : 300);
+            var (exitCode, stdout, stderr, timedOut) = RunCommand(
+                startCmd[0],
+                startCmd.Skip(1).ToList(),
+                workdir,
+                timeout);
+
+            var transcriptLines = new List<string>();
+            if (!string.IsNullOrWhiteSpace(stdout))
+                transcriptLines.Add(stdout.Trim());
+
+            var startPayload = ParseT3StartPayload(stdout);
+            if (!string.IsNullOrWhiteSpace(startPayload.ThreadId))
+            {
+                var (showExit, showOut, _, showTimedOut) = RunCommand(
+                    "t3",
+                    ["thread", "show", "--base-dir", t3BaseDir, "--messages", "100", "--json", startPayload.ThreadId],
+                    workdir,
+                    TimeSpan.FromSeconds(30));
+                if (!showTimedOut && showExit == 0 && !string.IsNullOrWhiteSpace(showOut))
+                    transcriptLines.Add(showOut.Trim());
+            }
+
+            var rawOutput = transcriptLines.Count > 0 ? string.Join('\n', transcriptLines) + "\n" : string.Empty;
+
+            if (timedOut)
+                return (rawOutput, $"Timed out after {task.TimeoutSeconds}s");
+
+            if (exitCode == 2)
+                return (rawOutput, $"t3-code run waiting for user input (threadId={startPayload.ThreadId ?? "unknown"})");
+
+            if (exitCode != 0
+                || string.Equals(startPayload.Status, "failed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(startPayload.Status, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                var err = !string.IsNullOrWhiteSpace(startPayload.Error) ? startPayload.Error : stderr.Trim();
+                if (err.Length > 400)
+                    err = err[..400];
+                return (rawOutput, $"t3-code exited with code {exitCode}: {err}");
+            }
+
+            return (rawOutput, null);
+        }
+        finally
+        {
+            try
+            {
+                if (!serveProc.HasExited)
+                    serveProc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private static string ResolveSubcoreMcpPath(string repoRoot, string? subcoreBin)
+    {
+        var exeName = OperatingSystem.IsWindows() ? "subcore-mcp.exe" : "subcore-mcp";
+
+        if (!string.IsNullOrWhiteSpace(subcoreBin))
+        {
+            var binDir = Path.GetDirectoryName(Path.GetFullPath(subcoreBin));
+            if (!string.IsNullOrEmpty(binDir))
+            {
+                var sibling = Path.Combine(binDir, exeName);
+                if (File.Exists(sibling))
+                    return sibling;
+            }
+        }
+
+        string[] candidates =
+        [
+            Path.Combine(repoRoot, "src", "Subcore.Mcp", "bin", "Release", "net10.0", exeName),
+            Path.Combine(repoRoot, "src", "Subcore.Mcp", "bin", "Debug", "net10.0", exeName),
+        ];
+
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(dir.Trim(), exeName);
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return exeName;
+    }
+
+    private static void AddStringArray(JsonArray? arr, List<string> target)
+    {
+        if (arr is null)
+            return;
+
+        foreach (var item in arr)
+        {
+            if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                target.Add(s.Trim());
+        }
     }
 
     private static int GetIntOrZero(JsonObject obj, params string[] keys)

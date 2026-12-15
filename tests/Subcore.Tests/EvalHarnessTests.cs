@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using NUnit.Framework;
 using Subcore.Evals;
 
@@ -121,6 +122,118 @@ public class EvalHarnessTests
             if (Directory.Exists(tmp))
                 Directory.Delete(tmp, recursive: true);
         }
+    }
+
+    [Test]
+    public void BuildT3SettingsJson_configures_isolated_with_and_without_subcore()
+    {
+        var withJson = EvalRunner.BuildT3SettingsJson("with-subcore", "/opt/subcore/subcore-mcp");
+        var withObj = JsonNode.Parse(withJson)!.AsObject();
+        var subcore = withObj["mcpServers"]!["subcore"]!.AsObject();
+        Assert.That(subcore["enabled"]!.GetValue<bool>(), Is.True);
+        var transport = subcore["transport"]!.AsObject();
+        Assert.That(transport["type"]!.GetValue<string>(), Is.EqualTo("stdio"));
+        Assert.That(transport["command"]!.GetValue<string>(), Is.EqualTo("/opt/subcore/subcore-mcp"));
+        Assert.That(transport["args"]!.AsArray(), Is.Empty);
+        Assert.That(transport["env"]!.AsArray(), Is.Empty);
+        var withDisabled = withObj["disabledAgentMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.That(withDisabled, Does.Not.Contain("subcore"));
+
+        var withoutJson = EvalRunner.BuildT3SettingsJson("without-subcore");
+        var withoutObj = JsonNode.Parse(withoutJson)!.AsObject();
+        Assert.That(withoutObj["mcpServers"]!["subcore"]!["enabled"]!.GetValue<bool>(), Is.False);
+        var withoutDisabled = withoutObj["disabledAgentMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.That(withoutDisabled, Is.EqualTo(["subcore"]));
+    }
+
+    [Test]
+    public void BuildT3ThreadStartCommand_constructs_flags_and_requires_provider_model_pair()
+    {
+        Assert.That(EvalRunner.NormalizeHostName("t3code"), Is.EqualTo("t3-code"));
+        Assert.That(EvalRunner.NormalizeHostName("t3-code"), Is.EqualTo("t3-code"));
+
+        var defaultCmd = EvalRunner.BuildHostCommand("t3code", "with-subcore", "fix bug", "/tmp/t3-base");
+        Assert.That(defaultCmd, Is.EqualTo(
+        [
+            "t3",
+            "thread",
+            "start",
+            "--base-dir",
+            "/tmp/t3-base",
+            "--wait",
+            "--json",
+            ".",
+            "fix bug",
+        ]));
+
+        var fullCmd = EvalRunner.BuildT3ThreadStartCommand(
+            "/tmp/workdir",
+            "add item",
+            "/tmp/t3-base",
+            provider: "claudeAgent",
+            model: "claude-sonnet-4-6",
+            worktree: "main");
+        Assert.That(fullCmd, Is.EqualTo(
+        [
+            "t3",
+            "thread",
+            "start",
+            "--base-dir",
+            "/tmp/t3-base",
+            "--provider",
+            "claudeAgent",
+            "--model",
+            "claude-sonnet-4-6",
+            "--worktree",
+            "main",
+            "--wait",
+            "--json",
+            "/tmp/workdir",
+            "add item",
+        ]));
+
+        Assert.Throws<ArgumentException>(() =>
+            EvalRunner.BuildT3ThreadStartCommand("/tmp/workdir", "add item", "/tmp/t3-base", provider: "codex"));
+        Assert.Throws<ArgumentException>(() =>
+            EvalRunner.BuildT3ThreadStartCommand("/tmp/workdir", "add item", "/tmp/t3-base", model: "gpt-5"));
+    }
+
+    [Test]
+    public void ParseT3Transcript_and_start_payload_handle_completed_failed_waiting_and_messages()
+    {
+        var completed = string.Join('\n',
+        [
+            """{"threadId":"th_100","runId":"run_1","status":"completed","reply":"Implemented.","error":null}""",
+            """{"thread":{"id":"th_100"},"messages":[{"role":"user","runId":"run_1","text":"hi"},{"role":"assistant","runId":"run_1","text":"Implemented.","tool_calls":[{"name":"Skill","input":{"skill":"rimworld-mod"}},{"name":"delegate_task","input":{"TypeName":"research"}}]}],"usage":{"input_tokens":300,"output_tokens":120,"cache_read_input_tokens":80},"duration_ms":2500}""",
+        ]);
+
+        var startCompleted = EvalRunner.ParseT3StartPayload(completed);
+        Assert.That(startCompleted.ThreadId, Is.EqualTo("th_100"));
+        Assert.That(startCompleted.Status, Is.EqualTo("completed"));
+        Assert.That(startCompleted.Reply, Is.EqualTo("Implemented."));
+        Assert.That(startCompleted.Error, Is.Null);
+
+        var parsed = EvalRunner.ParseT3Transcript(completed);
+        Assert.That(parsed.InputTokens, Is.EqualTo(300));
+        Assert.That(parsed.OutputTokens, Is.EqualTo(120));
+        Assert.That(parsed.CacheReadTokens, Is.EqualTo(80));
+        Assert.That(parsed.TotalTokens, Is.EqualTo(500));
+        Assert.That(parsed.ToolCalls.Total, Is.EqualTo(2));
+        Assert.That(parsed.TriggeredSkills, Is.EqualTo(["rimworld-mod"]));
+        Assert.That(parsed.TriggeredSubagents, Is.EqualTo(["research"]));
+        Assert.That(parsed.DurationMs, Is.EqualTo(2500));
+
+        var failed = """{"threadId":"th_101","runId":"run_2","status":"failed","reply":null,"error":"Provider crashed"}""";
+        var startFailed = EvalRunner.ParseT3StartPayload(failed);
+        Assert.That(startFailed.Status, Is.EqualTo("failed"));
+        Assert.That(startFailed.Error, Is.EqualTo("Provider crashed"));
+        Assert.That(EvalRunner.ParseT3Transcript(failed).TotalTokens, Is.EqualTo(0));
+
+        var waiting = """{"threadId":"th_102","runId":"run_3","status":"waiting_for_input","reply":"Which option?","error":null}""";
+        var startWaiting = EvalRunner.ParseT3StartPayload(waiting);
+        Assert.That(startWaiting.ThreadId, Is.EqualTo("th_102"));
+        Assert.That(startWaiting.Status, Is.EqualTo("waiting_for_input"));
+        Assert.That(startWaiting.Reply, Is.EqualTo("Which option?"));
     }
 
     private static TaskRunResult MakeRow(
