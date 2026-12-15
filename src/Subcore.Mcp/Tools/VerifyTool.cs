@@ -196,13 +196,36 @@ public sealed class VerifyTool(
         var defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: extraPaths);
         var engine = patchApplicator as PatchEngine ?? new PatchEngine();
 
+        string? resolvedPatchFile = null;
+        if (!string.IsNullOrWhiteSpace(patchFile))
+        {
+            var trimmedPatchFile = patchFile.Trim();
+            if (!Path.IsPathRooted(trimmedPatchFile) && targetRoot is not null)
+            {
+                var modPatchPath = Path.GetFullPath(Path.Combine(targetRoot, trimmedPatchFile));
+                if (File.Exists(modPatchPath))
+                {
+                    resolvedPatchFile = modPatchPath;
+                }
+                else
+                {
+                    var cwdPatchPath = Path.GetFullPath(trimmedPatchFile);
+                    resolvedPatchFile = File.Exists(cwdPatchPath) ? cwdPatchPath : modPatchPath;
+                }
+            }
+            else
+            {
+                resolvedPatchFile = trimmedPatchFile;
+            }
+        }
+
         var report = DefQueryService.TestPatches(
             defHandle,
             engine,
             targetPkg,
             targetName,
             targetRoot,
-            string.IsNullOrWhiteSpace(patchFile) ? null : patchFile.Trim(),
+            resolvedPatchFile,
             includeMods);
 
         return JsonSerializer.Serialize(new

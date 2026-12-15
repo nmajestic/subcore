@@ -385,6 +385,90 @@ public class McpGatewayResolutionTests
         }
     }
 
+    [Test]
+    public async Task Scenario_validate_and_verify_patch_test_resolve_relative_files_against_mod_root_when_cwd_is_non_mod()
+    {
+        var modDir = WriteCompleteMod("projects/relative-files-mod");
+        var scenarioDir = Directory.CreateDirectory(Path.Combine(modDir, "Scenarios")).FullName;
+        var scenarioPath = Path.Combine(scenarioDir, "smoke.yaml");
+        await File.WriteAllTextAsync(scenarioPath, "name: smoke-test\n");
+
+        var defsDir = Directory.CreateDirectory(Path.Combine(modDir, "Defs")).FullName;
+        await File.WriteAllTextAsync(
+            Path.Combine(defsDir, "TestThings.xml"),
+            """
+            <Defs>
+              <ThingDef>
+                <defName>Test_Thing</defName>
+                <label>test thing</label>
+              </ThingDef>
+            </Defs>
+            """);
+
+        var patchesDir = Directory.CreateDirectory(Path.Combine(modDir, "1.7", "Patches")).FullName;
+        var patchPath = Path.Combine(patchesDir, "Test.xml");
+        await File.WriteAllTextAsync(
+            patchPath,
+            """
+            <Patch>
+              <Operation Class="PatchOperationAdd">
+                <xpath>Defs/ThingDef[defName="Test_Thing"]</xpath>
+                <value>
+                  <description>Patched description.</description>
+                </value>
+              </Operation>
+            </Patch>
+            """);
+
+        await using var client = await ConnectAsync(_nonModCwd);
+
+        var scenario = await CallJsonAsync(client, "subcore_scenario", new Dictionary<string, object?>
+        {
+            ["action"] = "validate",
+            ["mod"] = modDir,
+            ["file"] = "Scenarios/smoke.yaml",
+        });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scenario.GetProperty("ok").GetBoolean(), Is.True, scenario.ToString());
+            Assert.That(
+                Path.GetFullPath(scenario.GetProperty("source_path").GetString()!),
+                Is.EqualTo(Path.GetFullPath(scenarioPath)));
+        }
+
+        var patchTest = await CallJsonAsync(client, "subcore_verify", new Dictionary<string, object?>
+        {
+            ["action"] = "patch_test",
+            ["mod"] = modDir,
+            ["patch_file"] = "1.7/Patches/Test.xml",
+        });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(patchTest.GetProperty("ok").GetBoolean(), Is.True, patchTest.ToString());
+            Assert.That(patchTest.GetProperty("files_tested").GetInt32(), Is.EqualTo(1));
+            Assert.That(patchTest.GetProperty("succeeded").GetInt32(), Is.EqualTo(1));
+            Assert.That(patchTest.GetProperty("failed").GetInt32(), Is.EqualTo(0));
+            Assert.That(
+                Path.GetFullPath(patchTest.GetProperty("files")[0].GetProperty("source_file").GetString()!),
+                Is.EqualTo(Path.GetFullPath(patchPath)));
+        }
+    }
+
+    [Test]
+    public async Task Harmony_runtime_conflicts_with_dot_mod_in_non_mod_cwd_returns_actionable_explicit_mod_error()
+    {
+        await using var client = await ConnectAsync(_nonModCwd);
+
+        var conflicts = await CallJsonAsync(client, "subcore_harmony", new Dictionary<string, object?>
+        {
+            ["action"] = "conflicts",
+            ["runtime"] = true,
+            ["mod"] = ".",
+        });
+
+        AssertActionableNonModError(conflicts, _nonModCwd);
+    }
+
     private string WriteCompleteMod(string relativePath)
     {
         var modDir = _game.WriteMod(relativePath);

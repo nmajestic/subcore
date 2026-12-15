@@ -59,7 +59,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         try
         {
             if (normalized == "conflicts" && runtime)
-                return await RunRuntimeConflictsAsync(mod, all, limit, profile, socket, cancellationToken);
+                return await RunRuntimeConflictsAsync(server, mod, all, limit, profile, socket, cancellationToken);
 
             var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
             string? resolvedPkg = null;
@@ -380,6 +380,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
     }
 
     private async Task<string> RunRuntimeConflictsAsync(
+        McpServer? server,
         string? mod,
         bool all,
         int? limit,
@@ -391,15 +392,23 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         string? targetPackageId = null;
         if (!all && !string.IsNullOrWhiteSpace(mod))
         {
-            try
+            if (ModPathResolver.IsDefaultCurrentDirectory(mod))
             {
-                var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-                var (pkg, _, _) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-                targetPackageId = pkg ?? mod.Trim();
+                var repo = await ModPathResolver.ResolveModAsync(host, server, mod, ct).ConfigureAwait(false);
+                targetPackageId = repo.PackageId;
             }
-            catch (SubcoreException)
+            else
             {
-                targetPackageId = mod.Trim();
+                try
+                {
+                    var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                    var (pkg, _, _) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+                    targetPackageId = pkg ?? mod.Trim();
+                }
+                catch (SubcoreException)
+                {
+                    targetPackageId = mod.Trim();
+                }
             }
         }
 
