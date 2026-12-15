@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Installation & Setup Documentation
-    url: https://github.com/nmajestic/subcore/blob/main/docs/install.md
-    about: Check installation, supported Linux hosts, and troubleshooting steps before opening an issue.
+  - name: Getting Started & Troubleshooting
+    url: https://github.com/nmajestic/subcore/blob/main/docs/01-getting-started.md
+    about: Check installation, supported AI hosts, and troubleshooting steps before opening an issue.
