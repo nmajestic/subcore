@@ -22,11 +22,7 @@ public class T3PresetTests
         _tempDir = Directory.CreateTempSubdirectory("subcore-t3-preset-test-").FullName;
 
     [TearDown]
-    public void TearDown()
-    {
-        if (Directory.Exists(_tempDir))
-            Directory.Delete(_tempDir, recursive: true);
-    }
+    public void TearDown() => DeleteDirectoryForce(_tempDir);
 
     [Test]
     public void Defaults_do_not_create_t3_json_for_new_adopt_or_agents()
@@ -381,8 +377,42 @@ public class T3PresetTests
 
         using var process = Process.Start(psi)!;
         var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
         process.WaitForExit();
+        Assert.That(process.ExitCode, Is.EqualTo(0), $"git {string.Join(' ', args)} failed: {stderr}");
         return stdout.Trim();
+    }
+
+    private static void DeleteDirectoryForce(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                File.SetAttributes(entry, FileAttributes.Normal);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        try
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     private static void AssertValidPresetSchema(string t3Path)
