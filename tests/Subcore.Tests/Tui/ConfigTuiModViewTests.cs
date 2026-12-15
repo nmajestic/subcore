@@ -106,20 +106,15 @@ public class ConfigTuiModViewTests
         // Verify architect is strictly locked read-only by default
         await harness.Automator.WaitUntilTextAsync("Locked ON (architect is strictly read-only)");
 
-        // Move focus: models.enabled picker -> VScrollPanel -> architect -> implementer, then select implementer
-        await harness.Automator.TabAsync(); // models.enabled
-        await harness.Automator.TabAsync(); // VScrollPanel
-        await harness.Automator.TabAsync(); // architect
-        await harness.Automator.TabAsync(); // implementer
-        await harness.Automator.EnterAsync();
+        // Roles List is focused upon entering Model Overrides -> select implementer with Down arrow
+        await harness.Automator.DownAsync(); // implementer
 
         await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
         await harness.Automator.WaitUntilTextAsync("Inherited global: neon | thinking: high | fallback: (none)");
 
-        // Tab past remaining 9 role buttons to reach Target Picker:
-        // designer, artist, navigator, researcher, reviewer, triager, runner, migrator, publisher (9 tabs) + 1 = 10 tabs
-        for (var i = 0; i < 10; i++)
-            await harness.Automator.TabAsync();
+        // Tab to Target Picker (VScrollPanel -> Target)
+        await harness.Automator.TabAsync(); // VScrollPanel
+        await harness.Automator.TabAsync(); // Target Picker
 
         // Target Picker: ["(inherit from global)", "(inline)", "hydrogen", "neon"] -> select "neon" (index 3)
         await PickAsync(harness.Automator, "(inline)", steps: 3, down: true);
@@ -128,7 +123,7 @@ public class ConfigTuiModViewTests
         await harness.Automator.TabAsync();
         await PickAsync(harness.Automator, "ultrathink", steps: 5, down: true);
 
-        // Fallback Picker: ["(none)", "(inline)", "hydrogen", "neon"] -> select "hydrogen" (index 2)
+        // Fallback Picker: ["(inherit from global)", "(none)", "(inline)", "hydrogen", "neon"] -> from "(none)" (index 1) to "hydrogen" (index 3)
         await harness.Automator.TabAsync();
         await PickAsync(harness.Automator, "hydrogen", steps: 2, down: true);
 
@@ -195,21 +190,19 @@ public class ConfigTuiModViewTests
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilTextAsync("Roles (11)");
 
-        // Focus models.enabled Picker (currently "Force Disabled" at index 2) -> reset to index 0 ("Inherit global...")
-        await harness.Automator.TabAsync();
+        // Roles List is focused -> Shift+Tab to models.enabled Picker (currently "Force Disabled" at index 2) -> reset to index 0
+        await harness.Automator.Shift().TabAsync();
         await PickAsync(harness.Automator, "Force Enabled", steps: 2, down: false);
         await harness.Automator.WaitUntilTextAsync("Updated mod models.enabled");
 
-        // Select implementer role (VScrollPanel -> architect -> implementer)
-        await harness.Automator.TabAsync(); // VScrollPanel
-        await harness.Automator.TabAsync(); // architect
-        await harness.Automator.TabAsync(); // implementer
-        await harness.Automator.EnterAsync();
+        // Tab back to Roles List and select implementer role
+        await harness.Automator.TabAsync(); // Roles List
+        await harness.Automator.DownAsync(); // implementer
         await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
 
         // Tab to [Clear Mod Override]:
-        // 9 remaining roles + Target + Thinking + Fallback + FB Thinking + Read-only + Apply + Clear = 16 tabs
-        for (var i = 0; i < 16; i++)
+        // VScrollPanel + Target + Thinking + Fallback + FB Thinking + Read-only + Apply + Clear = 8 tabs
+        for (var i = 0; i < 8; i++)
             await harness.Automator.TabAsync();
 
         await harness.Automator.EnterAsync();
@@ -260,6 +253,152 @@ public class ConfigTuiModViewTests
 
         var saved = ModConfig.Load(harness.State.ModConfigPath!);
         Assert.That(saved.Folder, Is.EqualTo("GoodFolder"));
+    }
+
+    [Test]
+    public async Task Overriding_only_thinking_level_preserves_inherited_global_fallback_and_refreshes_editor()
+    {
+        var globalConfig = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new ModelTargetConfig { Provider = "anthropic", Model = "claude-sonnet-4-5", Effort = "high" },
+                    ["hydrogen"] = new ModelTargetConfig { Provider = "openai", Model = "gpt-5.4", Effort = "medium" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new RoleBindingConfig
+                    {
+                        Use = "neon",
+                        Fallback = new RoleFallbackConfig { Use = "hydrogen" },
+                    },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: globalConfig,
+            width: 120,
+            height: 38,
+            modView: new ModConfigTuiView());
+
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+
+        // Switch to Model Overrides and select implementer
+        await harness.Automator.TabAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Roles (11)");
+
+        await harness.Automator.DownAsync(); // implementer
+        await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
+        await harness.Automator.WaitUntilTextAsync("Inherited global: neon | thinking: high | fallback: hydrogen");
+
+        // Tab to Thinking (effort) Picker: VScrollPanel -> Target -> Thinking
+        await harness.Automator.TabAsync(); // VScrollPanel
+        await harness.Automator.TabAsync(); // Target
+        await harness.Automator.TabAsync(); // Thinking
+        await PickAsync(harness.Automator, "ultrathink", steps: 5, down: true); // xhigh
+
+        // Tab to [Apply Mod Override]: Fallback -> FB Thinking -> Read-only -> Apply
+        await harness.Automator.TabAsync(); // Fallback
+        await harness.Automator.TabAsync(); // FB Thinking
+        await harness.Automator.TabAsync(); // Read-only
+        await harness.Automator.TabAsync(); // Apply Mod Override
+        await harness.Automator.EnterAsync();
+
+        await harness.Automator.WaitUntilTextAsync("Applied mod override for 'implementer'");
+        // Editor UI should immediately refresh to show persisted values instead of "(inherit from global)"
+        await harness.Automator.WaitUntilTextAsync("neon ▼");
+        await harness.Automator.WaitUntilTextAsync("xhigh ▼");
+        await harness.Automator.WaitUntilTextAsync("hydrogen ▼");
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved subcore.json");
+
+        var saved = ModConfig.Load(harness.State.ModConfigPath!);
+        Assert.That(saved.Models, Is.Not.Null);
+        var impl = saved.Models!.Roles["implementer"];
+        Assert.That(impl.Use, Is.EqualTo("neon"));
+        Assert.That(impl.Effort, Is.EqualTo("xhigh"));
+        Assert.That(impl.Fallback?.Use, Is.EqualTo("hydrogen"));
+    }
+
+    [Test]
+    public async Task Model_overrides_renders_cleanly_at_80x24()
+    {
+        var globalConfig = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new ModelTargetConfig { Provider = "anthropic", Model = "claude-sonnet-4-5" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new RoleBindingConfig { Use = "neon" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: globalConfig,
+            width: 80,
+            height: 24,
+            modView: new ModConfigTuiView());
+
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+
+        await harness.Automator.TabAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Roles (11)");
+        await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: architect");
+
+        // Roles List is focused upon entering Model Overrides; DownArrow selects implementer
+        await harness.Automator.DownAsync(); // implementer
+        await harness.Automator.WaitUntilTextAsync("Selected Role Mod Override: implementer");
+
+        for (var i = 0; i < 7; i++)
+            await harness.Automator.TabAsync();
+
+        await harness.Automator.WaitUntilTextAsync("Apply Mod Override");
+    }
+
+    [Test]
+    public async Task Extra_files_on_submit_adds_pattern_and_duplicate_shows_inline_status_feedback()
+    {
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            modView: new ModConfigTuiView());
+
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+
+        // Focus: [Mod Settings] -> [Model Overrides] -> folder -> solution -> docs_slug -> test_profile -> Add pattern
+        for (var i = 0; i < 6; i++)
+            await harness.Automator.TabAsync();
+
+        await harness.Automator.TypeAsync("LICENSE.md");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("- LICENSE.md");
+        await harness.Automator.WaitUntilTextAsync("Added 'LICENSE.md' to extra_files");
+
+        // Adding the first extra_file inserts the extra_files List and Remove Selected button above Add pattern,
+        // so Tab twice to return focus to Add pattern before submitting a duplicate entry.
+        await harness.Automator.TabAsync();
+        await harness.Automator.TabAsync();
+        await harness.Automator.TypeAsync("LICENSE.md");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("'LICENSE.md' is already in extra_files.");
+        Assert.That(harness.State.DraftModConfig?.ExtraFiles, Is.EqualTo(new[] { "LICENSE.md" }));
     }
 
     private static async Task PickAsync(

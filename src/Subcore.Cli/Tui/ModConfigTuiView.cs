@@ -12,6 +12,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
     private const string NoneProfileOption = "(none / default)";
     private const string TargetInherit = "(inherit from global)";
     private const string TargetInline = "(inline)";
+    private const string FallbackInherit = "(inherit from global)";
     private const string FallbackNone = "(none)";
     private const string FallbackInline = "(inline)";
     private const string AliasDefaultEffort = "(alias default)";
@@ -23,21 +24,26 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
     private TextBoxState _folderState = new();
     private TextBoxState _solutionState = new();
     private TextBoxState _docsSlugState = new();
-    private TextBoxState _extraFileInputState = new();
+    private readonly TextBoxState _extraFileInputState = new();
     private string _extraFileInput = string.Empty;
-    private int _extraFileInputRevision;
+    private int _selectedExtraFileIndex;
 
     private string _selectedRole = ModelRoutingValidator.ArchitectRoleName;
+    private int _selectedRoleIndex;
     private int _editorRevision;
     private string? _editorError;
 
     private string _editTargetMode = TargetInherit;
+    private TextBoxState _editProviderState = new();
+    private TextBoxState _editModelState = new();
     private string _editProvider = string.Empty;
     private string _editModel = string.Empty;
     private string _editTier = string.Empty;
     private string _editEffort = string.Empty;
 
     private string _editFallbackMode = FallbackNone;
+    private TextBoxState _editFallbackProviderState = new();
+    private TextBoxState _editFallbackModelState = new();
     private string _editFallbackProvider = string.Empty;
     private string _editFallbackModel = string.Empty;
     private string _editFallbackTier = string.Empty;
@@ -72,9 +78,10 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         _folderState = new TextBoxState(mod.Folder ?? string.Empty);
         _solutionState = new TextBoxState(mod.Solution ?? string.Empty);
         _docsSlugState = new TextBoxState(mod.DocsSlug ?? string.Empty);
-        _extraFileInputState = new TextBoxState(string.Empty);
+        _extraFileInputState.Text = string.Empty;
         _extraFileInput = string.Empty;
-        _extraFileInputRevision++;
+        _selectedExtraFileIndex = 0;
+        _selectedRoleIndex = 0;
         _selectedRole = BuiltInRoles.All[0].Name;
         LoadRoleEditor(state, _selectedRole);
     }
@@ -175,51 +182,37 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         }
         else
         {
-            rows.Add(v.VScrollPanel(list =>
+            var selectedExtraIdx = Math.Clamp(_selectedExtraFileIndex, 0, mod.ExtraFiles.Count - 1);
+            var extraFileItems = mod.ExtraFiles.Select(file => $"  - {file}").ToArray();
+            rows.Add(v.List(extraFileItems)
+                .FocusedIndex(selectedExtraIdx)
+                .OnFocusChanged(e =>
+                {
+                    if (e.FocusedIndex >= 0 && e.FocusedIndex < mod.ExtraFiles.Count && e.FocusedIndex != _selectedExtraFileIndex)
+                    {
+                        _selectedExtraFileIndex = e.FocusedIndex;
+                        invalidate();
+                    }
+                })
+                .FixedHeight(Math.Min(6, Math.Max(2, mod.ExtraFiles.Count))));
+            rows.Add(v.HStack(h =>
             [
-                .. mod.ExtraFiles.Select((file, idx) =>
-                    list.HStack(row =>
-                    [
-                        row.Text($"  - {file}").FixedWidth(48),
-                        row.Button("Remove").OnClick(_ =>
-                        {
-                            state.UpdateMod(m => m with
-                            {
-                                ExtraFiles = m.ExtraFiles.Where((_, i) => i != idx).ToArray(),
-                            }, $"Removed '{file}' from extra_files");
-                            invalidate();
-                        }),
-                    ]).ContentHeight()),
-            ]).FixedHeight(Math.Min(6, Math.Max(2, mod.ExtraFiles.Count))));
+                h.Button("Remove Selected").OnClick(_ => RemoveSelectedExtraFile(state, invalidate)),
+            ]).ContentHeight());
         }
 
-        Hex1bWidget addInput = _extraFileInputRevision % 2 == 0
-            ? v.TextBox().State(_extraFileInputState).OnTextChanged(e => _extraFileInput = e.NewText).FixedWidth(36)
-            : v.HStack(x =>
-            [
-                x.TextBox().State(_extraFileInputState).OnTextChanged(e => _extraFileInput = e.NewText).FixedWidth(36),
-            ]).ContentHeight();
+        Hex1bWidget addInput = v.TextBox()
+            .State(_extraFileInputState)
+            .OnTextChanged(e => _extraFileInput = e.NewText)
+            .OnSubmit(_ => AddExtraFile(state, invalidate))
+            .FixedWidth(36);
 
         rows.Add(v.HStack(h =>
         [
             h.Text("Add pattern:  ").FixedWidth(15),
             addInput,
             h.Text(" "),
-            h.Button("Add Extra File").OnClick(_ =>
-            {
-                var trimmed = _extraFileInput.Trim();
-                if (!string.IsNullOrEmpty(trimmed)
-                    && !mod.ExtraFiles.Contains(trimmed, StringComparer.Ordinal))
-                {
-                    state.UpdateMod(m => m with { ExtraFiles = [.. m.ExtraFiles, trimmed] },
-                        $"Added '{trimmed}' to extra_files");
-                }
-
-                _extraFileInput = string.Empty;
-                _extraFileInputState = new TextBoxState(string.Empty);
-                _extraFileInputRevision++;
-                invalidate();
-            }),
+            h.Button("Add Extra File").OnClick(_ => AddExtraFile(state, invalidate)),
         ]).ContentHeight());
 
         rows.Add(v.Text(string.Empty));
@@ -306,35 +299,53 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
                 Target: null,
                 Fallback: null)).ToList();
 
+        var selectedIdx = Math.Clamp(_selectedRoleIndex, 0, Math.Max(0, roleRows.Count - 1));
+        if (roleRows.Count > 0 && !string.Equals(roleRows[selectedIdx].Role, _selectedRole, StringComparison.Ordinal))
+        {
+            for (var i = 0; i < roleRows.Count; i++)
+            {
+                if (string.Equals(roleRows[i].Role, _selectedRole, StringComparison.Ordinal))
+                {
+                    selectedIdx = i;
+                    _selectedRoleIndex = i;
+                    break;
+                }
+            }
+        }
+
+        var labels = roleRows.Select(role =>
+        {
+            var isSelected = string.Equals(role.Role, _selectedRole, StringComparison.Ordinal);
+            var marker = isSelected ? ">" : " ";
+            var rwBadge = role.ReadOnly ? "[RO]" : "[RW]";
+            var sourceBadge = role.Source switch
+            {
+                RoleBindingSource.Mod => "[mod override]",
+                RoleBindingSource.Global => "[inherited: global]",
+                _ => "[inherit]",
+            };
+
+            globalByRole.TryGetValue(role.Role, out var globalBinding);
+            var globalText = FormatTargetSummary(globalBinding?.Target, globalBinding?.Fallback);
+            var effectiveText = FormatTargetSummary(role.Target, role.Fallback);
+            return $"{marker} {role.Role,-12} {rwBadge} {sourceBadge,-19} | Global: {globalText} | Effective: {effectiveText}";
+        }).ToArray();
+
         return v.Border(b =>
         [
-            b.VScrollPanel(list =>
-            [
-                .. roleRows.Select(role =>
+            b.List(labels)
+                .FocusedIndex(selectedIdx)
+                .OnFocusChanged(e =>
                 {
-                    var isSelected = string.Equals(role.Role, _selectedRole, StringComparison.Ordinal);
-                    var marker = isSelected ? ">" : " ";
-                    var rwBadge = role.ReadOnly ? "[RO]" : "[RW]";
-                    var sourceBadge = role.Source switch
+                    if (e.FocusedIndex >= 0 && e.FocusedIndex < roleRows.Count && e.FocusedIndex != _selectedRoleIndex)
                     {
-                        RoleBindingSource.Mod => "[mod override]",
-                        RoleBindingSource.Global => "[inherited: global]",
-                        _ => "[inherit]",
-                    };
-
-                    globalByRole.TryGetValue(role.Role, out var globalBinding);
-                    var globalText = FormatTargetSummary(globalBinding?.Target, globalBinding?.Fallback);
-                    var effectiveText = FormatTargetSummary(role.Target, role.Fallback);
-                    var label = $"{marker} {role.Role,-12} {rwBadge} {sourceBadge,-19} | Global: {globalText} | Effective: {effectiveText}";
-
-                    return list.Button(label).OnClick(_ =>
-                    {
-                        LoadRoleEditor(state, role.Role);
+                        _selectedRoleIndex = e.FocusedIndex;
+                        LoadRoleEditor(state, roleRows[_selectedRoleIndex].Role);
                         invalidate();
-                    });
-                }),
-            ]).FixedHeight(8),
-        ]).Title($"Roles ({roleRows.Count})").ContentHeight();
+                    }
+                })
+                .FillHeight(),
+        ]).Title($"Roles ({roleRows.Count})").FillHeight();
     }
 
     private Hex1bWidget BuildSelectedRoleEditor(
@@ -353,8 +364,13 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         var isArchitect = string.Equals(_selectedRole, ModelRoutingValidator.ArchitectRoleName, StringComparison.Ordinal);
 
         Hex1bWidget editorBody = _editorRevision % 2 == 0
-            ? v.VStack(e => BuildRoleEditorRows(e, state, inheritedLine, isArchitect, mergedAliases, invalidate))
-            : v.HStack(e => [e.VStack(inner => BuildRoleEditorRows(inner, state, inheritedLine, isArchitect, mergedAliases, invalidate)).FillWidth()]).ContentHeight();
+            ? v.VScrollPanel(e => BuildRoleEditorRows(e, state, inheritedLine, isArchitect, mergedAliases, invalidate)).FillHeight()
+            : v.HStack(e =>
+            [
+                e.VScrollPanel(inner => BuildRoleEditorRows(inner, state, inheritedLine, isArchitect, mergedAliases, invalidate))
+                    .FillWidth()
+                    .FillHeight(),
+            ]).FillHeight();
 
         return v.Border(_ => [editorBody])
             .Title($"Selected Role Mod Override: {_selectedRole}")
@@ -381,7 +397,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
             ? 0
             : Math.Max(0, effortOptions.IndexOf(_editEffort));
 
-        var fallbackOptions = new List<string> { FallbackNone, FallbackInline };
+        var fallbackOptions = new List<string> { FallbackInherit, FallbackNone, FallbackInline };
         fallbackOptions.AddRange(mergedAliases);
         if (!string.IsNullOrEmpty(_editFallbackMode) && !fallbackOptions.Contains(_editFallbackMode, StringComparer.Ordinal))
             fallbackOptions.Add(_editFallbackMode);
@@ -422,9 +438,9 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
             rows.Add(v.HStack(h =>
             [
                 h.Text("  Provider: "),
-                h.TextBox(_editProvider).OnTextChanged(e => _editProvider = e.NewText).FixedWidth(16),
+                h.TextBox().State(_editProviderState).OnTextChanged(e => _editProvider = e.NewText).FixedWidth(16),
                 h.Text("  Model: "),
-                h.TextBox(_editModel).OnTextChanged(e => _editModel = e.NewText).FixedWidth(24),
+                h.TextBox().State(_editModelState).OnTextChanged(e => _editModel = e.NewText).FixedWidth(24),
                 h.Text("  Tier: "),
                 h.Picker(tierOptions, tierIndex).OnSelectionChanged(e =>
                 {
@@ -459,9 +475,9 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
             rows.Add(v.HStack(h =>
             [
                 h.Text("  FB Prov:  "),
-                h.TextBox(_editFallbackProvider).OnTextChanged(e => _editFallbackProvider = e.NewText).FixedWidth(16),
+                h.TextBox().State(_editFallbackProviderState).OnTextChanged(e => _editFallbackProvider = e.NewText).FixedWidth(16),
                 h.Text("  FB Model: "),
-                h.TextBox(_editFallbackModel).OnTextChanged(e => _editFallbackModel = e.NewText).FixedWidth(24),
+                h.TextBox().State(_editFallbackModelState).OnTextChanged(e => _editFallbackModel = e.NewText).FixedWidth(24),
                 h.Text("  Tier: "),
                 h.Picker(tierOptions, fbTierIndex).OnSelectionChanged(e =>
                 {
@@ -559,6 +575,9 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         RoleBindingConfig? modRole = null;
         state.DraftModConfig?.Models?.Roles.TryGetValue(roleName, out modRole);
 
+        RoleBindingConfig? globalRole = null;
+        state.DraftConfig.Models?.Roles.TryGetValue(roleName, out globalRole);
+
         if (modRole is null)
         {
             _editTargetMode = TargetInherit;
@@ -566,12 +585,16 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
             _editModel = string.Empty;
             _editTier = string.Empty;
             _editEffort = string.Empty;
-            _editFallbackMode = FallbackNone;
+            _editFallbackMode = globalRole?.Fallback is not null ? FallbackInherit : FallbackNone;
             _editFallbackProvider = string.Empty;
             _editFallbackModel = string.Empty;
             _editFallbackTier = string.Empty;
             _editFallbackEffort = string.Empty;
             _editReadOnly = null;
+            _editProviderState = new TextBoxState(string.Empty);
+            _editModelState = new TextBoxState(string.Empty);
+            _editFallbackProviderState = new TextBoxState(string.Empty);
+            _editFallbackModelState = new TextBoxState(string.Empty);
             return;
         }
 
@@ -599,6 +622,11 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         _editFallbackTier = modRole.Fallback?.Tier ?? string.Empty;
         _editFallbackEffort = modRole.Fallback?.Effort ?? string.Empty;
         _editReadOnly = modRole.ReadOnly;
+
+        _editProviderState = new TextBoxState(_editProvider);
+        _editModelState = new TextBoxState(_editModel);
+        _editFallbackProviderState = new TextBoxState(_editFallbackProvider);
+        _editFallbackModelState = new TextBoxState(_editFallbackModel);
     }
 
     private void ApplyRoleOverride(ConfigTuiState state, Action invalidate)
@@ -617,9 +645,12 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         string? model = null;
         string? tier = null;
 
+        RoleBindingConfig? globalRole = null;
+        state.DraftConfig.Models?.Roles.TryGetValue(_selectedRole, out globalRole);
+
         if (string.Equals(_editTargetMode, TargetInherit, StringComparison.Ordinal))
         {
-            if (state.DraftConfig.Models?.Roles.TryGetValue(_selectedRole, out var globalRole) == true)
+            if (globalRole is not null)
             {
                 use = globalRole.Use;
                 provider = globalRole.Provider;
@@ -646,7 +677,21 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         }
 
         RoleFallbackConfig? fallback = null;
-        if (string.Equals(_editFallbackMode, FallbackInline, StringComparison.Ordinal))
+        if (string.Equals(_editFallbackMode, FallbackInherit, StringComparison.Ordinal))
+        {
+            if (globalRole?.Fallback is not null)
+            {
+                fallback = new RoleFallbackConfig
+                {
+                    Use = globalRole.Fallback.Use,
+                    Provider = globalRole.Fallback.Provider,
+                    Model = globalRole.Fallback.Model,
+                    Tier = globalRole.Fallback.Tier,
+                    Effort = NormalizeOptional(_editFallbackEffort) ?? globalRole.Fallback.Effort,
+                };
+            }
+        }
+        else if (string.Equals(_editFallbackMode, FallbackInline, StringComparison.Ordinal))
         {
             fallback = new RoleFallbackConfig
             {
@@ -700,6 +745,52 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
 
         _editorError = null;
         state.UpdateMod(_ => candidateMod, $"Applied mod override for '{_selectedRole}'");
+        LoadRoleEditor(state, _selectedRole);
+        invalidate();
+    }
+
+    private void AddExtraFile(ConfigTuiState state, Action invalidate)
+    {
+        var mod = state.DraftModConfig ?? new ModConfig();
+        var trimmed = _extraFileInput.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            _extraFileInput = string.Empty;
+            _extraFileInputState.Text = string.Empty;
+            invalidate();
+            return;
+        }
+
+        if (mod.ExtraFiles.Contains(trimmed, StringComparer.Ordinal))
+        {
+            state.SetStatus($"'{trimmed}' is already in extra_files.", isError: true);
+            _extraFileInput = string.Empty;
+            _extraFileInputState.Text = string.Empty;
+            invalidate();
+            return;
+        }
+
+        state.UpdateMod(m => m with { ExtraFiles = [.. m.ExtraFiles, trimmed] },
+            $"Added '{trimmed}' to extra_files");
+        _selectedExtraFileIndex = mod.ExtraFiles.Count;
+        _extraFileInput = string.Empty;
+        _extraFileInputState.Text = string.Empty;
+        invalidate();
+    }
+
+    private void RemoveSelectedExtraFile(ConfigTuiState state, Action invalidate)
+    {
+        var mod = state.DraftModConfig ?? new ModConfig();
+        if (mod.ExtraFiles.Count == 0)
+            return;
+
+        var idx = Math.Clamp(_selectedExtraFileIndex, 0, mod.ExtraFiles.Count - 1);
+        var file = mod.ExtraFiles[idx];
+        state.UpdateMod(m => m with
+        {
+            ExtraFiles = m.ExtraFiles.Where((_, i) => i != idx).ToArray(),
+        }, $"Removed '{file}' from extra_files");
+        _selectedExtraFileIndex = Math.Max(0, Math.Min(_selectedExtraFileIndex, mod.ExtraFiles.Count - 2));
         invalidate();
     }
 
