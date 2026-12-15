@@ -310,6 +310,153 @@ public class SecuritySafetyTests
         }
     }
 
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_intermediate_symlink_escapes_when_outside_targets_exist()
+    {
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-existing")).FullName;
+        var outsideSubdir = Directory.CreateDirectory(Path.Combine(outsideDir, "existing_subdir")).FullName;
+        var outsideFile = Path.Combine(outsideSubdir, "Secret.cs");
+        File.WriteAllText(outsideFile, "// secret");
+
+        var escapeInProjects = Path.Combine(_projectsDir, "escape");
+        Directory.CreateSymbolicLink(escapeInProjects, outsideDir);
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(Path.Combine(escapeInProjects, "existing_subdir", "Secret.cs"), _projectsDir), Is.False);
+            Assert.That(ProjectsBoundary.IsInsideRoot(Path.Combine(escapeInProjects, "existing_subdir", "NewFile.cs"), _projectsDir), Is.False);
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(escapeInProjects, "existing_subdir", "Secret.cs"), paths, "build"));
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(escapeInProjects, "existing_subdir", "NewFile.cs"), paths, "new"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_intermediate_symlink_escapes_in_linked_worktree_when_targets_exist()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "wt-sym-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "wt-sym")).FullName;
+        CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "wt-sym");
+
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-wt-existing")).FullName;
+        File.WriteAllText(Path.Combine(outsideDir, "Secret.cs"), "// secret");
+        Directory.CreateDirectory(Path.Combine(outsideDir, "existing_subdir"));
+
+        var escapeLink = Path.Combine(worktreeDir, "escape");
+        Directory.CreateSymbolicLink(escapeLink, outsideDir);
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(escapeLink, "Secret.cs"), paths, "build"));
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(escapeLink, "existing_subdir", "NewFile.cs"), paths, "new"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_forged_worktree_via_intermediate_symlink_under_projects_dir()
+    {
+        var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-evil-root")).FullName;
+        var evilRepo = Directory.CreateDirectory(Path.Combine(outsideRoot, "evil-repo")).FullName;
+        var evilWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "evil-wt")).FullName;
+
+        var subDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "sub")).FullName;
+        var symlinkInProjects = Path.Combine(subDir, "link");
+        Directory.CreateSymbolicLink(symlinkInProjects, outsideRoot);
+
+        // Create worktree metadata under the symlinked path so .git points into <projects_dir>/sub/link/evil-repo
+        var symlinkedEvilRepo = Path.Combine(symlinkInProjects, "evil-repo");
+        var commonGitDir = Directory.CreateDirectory(Path.Combine(evilRepo, ".git")).FullName;
+        var adminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "evil-wt")).FullName;
+        var dotGitPath = Path.Combine(evilWorktree, ".git");
+        File.WriteAllText(dotGitPath, $"gitdir: {Path.Combine(symlinkedEvilRepo, ".git", "worktrees", "evil-wt")}\n");
+        File.WriteAllText(Path.Combine(adminDir, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(adminDir, "gitdir"), $"{dotGitPath}\n");
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        Assert.Throws<SubcoreException>(() =>
+            ProjectsBoundary.RequireInsideProjectsRoot(evilWorktree, paths, "build"));
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_allows_mod_and_worktree_under_symlinked_projects_dir()
+    {
+        var realProjectsDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "real-projects")).FullName;
+        var symlinkedProjectsDir = Path.Combine(_game.Temp, "symlinked-projects");
+        Directory.CreateSymbolicLink(symlinkedProjectsDir, realProjectsDir);
+
+        var modDir = Directory.CreateDirectory(Path.Combine(realProjectsDir, "legit-mod")).FullName;
+        var sourceDir = Directory.CreateDirectory(Path.Combine(modDir, "Source")).FullName;
+        File.WriteAllText(Path.Combine(sourceDir, "Mod.cs"), "// mod");
+
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "sym-proj-wt")).FullName;
+        CreateLinkedWorktreeMetadata(Path.Combine(symlinkedProjectsDir, "legit-mod"), worktreeDir, "sym-proj-wt");
+
+        var paths = CreatePathResolver(symlinkedProjectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(symlinkedProjectsDir, "legit-mod"), paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(symlinkedProjectsDir, "legit-mod", "Source", "Mod.cs"), paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(symlinkedProjectsDir, "legit-mod", "Source", "NewDir", "Future.cs"), paths, "new"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir, paths, "build"));
+        }
+    }
+
+    [Test]
+    public void Canonicalize_detects_symlink_cycles_without_hanging_or_overflowing()
+    {
+        var linkA = Path.Combine(_projectsDir, "loop-a");
+        var linkB = Path.Combine(_projectsDir, "loop-b");
+        Directory.CreateSymbolicLink(linkA, linkB);
+        Directory.CreateSymbolicLink(linkB, linkA);
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.IsInsideRoot(Path.Combine(linkA, "file.cs"), _projectsDir));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(linkA, paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_ignore_projects_supports_nested_forward_slash_and_ancestor_exclusions()
+    {
+        var teamIgnoredRepo = Directory.CreateDirectory(Path.Combine(_projectsDir, "team", "ignored-mod")).FullName;
+        var teamIgnoredWt = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "team-ignored-wt")).FullName;
+        CreateLinkedWorktreeMetadata(teamIgnoredRepo, teamIgnoredWt, "team-ignored-wt");
+
+        var teamSubRepo = Directory.CreateDirectory(Path.Combine(_projectsDir, "team", "sub-mod")).FullName;
+        var teamSubWt = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "team-sub-wt")).FullName;
+        CreateLinkedWorktreeMetadata(teamSubRepo, teamSubWt, "team-sub-wt");
+
+        var team2Repo = Directory.CreateDirectory(Path.Combine(_projectsDir, "team2", "mod")).FullName;
+        var team2Wt = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "team2-wt")).FullName;
+        CreateLinkedWorktreeMetadata(team2Repo, team2Wt, "team2-wt");
+
+        var nestedIgnorePaths = CreatePathResolver(_projectsDir, ignoreProjects: ["team/ignored-mod"]);
+        var ancestorIgnorePaths = CreatePathResolver(_projectsDir, ignoreProjects: ["team"]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(teamIgnoredWt, nestedIgnorePaths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(teamSubWt, nestedIgnorePaths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(team2Wt, nestedIgnorePaths, "build"));
+
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(teamIgnoredWt, ancestorIgnorePaths, "build"));
+            Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(teamSubWt, ancestorIgnorePaths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(team2Wt, ancestorIgnorePaths, "build"));
+        }
+    }
+
     private PathResolver CreatePathResolver(string projectsDir, IReadOnlyList<string>? ignoreProjects = null)
     {
         var host = new HostEnvironment(_game.Temp, _ => null);

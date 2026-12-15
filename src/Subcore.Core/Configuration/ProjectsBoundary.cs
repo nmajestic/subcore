@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Subcore.Core.Configuration;
 
 /// <summary>
@@ -74,7 +72,7 @@ public static class ProjectsBoundary
         if (IsInsideRoot(targetModPath, projectsDir.Path))
             return;
 
-        var effectiveIgnore = ignoreProjects ?? GetIgnoreProjects(paths);
+        var effectiveIgnore = ignoreProjects ?? paths.IgnoreProjects;
         if (IsInsideLinkedWorktree(targetModPath, projectsDir.Path, effectiveIgnore))
             return;
 
@@ -288,16 +286,25 @@ public static class ProjectsBoundary
 
         var comparison = PathComparison();
         var repoName = Path.GetFileName(canonicalParentRepoRoot);
-        var relativePath = Path.GetRelativePath(canonicalProjectsRoot, canonicalParentRepoRoot);
+        var relativePath = Path.GetRelativePath(canonicalProjectsRoot, canonicalParentRepoRoot)
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
 
         foreach (var entry in ignoreProjects)
         {
             if (string.IsNullOrWhiteSpace(entry))
                 continue;
 
-            var trimmed = Path.TrimEndingDirectorySeparator(entry.Trim());
+            var normalized = entry.Trim()
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar);
+            var trimmed = Path.TrimEndingDirectorySeparator(normalized);
+            if (string.IsNullOrEmpty(trimmed))
+                continue;
+
             if (string.Equals(repoName, trimmed, comparison) ||
-                string.Equals(relativePath, trimmed, comparison))
+                string.Equals(relativePath, trimmed, comparison) ||
+                relativePath.StartsWith(trimmed + Path.DirectorySeparatorChar, comparison))
             {
                 return true;
             }
@@ -306,64 +313,109 @@ public static class ProjectsBoundary
         return false;
     }
 
-    private static IReadOnlyList<string> GetIgnoreProjects(PathResolver paths)
-    {
-        foreach (var field in typeof(PathResolver).GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
-        {
-            if (field.FieldType == typeof(SubcoreConfig) && field.GetValue(paths) is SubcoreConfig config)
-                return config.IgnoreProjects;
-        }
-
-        var configFileField = typeof(PathResolver).GetField("_configFile", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (configFileField?.GetValue(paths) is string configFile && File.Exists(configFile))
-            return SubcoreConfig.Load(configFile).IgnoreProjects;
-
-        return [];
-    }
-
     private static StringComparison PathComparison() =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    private const int MaxSymlinkHops = 40;
+
     private static string Canonicalize(string path)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var currentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
-        if (File.Exists(full))
+        for (var hops = 0; hops <= MaxSymlinkHops; hops++)
         {
-            var target = new FileInfo(full).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(target ?? full));
+            var root = Path.GetPathRoot(currentPath);
+            if (string.IsNullOrEmpty(root))
+                return currentPath;
+
+            var relative = currentPath[root.Length..];
+            var parts = relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+
+            var accumulated = root;
+            var redirected = false;
+
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var parentDir = accumulated;
+                accumulated = Path.Combine(accumulated, parts[i]);
+
+                if (TryResolveSingleSymlink(accumulated, parentDir, out var resolvedTarget))
+                {
+                    if (hops == MaxSymlinkHops)
+                    {
+                        throw new SubcoreException(
+                            $"Too many levels of symbolic links while resolving path '{path}'.");
+                    }
+
+                    var combined = resolvedTarget;
+                    for (var j = i + 1; j < parts.Length; j++)
+                        combined = Path.Combine(combined, parts[j]);
+
+                    currentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(combined));
+                    redirected = true;
+                    break;
+                }
+            }
+
+            if (!redirected)
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(accumulated));
         }
 
-        if (Directory.Exists(full))
+        throw new SubcoreException($"Too many levels of symbolic links while resolving path '{path}'.");
+    }
+
+    private static bool TryResolveSingleSymlink(string candidatePath, string parentDir, out string resolvedTarget)
+    {
+        resolvedTarget = string.Empty;
+
+        try
         {
-            var target = new DirectoryInfo(full).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(target ?? full));
+            var fileInfo = new FileInfo(candidatePath);
+            if (fileInfo.LinkTarget is { Length: > 0 } rawTarget)
+            {
+                resolvedTarget = Path.GetFullPath(rawTarget, parentDir);
+                return true;
+            }
+
+            var dirInfo = new DirectoryInfo(candidatePath);
+            if (dirInfo.LinkTarget is { Length: > 0 } dirRawTarget)
+            {
+                resolvedTarget = Path.GetFullPath(dirRawTarget, parentDir);
+                return true;
+            }
+
+            // Fallback for reparse points (e.g. Windows junctions) where LinkTarget might be null
+            // but ResolveLinkTarget(returnFinalTarget: false) still resolves one hop.
+            if (File.Exists(candidatePath))
+            {
+                var target = fileInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                if (!string.IsNullOrEmpty(target))
+                {
+                    resolvedTarget = Path.GetFullPath(target, parentDir);
+                    return true;
+                }
+            }
+            else if (Directory.Exists(candidatePath))
+            {
+                var target = dirInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                if (!string.IsNullOrEmpty(target))
+                {
+                    resolvedTarget = Path.GetFullPath(target, parentDir);
+                    return true;
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
 
-        // Walk up to the nearest existing ancestor directory so symlinked parents are resolved too.
-        var suffix = new Stack<string>();
-        var current = full;
-        while (!string.IsNullOrEmpty(current) && !Directory.Exists(current) && !File.Exists(current))
-        {
-            var name = Path.GetFileName(current);
-            if (string.IsNullOrEmpty(name))
-                break;
-            suffix.Push(name);
-            var parent = Path.GetDirectoryName(current);
-            if (parent is null || parent == current)
-                break;
-            current = parent;
-        }
-
-        if (!string.IsNullOrEmpty(current) && Directory.Exists(current))
-        {
-            var resolvedBase = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? current;
-            var combined = resolvedBase;
-            while (suffix.Count > 0)
-                combined = Path.Combine(combined, suffix.Pop());
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(combined));
-        }
-
-        return full;
+        return false;
     }
 }
