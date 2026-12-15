@@ -55,6 +55,10 @@ public static class HostUninstaller
         if (vsCode is not null)
             entries.Add(RemoveJsonServerEntry("vscode-mcp", vsCode.TargetPath, "servers"));
 
+        var t3Code = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code);
+        if (t3Code is not null)
+            entries.Add(RemoveJsonServerEntry("t3-code-mcp", t3Code.TargetPath, "mcpServers"));
+
         if (purge)
             entries.Add(RemoveSubcoreConfig(SubcoreConfig.FilePath(host)));
 

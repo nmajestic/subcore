@@ -21,6 +21,7 @@ public static class HostDetector
             DetectCursor(host, config, sys),
             DetectOpenCode(host, config, sys),
             DetectVsCode(host, config, sys),
+            DetectT3Code(host, config, sys),
         ];
     }
 
@@ -665,6 +666,161 @@ public static class HostDetector
             if (path is null)
                 continue;
             if (IsUnderDir(path, sys.OptDir) || IsUnderDir(path, localDir))
+                return InstallMethod.Tarball;
+        }
+
+        return InstallMethod.Unknown;
+    }
+
+    private static DetectedHost DetectT3Code(HostEnvironment host, SubcoreConfig config, SystemPaths sys)
+    {
+        var ovr = config.Hosts?.T3Code;
+        var t3Home = host.Variable("T3CODE_HOME");
+        var t3BaseDir = t3Home is not null
+            ? host.FullPath(t3Home, host.Home)
+            : Path.Combine(host.Home, ".t3");
+
+        var target = ResolveOverride(host, ovr?.ConfigFile)
+            ?? Path.Combine(t3BaseDir, "userdata", "settings.json");
+        var secondary = ResolveOverride(host, ovr?.PluginDir)
+            ?? Path.Combine(host.Home, ".agents", "skills", "subcore");
+
+        var overrideBin = ResolveOverride(host, ovr?.Binary);
+        string? binary;
+        string? installDir = null;
+        if (host.IsWindows)
+        {
+            string[] winInstallDirs =
+            [
+                Path.Combine(host.LocalAppData, "Programs", "T3 Code"),
+                Path.Combine(host.LocalAppData, "T3Code"),
+                Path.Combine(WindowsProgramFiles(host), "T3 Code"),
+            ];
+            string[] winSearchDirs =
+            [
+                .. sys.PathDirs,
+                Path.Combine(t3BaseDir, "bin"),
+                Path.Combine(host.Home, ".local", "bin"),
+                .. winInstallDirs,
+            ];
+            binary = overrideBin
+                ?? FindCommand("t3", winSearchDirs, host)
+                ?? FindCommand("t3code", winSearchDirs, host);
+            installDir = winInstallDirs.FirstOrDefault(Directory.Exists);
+        }
+        else
+        {
+            string[] t3SearchDirs =
+            [
+                .. sys.PathDirs,
+                Path.Combine(host.Home, ".local", "bin"),
+                Path.Combine(host.Home, ".t3", "bin"),
+                Path.Combine(t3BaseDir, "bin"),
+                sys.UsrLocalBinDir,
+                sys.UsrBinDir,
+            ];
+            string[] t3CodeSearchDirs =
+            [
+                .. sys.PathDirs,
+                sys.UsrBinDir,
+                Path.Combine(sys.OptDir, "t3code-bin"),
+                sys.UsrLocalBinDir,
+                Path.Combine(host.Home, ".local", "bin"),
+            ];
+            binary = overrideBin
+                ?? FindCommand("t3", t3SearchDirs, host)
+                ?? FindCommand("t3code", t3CodeSearchDirs, host);
+        }
+
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                string.Equals(name, "t3code.desktop", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "com.t3tools.T3Code.desktop", StringComparison.OrdinalIgnoreCase));
+
+        var appImage = host.IsWindows ? null : FindAppImage(host, sys, "t3code");
+        var userdataDir = Path.Combine(t3BaseDir, "userdata");
+        var hasStateDir = Directory.Exists(userdataDir);
+
+        string? detectedBy = ovr?.Binary is not null || ovr?.ConfigFile is not null || ovr?.PluginDir is not null ? "config override"
+            : binary is not null ? $"binary ({binary})"
+            : desktop is not null ? $"desktop entry ({desktop})"
+            : installDir is not null ? $"install dir ({installDir})"
+            : appImage is not null ? $"AppImage ({appImage})"
+            : hasStateDir ? $"state dir ({userdataDir})"
+            : null;
+
+        var found = detectedBy is not null;
+        var method = found
+            ? ClassifyT3Code(host, sys, t3BaseDir, binary, desktop, installDir, appImage)
+            : InstallMethod.Unknown;
+
+        return new DetectedHost(
+            HostKind.T3Code,
+            "t3-code",
+            "T3 Code",
+            found,
+            method,
+            binary ?? appImage,
+            target,
+            secondary,
+            detectedBy);
+    }
+
+    private static InstallMethod ClassifyT3Code(
+        HostEnvironment host,
+        SystemPaths sys,
+        string t3BaseDir,
+        string? binary,
+        string? desktop,
+        string? installDir,
+        string? appImage)
+    {
+        if (host.IsWindows)
+            return binary is not null || installDir is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
+        var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
+        var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
+
+        if (appImage is not null ||
+            (resolvedBin is not null && resolvedBin.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase)) ||
+            (desktopExec is not null && desktopExec.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase)))
+        {
+            return InstallMethod.AppImage;
+        }
+
+        var optT3CodeBin = Path.Combine(sys.OptDir, "t3code-bin");
+        var isArch = File.Exists(Path.Combine(sys.EtcDir, "arch-release"));
+        if (HasMatchingEntry(sys.UsrShareLicensesDir, "t3code*") ||
+            Directory.Exists(optT3CodeBin) ||
+            (resolvedBin is not null && IsUnderDir(resolvedBin, optT3CodeBin)) ||
+            (desktopExec is not null && IsUnderDir(desktopExec, optT3CodeBin)) ||
+            (isArch && ((resolvedBin is not null && IsUnderDir(resolvedBin, sys.UsrBinDir)) ||
+                        (desktopExec is not null && IsUnderDir(desktopExec, sys.UsrBinDir)))))
+        {
+            return InstallMethod.Aur;
+        }
+
+        if ((resolvedBin is not null &&
+             (IsUnderDir(resolvedBin, Path.Combine(host.Home, ".t3", "bin")) ||
+              IsUnderDir(resolvedBin, Path.Combine(t3BaseDir, "bin")) ||
+              IsUnderDir(resolvedBin, Path.Combine(host.Home, ".local", "bin")) ||
+              IsUnderDir(resolvedBin, sys.UsrBinDir) ||
+              IsUnderDir(resolvedBin, sys.UsrLocalBinDir))) ||
+            (desktopExec is not null &&
+             (IsUnderDir(desktopExec, sys.UsrBinDir) ||
+              IsUnderDir(desktopExec, sys.UsrLocalBinDir))))
+        {
+            return InstallMethod.Official;
+        }
+
+        var localDir = Path.Combine(host.Home, ".local");
+        var appsDir = Path.Combine(host.Home, "Applications");
+        foreach (var path in new[] { resolvedBin, desktopExec })
+        {
+            if (path is null)
+                continue;
+            if (IsUnderDir(path, sys.OptDir) || IsUnderDir(path, localDir) || IsUnderDir(path, appsDir))
                 return InstallMethod.Tarball;
         }
 

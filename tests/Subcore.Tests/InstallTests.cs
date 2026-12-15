@@ -290,7 +290,119 @@ public class InstallTests
             Assert.That(json.GetProperty("command").GetString(), Is.EqualTo("install"));
             Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(json.GetProperty("mcp_server").GetProperty("command").GetString(), Is.EqualTo(mcpBin));
-            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(8));
+            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(9));
+        }
+    }
+
+    [Test]
+    public void Install_t3_code_writes_canonical_stdio_schema_preserves_secrets_creates_backup_and_is_idempotent()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        TouchFile(settingsPath, """
+            {
+              "mcpGatewayEnabled": false,
+              "disabledAgentMcpServers": ["other-server"],
+              "providerInstances": {
+                "claude-default": { "driver": "claudeAgent" }
+              },
+              "projectSettingsOverrides": {
+                "proj-1": { "mcpServers": { "other": { "enabled": true } } }
+              },
+              "mcpServers": {
+                "other": {
+                  "enabled": true,
+                  "transport": {
+                    "type": "http",
+                    "url": "https://example.com/mcp",
+                    "headers": [
+                      {
+                        "name": "Authorization",
+                        "value": "",
+                        "sensitive": true,
+                        "valueRedacted": true,
+                        "storedAs": { "server": "other", "variable": "Authorization" }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", ["--verbose"]);
+        var first = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        var second = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        var backups = Directory.GetFiles(Path.GetDirectoryName(settingsPath)!, "settings.json.bak.*");
+        var root = JsonDocument.Parse(File.ReadAllText(settingsPath)).RootElement;
+        var subcore = root.GetProperty("mcpServers").GetProperty("subcore");
+        var transport = subcore.GetProperty("transport");
+        var otherHeader = root.GetProperty("mcpServers").GetProperty("other")
+            .GetProperty("transport").GetProperty("headers")[0];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(first.BackupPath, Is.Not.Null);
+            Assert.That(first.Detail, Does.Contain("hot-reloads"));
+            Assert.That(second.Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(second.BackupPath, Is.Null);
+            Assert.That(backups, Has.Length.EqualTo(1));
+
+            Assert.That(subcore.GetProperty("enabled").GetBoolean(), Is.True);
+            Assert.That(transport.GetProperty("type").GetString(), Is.EqualTo("stdio"));
+            Assert.That(transport.GetProperty("command").GetString(), Is.EqualTo("/usr/local/bin/subcore-mcp"));
+            Assert.That(transport.GetProperty("args")[0].GetString(), Is.EqualTo("--verbose"));
+            Assert.That(transport.GetProperty("env").GetArrayLength(), Is.EqualTo(0));
+            Assert.That(transport.TryGetProperty("cwd", out _), Is.False);
+
+            // Unrelated keys & redacted/stored secrets preserved
+            Assert.That(root.GetProperty("mcpGatewayEnabled").GetBoolean(), Is.False);
+            Assert.That(root.GetProperty("disabledAgentMcpServers")[0].GetString(), Is.EqualTo("other-server"));
+            Assert.That(root.GetProperty("providerInstances").GetProperty("claude-default").GetProperty("driver").GetString(), Is.EqualTo("claudeAgent"));
+            Assert.That(root.GetProperty("projectSettingsOverrides").TryGetProperty("proj-1", out _), Is.True);
+            Assert.That(otherHeader.GetProperty("sensitive").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("valueRedacted").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("storedAs").GetProperty("server").GetString(), Is.EqualTo("other"));
+        }
+
+        // Legacy flat mcpServers.subcore is upgraded to canonical stdio schema on install
+        TouchFile(settingsPath, """
+            {
+              "mcpServers": {
+                "subcore": {
+                  "command": "/usr/local/bin/subcore-mcp",
+                  "args": ["--verbose"]
+                }
+              }
+            }
+            """);
+        var upgraded = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        Assert.That(upgraded.Status, Is.EqualTo(InstallStatus.Installed));
+        Assert.That(T3CodeSettings.HasCanonicalServer(settingsPath, mcp), Is.True);
+    }
+
+    [Test]
+    public void Install_t3_code_malformed_json_returns_manual_without_modifying_file()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        const string malformed = "{ invalid json";
+        TouchFile(settingsPath, malformed);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var result = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Status, Is.EqualTo(InstallStatus.Manual));
+            Assert.That(result.Detail, Does.Contain("settings.json"));
+            Assert.That(File.ReadAllText(settingsPath), Is.EqualTo(malformed));
         }
     }
 

@@ -92,6 +92,9 @@ public static class DoctorChecker
 
             var method = FormatMethod(item.InstallMethod);
             var (registered, upToDate, registeredCmd, disabled) = InspectHost(host, item, expectedMcp);
+            var t3Info = item.Kind == HostKind.T3Code
+                ? T3CodeSettings.TryReadServer(item.TargetPath)
+                : default;
 
             McpProbeResult? mcpProbe = null;
             bool? mcpOk = null;
@@ -128,8 +131,12 @@ public static class DoctorChecker
             else if (disabled)
             {
                 status = CheckStatus.Warn;
-                detail = $"{method}, registered (disabled in host config)";
-                fix = "Enable the subcore plugin in host settings";
+                detail = item.Kind == HostKind.T3Code
+                    ? $"{method}, registered (mcpServers.subcore is disabled in settings.json)"
+                    : $"{method}, registered (disabled in host config)";
+                fix = item.Kind == HostKind.T3Code
+                    ? $"Enable mcpServers.subcore in {item.TargetPath}"
+                    : "Enable the subcore plugin in host settings";
             }
             else if (mcpProbe is { Ok: false })
             {
@@ -137,11 +144,24 @@ public static class DoctorChecker
                 detail = $"{method}, registered, MCP failed: {mcpProbe.Detail}";
                 fix = "Run: subcore install and ensure subcore-mcp starts cleanly";
             }
+            else if (item.Kind == HostKind.T3Code && t3Info.DisabledByAgentList)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered, but disabledAgentMcpServers contains \"subcore\" (blocks subcore in claudeAgent via deniedMcpServers)";
+                fix = $"Remove \"subcore\" from disabledAgentMcpServers in {item.TargetPath}";
+            }
             else if (!upToDate)
             {
                 status = CheckStatus.Warn;
                 detail = $"{method}, registered (outdated), {mcpProbe!.Detail}";
                 fix = "Run: subcore install to update";
+            }
+            else if (item.Kind == HostKind.T3Code &&
+                     T3CodeSettings.FindDuplicateSources(host, detected, t3SettingsPath: null) is { Count: > 0 } duplicateConflicts)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered, duplicate subcore MCP detected: {string.Join("; ", duplicateConflicts)}";
+                fix = "Remove duplicate subcore MCP entries from ~/.claude.json or ~/.claude/skills/subcore/.mcp.json so T3 Code owns mcpServers.subcore";
             }
             else
             {
@@ -243,6 +263,15 @@ public static class DoctorChecker
                     var upToDate = expectedMcp is not null &&
                         PluginBundle.VsCodeHasServer(item.TargetPath, expectedMcp);
                     return (registered, upToDate, cmd, false);
+                }
+
+            case HostKind.T3Code:
+                {
+                    var (cmd, disabled, _, _) = T3CodeSettings.TryReadServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        T3CodeSettings.HasCanonicalServer(item.TargetPath, expectedMcp);
+                    return (registered, upToDate, cmd, disabled);
                 }
 
             default:

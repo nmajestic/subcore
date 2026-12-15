@@ -196,6 +196,7 @@ public class WindowsPlatformTests
         TouchFile(Path.Combine(binDir2, "cursor.exe"));
         TouchFile(Path.Combine(binDir2, "opencode.exe"));
         TouchFile(Path.Combine(binDir2, "code.cmd"));
+        TouchFile(Path.Combine(binDir2, "t3.cmd"));
 
         var host = WindowsHost(new Dictionary<string, string>
         {
@@ -209,7 +210,7 @@ public class WindowsPlatformTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(detected, Has.Count.EqualTo(8));
+            Assert.That(detected, Has.Count.EqualTo(9));
             foreach (var item in detected)
             {
                 Assert.That(item.Found, Is.True, $"{item.Id} should be detected");
@@ -252,6 +253,10 @@ public class WindowsPlatformTests
             Assert.That(
                 detected.Single(h => h.Kind == HostKind.VsCode).TargetPath,
                 Is.EqualTo(Path.Combine(_appData, "Code", "User", "mcp.json")));
+
+            Assert.That(
+                detected.Single(h => h.Kind == HostKind.T3Code).TargetPath,
+                Is.EqualTo(Path.Combine(_home, ".t3", "userdata", "settings.json")));
         }
     }
 

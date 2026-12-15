@@ -124,6 +124,18 @@ public static class HostInstaller
                             PluginBundle.CreateVsCodeServerNode));
                         break;
                     }
+
+                case HostKind.T3Code:
+                    {
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "mcpServers",
+                            T3CodeSettings.HasCanonicalServer,
+                            T3CodeSettings.CreateServerNode,
+                            detail: "T3 Code watches settings.json and hot-reloads MCP changes for new threads (existing running threads may need a new thread or restart)."));
+                        break;
+                    }
             }
         }
 

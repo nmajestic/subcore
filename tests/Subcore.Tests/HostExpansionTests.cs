@@ -718,6 +718,133 @@ public class HostExpansionTests
         }
     }
 
+    [Test]
+    public void Detects_t3_code_across_linux_signals_and_install_methods()
+    {
+        // 1. Official ~/.t3/bin/t3 without AUR markers
+        var officialBin = TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var official = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(official.Found, Is.True);
+            Assert.That(official.Id, Is.EqualTo("t3-code"));
+            Assert.That(official.DisplayName, Is.EqualTo("T3 Code"));
+            Assert.That(official.InstallMethod, Is.EqualTo(InstallMethod.Official));
+            Assert.That(official.BinaryPath, Is.EqualTo(officialBin));
+            Assert.That(official.TargetPath, Is.EqualTo(Path.Combine(_home, ".t3", "userdata", "settings.json")));
+            Assert.That(official.SecondaryTargetPath, Is.EqualTo(Path.Combine(_home, ".agents", "skills", "subcore")));
+        }
+
+        // 2. AUR takes precedence when ~/.local/bin/t3 symlinks to ~/.t3/bin/t3 AND /opt/t3code-bin or license exists
+        var localT3 = Path.Combine(_home, ".local", "bin", "t3");
+        Directory.CreateDirectory(Path.GetDirectoryName(localT3)!);
+        File.CreateSymbolicLink(localT3, officialBin);
+        Directory.CreateDirectory(Path.Combine(_sysRoot, "opt", "t3code-bin"));
+        Directory.CreateDirectory(Path.Combine(_sysRoot, "usr", "share", "licenses", "t3code-bin"));
+        var aur = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        Assert.That(aur.InstallMethod, Is.EqualTo(InstallMethod.Aur));
+
+        // 3. AppImage detection
+        ResetEnv();
+        var appImage = TouchFile(Path.Combine(_home, "Applications", "T3Code-0.1.16.AppImage"));
+        var appImageHost = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(appImageHost.Found, Is.True);
+            Assert.That(appImageHost.InstallMethod, Is.EqualTo(InstallMethod.AppImage));
+            Assert.That(appImageHost.BinaryPath, Is.EqualTo(appImage));
+        }
+
+        // 4. Tarball under /opt/t3code without AUR markers + desktop entry
+        ResetEnv();
+        var tarballBin = TouchFile(Path.Combine(_sysRoot, "opt", "t3code", "t3code"));
+        TouchFile(
+            Path.Combine(_home, ".local", "share", "applications", "com.t3tools.T3Code.desktop"),
+            $"[Desktop Entry]\nExec={tarballBin} %U\n");
+        var tarballHost = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tarballHost.Found, Is.True);
+            Assert.That(tarballHost.InstallMethod, Is.EqualTo(InstallMethod.Tarball));
+        }
+
+        // 5. State dir (T3CODE_HOME/userdata) + hosts.t3_code config overrides roundtrip
+        ResetEnv();
+        var customT3Home = Path.Combine(_root, "custom-t3");
+        Directory.CreateDirectory(Path.Combine(customT3Home, "userdata"));
+        var envHost = Host(new Dictionary<string, string> { ["T3CODE_HOME"] = customT3Home });
+        var stateDetected = HostDetector.DetectAll(envHost, new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(stateDetected.Found, Is.True);
+            Assert.That(stateDetected.TargetPath, Is.EqualTo(Path.Combine(customT3Home, "userdata", "settings.json")));
+        }
+
+        var configPath = SubcoreConfig.FilePath(Host());
+        var customBin = TouchFile(Path.Combine(_root, "custom-bin", "t3"));
+        var customSettings = Path.Combine(_root, "custom-settings", "settings.json");
+        var customPluginDir = Path.Combine(_root, "custom-plugin");
+        var cfg = new SubcoreConfig
+        {
+            Hosts = new HostOverridesConfig
+            {
+                T3Code = new HostOverride
+                {
+                    Binary = customBin,
+                    ConfigFile = customSettings,
+                    PluginDir = customPluginDir,
+                },
+            },
+        };
+        cfg.Save(configPath);
+        Assert.That(File.ReadAllText(configPath), Does.Contain("\"t3_code\""));
+        var loaded = SubcoreConfig.Load(configPath);
+        var overrideHost = HostDetector.DetectAll(Host(), loaded, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(overrideHost.Found, Is.True);
+            Assert.That(overrideHost.BinaryPath, Is.EqualTo(customBin));
+            Assert.That(overrideHost.TargetPath, Is.EqualTo(customSettings));
+            Assert.That(overrideHost.SecondaryTargetPath, Is.EqualTo(customPluginDir));
+            Assert.That(overrideHost.DetectedBy, Is.EqualTo("config override"));
+        }
+    }
+
+    [Test]
+    public void Detects_t3_code_on_windows_with_t3_cmd_and_t3code_home()
+    {
+        var winHome = Path.Combine(_root, "win-user");
+        var t3Home = Path.Combine(_root, "win-t3-home");
+        var t3Cmd = TouchFile(Path.Combine(t3Home, "bin", "t3.cmd"), "@echo off\r\n");
+
+        var vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["USERPROFILE"] = winHome,
+            ["APPDATA"] = Path.Combine(winHome, "AppData", "Roaming"),
+            ["LOCALAPPDATA"] = Path.Combine(winHome, "AppData", "Local"),
+            ["ProgramFiles"] = Path.Combine(_root, "Program Files"),
+            ["T3CODE_HOME"] = t3Home,
+            ["PATH"] = string.Empty,
+        };
+        var winHost = new HostEnvironment(winHome, name => vars.GetValueOrDefault(name)) { IsWindows = true };
+        var detected = HostDetector.DetectAll(winHost, new SubcoreConfig())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(detected.Found, Is.True);
+            Assert.That(detected.InstallMethod, Is.EqualTo(InstallMethod.Official));
+            Assert.That(detected.BinaryPath, Is.EqualTo(t3Cmd));
+            Assert.That(detected.TargetPath, Is.EqualTo(Path.Combine(t3Home, "userdata", "settings.json")));
+        }
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];
