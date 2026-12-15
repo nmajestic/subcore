@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Encodings.Web;
@@ -43,7 +44,9 @@ public sealed record OperationRecord(
     DateTimeOffset? FinishedAt,
     string? Error,
     string? Hint,
-    JsonElement? Result);
+    JsonElement? Result,
+    string? ModRoot = null,
+    string? ModsDir = null);
 
 public sealed class RuntimeSessionState
 {
@@ -66,8 +69,12 @@ public sealed class RuntimeSessionStore
         WriteIndented = true,
     };
 
+    private static readonly ConcurrentDictionary<string, Lock> ProcessLocks =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     private readonly HostEnvironment _host;
     private readonly string _dir;
+    private readonly Lock _processLock;
 
     public RuntimeSessionStore(HostEnvironment host)
     {
@@ -75,6 +82,7 @@ public sealed class RuntimeSessionStore
         _dir = host.SubcoreRuntimeDir;
         SessionPath = Path.Combine(_dir, "session.json");
         LockPath = Path.Combine(_dir, "session.lock");
+        _processLock = ProcessLocks.GetOrAdd(Path.GetFullPath(LockPath), static _ => new Lock());
     }
 
     public string SessionPath { get; }
@@ -83,24 +91,30 @@ public sealed class RuntimeSessionStore
 
     public RuntimeSessionState Read()
     {
-        EnsureDirectory();
-        using var _ = FileLock.WaitForFile(LockPath);
-        var state = LoadUnlocked();
-        if (Reconcile(state))
-            SaveUnlocked(state);
-        return state;
+        lock (_processLock)
+        {
+            EnsureDirectory();
+            using var _ = FileLock.WaitForFile(LockPath);
+            var state = LoadUnlocked();
+            if (Reconcile(state))
+                SaveUnlocked(state);
+            return state;
+        }
     }
 
     public T Update<T>(Func<RuntimeSessionState, T> mutate)
     {
-        EnsureDirectory();
-        using var _ = FileLock.WaitForFile(LockPath);
-        var state = LoadUnlocked();
-        Reconcile(state);
-        var result = mutate(state);
-        TrimFinishedOperations(state);
-        SaveUnlocked(state);
-        return result;
+        lock (_processLock)
+        {
+            EnsureDirectory();
+            using var _ = FileLock.WaitForFile(LockPath);
+            var state = LoadUnlocked();
+            Reconcile(state);
+            var result = mutate(state);
+            TrimFinishedOperations(state);
+            SaveUnlocked(state);
+            return result;
+        }
     }
 
     public void Update(Action<RuntimeSessionState> mutate) =>
@@ -303,7 +317,36 @@ public sealed class RuntimeSessionStore
     private void SaveUnlocked(RuntimeSessionState state)
     {
         var tmp = Path.Combine(_dir, $"session.json.tmp.{Guid.NewGuid():N}");
-        File.WriteAllText(tmp, JsonSerializer.Serialize(state, JsonOptions));
-        File.Move(tmp, SessionPath, overwrite: true);
+        var payload = JsonSerializer.Serialize(state, JsonOptions);
+        try
+        {
+            File.WriteAllText(tmp, payload);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, SessionPath, overwrite: true);
+                    return;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 5)
+                {
+                    Thread.Sleep(15);
+                }
+            }
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+            {
+                try
+                {
+                    File.Delete(tmp);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of temp file.
+                }
+            }
+        }
     }
 }

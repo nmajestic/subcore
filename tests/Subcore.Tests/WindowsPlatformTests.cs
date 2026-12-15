@@ -9,6 +9,7 @@ using Subcore.Core.Hosts;
 using Subcore.Core.Launch;
 using Subcore.Core.Link;
 using Subcore.Core.Release;
+using Subcore.Mcp;
 
 namespace Subcore.Tests;
 
@@ -37,8 +38,17 @@ public class WindowsPlatformTests
     [TearDown]
     public void TearDown()
     {
-        if (Directory.Exists(_root))
-            Directory.Delete(_root, recursive: true);
+        if (!Directory.Exists(_root))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+        }
+
+        Directory.Delete(_root, recursive: true);
     }
 
     [Test]
@@ -196,6 +206,7 @@ public class WindowsPlatformTests
         TouchFile(Path.Combine(binDir2, "cursor.exe"));
         TouchFile(Path.Combine(binDir2, "opencode.exe"));
         TouchFile(Path.Combine(binDir2, "code.cmd"));
+        TouchFile(Path.Combine(binDir2, "t3.cmd"));
 
         var host = WindowsHost(new Dictionary<string, string>
         {
@@ -209,7 +220,7 @@ public class WindowsPlatformTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(detected, Has.Count.EqualTo(8));
+            Assert.That(detected, Has.Count.EqualTo(9));
             foreach (var item in detected)
             {
                 Assert.That(item.Found, Is.True, $"{item.Id} should be detected");
@@ -252,6 +263,10 @@ public class WindowsPlatformTests
             Assert.That(
                 detected.Single(h => h.Kind == HostKind.VsCode).TargetPath,
                 Is.EqualTo(Path.Combine(_appData, "Code", "User", "mcp.json")));
+
+            Assert.That(
+                detected.Single(h => h.Kind == HostKind.T3Code).TargetPath,
+                Is.EqualTo(Path.Combine(_home, ".t3", "userdata", "settings.json")));
         }
     }
 
@@ -581,6 +596,302 @@ public class WindowsPlatformTests
             Assert.That(content, Does.Contain("SetEnvironmentVariable"));
             Assert.That(content, Does.Contain("Tls12"));
             Assert.That(content, Does.Contain("LASTEXITCODE"));
+        }
+    }
+
+    [Test]
+    public void HostDetector_detects_t3code_on_windows_via_t3code_home_and_default_userdata_with_t3_cmd()
+    {
+        var binDir = Path.Combine(_root, "win-bin");
+        var t3Cmd = TouchFile(Path.Combine(binDir, "t3.cmd"), "@echo off\r\n");
+        var defaultUserdata = Path.Combine(_home, ".t3", "userdata");
+        Directory.CreateDirectory(defaultUserdata);
+
+        // Case-insensitive T3-synced Claude artifacts should not trigger standalone Claude Code detection on Windows.
+        Directory.CreateDirectory(Path.Combine(_home, ".claude", "SKILLS", "Subcore-Rimworld"));
+        TouchFile(Path.Combine(_home, ".claude", "AGENTS", "Subcore-Guide.MD"), "# guide");
+
+        var defaultHost = WindowsHost(new Dictionary<string, string>
+        {
+            ["APPDATA"] = _appData,
+            ["LOCALAPPDATA"] = _localAppData,
+            ["PATH"] = binDir,
+        });
+        var sys = new SystemPaths(
+            PathDirs: [binDir],
+            ApplicationDirs: [],
+            OptDir: Path.Combine(_root, "opt"),
+            UsrBinDir: Path.Combine(_root, "usr", "bin"),
+            UsrLocalBinDir: Path.Combine(_root, "usr", "local", "bin"),
+            UsrLibDir: Path.Combine(_root, "usr", "lib"),
+            UsrShareDocDir: Path.Combine(_root, "usr", "share", "doc"),
+            UsrShareLicensesDir: Path.Combine(_root, "usr", "share", "licenses"),
+            EtcDir: Path.Combine(_root, "etc"));
+
+        var detectedDefault = HostDetector.DetectAll(defaultHost, new SubcoreConfig(), sys);
+        var t3Default = detectedDefault.Single(h => h.Kind == HostKind.T3Code);
+        var claudeDefault = detectedDefault.Single(h => h.Kind == HostKind.ClaudeCode);
+
+        var customT3Home = Path.Combine(_root, "CustomT3Home");
+        Directory.CreateDirectory(Path.Combine(customT3Home, "userdata"));
+        var t3CodeExe = TouchFile(Path.Combine(_localAppData, "Programs", "T3Code", "t3code.exe"), "MZ");
+
+        var customHost = WindowsHost(new Dictionary<string, string>
+        {
+            ["APPDATA"] = _appData,
+            ["LOCALAPPDATA"] = _localAppData,
+            ["T3CODE_HOME"] = customT3Home,
+        });
+        var emptySys = sys with { PathDirs = [] };
+        var t3Custom = HostDetector.DetectAll(customHost, new SubcoreConfig(), emptySys)
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(t3Default.Found, Is.True);
+            Assert.That(t3Default.InstallMethod, Is.EqualTo(InstallMethod.Official));
+            Assert.That(t3Default.BinaryPath, Is.EqualTo(Path.GetFullPath(t3Cmd)));
+            Assert.That(t3Default.TargetPath, Is.EqualTo(Path.Combine(_home, ".t3", "userdata", "settings.json")));
+            Assert.That(t3Default.SecondaryTargetPath, Is.EqualTo(Path.Combine(_home, ".agents", "skills", "subcore")));
+            Assert.That(claudeDefault.Found, Is.False);
+
+            Assert.That(t3Custom.Found, Is.True);
+            Assert.That(t3Custom.InstallMethod, Is.EqualTo(InstallMethod.Official));
+            Assert.That(t3Custom.BinaryPath, Is.EqualTo(Path.GetFullPath(t3CodeExe)));
+            Assert.That(t3Custom.TargetPath, Is.EqualTo(Path.Combine(customT3Home, "userdata", "settings.json")));
+        }
+    }
+
+    [Test]
+    public void T3CodeSettings_handles_windows_paths_case_insensitively_and_detects_duplicates()
+    {
+        var host = WindowsHost(new Dictionary<string, string>
+        {
+            ["APPDATA"] = _appData,
+            ["LOCALAPPDATA"] = _localAppData,
+        });
+
+        var t3Base = Path.Combine(_root, "T3Base");
+        var settingsPath = Path.Combine(t3Base, "USERDATA", "SETTINGS.JSON");
+        var mcp = new McpServerCommand(@"C:\Program Files\Subcore\subcore-mcp.exe", []);
+        var root = new System.Text.Json.Nodes.JsonObject
+        {
+            ["mcpServers"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["subcore"] = T3CodeSettings.CreateServerNode(mcp),
+            },
+        };
+        TouchFile(settingsPath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
+        TouchFile(Path.Combine(_home, ".claude.json"), """{"mcpServers":{"subcore":{"command":"x"}}}""");
+        var claudeMcpJson = Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json");
+        TouchFile(claudeMcpJson, """{"mcpServers":{"subcore":{"command":"x","args":[]}}}""");
+
+        var resolvedBase = T3CodeSettings.ResolveBaseDir(host, settingsPath);
+        var duplicates = T3CodeSettings.FindDuplicateSources(host, [], settingsPath);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resolvedBase, Is.EqualTo(Path.GetFullPath(t3Base)));
+            Assert.That(T3CodeSettings.HasCanonicalServer(settingsPath, mcp, isWindows: true), Is.True);
+            Assert.That(
+                T3CodeSettings.HasCanonicalServer(
+                    settingsPath,
+                    new McpServerCommand(@"c:\program files\subcore\subcore-mcp.exe", []),
+                    isWindows: true),
+                Is.True);
+            Assert.That(
+                T3CodeSettings.HasCanonicalServer(
+                    settingsPath,
+                    new McpServerCommand(@"C:/Program Files/Subcore/subcore-mcp.exe", []),
+                    isWindows: true),
+                Is.True);
+            Assert.That(File.ReadAllText(settingsPath), Does.Contain(@"C:\\Program Files\\Subcore\\subcore-mcp.exe"));
+            Assert.That(duplicates, Has.Count.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public void Windows_end_to_end_install_idempotency_doctor_and_uninstall_with_t3code()
+    {
+        var binDir = Path.Combine(_root, "win-bin");
+        TouchFile(Path.Combine(binDir, "t3.cmd"), "@echo off\r\n");
+        TouchFile(Path.Combine(binDir, "claude.cmd"), "@echo off\r\n");
+        TouchFile(Path.Combine(binDir, "agy.cmd"), "@echo off\r\n");
+        TouchFile(Path.Combine(binDir, "codex.cmd"), "@echo off\r\n");
+        var mcpExe = TouchFile(Path.Combine(binDir, "subcore-mcp.exe"), "MZ");
+
+        var host = WindowsHost(new Dictionary<string, string>
+        {
+            ["APPDATA"] = _appData,
+            ["LOCALAPPDATA"] = _localAppData,
+            ["PATH"] = binDir,
+        });
+        var sys = new SystemPaths(
+            PathDirs: [binDir],
+            ApplicationDirs: [],
+            OptDir: Path.Combine(_root, "opt"),
+            UsrBinDir: Path.Combine(_root, "usr", "bin"),
+            UsrLocalBinDir: Path.Combine(_root, "usr", "local", "bin"),
+            UsrLibDir: Path.Combine(_root, "usr", "lib"),
+            UsrShareDocDir: Path.Combine(_root, "usr", "share", "doc"),
+            UsrShareLicensesDir: Path.Combine(_root, "usr", "share", "licenses"),
+            EtcDir: Path.Combine(_root, "etc"));
+
+        var config = new SubcoreConfig { McpCommand = mcpExe };
+        var mcp = McpServerLocator.Resolve(host, config, system: sys);
+
+        var firstInstall = HostInstaller.InstallAll(host, config, mcp, sys);
+        var secondInstall = HostInstaller.InstallAll(host, config, mcp, sys);
+
+        var probes = new DoctorProbes(
+            ProbeMcp: cmd => new McpProbeResult(
+                string.Equals(cmd.Command, mcpExe, StringComparison.OrdinalIgnoreCase),
+                12,
+                "ok (12ms)"),
+            RunCommand: (_, _) => (true, 0, "ok"),
+            HasVulkanLoader: () => true);
+        var report = DoctorChecker.Run(host, config, new PathOverrides(), sys, probes);
+
+        var t3SettingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        var claudePluginDir = Path.Combine(_home, ".claude", "skills", "subcore");
+        var claudeMcpJson = Path.Combine(claudePluginDir, ".mcp.json");
+        var agPluginDir = Path.Combine(_home, ".gemini", "config", "plugins", "subcore");
+        var codexTomlPath = Path.Combine(_home, ".codex", "config.toml");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(firstInstall.Single(r => r.Id == "t3-code").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(firstInstall.Single(r => r.Id == "claude-code").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(firstInstall.Single(r => r.Id == "antigravity-cli").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(firstInstall.Single(r => r.Id == "codex-cli").Status, Is.EqualTo(InstallStatus.Installed));
+
+            Assert.That(secondInstall.Single(r => r.Id == "t3-code").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(secondInstall.Single(r => r.Id == "claude-code").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(secondInstall.Single(r => r.Id == "antigravity-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(secondInstall.Single(r => r.Id == "codex-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
+
+            // Claude .mcp.json is deconflicted because T3 Code manages MCP.
+            Assert.That(File.Exists(Path.Combine(claudePluginDir, ".claude-plugin", "plugin.json")), Is.True);
+            Assert.That(File.Exists(claudeMcpJson), Is.False);
+
+            // Cross-provider skills/rules sync for T3 Code.
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore")), Is.True);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "skills")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".gemini", "AGENTS.md")), Is.True);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "agents")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
+
+            // DoctorChecker reports Ok for all 4 Windows hosts.
+            Assert.That(report.Hosts.Single(h => h.Id == "t3-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "claude-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "antigravity-cli").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.Ok));
+        }
+
+        // Also verify Windows-style rooted C:\Program Files\Subcore\subcore-mcp.exe backslash escaping & idempotency.
+        var winProgramMcp = new McpServerCommand(@"C:\Program Files\Subcore\subcore-mcp.exe", []);
+        var winInstall1 = HostInstaller.InstallAll(host, new SubcoreConfig(), winProgramMcp, sys);
+        var winInstall2 = HostInstaller.InstallAll(host, new SubcoreConfig(), winProgramMcp, sys);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(winInstall1.Single(r => r.Id == "t3-code").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(winInstall1.Single(r => r.Id == "antigravity-cli").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(winInstall1.Single(r => r.Id == "codex-cli").Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(winInstall2.Single(r => r.Id == "t3-code").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(winInstall2.Single(r => r.Id == "antigravity-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(winInstall2.Single(r => r.Id == "codex-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(File.ReadAllText(t3SettingsPath), Does.Contain(@"C:\\Program Files\\Subcore\\subcore-mcp.exe"));
+            Assert.That(File.ReadAllText(Path.Combine(agPluginDir, "mcp_config.json")), Does.Contain(@"C:\\Program Files\\Subcore\\subcore-mcp.exe"));
+            Assert.That(File.ReadAllText(codexTomlPath), Does.Contain(@"C:\\Program Files\\Subcore\\subcore-mcp.exe"));
+        }
+
+        var uninstall = HostUninstaller.UninstallAll(host, config, purge: false, sys);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(uninstall.Single(u => u.Target == "t3-code-mcp").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(uninstall.Single(u => u.Target == "t3-code-bundle").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(uninstall.Single(u => u.Target == "claude-code-plugin").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(uninstall.Single(u => u.Target == "antigravity-plugin").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(uninstall.Single(u => u.Target == "codex-cli-mcp").Status, Is.EqualTo(UninstallStatus.Removed));
+
+            Assert.That(T3CodeSettings.TryReadServer(t3SettingsPath).Command, Is.Null);
+            Assert.That(Directory.Exists(claudePluginDir), Is.False);
+            Assert.That(Directory.Exists(agPluginDir), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore")), Is.False);
+            Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.False);
+        }
+    }
+
+    [Test]
+    public void ModPathResolver_ExtractRawFilePath_normalizes_vscode_encoded_drive_and_localhost_uris()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///c%3A/Users/Alice/Projects/MyMod"), isWindows: true),
+                Is.EqualTo("c:/Users/Alice/Projects/MyMod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///C:/Users/Alice/My%20Mods/Mod"), isWindows: true).Replace('\\', '/'),
+                Is.EqualTo("C:/Users/Alice/My Mods/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/C:/Users/Alice/My%20Mods/Mod"), isWindows: true),
+                Is.EqualTo("C:/Users/Alice/My Mods/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/c%3A/Users/Alice/Mod"), isWindows: true),
+                Is.EqualTo("c:/Users/Alice/Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file://localhost/home/alice/My%20Mod"), isWindows: false),
+                Is.EqualTo("/home/alice/My Mod"));
+            Assert.That(
+                ModPathResolver.ExtractRawFilePath(new Uri("file:///c%3A"), isWindows: true),
+                Is.EqualTo("c:"));
+        }
+
+        // Native OS round-trip (runs on both Linux and Windows CI).
+        var spacedDir = Path.Combine(_root, "My RimWorld Mod");
+        Directory.CreateDirectory(spacedDir);
+        var nativeUri = new Uri(spacedDir).AbsoluteUri;
+        var localhostUri = nativeUri.Replace("file:///", "file://localhost/", StringComparison.Ordinal);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModPathResolver.TryConvertFileUriToPath(nativeUri, out var nativePath), Is.True);
+            Assert.That(nativePath, Is.EqualTo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(spacedDir))));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath(localhostUri, out var localhostPath), Is.True);
+            Assert.That(localhostPath, Is.EqualTo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(spacedDir))));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("https://example.com/mod", out _), Is.False);
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("not-a-uri", out _), Is.False);
+        }
+    }
+
+    [Test]
+    [Platform("Win")]
+    public void ModPathResolver_TryConvertFileUriToPath_handles_windows_vscode_localhost_and_unc_uris()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///C:/Users/Alice/My%20Mods/Mod/", out var stdPath), Is.True);
+            Assert.That(stdPath, Is.EqualTo(@"C:\Users\Alice\My Mods\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///c%3A/Users/Alice/Projects/MyMod", out var vscodePath), Is.True);
+            Assert.That(vscodePath, Is.EqualTo(@"c:\Users\Alice\Projects\MyMod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://localhost/C:/Users/Alice/Mod", out var localhostPath), Is.True);
+            Assert.That(localhostPath, Is.EqualTo(@"C:\Users\Alice\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://localhost/c%3A/Users/Alice/Mod", out var localhostEncodedPath), Is.True);
+            Assert.That(localhostEncodedPath, Is.EqualTo(@"c:\Users\Alice\Mod"));
+
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file://server/share/My%20Mod", out var uncPath), Is.True);
+            Assert.That(uncPath, Is.EqualTo(@"\\server\share\My Mod"));
+
+            // Bare drive-relative URI must be rejected.
+            Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///c%3A", out _), Is.False);
         }
     }
 

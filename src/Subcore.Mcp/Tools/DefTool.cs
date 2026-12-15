@@ -27,7 +27,7 @@ public sealed class DefTool(
 
     [McpServerTool(Name = "subcore_def", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("XML defs: find, show, fields, usage, refs, check.")]
-    public string Def(
+    public async Task<string> Def(
         [Description("find|show|fields|usage|refs|check")] string action,
         [Description("DefName, Type, or query.")] string? target = null,
         [Description("Def type.")] string? def_type = null,
@@ -36,7 +36,9 @@ public sealed class DefTool(
         [Description("Field origins.")] bool provenance = false,
         [Description("NS prefix.")] string? namespace_filter = null,
         [Description("Max 1-100.")] int? limit = null,
-        [Description("Include mods.")] bool include_mods = true)
+        [Description("Include mods.")] bool include_mods = true,
+        McpServer? server = null,
+        CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!ValidActions.Contains(normalized))
@@ -57,7 +59,7 @@ public sealed class DefTool(
                 "fields" => RunFields(target, namespace_filter, effectiveLimit, include_mods),
                 "usage" => RunUsage(target, namespace_filter, effectiveLimit, include_mods),
                 "refs" => RunRefs(target, def_type, effectiveLimit, include_mods),
-                "check" => RunCheck(mod, include_mods),
+                "check" => await RunCheckAsync(server, mod, include_mods, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", "defs"),
             };
         }
@@ -211,10 +213,20 @@ public sealed class DefTool(
         });
     }
 
-    private string RunCheck(string? mod, bool includeMods)
+    private async Task<string> RunCheckAsync(
+        McpServer? server,
+        string? mod,
+        bool includeMods,
+        CancellationToken cancellationToken)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-        var (targetPkg, _, targetRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+        var (targetPkg, _, targetRoot) = await ModPathResolver.ResolveTargetModAsync(
+            host,
+            config,
+            new PathOverrides(),
+            server,
+            mod,
+            cancellationToken).ConfigureAwait(false);
         IReadOnlyList<string>? extraPaths = targetRoot is not null ? [targetRoot] : null;
 
         var defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: extraPaths);

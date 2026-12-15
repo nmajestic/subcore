@@ -15,7 +15,8 @@ public sealed record ModAdoptRequest(
     IReadOnlyList<string>? KeepPaths = null,
     string BranchName = "subcore/adopt",
     string RimWorldRefVersion = "1.7.5028",
-    string HarmonyRefVersion = "3.0.0-rc.11");
+    string HarmonyRefVersion = "3.0.0-rc.11",
+    bool T3 = false);
 
 /// <summary>Outcome of a <see cref="ModAdoptService.Adopt"/> run.</summary>
 public sealed record ModAdoptResult(

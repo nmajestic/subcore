@@ -36,7 +36,8 @@ public sealed record AgentsRequest(
     IReadOnlyList<AgentsHostShim>? Shims = null,
     bool Workspace = false,
     bool Overwrite = false,
-    IReadOnlyList<string>? IgnoreProjects = null);
+    IReadOnlyList<string>? IgnoreProjects = null,
+    bool T3 = false);
 
 public sealed record AgentsShimResult(
     AgentsHostShim Shim,

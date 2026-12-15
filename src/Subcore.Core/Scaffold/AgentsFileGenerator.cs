@@ -247,8 +247,9 @@ public static class AgentsFileGenerator
         AgentsToolMode mode = AgentsToolMode.Mcp,
         IReadOnlyList<AgentsHostShim>? shims = null,
         bool includeWorkspace = false,
-        bool overwrite = false) =>
-        RunAll("sync", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite);
+        bool overwrite = false,
+        bool t3 = false) =>
+        RunAll("sync", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite, t3);
 
     public static AllAgentsResult CheckAll(
         string projectsDir,
@@ -256,7 +257,7 @@ public static class AgentsFileGenerator
         AgentsToolMode mode = AgentsToolMode.Mcp,
         IReadOnlyList<AgentsHostShim>? shims = null,
         bool includeWorkspace = false) =>
-        RunAll("check", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite: false);
+        RunAll("check", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite: false, t3: false);
 
     public static ModRepoProfile InspectMod(string modRoot)
     {
@@ -520,6 +521,18 @@ public static class AgentsFileGenerator
         if (mergeError is not null)
             return Fail(operation, targetDir, request, agentsPath, mergeError);
 
+        if (request.T3)
+        {
+            try
+            {
+                T3PresetGenerator.ValidateOrPlan(targetDir, overwrite: request.Overwrite);
+            }
+            catch (SubcoreException ex)
+            {
+                return Fail(operation, targetDir, request, agentsPath, ex.Message);
+            }
+        }
+
         var agentsChanged = !string.Equals(existingContent, merged, StringComparison.Ordinal);
         if (agentsChanged)
             WriteFileAtomic(agentsPath, merged);
@@ -562,6 +575,19 @@ public static class AgentsFileGenerator
             }
         }
 
+        var t3Changed = false;
+        if (request.T3)
+        {
+            try
+            {
+                t3Changed = T3PresetGenerator.Apply(targetDir, overwrite: request.Overwrite).Changed;
+            }
+            catch (SubcoreException ex)
+            {
+                return Fail(operation, targetDir, request, agentsPath, ex.Message);
+            }
+        }
+
         var managedBytes = Utf8NoBom.GetByteCount(managedBlock + "\n");
         var totalBytes = Utf8NoBom.GetByteCount(merged);
         if (managedBytes > MaxManagedUtf8Bytes)
@@ -574,7 +600,7 @@ public static class AgentsFileGenerator
             Workspace: request.Workspace,
             Mode: request.Mode,
             Status: AgentsCheckStatus.UpToDate,
-            Changed: agentsChanged || anyShimChanged,
+            Changed: agentsChanged || anyShimChanged || t3Changed,
             AgentsPath: agentsPath,
             ManagedByteCount: managedBytes,
             TotalByteCount: totalBytes,
@@ -594,7 +620,8 @@ public static class AgentsFileGenerator
         AgentsToolMode mode,
         IReadOnlyList<AgentsHostShim>? shims,
         bool includeWorkspace,
-        bool overwrite)
+        bool overwrite,
+        bool t3)
     {
         var root = NormalizeDir(projectsDir);
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -621,7 +648,8 @@ public static class AgentsFileGenerator
                 Mode: mode,
                 Shims: shims,
                 Workspace: false,
-                Overwrite: overwrite);
+                Overwrite: overwrite,
+                T3: t3);
 
             var res = operation == "check" ? Check(req) : Sync(req);
             results.Add(res);
@@ -636,7 +664,8 @@ public static class AgentsFileGenerator
                 Shims: shims,
                 Workspace: true,
                 Overwrite: overwrite,
-                IgnoreProjects: ignoreProjects);
+                IgnoreProjects: ignoreProjects,
+                T3: t3);
 
             workspaceResult = operation == "check" ? Check(wsReq) : Sync(wsReq);
         }

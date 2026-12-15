@@ -68,6 +68,7 @@ public sealed record HostOverridesConfig
     public HostOverride? Cursor { get; init; }
     public HostOverride? OpenCode { get; init; }
     public HostOverride? VsCode { get; init; }
+    public HostOverride? T3Code { get; init; }
 }
 
 /// <summary>Explicit binary, plugin directory, or config file override for one host.</summary>

@@ -165,7 +165,7 @@ public class UninstallAndDoctorTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(report.Ok, Is.True);
-            Assert.That(report.Hosts, Has.Count.EqualTo(8));
+            Assert.That(report.Hosts, Has.Count.EqualTo(9));
             var foundHosts = report.Hosts.Where(h => h.Found).ToList();
             Assert.That(foundHosts, Has.Count.EqualTo(4));
             foreach (var h in foundHosts)
@@ -371,7 +371,7 @@ public class UninstallAndDoctorTests
         {
             Assert.That(doctorCode, Is.EqualTo(0).Or.EqualTo(1), doctorOutput);
             Assert.That(doctorJson.GetProperty("command").GetString(), Is.EqualTo("doctor"));
-            Assert.That(doctorJson.GetProperty("hosts").GetArrayLength(), Is.EqualTo(8));
+            Assert.That(doctorJson.GetProperty("hosts").GetArrayLength(), Is.EqualTo(9));
             Assert.That(doctorJson.GetProperty("paths").GetArrayLength(), Is.EqualTo(4));
             Assert.That(doctorJson.GetProperty("prerequisites").GetArrayLength(), Is.EqualTo(4));
         }
@@ -413,6 +413,212 @@ public class UninstallAndDoctorTests
         },
         HasVulkanLoader: () => true,
         VulkanIcdDirs: []);
+
+    [Test]
+    public void Doctor_t3_code_checks_registered_not_registered_disabled_agent_list_probe_failure_and_duplicates()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        var mcpBin = TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "subcore-mcp"));
+        var mcpBinJson = JsonSerializer.Serialize(mcpBin);
+        var projectsDir = Path.Combine(_root, "projects");
+        var modsDir = Path.Combine(_root, "mods");
+        var gameDir = Path.Combine(_root, "RimWorld");
+        Directory.CreateDirectory(projectsDir);
+        Directory.CreateDirectory(modsDir);
+        Directory.CreateDirectory(gameDir);
+        TouchFile(Path.Combine(gameDir, "RimWorld"));
+
+        var config = new SubcoreConfig { McpCommand = mcpBin };
+        var overrides = new PathOverrides(projectsDir, gameDir, modsDir);
+
+        // 1. Not registered -> Warn
+        var notReg = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(notReg.Found, Is.True);
+            Assert.That(notReg.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(notReg.Registered, Is.False);
+        }
+
+        // 2. Installed cleanly -> Ok
+        HostInstaller.InstallAll(Host(), config, new McpServerCommand(mcpBin, []), FakeSystem());
+        var okReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(okReport.Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(okReport.Registered, Is.True);
+            Assert.That(okReport.UpToDate, Is.True);
+            Assert.That(okReport.McpOk, Is.True);
+        }
+
+        // 3. enabled: false -> Warn
+        TouchFile(settingsPath, $$"""
+            {
+              "mcpServers": {
+                "subcore": {
+                  "enabled": false,
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
+                }
+              }
+            }
+            """);
+        var disabledReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(disabledReport.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(disabledReport.Fix, Does.Contain("mcpServers.subcore"));
+        }
+
+        // 4. disabledAgentMcpServers contains "subcore" -> Warn explaining claudeAgent / deniedMcpServers
+        TouchFile(settingsPath, $$"""
+            {
+              "disabledAgentMcpServers": ["subcore"],
+              "mcpServers": {
+                "subcore": {
+                  "enabled": true,
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
+                }
+              }
+            }
+            """);
+        var agentDisabledReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(agentDisabledReport.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(agentDisabledReport.Detail, Does.Contain("deniedMcpServers"));
+            Assert.That(agentDisabledReport.Fix, Does.Contain("disabledAgentMcpServers"));
+        }
+
+        // 5. Startup probe failure -> Fail
+        TouchFile(settingsPath, "{}");
+        HostInstaller.InstallAll(Host(), config, new McpServerCommand(mcpBin, []), FakeSystem());
+        var failingProbes = OkPrerequisitesProbes(useRealMcpProbe: false) with
+        {
+            ProbeMcp = _ => new McpProbeResult(false, 0, "process exited with code 1"),
+        };
+        var failedReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), failingProbes)
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(failedReport.Status, Is.EqualTo(CheckStatus.Fail));
+            Assert.That(failedReport.McpOk, Is.False);
+        }
+
+        // 6. Duplicate subcore MCP in ~/.claude.json -> Warn
+        TouchFile(Path.Combine(_home, ".claude.json"), """
+            {
+              "mcpServers": {
+                "subcore": { "command": "/usr/local/bin/subcore-mcp", "args": [] }
+              }
+            }
+            """);
+        var duplicateReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
+            .Hosts.Single(h => h.Id == "t3-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(duplicateReport.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(duplicateReport.Detail, Does.Contain(".claude.json"));
+        }
+
+        // 7. FindDuplicateSources detects ~/.claude/skills/subcore/.mcp.json even without ClaudeCode detected,
+        // and Doctor reports claude-code as Warn (blocked by disabledAgentMcpServers) rather than "not registered".
+        File.Delete(Path.Combine(_home, ".claude.json"));
+        var claudeMcpJson = TouchFile(Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json"), """
+            {
+              "mcpServers": {
+                "subcore": { "command": "/usr/local/bin/subcore-mcp", "args": [] }
+              }
+            }
+            """);
+        var conflictsWithoutClaudeDetected = T3CodeSettings.FindDuplicateSources(Host(), [], t3SettingsPath: null);
+        Assert.That(conflictsWithoutClaudeDetected, Has.Some.Contains(claudeMcpJson));
+        File.Delete(claudeMcpJson);
+
+        TouchFile(Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json"), "{\"name\":\"subcore\"}");
+        TouchFile(settingsPath, $$"""
+            {
+              "disabledAgentMcpServers": ["subcore"],
+              "mcpServers": {
+                "subcore": {
+                  "enabled": true,
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
+                }
+              }
+            }
+            """);
+        var blockedReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false));
+        var ccBlocked = blockedReport.Hosts.Single(h => h.Id == "claude-code");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ccBlocked.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(ccBlocked.Detail, Does.Contain("delegated to T3 Code, but blocked by disabledAgentMcpServers"));
+            Assert.That(ccBlocked.Fix, Does.Contain("disabledAgentMcpServers"));
+            Assert.That(ccBlocked.Fix, Does.Not.Contain("subcore install"));
+        }
+    }
+
+    [Test]
+    public void Uninstall_t3_code_removes_subcore_with_backup_and_preserves_settings_and_secrets()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        TouchFile(settingsPath, """
+            {
+              "mcpGatewayEnabled": true,
+              "providerInstances": { "claude-default": { "driver": "claudeAgent" } },
+              "mcpServers": {
+                "other": {
+                  "enabled": true,
+                  "transport": {
+                    "type": "http",
+                    "url": "https://example.com/mcp",
+                    "headers": [
+                      {
+                        "name": "Token",
+                        "value": "",
+                        "sensitive": true,
+                        "valueRedacted": true,
+                        "storedAs": { "server": "other", "variable": "Token" }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem());
+
+        var first = HostUninstaller.UninstallAll(Host(), new SubcoreConfig(), purge: false, FakeSystem())
+            .Single(e => e.Target == "t3-code-mcp");
+        var second = HostUninstaller.UninstallAll(Host(), new SubcoreConfig(), purge: false, FakeSystem())
+            .Single(e => e.Target == "t3-code-mcp");
+
+        var parsed = JsonDocument.Parse(File.ReadAllText(settingsPath)).RootElement;
+        var otherHeader = parsed.GetProperty("mcpServers").GetProperty("other")
+            .GetProperty("transport").GetProperty("headers")[0];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(first.BackupPath, Is.Not.Null);
+            Assert.That(second.Status, Is.EqualTo(UninstallStatus.NotInstalled));
+
+            Assert.That(parsed.GetProperty("mcpServers").TryGetProperty("subcore", out _), Is.False);
+            Assert.That(parsed.GetProperty("mcpServers").TryGetProperty("other", out _), Is.True);
+            Assert.That(parsed.GetProperty("mcpGatewayEnabled").GetBoolean(), Is.True);
+            Assert.That(parsed.GetProperty("providerInstances").GetProperty("claude-default").GetProperty("driver").GetString(), Is.EqualTo("claudeAgent"));
+            Assert.That(otherHeader.GetProperty("sensitive").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("valueRedacted").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("storedAs").GetProperty("variable").GetString(), Is.EqualTo("Token"));
+        }
+    }
 
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {

@@ -22,10 +22,11 @@ public static class AgentsCommand
         var shimsOpt = CreateShimsOpt();
         var workspaceOpt = CreateWorkspaceOpt();
         var overwriteOpt = CreateOverwriteOpt();
+        var t3Opt = CreateT3Opt();
 
         var cmd = new Command("init", "Generate or initialize AGENTS.md and host shims for a mod or workspace.")
         {
-            modArg, modeOpt, shimsOpt, workspaceOpt, overwriteOpt,
+            modArg, modeOpt, shimsOpt, workspaceOpt, overwriteOpt, t3Opt,
         };
 
         cmd.SetAction(args =>
@@ -36,6 +37,7 @@ public static class AgentsCommand
 
             var workspace = args.GetValue(workspaceOpt);
             var overwrite = args.GetValue(overwriteOpt);
+            var t3 = args.GetValue(t3Opt);
             var targetDir = Path.GetFullPath(args.GetValue(modArg) ?? ".");
             var ignore = workspace ? GlobalOptions.Config().IgnoreProjects : null;
 
@@ -45,7 +47,8 @@ public static class AgentsCommand
                 Shims: shims,
                 Workspace: workspace,
                 Overwrite: overwrite,
-                IgnoreProjects: ignore));
+                IgnoreProjects: ignore,
+                T3: t3));
 
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
@@ -66,10 +69,11 @@ public static class AgentsCommand
         var shimsOpt = CreateShimsOpt();
         var workspaceOpt = CreateWorkspaceOpt();
         var overwriteOpt = CreateOverwriteOpt();
+        var t3Opt = CreateT3Opt();
 
         var cmd = new Command("sync", "Sync managed AGENTS.md blocks and host shims without overwriting custom notes.")
         {
-            modArg, allOpt, modeOpt, shimsOpt, workspaceOpt, overwriteOpt,
+            modArg, allOpt, modeOpt, shimsOpt, workspaceOpt, overwriteOpt, t3Opt,
         };
 
         cmd.SetAction(args =>
@@ -81,6 +85,7 @@ public static class AgentsCommand
             var all = args.GetValue(allOpt);
             var workspace = args.GetValue(workspaceOpt);
             var overwrite = args.GetValue(overwriteOpt);
+            var t3 = args.GetValue(t3Opt);
             var config = GlobalOptions.Config();
 
             if (all)
@@ -92,7 +97,8 @@ public static class AgentsCommand
                     mode,
                     shims,
                     includeWorkspace: workspace,
-                    overwrite: overwrite);
+                    overwrite: overwrite,
+                    t3: t3);
 
                 var exitCode = allResult.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
@@ -109,7 +115,8 @@ public static class AgentsCommand
                 Shims: shims,
                 Workspace: workspace,
                 Overwrite: overwrite,
-                IgnoreProjects: workspace ? config.IgnoreProjects : null));
+                IgnoreProjects: workspace ? config.IgnoreProjects : null,
+                T3: t3));
 
             var singleExitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
@@ -214,6 +221,11 @@ public static class AgentsCommand
     private static Option<bool> CreateOverwriteOpt() => new("--overwrite")
     {
         Description = "Overwrite entire AGENTS.md and custom host shim files instead of merging.",
+    };
+
+    private static Option<bool> CreateT3Opt() => new("--t3")
+    {
+        Description = "Generate or non-destructively merge an opt-in t3.json preset for T3 Code.",
     };
 
     private static bool TryParseCommon(

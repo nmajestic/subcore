@@ -23,6 +23,7 @@ public sealed class ScenarioTool(HostEnvironment host)
         string[]? seeds = null,
         int? repeat = null,
         bool headless = true,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -39,7 +40,29 @@ public sealed class ScenarioTool(HostEnvironment host)
 
         try
         {
-            var fullPath = host.FullPath(file.Trim(), Environment.CurrentDirectory);
+            var trimmedFile = file.Trim();
+            ModRepo? modRepo = null;
+            if (normalized == "validate")
+            {
+                if (!string.IsNullOrWhiteSpace(mod))
+                {
+                    modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+                }
+                else if (!Path.IsPathRooted(trimmedFile) && !File.Exists(host.FullPath(trimmedFile, Environment.CurrentDirectory)))
+                {
+                    modRepo = await ModPathResolver.TryResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(mod) || (!running && string.IsNullOrWhiteSpace(socket)))
+            {
+                modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+            }
+            else if (!Path.IsPathRooted(trimmedFile) && !File.Exists(host.FullPath(trimmedFile, Environment.CurrentDirectory)))
+            {
+                modRepo = await ModPathResolver.TryResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+            }
+
+            var fullPath = ResolveScenarioFilePath(trimmedFile, modRepo);
             if (normalized == "validate")
             {
                 var def = ScenarioParser.ParseFile(fullPath);
@@ -62,10 +85,6 @@ public sealed class ScenarioTool(HostEnvironment host)
                     Assertions = def.Assertions.Count,
                 });
             }
-
-            ModRepo? modRepo = null;
-            if (!string.IsNullOrWhiteSpace(mod))
-                modRepo = ModRepo.Find(host.FullPath(mod.Trim(), Environment.CurrentDirectory));
 
             var runOptions = new ScenarioRunOptions(
                 Profile: string.IsNullOrWhiteSpace(profile) ? null : profile.Trim(),
@@ -112,6 +131,28 @@ public sealed class ScenarioTool(HostEnvironment host)
         {
             return McpErrors.Fail(normalized, e.Message, "scenario");
         }
+    }
+
+    private string ResolveScenarioFilePath(string trimmedFile, ModRepo? modRepo)
+    {
+        if (Path.IsPathRooted(trimmedFile))
+            return Path.GetFullPath(trimmedFile);
+
+        if (modRepo is not null)
+        {
+            var modCandidate = Path.GetFullPath(Path.Combine(modRepo.Root, trimmedFile));
+            if (File.Exists(modCandidate))
+                return modCandidate;
+        }
+
+        var cwdCandidate = host.FullPath(trimmedFile, Environment.CurrentDirectory);
+        if (File.Exists(cwdCandidate))
+            return cwdCandidate;
+
+        if (modRepo is not null)
+            return Path.GetFullPath(Path.Combine(modRepo.Root, trimmedFile));
+
+        return cwdCandidate;
     }
 
     private sealed class SocketScenarioSession(LinkClient client) : IScenarioSession

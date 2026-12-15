@@ -44,6 +44,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         bool runtime = false,
         string? profile = null,
         string? socket = null,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -58,7 +59,40 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         try
         {
             if (normalized == "conflicts" && runtime)
-                return await RunRuntimeConflictsAsync(mod, all, limit, profile, socket, cancellationToken);
+                return await RunRuntimeConflictsAsync(server, mod, all, limit, profile, socket, cancellationToken);
+
+            var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+            string? resolvedPkg = null;
+            string? resolvedRoot = null;
+            var directDll = IsDirectDll(mod, out var directDllPath);
+
+            if (!directDll)
+            {
+                if (normalized == "patch_check")
+                {
+                    (resolvedPkg, _, resolvedRoot) = await ModPathResolver.ResolveTargetModAsync(
+                        host, config, new PathOverrides(), server, mod, cancellationToken).ConfigureAwait(false);
+                    if (resolvedRoot is null)
+                        return McpErrors.Fail("patch_check", $"Mod not found: {mod}", "harmony");
+                }
+                else if (normalized == "conflicts" && !all)
+                {
+                    (resolvedPkg, _, resolvedRoot) = await ModPathResolver.ResolveTargetModAsync(
+                        host, config, new PathOverrides(), server, mod, cancellationToken).ConfigureAwait(false);
+                    if (resolvedRoot is null)
+                        return McpErrors.Fail("conflicts", $"Mod not found: {mod}", "harmony");
+                }
+                else if (normalized == "transpile_match" && string.IsNullOrWhiteSpace(pattern))
+                {
+                    if (string.IsNullOrWhiteSpace(mod) && string.IsNullOrWhiteSpace(transpiler))
+                        return McpErrors.Fail("transpile_match", "Provide 'pattern' (with 'target') or 'mod' (with optional 'transpiler') for dry-run.", "harmony");
+
+                    (resolvedPkg, _, resolvedRoot) = await ModPathResolver.ResolveTargetModAsync(
+                        host, config, new PathOverrides(), server, mod, cancellationToken).ConfigureAwait(false);
+                    if (resolvedRoot is null)
+                        return McpErrors.Fail("transpile_match", $"Mod not found: {mod}", "harmony");
+                }
+            }
 
             var needsMods = normalized == "conflicts";
             if (!indexProvider.IsBuildIndexed(null))
@@ -85,17 +119,16 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             }
 
             var handle = indexProvider.EnsureReady(null, includeMods: needsMods, cancellationToken);
-            var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
             var gameDir = TryGameDir(config);
             var redirects = gameDir is not null ? AssemblyRedirects.LoadFromGameDir(gameDir) : AssemblyRedirects.Empty;
 
             return normalized switch
             {
                 "il" => RunIl(handle, target, pattern, range, context, limit, follow_state_machine, redirects),
-                "patch_new" => RunPatchNew(handle, config, target, mod, patch_kind, private_fields, redirects),
-                "patch_check" => RunPatchCheck(handle, config, gameDir, mod, redirects),
-                "conflicts" => RunConflicts(handle, config, gameDir, mod, all, limit, redirects),
-                "transpile_match" => RunTranspileMatch(handle, config, gameDir, target, mod, pattern, context, transpiler, follow_state_machine, redirects),
+                "patch_new" => await RunPatchNewAsync(server, handle, config, target, mod, patch_kind, private_fields, redirects, cancellationToken).ConfigureAwait(false),
+                "patch_check" => RunPatchCheck(handle, gameDir, directDll ? directDllPath : null, resolvedPkg, resolvedRoot, redirects),
+                "conflicts" => RunConflicts(handle, gameDir, directDll ? directDllPath : null, resolvedPkg, resolvedRoot, all, limit, redirects),
+                "transpile_match" => RunTranspileMatch(handle, gameDir, target, directDll ? directDllPath : null, resolvedPkg, resolvedRoot, pattern, context, transpiler, follow_state_machine, redirects),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", "harmony"),
             };
         }
@@ -176,14 +209,16 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         });
     }
 
-    private string RunPatchNew(
+    private async Task<string> RunPatchNewAsync(
+        McpServer? server,
         SourceIndexHandle handle,
         SubcoreConfig config,
         string? target,
         string? mod,
         string? patchKind,
         string? privateFields,
-        AssemblyRedirects redirects)
+        AssemblyRedirects redirects,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(target))
             return McpErrors.Fail("patch_new", "target is required.", "harmony");
@@ -191,7 +226,8 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         string? modRoot = null;
         if (!string.IsNullOrWhiteSpace(mod))
         {
-            var (_, _, resolvedRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+            var (_, _, resolvedRoot) = await ModPathResolver.ResolveTargetModAsync(
+                host, config, new PathOverrides(), server, mod, cancellationToken).ConfigureAwait(false);
             modRoot = resolvedRoot;
         }
 
@@ -245,28 +281,25 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
     private string RunPatchCheck(
         SourceIndexHandle handle,
-        SubcoreConfig config,
         string? gameDir,
-        string? mod,
+        string? directDllPath,
+        string? pkg,
+        string? root,
         AssemblyRedirects redirects)
     {
         PatchCheckReport report;
-        if (IsDirectDll(mod, out var dllPath))
+        if (directDllPath is not null)
         {
             report = HarmonyPatchChecker.CheckAssemblies(
                 handle,
-                [dllPath],
-                Path.GetFileNameWithoutExtension(dllPath),
+                [directDllPath],
+                Path.GetFileNameWithoutExtension(directDllPath),
                 gameDir,
                 redirects: redirects);
         }
         else
         {
-            var (pkg, _, root) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-            if (root is null)
-                return McpErrors.Fail("patch_check", $"Mod not found: {mod ?? "(current directory)"}", "harmony");
-
-            report = HarmonyPatchChecker.CheckMod(handle, root, gameDir, pkg, redirects);
+            report = HarmonyPatchChecker.CheckMod(handle, root!, gameDir, pkg, redirects);
         }
 
         return SerializeCompact(new
@@ -297,9 +330,10 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
     private string RunConflicts(
         SourceIndexHandle handle,
-        SubcoreConfig config,
         string? gameDir,
-        string? mod,
+        string? directDllPath,
+        string? pkg,
+        string? root,
         bool all,
         int? limit,
         AssemblyRedirects redirects)
@@ -311,23 +345,19 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         {
             report = HarmonyConflictDetector.AnalyzeAll(handle, gameDir, redirects, effectiveLimit);
         }
-        else if (IsDirectDll(mod, out var dllPath))
+        else if (directDllPath is not null)
         {
             report = HarmonyConflictDetector.DetectForAssemblies(
                 handle,
-                [dllPath],
-                Path.GetFileNameWithoutExtension(dllPath),
+                [directDllPath],
+                Path.GetFileNameWithoutExtension(directDllPath),
                 gameDir: gameDir,
                 redirects: redirects,
                 limit: effectiveLimit);
         }
         else
         {
-            var (pkg, _, root) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-            if (root is null)
-                return McpErrors.Fail("conflicts", $"Mod not found: {mod ?? "(current directory)"}", "harmony");
-
-            report = HarmonyConflictDetector.DetectForMod(handle, root, gameDir, pkg, redirects, effectiveLimit);
+            report = HarmonyConflictDetector.DetectForMod(handle, root!, gameDir, pkg, redirects, effectiveLimit);
         }
 
         return SerializeCompact(new
@@ -350,6 +380,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
     }
 
     private async Task<string> RunRuntimeConflictsAsync(
+        McpServer? server,
         string? mod,
         bool all,
         int? limit,
@@ -361,15 +392,23 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         string? targetPackageId = null;
         if (!all && !string.IsNullOrWhiteSpace(mod))
         {
-            try
+            if (ModPathResolver.IsDefaultCurrentDirectory(mod))
             {
-                var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
-                var (pkg, _, _) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-                targetPackageId = pkg ?? mod.Trim();
+                var repo = await ModPathResolver.ResolveModAsync(host, server, mod, ct).ConfigureAwait(false);
+                targetPackageId = repo.PackageId;
             }
-            catch (SubcoreException)
+            else
             {
-                targetPackageId = mod.Trim();
+                try
+                {
+                    var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                    var (pkg, _, _) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+                    targetPackageId = pkg ?? mod.Trim();
+                }
+                catch (SubcoreException)
+                {
+                    targetPackageId = mod.Trim();
+                }
             }
         }
 
@@ -400,10 +439,11 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
     private string RunTranspileMatch(
         SourceIndexHandle handle,
-        SubcoreConfig config,
         string? gameDir,
         string? target,
-        string? mod,
+        string? directDllPath,
+        string? pkg,
+        string? root,
         string? pattern,
         int? context,
         string? transpiler,
@@ -441,24 +481,17 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             });
         }
 
-        if (string.IsNullOrWhiteSpace(mod) && string.IsNullOrWhiteSpace(transpiler))
-            return McpErrors.Fail("transpile_match", "Provide 'pattern' (with 'target') or 'mod' (with optional 'transpiler') for dry-run.", "harmony");
-
         IReadOnlyList<string> assemblyPaths;
         string modLabel;
-        if (IsDirectDll(mod, out var dllPath))
+        if (directDllPath is not null)
         {
-            assemblyPaths = [dllPath];
-            modLabel = Path.GetFileNameWithoutExtension(dllPath);
+            assemblyPaths = [directDllPath];
+            modLabel = Path.GetFileNameWithoutExtension(directDllPath);
         }
         else
         {
-            var (pkg, _, root) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-            if (root is null)
-                return McpErrors.Fail("transpile_match", $"Mod not found: {mod ?? "(current directory)"}", "harmony");
-
-            assemblyPaths = ModAssemblyIndexer.ResolveActiveAssemblyPaths(root);
-            modLabel = pkg ?? Path.GetFileName(Path.GetFullPath(root));
+            assemblyPaths = ModAssemblyIndexer.ResolveActiveAssemblyPaths(root!);
+            modLabel = pkg ?? Path.GetFileName(Path.GetFullPath(root!));
         }
 
         if (assemblyPaths.Count == 0)

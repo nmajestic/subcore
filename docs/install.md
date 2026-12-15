@@ -62,6 +62,17 @@ Run `subcore install` after installing or adding a new host, then **restart the 
 - **Plugin path:** Shares `~/.gemini/config/plugins/subcore/` with Antigravity App—installing once enables both surfaces.
 - **Verify:** `agy plugin validate --strict ~/.gemini/config/plugins/subcore`
 
+### T3 Code (`t3-code`)
+
+- **Config path:** `<baseDir>/userdata/settings.json`, where `<baseDir>` comes from `T3CODE_HOME` and defaults to `~/.t3` (Linux) or `%USERPROFILE%\.t3` (Windows).
+- **MCP registration:** `subcore install` writes `mcpServers.subcore` once using T3 Code's canonical `stdio` transport (`enabled: true`, `transport: { type: "stdio", command, args, env: [] }`) with a timestamped `.bak.<timestamp>` backup. T3 Code's `ServerSettingsService` hot-reloads external atomic writes for new threads without restarting.
+- **Cross-provider skills, rules & subagents:** Because T3 Code runs `antigravity` in an isolated `GEMINI_HOME` profile that omits `config/plugins/`, `subcore install` also delivers a manifest-tracked portable bundle (default `~/.agents/skills/subcore`, overridable via `hosts.t3_code.plugin_dir`) across T3 Code providers (`antigravity`, `claudeAgent`, `codex`):
+  - `~/.agents/skills/subcore-<skill>/` and managed `AGENTS.md` block in `~/.codex/AGENTS.md`
+  - `~/.gemini/config/skills/subcore-<skill>/` and managed `AGENTS.md` block in `~/.gemini/AGENTS.md` (symlinked into isolated Antigravity profiles)
+  - `~/.claude/skills/subcore-<skill>/` and `~/.claude/agents/subcore-<agent>.md` (all 24 skills, lazy references, and 7 specialist subagents)
+- **Duplicate-MCP deconfliction:** When both T3 Code and Claude Code are detected, `subcore install` delegates `subcore` MCP ownership to T3 Code and omits `.mcp.json` from `~/.claude/skills/subcore/` so `claudeAgent` does not double-load tool schemas. Subcore never adds `"subcore"` to `disabledAgentMcpServers` (which would block T3's own entry in `claudeAgent`), and `subcore doctor` warns on manual duplicates (such as `~/.claude.json`) or `disabledAgentMcpServers` conflicts.
+- **Opt-in `t3.json` repo preset:** Pass `--t3` to `subcore new`, `subcore adopt`, `subcore agents init`, or `subcore agents sync` to generate or merge a RimWorld `t3.json` (worktree thread mode plus Subcore build/deploy/scenario/hot-reload scripts).
+
 > **Note:** GUI hosts launched from a desktop entry often inherit a minimal `PATH` without `~/.local/bin`. `subcore install` always writes an absolute path for `subcore-mcp` in host configs. You can override host paths or `mcp_command` in `~/.config/subcore/config.json`.
 
 ---

@@ -17,7 +17,9 @@ public static class HostInstaller
         SystemPaths? system = null)
     {
         var detected = HostDetector.DetectAll(host, config, system);
-        var synced = new Dictionary<string, InstallStatus>(StringComparer.Ordinal);
+        var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
+        var t3ManagesMcp = t3Detected is not null && T3CodeSettings.CanManageSettings(t3Detected.TargetPath);
+        var synced = new Dictionary<string, InstallStatus>(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var results = new List<HostInstallResult>(detected.Count);
 
         foreach (var item in detected)
@@ -41,7 +43,7 @@ public static class HostInstaller
             {
                 case HostKind.ClaudeCode:
                     {
-                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp));
+                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
                         results.Add(new HostInstallResult(
                             item.Kind,
                             item.Id,
@@ -51,7 +53,9 @@ public static class HostInstaller
                             status,
                             item.TargetPath,
                             BackupPath: null,
-                            Detail: null));
+                            Detail: t3ManagesMcp
+                                ? "MCP delegated to T3 Code (settings.json) to prevent duplicate subcore tool schemas."
+                                : null));
                         break;
                     }
 
@@ -74,7 +78,7 @@ public static class HostInstaller
 
                 case HostKind.ClaudeDesktop:
                     {
-                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp));
+                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
                         results.Add(InstallJsonConfigHost(
                             item,
                             mcp,
@@ -122,6 +126,40 @@ public static class HostInstaller
                             containerKey: "servers",
                             PluginBundle.VsCodeHasServer,
                             PluginBundle.CreateVsCodeServerNode));
+                        break;
+                    }
+
+                case HostKind.T3Code:
+                    {
+                        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, item.TargetPath);
+                        var (agProvider, claudeProvider, codexProvider) =
+                            T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
+                        agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
+                        claudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
+                        codexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+
+                        var bundleStatus = InstallStatus.UpToDate;
+                        if (!string.IsNullOrWhiteSpace(item.SecondaryTargetPath))
+                        {
+                            var bundleResult = T3CodeBundleSync.Sync(
+                                host,
+                                item.SecondaryTargetPath,
+                                t3BaseDir,
+                                agProvider,
+                                claudeProvider,
+                                codexProvider);
+                            if (bundleResult.Changed)
+                                bundleStatus = InstallStatus.Installed;
+                        }
+
+                        results.Add(InstallJsonConfigHost(
+                            item,
+                            mcp,
+                            containerKey: "mcpServers",
+                            (path, expected) => T3CodeSettings.HasCanonicalServer(path, expected, host.IsWindows),
+                            T3CodeSettings.CreateServerNode,
+                            detail: "T3 Code watches settings.json and hot-reloads MCP changes for new threads (existing running threads may need a new thread or restart).",
+                            secondaryStatus: bundleStatus));
                         break;
                     }
             }
@@ -306,6 +344,25 @@ public static class HostInstaller
 
     private static InstallStatus SyncDirectory(string dir, PluginLayout layout)
     {
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        var expectedFiles = new HashSet<string>(
+            layout.Files.Keys.Select(NormalizeRel),
+            relComparer);
+        var expectedDirs = new HashSet<string>(relComparer);
+        foreach (var emptyDir in layout.EmptyDirs)
+            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
+        foreach (var rel in expectedFiles)
+        {
+            var parent = Path.GetDirectoryName(rel);
+            if (!string.IsNullOrEmpty(parent))
+                AddDirAndParents(expectedDirs, parent);
+        }
+
+        T3CodeBundleSync.EnsureNotReparsePointTree(dir, expectedDirs);
+
         if (PluginBundle.Matches(dir, layout))
             return InstallStatus.UpToDate;
 
@@ -320,34 +377,22 @@ public static class HostInstaller
         foreach (var emptyDir in layout.EmptyDirs)
             Directory.CreateDirectory(Path.Combine(dir, emptyDir));
 
-        var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(NormalizeRel),
-            StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(dir);
+        foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
-                File.Delete(file);
+                T3CodeBundleSync.DeleteFileClearingReadOnly(file);
         }
 
-        var expectedDirs = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var emptyDir in layout.EmptyDirs)
-            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
-        foreach (var rel in expectedFiles)
-        {
-            var parent = Path.GetDirectoryName(rel);
-            if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
-        }
-
-        var allDirs = Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories)
+        var allDirs = existingDirs
             .OrderByDescending(d => d.Length)
             .ToList();
         foreach (var subDir in allDirs)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, subDir));
             if (!expectedDirs.Contains(rel))
-                Directory.Delete(subDir, recursive: true);
+                T3CodeBundleSync.DeleteDirectoryClearingReadOnly(subDir);
         }
 
         return InstallStatus.Installed;
@@ -376,12 +421,31 @@ public static class HostInstaller
         try
         {
             File.WriteAllText(tmp, content, Utf8NoBom);
-            File.Move(tmp, path, overwrite: true);
+            const int maxMoveAttempts = 5;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < maxMoveAttempts)
+                {
+                    Thread.Sleep(15);
+                }
+            }
         }
         catch
         {
-            if (File.Exists(tmp))
-                File.Delete(tmp);
+            try
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
             throw;
         }
     }

@@ -18,6 +18,8 @@ public sealed class PathResolver(HostEnvironment host, SubcoreConfig config, Pat
 {
     private readonly string _configFile = SubcoreConfig.FilePath(host);
 
+    internal IReadOnlyList<string> IgnoreProjects => config.IgnoreProjects;
+
     public ResolvedPath GameDir()
     {
         if (Explicit(overrides.GameDir, "--game-dir", "SUBCORE_GAME_DIR", config.GameDir, "game_dir") is { } chosen)

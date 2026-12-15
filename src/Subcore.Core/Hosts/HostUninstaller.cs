@@ -22,7 +22,7 @@ public static class HostUninstaller
         var antigravityDirs = detected
             .Where(h => h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli)
             .Select(h => NormalizeDir(h.TargetPath))
-            .Distinct(StringComparer.Ordinal);
+            .Distinct(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var dir in antigravityDirs)
             entries.Add(RemovePluginDir("antigravity-plugin", dir));
 
@@ -31,7 +31,7 @@ public static class HostUninstaller
             .Select(h => h.Kind == HostKind.ClaudeCode ? h.TargetPath : h.SecondaryTargetPath)
             .Where(p => !string.IsNullOrEmpty(p))
             .Select(p => NormalizeDir(p!))
-            .Distinct(StringComparer.Ordinal);
+            .Distinct(host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var dir in claudeCodeDirs)
             entries.Add(RemovePluginDir("claude-code-plugin", dir));
 
@@ -54,6 +54,24 @@ public static class HostUninstaller
         var vsCode = detected.FirstOrDefault(h => h.Kind == HostKind.VsCode);
         if (vsCode is not null)
             entries.Add(RemoveJsonServerEntry("vscode-mcp", vsCode.TargetPath, "servers"));
+
+        var t3Code = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code);
+        if (t3Code is not null)
+        {
+            entries.Add(RemoveJsonServerEntry("t3-code-mcp", t3Code.TargetPath, "mcpServers"));
+            if (!string.IsNullOrWhiteSpace(t3Code.SecondaryTargetPath))
+            {
+                var bundleResult = T3CodeBundleSync.Remove(host, t3Code.SecondaryTargetPath);
+                entries.Add(new UninstallEntry(
+                    "t3-code-bundle",
+                    t3Code.SecondaryTargetPath,
+                    bundleResult.RemovedAny ? UninstallStatus.Removed : UninstallStatus.NotInstalled,
+                    BackupPath: null,
+                    Detail: bundleResult.RemovedAny
+                        ? $"Removed {bundleResult.RemovedPaths.Count} Subcore skill/agent target(s)."
+                        : null));
+            }
+        }
 
         if (purge)
             entries.Add(RemoveSubcoreConfig(SubcoreConfig.FilePath(host)));

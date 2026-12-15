@@ -3,6 +3,8 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Subcore.Core.Configuration;
 using Subcore.Core.HotReload;
+using Subcore.Core.Launch;
+using Subcore.Core.Mods;
 using Subcore.Link;
 
 namespace Subcore.Mcp.Tools;
@@ -34,6 +36,7 @@ public sealed class LinkActTool(HostEnvironment host)
         bool force = false,
         string? mod = null,
         string[]? files = null,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -51,7 +54,28 @@ public sealed class LinkActTool(HostEnvironment host)
             {
                 var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
                 var paths = new PathResolver(host, config, new PathOverrides());
-                var modRepo = CSharpHotReloadCoordinator.ResolveMod(host, mod, profile, paths);
+                ModRepo modRepo;
+                if (ModPathResolver.IsDefaultCurrentDirectory(mod))
+                {
+                    var activeGame = string.IsNullOrWhiteSpace(mod)
+                        ? new RuntimeSessionStore(host).ActiveGame()
+                        : null;
+                    if (activeGame?.ModRoot is not null
+                        && (profile is null || string.Equals(activeGame.Profile, profile, StringComparison.Ordinal))
+                        && ModRepo.IsRepo(activeGame.ModRoot))
+                    {
+                        modRepo = ModRepo.Open(activeGame.ModRoot);
+                    }
+                    else
+                    {
+                        modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    modRepo = CSharpHotReloadCoordinator.ResolveMod(host, mod, profile, paths);
+                }
+
                 ProjectsBoundary.RequireInsideProjectsRoot(modRepo.Root, paths, "reload_csharp");
                 var reloadResult = await CSharpHotReloadCoordinator.Shared
                     .ReloadCSharpAsync(host, modRepo, profile, socket, ct: cancellationToken)

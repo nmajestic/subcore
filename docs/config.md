@@ -20,7 +20,7 @@ Subcore reads a global user configuration file (`config.json`), an optional per-
 | `ignore_projects` | list of strings | `[]` | Folder names in `projects_dir` that `subcore deploy --all` skips. |
 | `profiles` | object | `{}` | Named test setups. Each key maps to `{ "mods": ["package.id", ...] }`. |
 | `mcp_command` | string? | `null` | Explicit executable path for `subcore-mcp`, overriding auto-resolution. |
-| `hosts` | object? | `null` | Per-host path overrides (`claude_code`, `claude_desktop`, `antigravity_app`, `antigravity_cli`), each supporting `binary`, `plugin_dir`, and `config_file`. |
+| `hosts` | object? | `null` | Per-host path overrides (`claude_code`, `claude_desktop`, `antigravity_app`, `antigravity_cli`, `t3_code`), each supporting `binary`, `plugin_dir`, and `config_file`. |
 
 ### `profiles` (`mods`)
 
@@ -55,6 +55,10 @@ For `game_dir`, `mods_dir`, and `projects_dir`, Subcore resolves paths in strict
 
 If an explicitly configured path does not exist or is invalid, Subcore fails immediately instead of falling through to a lower-precedence source.
 
+### `projects_dir` & Linked Git Worktrees
+
+Autonomous mod operations enforce `projects_dir` as a security boundary. Linked git worktrees outside `projects_dir` (such as T3 Code worktrees at `~/.t3/worktrees/<repo>/<branch>/`) are permitted **only** when their bidirectional `.git` worktree pointer (`gitdir` in the worktree and the matching `<common-git-dir>/worktrees/<name>/gitdir` back-pointer) resolves to a parent repository that canonicalizes inside `projects_dir` and is not excluded by `ignore_projects`.
+
 ### CLI & MCP Usage
 
 - **CLI (`subcore config`):** Prints the resolved `game_dir`, `mods_dir`, and `projects_dir` along with the source of each value. Pass `--json` for machine-readable output.
@@ -86,6 +90,10 @@ Place an optional `subcore.json` in the root of a mod repository to customize ho
 }
 ```
 
+### Opt-In T3 Code Preset (`t3.json`)
+
+Pass `--t3` to `subcore new`, `subcore adopt`, `subcore agents init`, or `subcore agents sync` to write a repo-root `t3.json` preset configured for RimWorld modding (`defaultThreadEnvMode: "worktree"` plus `subcore check`, `subcore deploy --launch`, `subcore scenario run`, and `subcore deploy --watch --hot-reload` scripts). Existing `t3.json` files are merged non-destructively unless `--overwrite` is passed.
+
 ---
 
 ## Environment Variable Overrides
@@ -97,6 +105,7 @@ Place an optional `subcore.json` in the root of a mod repository to customize ho
 | `SUBCORE_PROJECTS_DIR` | Path override | Overrides `projects_dir` (mod repositories folder). |
 | `SUBCORE_INSTALL_DIR` | Updater | Overrides the target install directory used by `subcore update`. |
 | `SUBCORE_LINK_SOCKET` | Internal launch | Set automatically by Subcore when launching a test game so `Subcore.Link` connects to the Link Unix socket. |
+| `T3CODE_HOME` | Host base dir | Overrides the T3 Code base directory (default `~/.t3` on Linux, `%USERPROFILE%\.t3` on Windows); settings live at `<baseDir>/userdata/settings.json`. |
 | `XDG_CONFIG_HOME` | XDG base dir | Config root (default `~/.config`). Must be an absolute path; relative values are ignored. |
 | `XDG_CACHE_HOME` | XDG base dir | Cache root (default `~/.cache`). Must be an absolute path; relative values are ignored. |
 | `XDG_RUNTIME_DIR` | XDG base dir | Runtime socket/session root (default `$TMPDIR/subcore-runtime-<user>`). Must be an absolute path. |

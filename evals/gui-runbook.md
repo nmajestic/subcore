@@ -4,6 +4,9 @@ This runbook provides a standardized manual evaluation procedure for GUI hosts t
 
 - **Claude Desktop (Code tab)**
 - **Antigravity App**
+- **T3 Code (Desktop / Web UI)**
+
+> **Note:** For automated headless runs against T3 Code, use `dotnet run --project evals/Subcore.Evals -- --host t3-code --mode compare`. Use the **T3 Code** procedure below when recording interactive GUI telemetry or testing provider/worktree behavior manually.
 
 ---
 
@@ -32,10 +35,12 @@ Run each task twice in separate fresh conversations:
 ### A. `with-subcore`
 - **Claude Desktop (Code tab):** Ensure the Subcore MCP server and Subcore plugin/skills are enabled in settings. Start a **new** conversation in `$WORKDIR`.
 - **Antigravity App:** Ensure the Subcore MCP server and Subcore skills/plugins are enabled in workspace/global settings. Start a **new** conversation in `$WORKDIR`.
+- **T3 Code:** Ensure `mcpServers.subcore` is enabled (`"enabled": true` with `stdio` transport to `subcore-mcp`) and `"subcore"` is **not** listed in `disabledAgentMcpServers`. Start a **new** thread in `$WORKDIR` (or a fresh worktree thread).
 
 ### B. `without-subcore`
 - **Claude Desktop (Code tab):** Temporarily disable the Subcore MCP server and Subcore plugin/skills in settings (or use a clean profile without Subcore). Start a **new** conversation in a fresh `$WORKDIR` copy.
 - **Antigravity App:** Temporarily disable the Subcore MCP server and Subcore skills/plugins in settings. Start a **new** conversation in a fresh `$WORKDIR` copy.
+- **T3 Code:** Set `mcpServers.subcore.enabled` to `false` **and** add `"subcore"` to `disabledAgentMcpServers` (`["subcore"]`) so `AgentMcpServers` does not load host-level Subcore configs from `~/.claude` or `~/.gemini`. Start a **new** thread in a fresh `$WORKDIR` copy.
 
 ---
 
@@ -85,3 +90,24 @@ Record each run in your evaluation log using the table below, explicitly noting 
 | Claude Desktop (Code) | example-task | with-subcore | PASS | 42.0 | 3 | 8 | 4120 | estimated | rimworld-mod | research | |
 | Claude Desktop (Code) | example-task | without-subcore | FAIL | 75.5 | 5 | 14 | 8950 | estimated | - | - | |
 | Antigravity App | example-task | with-subcore | PASS | 38.2 | 3 | 7 | 3890 | exact | rimworld-mod | research | |
+| T3 Code (claudeAgent) | example-task | with-subcore | PASS | 36.4 | 3 | 7 | 4050 | exact | rimworld-mod | research | worktree=off |
+
+---
+
+## 6. T3 Code Interactive Telemetry Guide
+
+Use this checklist when running manual GUI evaluations inside **T3 Code** so results remain comparable across providers and isolated from `~/.t3`:
+
+1. **Isolated Profile (`--base-dir` / `T3CODE_HOME`):**
+   - Launch an isolated instance (`t3 serve --base-dir /tmp/t3-gui-eval --port <1-65535> --no-browser` or `t3 serve --base-dir /tmp/t3-gui-eval --no-browser`, or set `T3CODE_HOME=/tmp/t3-gui-eval`) instead of mutating your personal `~/.t3/userdata/settings.json`.
+   - Verify `<baseDir>/userdata/settings.json` has the intended `mcpServers.subcore` and `disabledAgentMcpServers` state before starting each mode.
+2. **Provider Switching (`antigravity`, `claudeAgent`, `codex`):**
+   - Select the target provider and model in the T3 Code thread composer before submitting the prompt (e.g., `antigravity`, `claudeAgent`, or `codex`).
+   - Record the exact provider + model in the **Host** or **Notes** column (e.g., `T3 Code (claudeAgent / claude-sonnet-4-6)`).
+3. **Worktree Threads vs. Direct Workspace:**
+   - Either open `$WORKDIR` directly as a local project thread, or enable T3 Code's **Worktree** toggle on a clean git repo copy so each `(task, mode)` run starts from an unmodified tree.
+   - If using a worktree thread, pass the worktree path (not the base repo) to `evals/Subcore.Evals -- verify`.
+4. **Recording Telemetry:**
+   - **Wall time (s):** Measure from prompt submission until the thread run status returns to idle.
+   - **Token usage:** Record exact input/output/cache tokens from the T3 Code context/usage inspector if shown (`exact`), or fall back to the character-count formula (`estimated`).
+   - **Skill & subagent triggers:** Inspect the thread tool-call timeline for `Skill`, `SKILL.md` reads, `Agent`, `invoke_subagent`, or `delegate_task` calls.

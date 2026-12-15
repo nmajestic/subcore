@@ -68,6 +68,13 @@ public static class DoctorChecker
         }
 
         var detected = HostDetector.DetectAll(host, config, sys);
+        var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
+        var t3Server = t3Detected is not null
+            ? T3CodeSettings.TryReadServer(t3Detected.TargetPath)
+            : default;
+        var t3HasSubcoreMcp = t3Detected is not null &&
+            t3Server.Command is not null &&
+            !t3Server.Disabled;
         var probeCache = new Dictionary<string, McpProbeResult>(StringComparer.Ordinal);
         var items = new List<HostDoctorItem>(detected.Count);
 
@@ -91,7 +98,34 @@ public static class DoctorChecker
             }
 
             var method = FormatMethod(item.InstallMethod);
-            var (registered, upToDate, registeredCmd, disabled) = InspectHost(host, item, expectedMcp);
+            var (registered, upToDate, registeredCmd, disabled) = InspectHost(
+                host,
+                item,
+                expectedMcp,
+                t3HasSubcoreMcp,
+                t3Server.Command);
+            var t3Info = item.Kind == HostKind.T3Code
+                ? t3Server
+                : default;
+            T3BundleCheckResult? t3BundleCheck = null;
+            if (item.Kind == HostKind.T3Code && registered && !string.IsNullOrWhiteSpace(item.SecondaryTargetPath))
+            {
+                var t3BaseDir = T3CodeSettings.ResolveBaseDir(host, item.TargetPath);
+                var (agProvider, claudeProvider, codexProvider) =
+                    T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
+                agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
+                claudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
+                codexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+                t3BundleCheck = T3CodeBundleSync.Check(
+                    host,
+                    item.SecondaryTargetPath,
+                    t3BaseDir,
+                    agProvider,
+                    claudeProvider,
+                    codexProvider);
+                if (!t3BundleCheck.UpToDate)
+                    upToDate = false;
+            }
 
             McpProbeResult? mcpProbe = null;
             bool? mcpOk = null;
@@ -128,8 +162,12 @@ public static class DoctorChecker
             else if (disabled)
             {
                 status = CheckStatus.Warn;
-                detail = $"{method}, registered (disabled in host config)";
-                fix = "Enable the subcore plugin in host settings";
+                detail = item.Kind == HostKind.T3Code
+                    ? $"{method}, registered (mcpServers.subcore is disabled in settings.json)"
+                    : $"{method}, registered (disabled in host config)";
+                fix = item.Kind == HostKind.T3Code
+                    ? $"Enable mcpServers.subcore in {item.TargetPath}"
+                    : "Enable the subcore plugin in host settings";
             }
             else if (mcpProbe is { Ok: false })
             {
@@ -137,10 +175,34 @@ public static class DoctorChecker
                 detail = $"{method}, registered, MCP failed: {mcpProbe.Detail}";
                 fix = "Run: subcore install and ensure subcore-mcp starts cleanly";
             }
+            else if (item.Kind == HostKind.T3Code && t3Info.DisabledByAgentList)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered, but disabledAgentMcpServers contains \"subcore\" (blocks subcore in claudeAgent via deniedMcpServers)";
+                fix = $"Remove \"subcore\" from disabledAgentMcpServers in {item.TargetPath}";
+            }
+            else if (item.Kind == HostKind.ClaudeCode &&
+                     t3HasSubcoreMcp &&
+                     t3Server.DisabledByAgentList &&
+                     !File.Exists(Path.Combine(item.TargetPath, ".mcp.json")))
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, delegated to T3 Code, but blocked by disabledAgentMcpServers";
+                fix = $"Remove \"subcore\" from disabledAgentMcpServers in {t3Detected!.TargetPath}";
+            }
+            else if (item.Kind == HostKind.T3Code &&
+                     T3CodeSettings.FindDuplicateSources(host, detected, t3SettingsPath: null) is { Count: > 0 } duplicateConflicts)
+            {
+                status = CheckStatus.Warn;
+                detail = $"{method}, registered, duplicate subcore MCP detected: {string.Join("; ", duplicateConflicts)}";
+                fix = "Remove duplicate subcore MCP entries from ~/.claude.json or ~/.claude/skills/subcore/.mcp.json so T3 Code owns mcpServers.subcore";
+            }
             else if (!upToDate)
             {
                 status = CheckStatus.Warn;
-                detail = $"{method}, registered (outdated), {mcpProbe!.Detail}";
+                detail = t3BundleCheck is { UpToDate: false, Issues.Count: > 0 }
+                    ? $"{method}, registered (skills/bundle drift: {string.Join("; ", t3BundleCheck.Issues.Take(2))}), {mcpProbe!.Detail}"
+                    : $"{method}, registered (outdated), {mcpProbe!.Detail}";
                 fix = "Run: subcore install to update";
             }
             else
@@ -169,7 +231,9 @@ public static class DoctorChecker
     private static (bool Registered, bool UpToDate, McpServerCommand? RegisteredCmd, bool Disabled) InspectHost(
         HostEnvironment host,
         DetectedHost item,
-        McpServerCommand? expectedMcp)
+        McpServerCommand? expectedMcp,
+        bool t3ManagesMcp,
+        McpServerCommand? t3McpCommand)
     {
         switch (item.Kind)
         {
@@ -190,10 +254,11 @@ public static class DoctorChecker
                 {
                     var pluginJson = Path.Combine(item.TargetPath, ".claude-plugin", "plugin.json");
                     var mcpJson = Path.Combine(item.TargetPath, ".mcp.json");
-                    var registered = File.Exists(pluginJson) && File.Exists(mcpJson);
+                    var delegatedToT3 = t3ManagesMcp && !File.Exists(mcpJson);
+                    var registered = File.Exists(pluginJson) && (File.Exists(mcpJson) || delegatedToT3);
                     var upToDate = expectedMcp is not null &&
-                        PluginBundle.Matches(item.TargetPath, PluginBundle.ClaudeCode(expectedMcp));
-                    var cmd = PluginBundle.TryReadRegisteredServer(mcpJson);
+                        PluginBundle.Matches(item.TargetPath, PluginBundle.ClaudeCode(expectedMcp, includeMcpConfig: !t3ManagesMcp));
+                    var cmd = delegatedToT3 ? t3McpCommand : PluginBundle.TryReadRegisteredServer(mcpJson);
                     var disabled = IsClaudeCodeDisabled(host);
                     return (registered, upToDate, cmd, disabled);
                 }
@@ -205,7 +270,7 @@ public static class DoctorChecker
                     var upToDate = expectedMcp is not null &&
                         PluginBundle.ClaudeDesktopHasServer(item.TargetPath, expectedMcp) &&
                         item.SecondaryTargetPath is not null &&
-                        PluginBundle.Matches(item.SecondaryTargetPath, PluginBundle.ClaudeCode(expectedMcp));
+                        PluginBundle.Matches(item.SecondaryTargetPath, PluginBundle.ClaudeCode(expectedMcp, includeMcpConfig: !t3ManagesMcp));
                     return (registered, upToDate, cmd, false);
                 }
 
@@ -243,6 +308,15 @@ public static class DoctorChecker
                     var upToDate = expectedMcp is not null &&
                         PluginBundle.VsCodeHasServer(item.TargetPath, expectedMcp);
                     return (registered, upToDate, cmd, false);
+                }
+
+            case HostKind.T3Code:
+                {
+                    var (cmd, disabled, _, _) = T3CodeSettings.TryReadServer(item.TargetPath);
+                    var registered = cmd is not null;
+                    var upToDate = expectedMcp is not null &&
+                        T3CodeSettings.HasCanonicalServer(item.TargetPath, expectedMcp, host.IsWindows);
+                    return (registered, upToDate, cmd, disabled);
                 }
 
             default:

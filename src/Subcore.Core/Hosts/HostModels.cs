@@ -12,6 +12,7 @@ public enum HostKind
     Cursor,
     OpenCode,
     VsCode,
+    T3Code,
 }
 
 public enum InstallMethod

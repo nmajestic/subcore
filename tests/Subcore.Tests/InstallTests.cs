@@ -290,8 +290,202 @@ public class InstallTests
             Assert.That(json.GetProperty("command").GetString(), Is.EqualTo("install"));
             Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(json.GetProperty("mcp_server").GetProperty("command").GetString(), Is.EqualTo(mcpBin));
-            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(8));
+            Assert.That(json.GetProperty("hosts").GetArrayLength(), Is.EqualTo(9));
         }
+    }
+
+    [Test]
+    public void Install_t3_code_writes_canonical_stdio_schema_preserves_secrets_creates_backup_and_is_idempotent()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        TouchFile(settingsPath, """
+            {
+              "mcpGatewayEnabled": false,
+              "disabledAgentMcpServers": ["other-server"],
+              "providerInstances": {
+                "claude-default": { "driver": "claudeAgent" }
+              },
+              "projectSettingsOverrides": {
+                "proj-1": { "mcpServers": { "other": { "enabled": true } } }
+              },
+              "mcpServers": {
+                "other": {
+                  "enabled": true,
+                  "transport": {
+                    "type": "http",
+                    "url": "https://example.com/mcp",
+                    "headers": [
+                      {
+                        "name": "Authorization",
+                        "value": "",
+                        "sensitive": true,
+                        "valueRedacted": true,
+                        "storedAs": { "server": "other", "variable": "Authorization" }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", ["--verbose"]);
+        var first = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        var second = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        var backups = Directory.GetFiles(Path.GetDirectoryName(settingsPath)!, "settings.json.bak.*");
+        var root = JsonDocument.Parse(File.ReadAllText(settingsPath)).RootElement;
+        var subcore = root.GetProperty("mcpServers").GetProperty("subcore");
+        var transport = subcore.GetProperty("transport");
+        var otherHeader = root.GetProperty("mcpServers").GetProperty("other")
+            .GetProperty("transport").GetProperty("headers")[0];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(first.BackupPath, Is.Not.Null);
+            Assert.That(first.Detail, Does.Contain("hot-reloads"));
+            Assert.That(second.Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(second.BackupPath, Is.Null);
+            Assert.That(backups, Has.Length.EqualTo(1));
+
+            Assert.That(subcore.GetProperty("enabled").GetBoolean(), Is.True);
+            Assert.That(transport.GetProperty("type").GetString(), Is.EqualTo("stdio"));
+            Assert.That(transport.GetProperty("command").GetString(), Is.EqualTo("/usr/local/bin/subcore-mcp"));
+            Assert.That(transport.GetProperty("args")[0].GetString(), Is.EqualTo("--verbose"));
+            Assert.That(transport.GetProperty("env").GetArrayLength(), Is.EqualTo(0));
+            Assert.That(transport.TryGetProperty("cwd", out _), Is.False);
+
+            // Unrelated keys & redacted/stored secrets preserved
+            Assert.That(root.GetProperty("mcpGatewayEnabled").GetBoolean(), Is.False);
+            Assert.That(root.GetProperty("disabledAgentMcpServers")[0].GetString(), Is.EqualTo("other-server"));
+            Assert.That(root.GetProperty("providerInstances").GetProperty("claude-default").GetProperty("driver").GetString(), Is.EqualTo("claudeAgent"));
+            Assert.That(root.GetProperty("projectSettingsOverrides").TryGetProperty("proj-1", out _), Is.True);
+            Assert.That(otherHeader.GetProperty("sensitive").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("valueRedacted").GetBoolean(), Is.True);
+            Assert.That(otherHeader.GetProperty("storedAs").GetProperty("server").GetString(), Is.EqualTo("other"));
+        }
+
+        // Legacy flat mcpServers.subcore is upgraded to canonical stdio schema on install
+        TouchFile(settingsPath, """
+            {
+              "mcpServers": {
+                "subcore": {
+                  "command": "/usr/local/bin/subcore-mcp",
+                  "args": ["--verbose"]
+                }
+              }
+            }
+            """);
+        var upgraded = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+        Assert.That(upgraded.Status, Is.EqualTo(InstallStatus.Installed));
+        Assert.That(T3CodeSettings.HasCanonicalServer(settingsPath, mcp), Is.True);
+    }
+
+    [Test]
+    public void Install_t3_code_malformed_json_returns_manual_without_modifying_file()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        const string malformed = "{ invalid json";
+        TouchFile(settingsPath, malformed);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var result = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Status, Is.EqualTo(InstallStatus.Manual));
+            Assert.That(result.Detail, Does.Contain("settings.json"));
+            Assert.That(File.ReadAllText(settingsPath), Is.EqualTo(malformed));
+        }
+    }
+
+    [Test]
+    public void T3_only_machine_does_not_trigger_phantom_claude_or_codex_detection_and_prunes_empty_dirs()
+    {
+        TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
+        TouchFile(settingsPath, """
+            {
+              "providerInstances": {
+                "ag-1": { "driver": "antigravity" },
+                "cc-1": { "driver": "claudeAgent" },
+                "cx-1": { "driver": "codex" }
+              }
+            }
+            """);
+
+        var mcpBin = TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "subcore-mcp"));
+        var config = new SubcoreConfig { McpCommand = mcpBin };
+        var mcp = new McpServerCommand(mcpBin, []);
+
+        var first = HostInstaller.InstallAll(Host(), config, mcp, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first.Single(h => h.Kind == HostKind.T3Code).Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(first.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(first.Single(h => h.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
+        }
+
+        var probes = new DoctorProbes(
+            ProbeMcp: _ => new McpProbeResult(true, 10, "MCP server started (10 tools)"),
+            RunCommand: (cmd, _) => cmd switch
+            {
+                "dotnet" => (true, 0, "10.0.100 [/usr/share/dotnet/sdk]\n"),
+                "git" => (true, 0, "git version 2.47.0\n"),
+                _ => (false, -1, string.Empty),
+            },
+            HasVulkanLoader: () => true,
+            VulkanIcdDirs: []);
+
+        var doctor = DoctorChecker.Run(Host(), config, new PathOverrides(), FakeSystem(), probes);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(doctor.Hosts.Single(h => h.Id == "t3-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(doctor.Hosts.Single(h => h.Id == "claude-code").Status, Is.EqualTo(CheckStatus.NotFound));
+            Assert.That(doctor.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.NotFound));
+        }
+
+        var second = HostInstaller.InstallAll(Host(), config, mcp, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(second.Single(h => h.Kind == HostKind.T3Code).Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(second.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(second.Single(h => h.Kind == HostKind.CodexCli).Status, Is.EqualTo(InstallStatus.Skipped));
+            Assert.That(second.Where(h => !h.Found).All(h => h.Status == InstallStatus.Skipped), Is.True);
+        }
+
+        HostUninstaller.UninstallAll(Host(), config, purge: false, FakeSystem());
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Directory.Exists(Path.Combine(_home, ".claude")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".codex")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents")), Is.False);
+        }
+    }
+
+    [Test]
+    public void DetectT3Code_prefers_t3code_home_bin_over_default_home_bin()
+    {
+        var defaultBin = TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
+        var customHome = Path.Combine(_root, "custom-t3");
+        var customBin = TouchFile(Path.Combine(customHome, "bin", "t3"));
+
+        var host = Host(new Dictionary<string, string> { ["T3CODE_HOME"] = customHome });
+        var detected = HostDetector.DetectAll(host, new SubcoreConfig(), FakeSystem())
+            .Single(h => h.Kind == HostKind.T3Code);
+
+        Assert.That(detected.Found, Is.True);
+        Assert.That(detected.BinaryPath, Is.EqualTo(customBin));
+        Assert.That(detected.BinaryPath, Is.Not.EqualTo(defaultBin));
     }
 
     private HostEnvironment Host(Dictionary<string, string>? vars = null)

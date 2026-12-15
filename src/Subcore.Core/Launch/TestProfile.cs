@@ -126,6 +126,35 @@ public sealed partial class TestProfile
     }
 
     /// <summary>
+    /// Acquires the profile lock or throws a <see cref="SubcoreException"/> with actionable
+    /// diagnostics naming the locked profile, holder PID if available, and resolution steps.
+    /// </summary>
+    public ProfileLock LockOrThrow(string? context = null) =>
+        TryLock() ?? throw new SubcoreException(FormatLockConflict(context: context));
+
+    /// <summary>
+    /// Formats an actionable diagnostic message when this profile is locked by another run.
+    /// </summary>
+    public string FormatLockConflict(int? holderPid = null, string? holderMod = null, string? context = null)
+    {
+        var pid = holderPid ?? GamePid;
+        var holderParts = new List<string>();
+        if (pid is { } p)
+            holderParts.Add($"pid {p}");
+        if (!string.IsNullOrWhiteSpace(holderMod))
+            holderParts.Add($"mod '{holderMod}'");
+
+        var holder = holderParts.Count > 0
+            ? $"held by {string.Join(", ", holderParts)}"
+            : "held by another concurrent launch or preparation";
+        var prefix = string.IsNullOrWhiteSpace(context) ? "" : $"{context}: ";
+
+        return $"{prefix}Profile '{Name}' ({Root}) is currently locked ({holder}). " +
+               $"Wait for / serialize the concurrent launch, stop the active game (`subcore stop` or `subcore_dev(action='stop')`), " +
+               $"or use a distinct '--profile <name>' only when running isolated CLI profiles in separate game runs.";
+    }
+
+    /// <summary>
     /// Whether a game is running in this profile, or about to. Stays true after a crash until the
     /// crash handler is done too.
     /// </summary>

@@ -49,6 +49,7 @@ public static partial class ModAdoptService
         "Directory.Packages.props",
         ".editorconfig",
         ".github",
+        "t3.json",
     };
 
     private static readonly HashSet<string> KnownWipeNames = new(StringComparer.OrdinalIgnoreCase)
@@ -143,11 +144,28 @@ public static partial class ModAdoptService
                 unknownItems.Add(item.RelativePath);
         }
 
+        T3PresetResult? t3Plan = null;
+        if (request.T3)
+        {
+            try
+            {
+                t3Plan = T3PresetGenerator.ValidateOrPlan(repoRoot, overwrite: false);
+            }
+            catch (SubcoreException ex)
+            {
+                return Failure(repoRoot, request.DryRun, ex.Message, metadata.PackageId);
+            }
+        }
+
         var warnings = new List<string>();
         if (request.DryRun || !request.Confirm)
         {
             if (!request.DryRun && !request.Confirm)
                 warnings.Add("Adoption was not confirmed; returning dry-run plan without modifying disk.");
+
+            IReadOnlyList<string> dryRunRegenerated = t3Plan is { Changed: true }
+                ? [T3PresetGenerator.FileName]
+                : [];
 
             return new ModAdoptResult(
                 Ok: true,
@@ -158,7 +176,7 @@ public static partial class ModAdoptService
                 Plan: plan,
                 DeletedPaths: [],
                 UnknownTopLevelItems: unknownItems,
-                RegeneratedFiles: [],
+                RegeneratedFiles: dryRunRegenerated,
                 Warnings: warnings,
                 Error: null);
         }
@@ -216,6 +234,20 @@ public static partial class ModAdoptService
         EnsureLoadFolders(repoRoot, regeneratedFiles);
         NormalizeCSharpSetup(repoRoot, request, regeneratedFiles, warnings);
         WriteStandardFiles(repoRoot, metadata, regeneratedFiles);
+
+        if (request.T3)
+        {
+            try
+            {
+                var t3Result = T3PresetGenerator.Apply(repoRoot, overwrite: false);
+                if (t3Result.Changed)
+                    regeneratedFiles.Add(T3PresetGenerator.FileName);
+            }
+            catch (SubcoreException ex)
+            {
+                return Failure(repoRoot, request.DryRun, ex.Message, metadata.PackageId);
+            }
+        }
 
         return new ModAdoptResult(
             Ok: true,

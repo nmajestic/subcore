@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Subcore.Core;
@@ -19,9 +20,13 @@ public sealed class BackgroundOperations(
 {
     private static readonly TimeSpan PollSlice = TimeSpan.FromMilliseconds(150);
 
+    private sealed record ActiveOperation(CancellationTokenSource Cts, TaskCompletionSource Done);
+
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly ConcurrentDictionary<string, ActiveOperation> _activeOps = new(StringComparer.Ordinal);
     private readonly Lock _signalLock = new();
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _disposed;
 
     public OperationRecord StartLaunch(
         ModRepo modRepo,
@@ -32,58 +37,113 @@ public sealed class BackgroundOperations(
         bool showWindow,
         int timeoutSeconds)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (timeoutSeconds <= 0)
             throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
 
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
         _ = config.Profile(profileName);
-        _ = TestProfile.Open(host, profileName);
+        var profile = TestProfile.Open(host, profileName);
         _ = GameLauncher.GameModsDir(paths);
 
         var catalog = ModCatalog.Load(paths.GameDir().Path);
         if (catalog.Find(modRepo.PackageId)?.Source != ModSource.Local)
             throw new SubcoreException($"{modRepo.PackageId} is not in {catalog.ModsDir}. Run subcore_dev(action='deploy') first.");
 
-        var op = sessionStore.Update(state =>
+        var opId = NewOpId();
+        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? priorDoneTask = null;
+
+        OperationRecord op;
+        try
         {
-            if (!restart)
+            op = sessionStore.Update(state =>
             {
-                if (state.ActiveGame is { } active)
+                if (restart)
                 {
-                    throw new SubcoreException(
-                        $"A test game is already running in profile '{active.Profile}' (pid {active.Pid}). Stop it with subcore_dev(action='stop') or pass restart=true.");
+                    if (FindLiveLaunchOp(state.Operations) is { } live)
+                    {
+                        if (string.Equals(live.Kind, "deploy_launch", StringComparison.Ordinal)
+                            && live.State is OperationStates.Building or OperationStates.Testing or OperationStates.Deploying)
+                        {
+                            throw new SubcoreException(
+                                $"Another deploy+launch operation ('{live.Id}', state '{live.State}', mod '{live.Mod}') is currently building/deploying. Wait for deployment to finish before restarting the game.");
+                        }
+
+                        if (live.OwnerPid != Environment.ProcessId || !_activeOps.TryRemove(live.Id, out var activePrior))
+                        {
+                            throw new SubcoreException(
+                                $"Another launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress and cannot be cancelled from this process. Wait for it to finish or check it with subcore_status.");
+                        }
+
+                        priorDoneTask = activePrior.Done.Task;
+
+                        try
+                        {
+                            activePrior.Cts.Cancel();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Operation completed concurrently and disposed its CTS.
+                        }
+
+                        var cancelNow = DateTimeOffset.UtcNow;
+                        var liveIndex = state.Operations.FindIndex(o => string.Equals(o.Id, live.Id, StringComparison.Ordinal));
+                        if (liveIndex >= 0 && !OperationStates.IsTerminal(state.Operations[liveIndex].State))
+                            state.Operations[liveIndex] = MarkCancelled(state.Operations[liveIndex], cancelNow);
+                    }
+                }
+                else
+                {
+                    if (state.ActiveGame is { } active)
+                    {
+                        throw new SubcoreException(
+                            $"A test game is already running in profile '{active.Profile}' (pid {active.Pid}, mod '{active.Mod}'). Stop it with subcore_dev(action='stop') or pass restart=true.");
+                    }
+
+                    if (FindLiveLaunchOp(state.Operations) is { } live)
+                    {
+                        throw new SubcoreException(
+                            $"Another launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish, check it with subcore_status, or pass restart=true.");
+                    }
+
+                    if (profile.InUse)
+                        throw new SubcoreException(profile.FormatLockConflict());
                 }
 
-                if (FindLiveLaunchOp(state.Operations) is { } live)
-                {
-                    throw new SubcoreException(
-                        $"Another launch operation ('{live.Id}') is already in progress. Check it with subcore_status or pass restart=true.");
-                }
-            }
-
-            var now = DateTimeOffset.UtcNow;
-            var created = new OperationRecord(
-                Id: NewOpId(),
-                Kind: "launch",
-                State: OperationStates.Loading,
-                Summary: $"loading {modRepo.PackageId} (profile {profileName})",
-                Mod: modRepo.PackageId,
-                Profile: profileName,
-                OwnerPid: Environment.ProcessId,
-                GamePid: null,
-                StartedAt: now,
-                UpdatedAt: now,
-                FinishedAt: null,
-                Error: null,
-                Hint: null,
-                Result: null);
-            state.Operations.Add(created);
-            return created;
-        });
+                var now = DateTimeOffset.UtcNow;
+                var created = new OperationRecord(
+                    Id: opId,
+                    Kind: "launch",
+                    State: OperationStates.Loading,
+                    Summary: $"loading {modRepo.PackageId} (profile {profileName})",
+                    Mod: modRepo.PackageId,
+                    Profile: profileName,
+                    OwnerPid: Environment.ProcessId,
+                    GamePid: null,
+                    StartedAt: now,
+                    UpdatedAt: now,
+                    FinishedAt: null,
+                    Error: null,
+                    Hint: null,
+                    Result: null,
+                    ModRoot: modRepo.Root);
+                state.Operations.Add(created);
+                _activeOps[opId] = new ActiveOperation(opCts, doneTcs);
+                return created;
+            });
+        }
+        catch
+        {
+            _activeOps.TryRemove(opId, out _);
+            opCts.Dispose();
+            throw;
+        }
 
         NotifyChanged();
-        _ = Task.Run(() => RunLaunchAsync(op, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds));
+        _ = Task.Run(() => RunLaunchAsync(op, opCts, doneTcs, priorDoneTask, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds));
         return op;
     }
 
@@ -100,11 +160,13 @@ public sealed class BackgroundOperations(
         bool showWindow,
         int timeoutSeconds)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (launch && timeoutSeconds <= 0)
             throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
 
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
+        var modsDir = paths.ModsDir().Path;
         if (launch)
         {
             _ = config.Profile(profileName);
@@ -116,57 +178,164 @@ public sealed class BackgroundOperations(
             ? OperationStates.Building
             : OperationStates.Deploying;
 
-        var op = sessionStore.Update(state =>
-        {
-            if (launch && FindLiveLaunchOp(state.Operations) is not null)
-                throw new SubcoreException("Another launch or deploy+launch operation is already in progress. Check it with subcore_status or wait for it to finish.");
+        var opId = NewOpId();
+        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            var now = DateTimeOffset.UtcNow;
-            var created = new OperationRecord(
-                Id: NewOpId(),
-                Kind: launch ? "deploy_launch" : "deploy",
-                State: initialState,
-                Summary: $"{initialState} {modRepo.PackageId}",
-                Mod: modRepo.PackageId,
-                Profile: launch ? profileName : null,
-                OwnerPid: Environment.ProcessId,
-                GamePid: null,
-                StartedAt: now,
-                UpdatedAt: now,
-                FinishedAt: null,
-                Error: null,
-                Hint: null,
-                Result: null);
-            state.Operations.Add(created);
-            return created;
-        });
+        OperationRecord op;
+        try
+        {
+            op = sessionStore.Update(state =>
+            {
+                if (launch && FindLiveLaunchOp(state.Operations) is { } live)
+                {
+                    throw new SubcoreException(
+                        $"Another launch or deploy+launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}') is already in progress. Wait for it to finish, check it with subcore_status, or deploy with launch=false (or stop the active game / pass restart=true via subcore_dev(action='launch')).");
+                }
+
+                ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
+
+                var now = DateTimeOffset.UtcNow;
+                var created = new OperationRecord(
+                    Id: opId,
+                    Kind: launch ? "deploy_launch" : "deploy",
+                    State: initialState,
+                    Summary: $"{initialState} {modRepo.PackageId}",
+                    Mod: modRepo.PackageId,
+                    Profile: launch ? profileName : null,
+                    OwnerPid: Environment.ProcessId,
+                    GamePid: null,
+                    StartedAt: now,
+                    UpdatedAt: now,
+                    FinishedAt: null,
+                    Error: null,
+                    Hint: null,
+                    Result: null,
+                    ModRoot: modRepo.Root,
+                    ModsDir: modsDir);
+                state.Operations.Add(created);
+                _activeOps[opId] = new ActiveOperation(opCts, doneTcs);
+                return created;
+            });
+        }
+        catch
+        {
+            _activeOps.TryRemove(opId, out _);
+            opCts.Dispose();
+            throw;
+        }
 
         NotifyChanged();
         _ = Task.Run(() => RunDeployAsync(
-            op, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds));
+            op, opCts, doneTcs, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds));
         return op;
     }
 
     public OperationRecord StartIndex(string? buildKey, bool includeMods)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         var modKey = string.IsNullOrWhiteSpace(buildKey) ? "game" : buildKey;
-        var (op, startedNew) = sessionStore.Update(state =>
+        var opId = NewOpId();
+        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        OperationRecord op;
+        bool startedNew;
+        try
         {
-            var existing = state.Operations.FirstOrDefault(o =>
-                !OperationStates.IsTerminal(o.State)
-                && string.Equals(o.Kind, "index", StringComparison.Ordinal)
-                && string.Equals(o.Mod, modKey, StringComparison.Ordinal));
-            if (existing is not null)
-                return (existing, startedNew: false);
+            (op, startedNew) = sessionStore.Update(state =>
+            {
+                var existing = state.Operations.FirstOrDefault(o =>
+                    !OperationStates.IsTerminal(o.State)
+                    && string.Equals(o.Kind, "index", StringComparison.Ordinal)
+                    && string.Equals(o.Mod, modKey, StringComparison.Ordinal));
+                if (existing is not null)
+                    return (existing, startedNew: false);
+
+                var now = DateTimeOffset.UtcNow;
+                var created = new OperationRecord(
+                    Id: opId,
+                    Kind: "index",
+                    State: OperationStates.Indexing,
+                    Summary: $"indexing {(string.IsNullOrWhiteSpace(buildKey) ? "installed RimWorld build" : buildKey)}...",
+                    Mod: modKey,
+                    Profile: null,
+                    OwnerPid: Environment.ProcessId,
+                    GamePid: null,
+                    StartedAt: now,
+                    UpdatedAt: now,
+                    FinishedAt: null,
+                    Error: null,
+                    Hint: null,
+                    Result: null);
+                state.Operations.Add(created);
+                _activeOps[opId] = new ActiveOperation(opCts, doneTcs);
+                return (created, startedNew: true);
+            });
+        }
+        catch
+        {
+            _activeOps.TryRemove(opId, out _);
+            opCts.Dispose();
+            throw;
+        }
+
+        if (startedNew)
+        {
+            NotifyChanged();
+            _ = Task.Run(() => RunIndexAsync(op, opCts, doneTcs, buildKey, includeMods));
+        }
+        else
+        {
+            opCts.Dispose();
+        }
+
+        return op;
+    }
+
+    public void EnsureNoLiveLaunch()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var state = sessionStore.Read();
+        if (FindLiveLaunchOp(state.Operations) is { } live)
+        {
+            throw new SubcoreException(
+                $"Another launch or deploy+launch operation ('{live.Id}', state '{live.State}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish or check it with subcore_status.");
+        }
+    }
+
+    public void EnsureNoConflictingDeploy(ModRepo modRepo, string modsDir)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var state = sessionStore.Read();
+        ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
+    }
+
+    public SyncDeployLease ReserveSyncDeploy(
+        ModRepo modRepo,
+        string modsDir,
+        bool launch = false,
+        string? profileName = null)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var op = sessionStore.Update(state =>
+        {
+            if (launch && FindLiveLaunchOp(state.Operations) is { } live)
+            {
+                throw new SubcoreException(
+                    $"Another launch or deploy+launch operation ('{live.Id}', state '{live.State}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish or check it with subcore_status.");
+            }
+
+            ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
 
             var now = DateTimeOffset.UtcNow;
             var created = new OperationRecord(
                 Id: NewOpId(),
-                Kind: "index",
-                State: OperationStates.Indexing,
-                Summary: $"indexing {(string.IsNullOrWhiteSpace(buildKey) ? "installed RimWorld build" : buildKey)}...",
-                Mod: modKey,
-                Profile: null,
+                Kind: launch ? "deploy_launch" : "deploy",
+                State: OperationStates.Deploying,
+                Summary: $"deploying {modRepo.PackageId}",
+                Mod: modRepo.PackageId,
+                Profile: launch ? (profileName ?? TestProfile.DefaultName) : null,
                 OwnerPid: Environment.ProcessId,
                 GamePid: null,
                 StartedAt: now,
@@ -174,36 +343,64 @@ public sealed class BackgroundOperations(
                 FinishedAt: null,
                 Error: null,
                 Hint: null,
-                Result: null);
+                Result: null,
+                ModRoot: modRepo.Root,
+                ModsDir: modsDir);
             state.Operations.Add(created);
-            return (created, startedNew: true);
+            return created;
         });
 
-        if (startedNew)
+        NotifyChanged();
+        return new SyncDeployLease(this, op.Id);
+    }
+
+    public bool CancelOperation(string opId)
+    {
+        if (!_activeOps.TryGetValue(opId, out var active))
+            return false;
+
+        var cancelled = sessionStore.Update(state =>
         {
-            NotifyChanged();
-            _ = Task.Run(() => RunIndexAsync(op, buildKey, includeMods));
+            var index = state.Operations.FindIndex(o => string.Equals(o.Id, opId, StringComparison.Ordinal));
+            if (index < 0 || OperationStates.IsTerminal(state.Operations[index].State))
+                return false;
+
+            state.Operations[index] = MarkCancelled(state.Operations[index], DateTimeOffset.UtcNow);
+            return true;
+        });
+        if (!cancelled)
+            return false;
+
+        _activeOps.TryRemove(opId, out _);
+        try
+        {
+            active.Cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Operation completed concurrently and disposed its CTS.
         }
 
-        return op;
+        NotifyChanged();
+        return true;
     }
 
     public async Task<OperationRecord?> WaitForOperationAsync(string opId, int waitSeconds, CancellationToken ct)
     {
         var clamped = Math.Clamp(waitSeconds, 0, 15);
+        var changeTask = GetChangeTask();
         var op = sessionStore.GetOperation(opId);
         if (op is null || OperationStates.IsTerminal(op.State) || clamped == 0)
             return op;
 
         var limit = TimeSpan.FromSeconds(clamped);
         var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < limit && !ct.IsCancellationRequested)
+        while (watch.Elapsed < limit && !ct.IsCancellationRequested && !_shutdown.IsCancellationRequested)
         {
             var remaining = limit - watch.Elapsed;
             if (remaining <= TimeSpan.Zero)
                 break;
             var slice = remaining < PollSlice ? remaining : PollSlice;
-            var changeTask = GetChangeTask();
             try
             {
                 await Task.WhenAny(changeTask, Task.Delay(slice, ct));
@@ -213,6 +410,7 @@ public sealed class BackgroundOperations(
                 break;
             }
 
+            changeTask = GetChangeTask();
             op = sessionStore.GetOperation(opId);
             if (op is null || OperationStates.IsTerminal(op.State))
                 return op;
@@ -221,10 +419,34 @@ public sealed class BackgroundOperations(
         return sessionStore.GetOperation(opId);
     }
 
-    public void Dispose() => _shutdown.Cancel();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
 
-    private void RunLaunchAsync(
+        _shutdown.Cancel();
+        foreach (var entry in _activeOps)
+        {
+            if (_activeOps.TryRemove(entry.Key, out var active))
+            {
+                try
+                {
+                    active.Cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Operation completed concurrently.
+                }
+            }
+        }
+        NotifyChanged();
+    }
+
+    private async Task RunLaunchAsync(
         OperationRecord initial,
+        CancellationTokenSource opCts,
+        TaskCompletionSource doneTcs,
+        Task? priorDoneTask,
         SubcoreConfig config,
         PathResolver paths,
         ModRepo modRepo,
@@ -238,6 +460,10 @@ public sealed class BackgroundOperations(
         var warnings = new List<string>();
         try
         {
+            if (priorDoneTask is not null)
+                await priorDoneTask.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+            opCts.Token.ThrowIfCancellationRequested();
+
             var launcher = new GameLauncher(host, config, paths, warnings.Add);
             var options = new LaunchOptions
             {
@@ -249,7 +475,7 @@ public sealed class BackgroundOperations(
                 Timeout = TimeSpan.FromSeconds(timeoutSeconds),
             };
 
-            var game = launcher.Launch(modRepo, options, _shutdown.Token, pid =>
+            var game = launcher.Launch(modRepo, options, opCts.Token, pid =>
             {
                 UpdateOp(initial.Id, o => o with
                 {
@@ -290,7 +516,9 @@ public sealed class BackgroundOperations(
         catch (Exception e)
         {
             var launchDetails = e as LaunchException;
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             if (error.Contains("already running", StringComparison.OrdinalIgnoreCase)
                 && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
             {
@@ -325,10 +553,18 @@ public sealed class BackgroundOperations(
                 Result = result,
             });
         }
+        finally
+        {
+            _activeOps.TryRemove(initial.Id, out _);
+            opCts.Dispose();
+            doneTcs.TrySetResult();
+        }
     }
 
     private void RunDeployAsync(
         OperationRecord initial,
+        CancellationTokenSource opCts,
+        TaskCompletionSource doneTcs,
         SubcoreConfig config,
         PathResolver paths,
         ModRepo modRepo,
@@ -345,6 +581,7 @@ public sealed class BackgroundOperations(
     {
         try
         {
+            opCts.Token.ThrowIfCancellationRequested();
             var tasks = new ModTasks(
                 modRepo,
                 new ToolRunner(capture: true),
@@ -353,6 +590,7 @@ public sealed class BackgroundOperations(
 
             tasks.Starting += step =>
             {
+                opCts.Token.ThrowIfCancellationRequested();
                 var nextState = step switch
                 {
                     "build" => OperationStates.Building,
@@ -368,7 +606,7 @@ public sealed class BackgroundOperations(
                 });
             };
 
-            var steps = CollectSteps(tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover));
+            var steps = CollectSteps(tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover), opCts.Token);
             var stepsOk = steps.All(s => !s.Result.Failed);
 
             if (!stepsOk)
@@ -410,6 +648,7 @@ public sealed class BackgroundOperations(
                 return;
             }
 
+            opCts.Token.ThrowIfCancellationRequested();
             var deployedModDir = Path.Combine(paths.ModsDir().Path, modRepo.FolderName);
             CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
             SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
@@ -450,6 +689,7 @@ public sealed class BackgroundOperations(
             Exception? launchFailure = null;
             try
             {
+                opCts.Token.ThrowIfCancellationRequested();
                 var launcher = new GameLauncher(host, config, paths, warnings.Add);
                 var options = new LaunchOptions
                 {
@@ -461,7 +701,7 @@ public sealed class BackgroundOperations(
                     Timeout = TimeSpan.FromSeconds(timeoutSeconds),
                 };
 
-                game = launcher.Launch(modRepo, options, _shutdown.Token, pid =>
+                game = launcher.Launch(modRepo, options, opCts.Token, pid =>
                 {
                     UpdateOp(initial.Id, o => o with
                     {
@@ -472,7 +712,7 @@ public sealed class BackgroundOperations(
                     });
                 });
             }
-            catch (Exception e) when (McpErrors.IsExpected(e) || e is OperationCanceledException)
+            catch (Exception e) when (McpErrors.IsExpected(e) || (e is OperationCanceledException && !opCts.IsCancellationRequested))
             {
                 launchFailure = e;
             }
@@ -481,7 +721,7 @@ public sealed class BackgroundOperations(
             try
             {
                 if (launchFailure is null)
-                    summary = RunLog.Open(game!.Profile).ReadAfter(TimeSpan.FromSeconds(noMap ? 1 : 5), _shutdown.Token);
+                    summary = RunLog.Open(game!.Profile).ReadAfter(TimeSpan.FromSeconds(noMap ? 1 : 5), opCts.Token);
                 else if (launchFailure is LaunchException { Log: not null })
                     summary = RunLog.Open(TestProfile.Open(host, profileName)).Read();
             }
@@ -492,7 +732,9 @@ public sealed class BackgroundOperations(
 
             var ok = launchFailure is null && summary is { Failed: false };
             var launchError = launchFailure is not null
-                ? McpErrors.OneLine(launchFailure.Message)
+                ? (launchFailure is OperationCanceledException && opCts.IsCancellationRequested
+                    ? "Operation cancelled."
+                    : McpErrors.OneLine(launchFailure.Message))
                 : summary is { Failed: true }
                     ? McpErrors.OneLine(summary.Headline)
                     : null;
@@ -538,7 +780,9 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             var now = DateTimeOffset.UtcNow;
             UpdateOp(initial.Id, o => o with
             {
@@ -558,13 +802,24 @@ public sealed class BackgroundOperations(
                 }),
             });
         }
+        finally
+        {
+            _activeOps.TryRemove(initial.Id, out _);
+            opCts.Dispose();
+            doneTcs.TrySetResult();
+        }
     }
 
-    private void RunIndexAsync(OperationRecord initial, string? buildKey, bool includeMods)
+    private void RunIndexAsync(
+        OperationRecord initial,
+        CancellationTokenSource opCts,
+        TaskCompletionSource doneTcs,
+        string? buildKey,
+        bool includeMods)
     {
         try
         {
-            var handle = indexProvider.EnsureReady(buildKey, includeMods, _shutdown.Token);
+            var handle = indexProvider.EnsureReady(buildKey, includeMods, opCts.Token);
             var finishedAt = DateTimeOffset.UtcNow;
             UpdateOp(initial.Id, o => o with
             {
@@ -583,7 +838,9 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             var finishedAt = DateTimeOffset.UtcNow;
             UpdateOp(initial.Id, o => o with
             {
@@ -602,6 +859,12 @@ public sealed class BackgroundOperations(
                 }),
             });
         }
+        finally
+        {
+            _activeOps.TryRemove(initial.Id, out _);
+            opCts.Dispose();
+            doneTcs.TrySetResult();
+        }
     }
 
     private void UpdateOp(string opId, Func<OperationRecord, OperationRecord> mutate)
@@ -609,7 +872,7 @@ public sealed class BackgroundOperations(
         sessionStore.Update(state =>
         {
             var index = state.Operations.FindIndex(o => string.Equals(o.Id, opId, StringComparison.Ordinal));
-            if (index >= 0)
+            if (index >= 0 && !OperationStates.IsTerminal(state.Operations[index].State))
                 state.Operations[index] = mutate(state.Operations[index]);
         });
         NotifyChanged();
@@ -631,8 +894,113 @@ public sealed class BackgroundOperations(
             return _changed.Task;
     }
 
+    private static OperationRecord MarkCancelled(OperationRecord o, DateTimeOffset now) =>
+        o with
+        {
+            State = OperationStates.Failed,
+            Error = "Operation cancelled.",
+            Summary = "failed: Operation cancelled.",
+            UpdatedAt = now,
+            FinishedAt = now,
+            Result = ToElement(new
+            {
+                Ok = false,
+                Action = o.Kind,
+                Error = "Operation cancelled.",
+                Hint = o.Hint,
+            }),
+        };
+
+    public sealed class SyncDeployLease : IDisposable
+    {
+        private readonly BackgroundOperations _ops;
+        private readonly string _opId;
+        private int _completed;
+
+        internal SyncDeployLease(BackgroundOperations ops, string opId)
+        {
+            _ops = ops;
+            _opId = opId;
+        }
+
+        public string OperationId => _opId;
+
+        public void Complete(bool ok, string? error = null)
+        {
+            if (Interlocked.Exchange(ref _completed, 1) != 0)
+                return;
+
+            var now = DateTimeOffset.UtcNow;
+            _ops.UpdateOp(_opId, o => ok
+                ? o with
+                {
+                    State = OperationStates.Ready,
+                    Summary = $"ready: deployed {o.Mod}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = true,
+                        Action = "deploy",
+                        Error = (string?)null,
+                        Hint = (string?)null,
+                    }),
+                }
+                : o with
+                {
+                    State = OperationStates.Failed,
+                    Error = error ?? "Deploy did not complete.",
+                    Hint = "See the `loop` skill.",
+                    Summary = $"failed: {error ?? "Deploy did not complete."}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = false,
+                        Action = "deploy",
+                        Error = error ?? "Deploy did not complete.",
+                        Hint = "See the `loop` skill.",
+                    }),
+                });
+        }
+
+        public void Dispose() => Complete(ok: false, error: "Deploy did not complete.");
+    }
+
     private static OperationRecord? FindLiveLaunchOp(IEnumerable<OperationRecord> ops) =>
         ops.FirstOrDefault(o => !OperationStates.IsTerminal(o.State) && o.Kind is "launch" or "deploy_launch");
+
+    private StringComparison PathComparison =>
+        host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static string NormalizePath(string path) =>
+        Path.TrimEndingDirectorySeparator(ProjectsBoundary.Canonicalize(path));
+
+    private void ThrowIfConflictingDeploy(IEnumerable<OperationRecord> ops, ModRepo modRepo, string modsDir)
+    {
+        if (FindConflictingDeployOp(ops, modRepo, modsDir) is { } conflict)
+        {
+            throw new SubcoreException(
+                $"Cannot deploy '{modRepo.PackageId}' from '{modRepo.Root}' to '{modsDir}': another deploy operation ('{conflict.Id}') is already deploying the same package ID from '{conflict.ModRoot}'. Serialize concurrent deploys or use separate ModsDir/profiles for parallel worktrees.");
+        }
+    }
+
+    private OperationRecord? FindConflictingDeployOp(
+        IEnumerable<OperationRecord> ops,
+        ModRepo modRepo,
+        string modsDir)
+    {
+        var normalizedModRoot = NormalizePath(modRepo.Root);
+        var normalizedModsDir = NormalizePath(modsDir);
+        return ops.FirstOrDefault(o =>
+            !OperationStates.IsTerminal(o.State)
+            && o.Kind is "deploy" or "deploy_launch"
+            && string.Equals(o.Mod, modRepo.PackageId, StringComparison.OrdinalIgnoreCase)
+            && (string.IsNullOrWhiteSpace(o.ModsDir)
+                || string.Equals(NormalizePath(o.ModsDir), normalizedModsDir, PathComparison))
+            && !string.IsNullOrWhiteSpace(o.ModRoot)
+            && !string.Equals(NormalizePath(o.ModRoot), normalizedModRoot, PathComparison));
+    }
 
     private static string NewOpId() => $"op_{Guid.NewGuid().ToString("N")[..12]}";
 
@@ -647,12 +1015,16 @@ public sealed class BackgroundOperations(
             : $"{tested.Errors} error{(tested.Errors == 1 ? "" : "s")}, {tested.Warnings} warning{(tested.Warnings == 1 ? "" : "s")}";
     }
 
-    private static List<(StepResult Result, double Seconds)> CollectSteps(IEnumerable<StepResult> steps)
+    private static List<(StepResult Result, double Seconds)> CollectSteps(
+        IEnumerable<StepResult> steps,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var results = new List<(StepResult Result, double Seconds)>();
         var watch = Stopwatch.StartNew();
         foreach (var step in steps)
         {
+            ct.ThrowIfCancellationRequested();
             results.Add((step, Math.Round(watch.Elapsed.TotalSeconds, 1)));
             watch.Restart();
         }

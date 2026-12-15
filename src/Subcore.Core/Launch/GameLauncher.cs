@@ -119,7 +119,9 @@ public sealed class GameLauncher(
         var modsDir = Path.Combine(paths.GameDir().Path, "Mods");
         var (configured, source) = paths.ModsDir();
         configured = Path.TrimEndingDirectorySeparator(configured);
-        var same = configured == modsDir || (Directory.Exists(modsDir) && ModInstaller.RealPath(configured) == ModInstaller.RealPath(modsDir));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var same = string.Equals(configured, modsDir, comparison)
+            || (Directory.Exists(modsDir) && string.Equals(ModInstaller.RealPath(configured), ModInstaller.RealPath(modsDir), comparison));
         if (!same)
             throw new SubcoreException(
                 $"Mods are deployed to {configured} (from {source}), but the game only reads {modsDir}. Deploy there to launch a mod.");
@@ -240,10 +242,10 @@ public sealed class GameLauncher(
         CancellationToken stop, Action<int>? onStarted)
     {
         using var held = profile.TryLock();
-        // Again, because another launch may have got here first.
-        RequireNoGame(except: held is null ? null : profile);
         if (held is null)
-            throw new SubcoreException($"{profile.Root} is in use. Try again.");
+            throw new SubcoreException(profile.FormatLockConflict());
+        // Again, because another launch may have got here first.
+        RequireNoGame(except: profile);
 
         profile.Write([.. order.Mods.Select(mod => mod.ActiveId)], order.KnownExpansions, game.Version);
         run.Save(profile);
@@ -403,7 +405,8 @@ public sealed class GameLauncher(
 
     private void RequireNoGame(TestProfile? except = null)
     {
-        if (TestProfile.Running(host).FirstOrDefault(profile => profile.Root != except?.Root) is { } running)
+        var pathComparison = host.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (TestProfile.Running(host).FirstOrDefault(profile => !string.Equals(profile.Root, except?.Root, pathComparison)) is { } running)
             throw new SubcoreException(
                 $"A test game is already running in {running.Root}{(running.GamePid is { } pid ? $" (pid {pid})" : "")}. Close it with `subcore stop`, or pass --restart.");
 

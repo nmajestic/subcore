@@ -78,6 +78,12 @@ public static partial class ModScaffoldGenerator
             warnings.Add($"Could not generate AGENTS.md: {agentsResult.Error}");
         }
 
+        if (request.T3)
+        {
+            T3PresetGenerator.Apply(modRoot, overwrite: request.Overwrite);
+            createdFiles.Add(T3PresetGenerator.FileName);
+        }
+
         var gitInitialized = false;
         if (request.InitGit)
             gitInitialized = TryInitGit(modRoot, warnings);

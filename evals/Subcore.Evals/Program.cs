@@ -5,8 +5,20 @@ using Subcore.Evals;
 
 var hostOpt = new Option<string>("--host")
 {
-    Description = "Target agent CLI host: claude-code, antigravity-cli, or mock.",
+    Description = "Target agent CLI host: claude-code, antigravity-cli, t3-code, or mock.",
     DefaultValueFactory = _ => "claude-code",
+};
+var providerOpt = new Option<string?>("--provider")
+{
+    Description = "Provider instance id for t3-code (e.g. antigravity, claudeAgent, codex). Must be paired with --model.",
+};
+var modelOpt = new Option<string?>("--model")
+{
+    Description = "Model slug for t3-code. Must be paired with --provider.",
+};
+var worktreeOpt = new Option<string?>("--worktree")
+{
+    Description = "Optional base git ref for t3-code --worktree isolation.",
 };
 var modeOpt = new Option<string>("--mode")
 {
@@ -42,6 +54,9 @@ var selfTestOpt = new Option<bool>("--self-test")
 var root = new RootCommand("Headless CLI evaluation harness and task verifier for Subcore.")
 {
     hostOpt,
+    providerOpt,
+    modelOpt,
+    worktreeOpt,
     modeOpt,
     tasksOpt,
     tasksFileOpt,
@@ -58,16 +73,28 @@ root.SetAction(parseResult =>
     if (parseResult.GetValue(selfTestOpt))
     {
         var selfResult = TaskVerifier.RunSelfTest(repoRoot);
-        Console.WriteLine(JsonSerializer.Serialize(selfResult, EvalRunner.JsonOptions));
-        return selfResult.Passed ? 0 : 1;
+        var allChecks = selfResult.Checks.Concat(EvalRunner.RunT3SelfTests()).ToList();
+        var combined = new TaskVerificationResult(selfResult.Task, allChecks.All(c => c.Passed), allChecks);
+        Console.WriteLine(JsonSerializer.Serialize(combined, EvalRunner.JsonOptions));
+        return combined.Passed ? 0 : 1;
     }
 
-    var host = parseResult.GetValue(hostOpt) ?? "claude-code";
-    if (host is not ("claude-code" or "antigravity-cli" or "mock"))
+    var host = EvalRunner.NormalizeHostName(parseResult.GetValue(hostOpt) ?? "claude-code");
+    if (host is not ("claude-code" or "antigravity-cli" or "t3-code" or "mock"))
     {
-        Console.Error.WriteLine($"Error: unsupported --host '{host}'. Expected: claude-code, antigravity-cli, or mock.");
+        Console.Error.WriteLine($"Error: unsupported --host '{host}'. Expected: claude-code, antigravity-cli, t3-code, or mock.");
         return 2;
     }
+
+    var provider = parseResult.GetValue(providerOpt);
+    var model = parseResult.GetValue(modelOpt);
+    if (!string.IsNullOrWhiteSpace(provider) != !string.IsNullOrWhiteSpace(model))
+    {
+        Console.Error.WriteLine("Error: --provider and --model must be passed together.");
+        return 2;
+    }
+
+    var worktree = parseResult.GetValue(worktreeOpt);
 
     var mode = parseResult.GetValue(modeOpt) ?? "with-subcore";
     if (mode is not ("with-subcore" or "without-subcore" or "compare"))
@@ -118,7 +145,10 @@ root.SetAction(parseResult =>
         repoRoot,
         outputDir,
         parseResult.GetValue(subcoreBinOpt),
-        parseResult.GetValue(maxParallelOpt));
+        parseResult.GetValue(maxParallelOpt),
+        provider,
+        model,
+        worktree);
 
     Console.WriteLine($"Wrote {jsonPath}");
     Console.WriteLine($"Wrote {mdPath}");
