@@ -244,16 +244,18 @@ public static class AgentsFileGenerator
         IReadOnlyList<AgentsHostShim>? shims = null,
         bool includeWorkspace = false,
         bool overwrite = false,
-        bool t3 = false) =>
-        RunAll("sync", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite, t3);
+        bool t3 = false,
+        ModelsConfig? globalModels = null) =>
+        RunAll("sync", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite, t3, globalModels);
 
     public static AllAgentsResult CheckAll(
         string projectsDir,
         IReadOnlyList<string>? ignoreProjects = null,
         AgentsToolMode mode = AgentsToolMode.Mcp,
         IReadOnlyList<AgentsHostShim>? shims = null,
-        bool includeWorkspace = false) =>
-        RunAll("check", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite: false, t3: false);
+        bool includeWorkspace = false,
+        ModelsConfig? globalModels = null) =>
+        RunAll("check", projectsDir, ignoreProjects, mode, shims, includeWorkspace, overwrite: false, t3: false, globalModels);
 
     public static ModRepoProfile InspectMod(string modRoot)
     {
@@ -298,7 +300,10 @@ public static class AgentsFileGenerator
         return new WorkspaceProfile(root, workspaceName, mods, ignored);
     }
 
-    public static string RenderManagedBlock(ModRepoProfile profile, AgentsToolMode mode = AgentsToolMode.Mcp)
+    public static string RenderManagedBlock(
+        ModRepoProfile profile,
+        AgentsToolMode mode = AgentsToolMode.Mcp,
+        ModelsConfig? globalModels = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -328,11 +333,16 @@ public static class AgentsFileGenerator
             sb.AppendLine(BuildCliFallbackLine(profile));
         }
 
+        AppendModModelRoutingSection(sb, profile.ModModels, globalModels);
+
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
     }
 
-    public static string RenderWorkspaceManagedBlock(WorkspaceProfile profile, AgentsToolMode mode = AgentsToolMode.Mcp)
+    public static string RenderWorkspaceManagedBlock(
+        WorkspaceProfile profile,
+        AgentsToolMode mode = AgentsToolMode.Mcp,
+        ModelsConfig? globalModels = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -434,7 +444,9 @@ public static class AgentsFileGenerator
             sb.AppendLine("4. **Live Verify / Hot Reload**: Deploy via `subcore_dev(action=\"deploy\", launch=true)`, poll `subcore_status(op_id, wait_seconds=15)`, read `subcore_log` summary first, hot-reload XML via `subcore_link_act(action=\"reload_xml\")`.");
         }
 
-        sb.AppendLine("5. **Specialist Subagents**: `navigator` (C#/IL), `researcher` (defs), `reviewer` (Harmony/conflicts), `triager` (logs/live), `runner` (scenarios), `migrator` (build diffs), `publisher` (lint/docs/release).");
+        sb.AppendLine("5. **Specialist Subagents**: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
+
+        AppendWorkspaceModelRoutingSection(sb, globalModels);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -617,7 +629,8 @@ public static class AgentsFileGenerator
         IReadOnlyList<AgentsHostShim>? shims,
         bool includeWorkspace,
         bool overwrite,
-        bool t3)
+        bool t3,
+        ModelsConfig? globalModels)
     {
         var root = NormalizeDir(projectsDir);
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -645,7 +658,8 @@ public static class AgentsFileGenerator
                 Shims: shims,
                 Workspace: false,
                 Overwrite: overwrite,
-                T3: t3);
+                T3: t3,
+                GlobalModels: globalModels);
 
             var res = operation == "check" ? Check(req) : Sync(req);
             results.Add(res);
@@ -661,7 +675,8 @@ public static class AgentsFileGenerator
                 Workspace: true,
                 Overwrite: overwrite,
                 IgnoreProjects: ignoreProjects,
-                T3: t3);
+                T3: t3,
+                GlobalModels: globalModels);
 
             workspaceResult = operation == "check" ? Check(wsReq) : Sync(wsReq);
         }
@@ -704,7 +719,7 @@ public static class AgentsFileGenerator
             }
 
             var ws = InspectWorkspace(targetDir, request.IgnoreProjects);
-            managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode);
+            managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels);
             kind = "workspace";
             return true;
         }
@@ -712,7 +727,7 @@ public static class AgentsFileGenerator
         if (!TryInspectMod(targetDir, out var profile, out error))
             return false;
 
-        managedBlock = RenderManagedBlock(profile!, request.Mode);
+        managedBlock = RenderManagedBlock(profile!, request.Mode, request.GlobalModels);
         packageId = profile!.PackageId;
         kind = profile.Kind.ToString().ToLowerInvariant();
         return true;
@@ -833,7 +848,8 @@ public static class AgentsFileGenerator
             HasTests: hasTests,
             HasSubcoreJson: hasSubcoreJson,
             DocsSlug: modConfig?.DocsSlug,
-            TestProfile: modConfig?.TestProfile);
+            TestProfile: modConfig?.TestProfile,
+            ModModels: modConfig?.Models);
         return true;
     }
 
@@ -1100,18 +1116,129 @@ public static class AgentsFileGenerator
 
     private static string BuildSubagentsStep(ModRepoProfile profile)
     {
-        var agents = new List<string>();
-        if (profile.Kind is ModTemplateKind.CSharp or ModTemplateKind.Harmony)
-            agents.Add(profile.Kind == ModTemplateKind.Harmony ? "`navigator` (vanilla C#/IL)" : "`navigator` (vanilla C#)");
-        agents.Add("`researcher` (defs/fields)");
-        if (profile.Kind == ModTemplateKind.Harmony)
-            agents.Add("`reviewer` (Harmony/transpilers/conflicts)");
-        agents.Add("`triager` (logs/live state)");
-        agents.Add("`runner` (scenarios)");
-        agents.Add("`migrator` (build diffs)");
-        agents.Add("`publisher` (lint/docs/release)");
+        var navDesc = profile.Kind == ModTemplateKind.Harmony ? "vanilla C#/IL" : "C#/IL";
+        return $"Delegate heavy work; do quick lookups directly: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` ({navDesc}), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).";
+    }
 
-        return $"Delegate heavy exploration/triage; do quick single lookups directly: {string.Join(", ", agents)}.";
+    private static void AppendModModelRoutingSection(
+        StringBuilder sb,
+        ModModelsConfig? modModels,
+        ModelsConfig? globalModels)
+    {
+        if (globalModels is null && modModels is null)
+            return;
+
+        var modConfig = modModels is null ? null : new ModConfig { Models = modModels };
+        var resolved = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = globalModels }, modConfig);
+        if (!resolved.Enabled)
+            return;
+
+        var remaining = RemainingBudgetBytes(sb);
+        var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
+        const string globalNotice = "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
+
+        if (modOverrides.Count == 0)
+        {
+            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
+                sb.AppendLine(globalNotice);
+            return;
+        }
+
+        const string header = "\n## Model Routing\n- Overrides (`architect` strictly read-only): ";
+        var headerBytes = Utf8NoBom.GetByteCount(header);
+        if (headerBytes >= remaining)
+        {
+            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
+                sb.AppendLine(globalNotice);
+            return;
+        }
+
+        var formatted = modOverrides.Select(FormatRoleOverride).ToList();
+        var included = new List<string>(formatted.Count);
+        var usedBytes = headerBytes;
+
+        for (var i = 0; i < formatted.Count; i++)
+        {
+            var item = formatted[i];
+            var separator = included.Count == 0 ? string.Empty : ", ";
+            var remainingCount = formatted.Count - (i + 1);
+            var overflowSuffix = remainingCount > 0 ? $" (+{remainingCount} more; see subcore_config)" : string.Empty;
+            var candidateBytes = Utf8NoBom.GetByteCount(separator + item);
+            var overflowBytes = Utf8NoBom.GetByteCount(overflowSuffix);
+
+            if (usedBytes + candidateBytes + overflowBytes <= remaining)
+            {
+                included.Add(item);
+                usedBytes += candidateBytes;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (included.Count == 0)
+        {
+            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
+                sb.AppendLine(globalNotice);
+            return;
+        }
+
+        var omitted = formatted.Count - included.Count;
+        var line = header + string.Join(", ", included) + (omitted > 0 ? $" (+{omitted} more; see subcore_config)" : string.Empty);
+        sb.AppendLine(line);
+    }
+
+    private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels)
+    {
+        if (globalModels is null)
+            return;
+
+        var resolved = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = globalModels });
+        if (!resolved.Enabled)
+            return;
+
+        const string notice = "\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `subcore_config(action=\"get\")`).";
+        if (Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
+            sb.AppendLine(notice);
+    }
+
+    private static int RemainingBudgetBytes(StringBuilder sb)
+    {
+        var currentBytes = Utf8NoBom.GetByteCount(NormalizeLf(sb.ToString()));
+        var endMarkerBytes = Utf8NoBom.GetByteCount(EndMarker + "\n");
+        // Strictly < MaxManagedUtf8Bytes (i.e. <= MaxManagedUtf8Bytes - 1), plus 1 byte for AppendLine's trailing '\n' before EndMarker.
+        return Math.Max(0, MaxManagedUtf8Bytes - 1 - currentBytes - endMarkerBytes - 1);
+    }
+
+    private static string FormatRoleOverride(ResolvedRoleBinding binding)
+    {
+        var ro = binding.ReadOnly ? "[ro]" : string.Empty;
+        var target = FormatModelTarget(binding.Target);
+        var fb = binding.Fallback is null ? string.Empty : $", fb={FormatModelTarget(binding.Fallback)}";
+        return $"`{binding.Role}{ro}={target}{fb}`";
+    }
+
+    private static string FormatModelTarget(ResolvedModelTarget? target)
+    {
+        if (target is null)
+            return "inherit";
+
+        var basePart = !string.IsNullOrWhiteSpace(target.Provider) && !string.IsNullOrWhiteSpace(target.Model)
+            ? $"{target.Provider}/{target.Model}"
+            : !string.IsNullOrWhiteSpace(target.Model)
+                ? target.Model
+                : !string.IsNullOrWhiteSpace(target.Provider)
+                    ? target.Provider
+                    : target.Tier ?? "inherit";
+
+        var tierPart = !string.IsNullOrWhiteSpace(target.Tier)
+            && (!string.IsNullOrWhiteSpace(target.Provider) || !string.IsNullOrWhiteSpace(target.Model))
+                ? $"|{target.Tier}"
+                : string.Empty;
+
+        var effortPart = !string.IsNullOrWhiteSpace(target.Effort) ? $"({target.Effort})" : string.Empty;
+        return basePart + tierPart + effortPart;
     }
 
     private static string BuildCliFallbackLine(ModRepoProfile profile) => profile.Kind switch

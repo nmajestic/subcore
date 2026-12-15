@@ -283,8 +283,8 @@ public sealed class ProjectTool(HostEnvironment host)
         {
             var projectsDir = paths.ProjectsDir().Path;
             var allResult = dryRun
-                ? AgentsFileGenerator.CheckAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace)
-                : AgentsFileGenerator.SyncAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace, overwrite: overwrite);
+                ? AgentsFileGenerator.CheckAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace, globalModels: config.Models)
+                : AgentsFileGenerator.SyncAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace, overwrite: overwrite, globalModels: config.Models);
 
             if (!string.IsNullOrEmpty(allResult.Error))
                 return McpErrors.Fail(actionName, allResult.Error, "new");
@@ -324,7 +324,8 @@ public sealed class ProjectTool(HostEnvironment host)
             Shims: parsedShims,
             Workspace: workspace,
             Overwrite: overwrite,
-            IgnoreProjects: workspace ? config.IgnoreProjects : null);
+            IgnoreProjects: workspace ? config.IgnoreProjects : null,
+            GlobalModels: config.Models);
 
         var result = dryRun ? AgentsFileGenerator.Check(request) : AgentsFileGenerator.Sync(request);
         if (!string.IsNullOrEmpty(result.Error))

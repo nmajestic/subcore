@@ -1,0 +1,354 @@
+using System.CommandLine;
+using System.Runtime.Versioning;
+using System.Text;
+using System.Text.Json;
+using NUnit.Framework;
+using Subcore.Cli.Commands;
+using Subcore.Core;
+using Subcore.Core.Configuration;
+using Subcore.Core.Scaffold;
+
+namespace Subcore.Tests;
+
+[NonParallelizable]
+[SupportedOSPlatform("linux")]
+public class ModelRoutingAgentsFileTests
+{
+    private static readonly string[] AllElevenRoles =
+    [
+        "architect",
+        "implementer",
+        "designer",
+        "artist",
+        "navigator",
+        "researcher",
+        "reviewer",
+        "triager",
+        "runner",
+        "migrator",
+        "publisher",
+    ];
+
+    private string _temp = null!;
+    private string? _origConfigHome;
+    private string? _origCacheHome;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _temp = Directory.CreateTempSubdirectory("subcore-model-routing-agents-").FullName;
+        _origConfigHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        _origCacheHome = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+
+        var home = Path.Combine(_temp, "home");
+        Directory.CreateDirectory(home);
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", home);
+        Environment.SetEnvironmentVariable("XDG_CACHE_HOME", home);
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _origConfigHome);
+        Environment.SetEnvironmentVariable("XDG_CACHE_HOME", _origCacheHome);
+        if (Directory.Exists(_temp))
+            Directory.Delete(_temp, recursive: true);
+    }
+
+    [TestCase(ModTemplateKind.Xml, AgentsToolMode.Mcp)]
+    [TestCase(ModTemplateKind.Xml, AgentsToolMode.Cli)]
+    [TestCase(ModTemplateKind.Xml, AgentsToolMode.Both)]
+    [TestCase(ModTemplateKind.CSharp, AgentsToolMode.Mcp)]
+    [TestCase(ModTemplateKind.CSharp, AgentsToolMode.Cli)]
+    [TestCase(ModTemplateKind.CSharp, AgentsToolMode.Both)]
+    [TestCase(ModTemplateKind.Harmony, AgentsToolMode.Mcp)]
+    [TestCase(ModTemplateKind.Harmony, AgentsToolMode.Cli)]
+    [TestCase(ModTemplateKind.Harmony, AgentsToolMode.Both)]
+    public void Mod_agents_lists_all_11_roles_and_zero_routing_overhead_when_disabled(
+        ModTemplateKind kind,
+        AgentsToolMode mode)
+    {
+        var modDir = CreateMod($"Mod-{kind}-{mode}", $"author.mod.{kind}.{mode}".ToLowerInvariant(), $"Mod {kind}", kind);
+
+        var defaultResult = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: mode, GlobalModels: null));
+        Assert.That(defaultResult.Ok, Is.True, defaultResult.Error);
+
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defaultResult.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            foreach (var role in AllElevenRoles)
+                Assert.That(content, Does.Contain($"`{role}`"), $"Missing role '{role}' in {kind}/{mode}");
+            Assert.That(content, Does.Contain("`architect` (read-only"));
+            Assert.That(content, Does.Not.Contain("## Model Routing"));
+            Assert.That(content, Does.Not.Contain("Model routing:"));
+        }
+
+        var disabledModels = new ModelsConfig
+        {
+            Enabled = false,
+            Roles = new Dictionary<string, RoleBindingConfig>
+            {
+                ["implementer"] = new() { Provider = "openai", Model = "gpt-5.4" },
+            },
+        };
+        var disabledCheck = AgentsFileGenerator.Check(new AgentsRequest(modDir, Mode: mode, GlobalModels: disabledModels));
+        Assert.That(disabledCheck.Ok, Is.True, "Disabled models config must produce identical AGENTS.md.");
+    }
+
+    [TestCase(AgentsToolMode.Mcp)]
+    [TestCase(AgentsToolMode.Cli)]
+    [TestCase(AgentsToolMode.Both)]
+    public void Workspace_agents_lists_all_11_roles_and_respects_budget_and_routing_toggle(AgentsToolMode mode)
+    {
+        var wsDir = Path.Combine(_temp, $"ws-{mode}");
+        Directory.CreateDirectory(wsDir);
+        CreateModIn(wsDir, "AlphaXml", "author.alpha", "Alpha XML", ModTemplateKind.Xml);
+        CreateModIn(wsDir, "BetaHarmony", "author.beta", "Beta Harmony", ModTemplateKind.Harmony);
+
+        var offResult = AgentsFileGenerator.Init(new AgentsRequest(wsDir, Mode: mode, Workspace: true, GlobalModels: null));
+        Assert.That(offResult.Ok, Is.True, offResult.Error);
+        var offContent = File.ReadAllText(Path.Combine(wsDir, "AGENTS.md"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(offResult.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            foreach (var role in AllElevenRoles)
+                Assert.That(offContent, Does.Contain($"`{role}`"), $"Missing role '{role}' in workspace/{mode}");
+            Assert.That(offContent, Does.Contain("`architect` (read-only"));
+            Assert.That(offContent, Does.Not.Contain("Model routing:"));
+        }
+
+        var onModels = new ModelsConfig { Enabled = true };
+        var onResult = AgentsFileGenerator.Sync(new AgentsRequest(wsDir, Mode: mode, Workspace: true, GlobalModels: onModels));
+        Assert.That(onResult.Ok, Is.True, onResult.Error);
+        var onContent = File.ReadAllText(Path.Combine(wsDir, "AGENTS.md"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(onResult.Changed, Is.True);
+            Assert.That(onResult.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(onContent, Does.Contain("Model routing: enabled via global config"));
+            Assert.That(onContent, Does.Contain("`architect` strictly read-only"));
+        }
+    }
+
+    [Test]
+    public void Mod_overrides_with_global_aliases_render_compactly_and_detect_drift_via_cli()
+    {
+        var modDir = CreateMod("RoutingMod", "author.routingmod", "Routing Mod", ModTemplateKind.Harmony);
+        var subcoreJsonPath = Path.Combine(modDir, "subcore.json");
+
+        var globalConfigPath = Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")!, "subcore", "config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(globalConfigPath)!);
+        File.WriteAllText(globalConfigPath, """
+            {
+              "models": {
+                "enabled": true,
+                "aliases": {
+                  "opus": { "provider": "anthropic", "model": "claude-opus-4-6", "tier": "deep", "effort": "high" },
+                  "mini": { "provider": "openai", "model": "gpt-5-mini", "tier": "fast" }
+                }
+              }
+            }
+            """);
+
+        File.WriteAllText(subcoreJsonPath, """
+            {
+              "docs_slug": "routing-mod",
+              "test_profile": "default",
+              "models": {
+                "roles": {
+                  "architect": { "use": "opus" },
+                  "implementer": { "provider": "openai", "model": "gpt-5.4", "effort": "medium", "fallback": { "use": "mini" } }
+                }
+              }
+            }
+            """);
+
+        var sync1 = InvokeCli("agents", "sync", modDir, "--json");
+        Assert.That(sync1.ExitCode, Is.EqualTo(0), sync1.StdOut + sync1.StdErr);
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(content, Does.Contain("## Model Routing"));
+            Assert.That(content, Does.Contain("`architect[ro]=anthropic/claude-opus-4-6|deep(high)`"));
+            Assert.That(content, Does.Contain("`implementer=openai/gpt-5.4(medium), fb=openai/gpt-5-mini|fast`"));
+        }
+
+        // Sync is idempotent.
+        var sync2 = InvokeCli("agents", "sync", modDir, "--json");
+        Assert.That(sync2.ExitCode, Is.EqualTo(0), sync2.StdOut + sync2.StdErr);
+        var sync2Json = JsonDocument.Parse(sync2.StdOut).RootElement;
+        Assert.That(sync2Json.GetProperty("changed").GetBoolean(), Is.False);
+
+        var checkClean = InvokeCli("agents", "check", modDir, "--json");
+        Assert.That(checkClean.ExitCode, Is.EqualTo(0), checkClean.StdOut + checkClean.StdErr);
+
+        // Mutating subcore.json models triggers drift detection.
+        File.WriteAllText(subcoreJsonPath, """
+            {
+              "docs_slug": "routing-mod",
+              "test_profile": "default",
+              "models": {
+                "roles": {
+                  "architect": { "use": "opus" },
+                  "implementer": { "provider": "openai", "model": "gpt-5.4", "effort": "high", "fallback": { "use": "mini" } }
+                }
+              }
+            }
+            """);
+
+        var checkDrifted = InvokeCli("agents", "check", modDir, "--json");
+        Assert.That(checkDrifted.ExitCode, Is.Not.EqualTo(0));
+        var driftJson = JsonDocument.Parse(checkDrifted.StdOut).RootElement;
+        Assert.That(driftJson.GetProperty("status").GetString(), Is.EqualTo("drifted"));
+    }
+
+    [TestCase(AgentsToolMode.Mcp)]
+    [TestCase(AgentsToolMode.Cli)]
+    [TestCase(AgentsToolMode.Both)]
+    public void All_11_roles_overridden_stays_strictly_under_3200_bytes(AgentsToolMode mode)
+    {
+        var modDir = CreateMod($"AllRoles-{mode}", "author.allroles", "All Roles Overridden Mod", ModTemplateKind.Harmony);
+
+        var roleEntries = string.Join(",\n", AllElevenRoles.Select(r =>
+            $$"""      "{{r}}": { "provider": "anthropic", "model": "claude-sonnet-4-6-20261215-extended-context-preview-edition", "tier": "balanced", "effort": "high", "fallback": { "provider": "openai", "model": "gpt-5-mini-fallback-tier-edition", "tier": "fast" } }"""));
+
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), $$"""
+            {
+              "docs_slug": "all-roles",
+              "test_profile": "default",
+              "models": {
+                "enabled": true,
+                "roles": {
+            {{roleEntries}}
+                }
+              }
+            }
+            """);
+
+        var result = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: mode));
+        Assert.That(result.Ok, Is.True, result.Error);
+
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(content, Does.Contain("## Model Routing"));
+            Assert.That(content, Does.Contain("more; see subcore_config"));
+        }
+    }
+
+    private string CreateMod(string folderName, string packageId, string name, ModTemplateKind kind) =>
+        CreateModIn(_temp, folderName, packageId, name, kind);
+
+    private static string CreateModIn(string parentDir, string folderName, string packageId, string name, ModTemplateKind kind)
+    {
+        var modDir = Path.Combine(parentDir, folderName);
+        Directory.CreateDirectory(Path.Combine(modDir, "About"));
+        Directory.CreateDirectory(Path.Combine(modDir, "1.7", "Defs"));
+        Directory.CreateDirectory(Path.Combine(modDir, "1.7", "Patches"));
+        Directory.CreateDirectory(Path.Combine(modDir, "docs"));
+
+        var depsXml = kind == ModTemplateKind.Harmony
+            ? """
+                <modDependencies>
+                  <li>
+                    <packageId>brrainz.harmony</packageId>
+                    <displayName>Harmony</displayName>
+                  </li>
+                </modDependencies>
+              """
+            : string.Empty;
+
+        File.WriteAllText(Path.Combine(modDir, "About", "About.xml"), $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModMetaData>
+              <packageId>{packageId}</packageId>
+              <name>{name}</name>
+              <author>TestAuthor</author>
+              <supportedVersions>
+                <li>1.7</li>
+              </supportedVersions>
+              <description>Test mod.</description>
+            {depsXml}
+            </ModMetaData>
+            """);
+
+        File.WriteAllText(Path.Combine(modDir, "LoadFolders.xml"), """
+            <?xml version="1.0" encoding="utf-8"?>
+            <loadFolders>
+              <v1.7>
+                <li>/</li>
+                <li>1.7</li>
+              </v1.7>
+            </loadFolders>
+            """);
+
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """{ "docs_slug": "test-mod", "test_profile": "default" }""" + "\n");
+
+        if (kind is ModTemplateKind.CSharp or ModTemplateKind.Harmony)
+        {
+            var sourceDir = Path.Combine(modDir, "Source", folderName);
+            Directory.CreateDirectory(sourceDir);
+            var harmonyPkg = kind == ModTemplateKind.Harmony
+                ? """<PackageReference Include="Lib.Harmony.Ref" Version="3.0.0-rc.11" PrivateAssets="all" />"""
+                : string.Empty;
+            File.WriteAllText(Path.Combine(sourceDir, $"{folderName}.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <AssemblyName>{folderName}</AssemblyName>
+                    <OutputPath>../../1.7/Assemblies/</OutputPath>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.5028" ExcludeAssets="runtime" />
+                    {harmonyPkg}
+                  </ItemGroup>
+                </Project>
+                """);
+        }
+
+        return modDir;
+    }
+
+    private static (int ExitCode, string StdOut, string StdErr) InvokeCli(params string[] args)
+    {
+        var root = new RootCommand("Test root");
+        var globalOptions = typeof(AgentsCommand).Assembly.GetType("Subcore.Cli.GlobalOptions")
+            ?? throw new InvalidOperationException("Could not locate Subcore.Cli.GlobalOptions.");
+        globalOptions.GetMethod("AddTo")!.Invoke(null, [root]);
+        root.Subcommands.Add(AgentsCommand.Create());
+
+        var origOut = Console.Out;
+        var origErr = Console.Error;
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        Console.SetOut(outWriter);
+        Console.SetError(errWriter);
+
+        try
+        {
+            var parseResult = root.Parse(args);
+            try
+            {
+                var exitCode = parseResult.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+                return (exitCode, outWriter.ToString(), errWriter.ToString());
+            }
+            catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
+            {
+                var errJson = JsonSerializer.Serialize(new { ok = false, error = ex.Message });
+                return (1, outWriter.GetStringBuilder().Length > 0 ? outWriter.ToString() : errJson, errWriter.ToString());
+            }
+        }
+        finally
+        {
+            Console.SetOut(origOut);
+            Console.SetError(origErr);
+        }
+    }
+}
