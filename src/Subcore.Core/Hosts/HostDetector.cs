@@ -866,7 +866,14 @@ public static class HostDetector
             return null;
 
         var configDir = Path.GetDirectoryName(SubcoreConfig.FilePath(host)) ?? host.ConfigHome;
-        return host.FullPath(value, configDir);
+        try
+        {
+            return host.FullPath(value, configDir);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     private static string? FindCommand(string name, IEnumerable<string> dirs, HostEnvironment host) =>

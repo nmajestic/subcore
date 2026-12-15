@@ -362,6 +362,34 @@ public class ModelPlanTemplatesAndDiagnosticsTests
         }
     }
 
+    [Test]
+    public void Diagnostics_handle_malformed_mcp_and_host_override_paths_without_throwing()
+    {
+        var host = LinuxHost();
+        var sys = FakeSystem();
+        var config = new SubcoreConfig
+        {
+            McpCommand = "/tmp/bad\0path",
+            Hosts = new HostOverridesConfig
+            {
+                ClaudeCode = new HostOverride
+                {
+                    Binary = "/tmp/bad\0path",
+                    PluginDir = "/tmp/bad\0path",
+                },
+            },
+        };
+
+        var hosts = ModelRoutingDiagnostics.InspectHostsWithoutMcpProbe(host, config, sys);
+        var providers = ModelRoutingDiagnostics.InspectProviders(host, config, sys);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(hosts, Has.Count.EqualTo(9));
+            Assert.That(providers.DetectedHosts, Has.Count.EqualTo(9));
+        }
+    }
+
     [TestCase("default", true)]
     [TestCase("a", true)]
     [TestCase("0", true)]

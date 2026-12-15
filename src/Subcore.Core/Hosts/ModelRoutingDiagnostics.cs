@@ -106,7 +106,7 @@ public static class ModelRoutingDiagnostics
         {
             return McpServerLocator.Resolve(host, config, system: sys);
         }
-        catch (SubcoreException)
+        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             return null;
         }

@@ -16,13 +16,16 @@ public class ConfigPathDiagnosticsTests
         _home = Path.Combine(_temp, "home");
         Directory.CreateDirectory(_home);
 
-        _variables = new Dictionary<string, string>(StringComparer.Ordinal)
+        _variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["HOME"] = _home,
+            ["USERPROFILE"] = _home,
             ["XDG_CONFIG_HOME"] = Path.Combine(_temp, "xdg-config"),
             ["APPDATA"] = Path.Combine(_temp, "appdata"),
             ["LOCALAPPDATA"] = Path.Combine(_temp, "localappdata"),
             ["XDG_CACHE_HOME"] = Path.Combine(_temp, "xdg-cache"),
+            ["ProgramFiles"] = Path.Combine(_temp, "ProgramFiles"),
+            ["ProgramFiles(x86)"] = Path.Combine(_temp, "ProgramFilesX86"),
         };
     }
 
