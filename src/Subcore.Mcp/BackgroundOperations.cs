@@ -373,7 +373,9 @@ public sealed class BackgroundOperations(
         catch (Exception e)
         {
             var launchDetails = e as LaunchException;
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             if (error.Contains("already running", StringComparison.OrdinalIgnoreCase)
                 && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
             {
@@ -629,7 +631,9 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             var now = DateTimeOffset.UtcNow;
             UpdateOp(initial.Id, o => o with
             {
@@ -679,7 +683,9 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = McpErrors.OneLine(e.Message);
+            var error = e is OperationCanceledException && opCts.IsCancellationRequested
+                ? "Operation cancelled."
+                : McpErrors.OneLine(e.Message);
             var finishedAt = DateTimeOffset.UtcNow;
             UpdateOp(initial.Id, o => o with
             {
