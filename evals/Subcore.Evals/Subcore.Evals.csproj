@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>subcore-evals</AssemblyName>
+    <RootNamespace>Subcore.Evals</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+    <ProjectReference Include="../../src/Subcore.Core/Subcore.Core.csproj" />
+  </ItemGroup>
+
+</Project>

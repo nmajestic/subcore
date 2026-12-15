@@ -4,8 +4,8 @@ Linear: [ENG-927](https://linear.app/nmajestic/issue/ENG-927/figure-out-how-to-l
 
 Checked on 2026-12-14 against a native Linux Steam install of RimWorld `1.7.5028 rev893`
 (Waylith engine, Vulkan) with all five expansions, on Arch Linux with an NVIDIA RTX 2050 and an
-AMD Radeon 660M. Every launch used Subcore's own probe mod (`subcore.launchprobe`, source in
-[`research/launch/launchprobe/`](../../research/launch/launchprobe/)) and no other mod. Launches
+AMD Radeon 660M. Every launch used Subcore's v0.1.0 probe mod (`subcore.launchprobe`,
+later replaced by `Subcore.Link` and removed from the repo) and no other mod. Launches
 ran on a private copy of the install (`--game <copy>`), so the real `Mods` folder and the
 player's config were never changed. The sample output below shows the default paths a normal
 user would see. Flags were found by listing the strings in the shipped assemblies. No game code
@@ -17,7 +17,7 @@ was decompiled for this issue and none is quoted.
 
 ## Answer
 
-**One command does it.** [`research/launch/rwlaunch.py`](../../research/launch/rwlaunch.py)
+**One command does it.** The v0.1.0 prototype (`rwlaunch.py`, later replaced by `subcore launch`)
 launches the game with a chosen mod list in an isolated profile, goes straight to a test map,
 waits until the map is live, then closes the game. Pass the mods under test with
 `--mods <id>,<id>`. A warm run with only the probe:

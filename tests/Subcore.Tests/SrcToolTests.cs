@@ -259,21 +259,19 @@ public class SrcToolTests
                 name => name is "XDG_CACHE_HOME" or "XDG_CONFIG_HOME" or "XDG_RUNTIME_DIR" ? temp : null);
 
             var realManager = new IndexManager(host, new SubcoreConfig(), new PathOverrides(GameDir: gameDir));
-            var slowProvider = new SlowFakeIndexProvider(realManager, TimeSpan.FromSeconds(4));
+            using var slowProvider = new SlowFakeIndexProvider(realManager);
             var sessionStore = new RuntimeSessionStore(host);
             using var ops = new BackgroundOperations(host, sessionStore, slowProvider);
             var srcTool = new SrcTool(slowProvider, ops);
             var statusTool = new StatusTool(host, sessionStore, ops);
 
-            var sw = Stopwatch.StartNew();
             var initialJson = await srcTool.Src("find", "Pawn");
-            sw.Stop();
 
             using var initialDoc = JsonDocument.Parse(initialJson);
             var initial = initialDoc.RootElement;
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3.8)), "Should return async op_id without waiting for full 4s index.");
+                Assert.That(slowProvider.IsBuildIndexed(), Is.False, "Should return async op_id before slow indexing finishes.");
                 Assert.That(initial.GetProperty("ok").GetBoolean(), Is.True, initialJson);
                 Assert.That(initial.GetProperty("done").GetBoolean(), Is.False, initialJson);
                 Assert.That(initial.GetProperty("state").GetString(), Is.EqualTo(OperationStates.Indexing), initialJson);
@@ -282,6 +280,7 @@ public class SrcToolTests
             var opId = initial.GetProperty("op_id").GetString();
             Assert.That(opId, Does.StartWith("op_"));
 
+            slowProvider.Release();
             var statusJson = await statusTool.Status(op_id: opId, wait_seconds: 15);
             using var statusDoc = JsonDocument.Parse(statusJson);
             var status = statusDoc.RootElement;
@@ -304,9 +303,12 @@ public class SrcToolTests
         }
     }
 
-    private sealed class SlowFakeIndexProvider(IndexManager inner, TimeSpan delay) : ISourceIndexProvider
+    private sealed class SlowFakeIndexProvider(IndexManager inner) : ISourceIndexProvider, IDisposable
     {
+        private readonly ManualResetEventSlim _releaseGate = new(false);
         private volatile bool _ready;
+
+        public void Release() => _releaseGate.Set();
 
         public bool IsBuildIndexed(string? buildKey = null) => _ready;
 
@@ -317,11 +319,17 @@ public class SrcToolTests
         {
             if (!_ready)
             {
-                Thread.Sleep(delay);
+                _releaseGate.Wait(TimeSpan.FromSeconds(15), cancellationToken);
                 _ready = true;
             }
 
             return inner.EnsureReady(buildKey, includeMods, cancellationToken);
+        }
+
+        public void Dispose()
+        {
+            _releaseGate.Set();
+            _releaseGate.Dispose();
         }
     }
 

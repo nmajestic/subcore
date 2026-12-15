@@ -5,6 +5,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
+    <ProjectReference Include="../../evals/Subcore.Evals/Subcore.Evals.csproj" />
     <ProjectReference Include="../../src/Subcore.Cli/Subcore.Cli.csproj" />
     <ProjectReference Include="../../src/Subcore.Core/Subcore.Core.csproj" />
     <ProjectReference Include="../../src/Subcore.Mcp/Subcore.Mcp.csproj" />

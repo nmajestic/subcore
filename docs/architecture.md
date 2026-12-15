@@ -38,8 +38,8 @@ A thin `System.CommandLine` frontend (`subcore`) that parses arguments, resolves
 ### `Subcore.Mcp`
 
 A stdio MCP server (`subcore-mcp`) built on `ModelContextProtocol` and `Microsoft.Extensions.Hosting`:
-- Exposes compact, action-routed tools (`subcore_config`, `subcore_def`, `subcore_dev`, `subcore_harmony`, `subcore_log`, `subcore_src`, `subcore_status`, `subcore_verify`) and MCP prompts.
-- Enforces a strict token/byte budget in automated tests (`< 8192` UTF-8 bytes for the serialized `ListTools` array and `< 1024` bytes for `ServerInstructions`).
+- Exposes 14 compact, action-routed tools (`subcore_capture`, `subcore_config`, `subcore_def`, `subcore_dev`, `subcore_diff`, `subcore_harmony`, `subcore_link_act`, `subcore_link_read`, `subcore_log`, `subcore_project`, `subcore_scenario`, `subcore_src`, `subcore_status`, `subcore_verify`) and 8 MCP prompts.
+- Enforces a strict token/byte budget in automated tests (`< 14,500` UTF-8 bytes for the serialized `ListTools` array and `< 1,400` bytes for `ServerInstructions`).
 
 ### Embedded Native Plugin Bundles (`Hosts/Content/`)
 
