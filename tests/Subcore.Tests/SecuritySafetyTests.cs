@@ -28,7 +28,11 @@ public class SecuritySafetyTests
     }
 
     [TearDown]
-    public void TearDown() => _game.Dispose();
+    public void TearDown()
+    {
+        ClearReadOnlyAttributes(_game.Temp);
+        _game.Dispose();
+    }
 
     [Test]
     public void IsInsideRoot_allows_exact_and_descendant_and_rejects_traversal_prefix_and_symlink_escape()
@@ -739,6 +743,19 @@ public class SecuritySafetyTests
         Assert.That(process.ExitCode, Is.EqualTo(0), $"git {string.Join(' ', args)} failed:\n{stdout}\n{stderr}");
     }
 
+    private static void ClearReadOnlyAttributes(string root)
+    {
+        if (!Directory.Exists(root))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+        }
+    }
+
     private static async Task<JsonElement> CallJsonAsync(
         McpClient client,
         string toolName,
@@ -770,5 +787,144 @@ public class SecuritySafetyTests
             },
         });
         return McpClient.CreateAsync(transport);
+    }
+}
+
+public class ProjectsBoundaryCrossPlatformTests
+{
+    private string _tempRoot = null!;
+    private string _projectsDir = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _tempRoot = Directory.CreateTempSubdirectory("subcore-boundary-xplat-").FullName;
+        _projectsDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "projects")).FullName;
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        if (!Directory.Exists(_tempRoot))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(_tempRoot, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(entry);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+        }
+
+        Directory.Delete(_tempRoot, recursive: true);
+    }
+
+    [Test]
+    public void NormalizeRoot_handles_drive_unc_and_posix_roots()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.NormalizeRoot("C:/", '\\', '/'), Is.EqualTo("C:\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("C:\\", '\\', '/'), Is.EqualTo("C:\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("//server/share", '\\', '/'), Is.EqualTo("\\\\server\\share"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("//server/share/", '\\', '/'), Is.EqualTo("\\\\server\\share\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("/", '\\', '/'), Is.EqualTo("\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("/", '/', '/'), Is.EqualTo("/"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("", '\\', '/'), Is.EqualTo(""));
+        }
+    }
+
+    [Test]
+    public void IsInsideRoot_handles_exact_descendant_traversal_and_sibling_prefix()
+    {
+        var mod = Directory.CreateDirectory(Path.Combine(_projectsDir, "my-mod")).FullName;
+        var sibling = Directory.CreateDirectory(Path.Combine(_tempRoot, "projects2", "evil")).FullName;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(_projectsDir, _projectsDir), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(mod, _projectsDir), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(Path.Combine(mod, "Source", "Mod.cs"), _projectsDir), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(Path.Combine(_projectsDir, "..", "projects2", "evil"), _projectsDir), Is.False);
+            Assert.That(ProjectsBoundary.IsInsideRoot(sibling, _projectsDir), Is.False);
+            Assert.That(ProjectsBoundary.IsInsideRoot("", _projectsDir), Is.False);
+            Assert.That(ProjectsBoundary.IsInsideRoot(mod, ""), Is.False);
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_allows_forward_slash_and_relative_worktree_metadata()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "fwd-mod")).FullName;
+        var commonGitDir = Directory.CreateDirectory(Path.Combine(repoDir, ".git")).FullName;
+        var adminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "feat-x")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "worktrees", "feat-x")).FullName;
+        var dotGitPath = Path.Combine(worktreeDir, ".git");
+
+        File.WriteAllText(dotGitPath, $"gitdir: {adminDir.Replace('\\', '/')}\n");
+        File.WriteAllText(Path.Combine(adminDir, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(adminDir, "gitdir"), $"{dotGitPath.Replace('\\', '/')}\n");
+
+        var host = new HostEnvironment(_tempRoot, _ => null);
+        var config = new SubcoreConfig
+        {
+            ProjectsDir = _projectsDir.Replace('\\', '/'),
+            IgnoreProjects = [],
+        };
+        var paths = new PathResolver(host, config, new PathOverrides());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir, paths, "build"));
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(
+                Path.Combine(worktreeDir, "Source", "Mod.cs").Replace('\\', '/'),
+                paths,
+                "build"));
+        }
+
+        // Relative gitdir with forward slashes
+        var relAdminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "feat-rel")).FullName;
+        var relWorktreeDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "worktrees", "feat-rel")).FullName;
+        var relDotGitPath = Path.Combine(relWorktreeDir, ".git");
+        var relativeGitDir = Path.GetRelativePath(relWorktreeDir, relAdminDir).Replace('\\', '/');
+
+        File.WriteAllText(relDotGitPath, $"gitdir: {relativeGitDir}\n");
+        File.WriteAllText(Path.Combine(relAdminDir, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(relAdminDir, "gitdir"), $"{relDotGitPath.Replace('\\', '/')}\n");
+
+        Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(relWorktreeDir, paths, "build"));
+    }
+
+    [Test]
+    [Platform("Win")]
+    public void Windows_paths_are_case_insensitive_and_support_unc_and_drive_roots()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "WinMod")).FullName;
+        var commonGitDir = Directory.CreateDirectory(Path.Combine(repoDir, ".git")).FullName;
+        var adminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "WinWt")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "worktrees", "WinWt")).FullName;
+        var dotGitPath = Path.Combine(worktreeDir, ".git");
+
+        // Mixed-case .Git/Worktrees and lowercase back-pointer
+        var mixedCaseAdminDir = Path.Combine(repoDir, ".Git", "Worktrees", "WinWt").Replace('\\', '/');
+        File.WriteAllText(dotGitPath, $"gitdir: {mixedCaseAdminDir}\n");
+        File.WriteAllText(Path.Combine(adminDir, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(adminDir, "gitdir"), $"{dotGitPath.ToLowerInvariant().Replace('\\', '/')}\n");
+
+        var host = new HostEnvironment(_tempRoot, _ => null);
+        var config = new SubcoreConfig
+        {
+            ProjectsDir = _projectsDir.ToUpperInvariant(),
+            IgnoreProjects = [],
+        };
+        var paths = new PathResolver(host, config, new PathOverrides());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(repoDir.ToLowerInvariant(), _projectsDir.ToUpperInvariant()), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(@"c:\projects\mod\Source\Mod.cs", @"C:/Projects"), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(@"\\SERVER\Share\Repo\Mod.cs", @"//server/share"), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(@"\\server\share2\Repo", @"\\server\share"), Is.False);
+            Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(worktreeDir.ToLowerInvariant(), paths, "build"));
+        }
     }
 }

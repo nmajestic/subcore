@@ -190,7 +190,7 @@ public static class ProjectsBoundary
 
         var worktreesDir = Path.GetDirectoryName(worktreeAdminDir);
         if (string.IsNullOrEmpty(worktreesDir) ||
-            !string.Equals(Path.GetFileName(worktreesDir), "worktrees", StringComparison.Ordinal))
+            !string.Equals(Path.GetFileName(worktreesDir), "worktrees", comparison))
         {
             return false;
         }
@@ -199,7 +199,7 @@ public static class ProjectsBoundary
         if (string.IsNullOrEmpty(candidateCommonGitDir) || !Directory.Exists(candidateCommonGitDir))
             return false;
 
-        if (!string.Equals(Path.GetFileName(candidateCommonGitDir), ".git", StringComparison.Ordinal))
+        if (!string.Equals(Path.GetFileName(candidateCommonGitDir), ".git", comparison))
             return false;
 
         var canonicalCommonGitDir = Canonicalize(candidateCommonGitDir);
@@ -539,23 +539,13 @@ public static class ProjectsBoundary
             var attributes = fileInfo.Attributes;
             if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0)
             {
-                if (File.Exists(candidatePath))
+                var target = (attributes & FileAttributes.Directory) != 0
+                    ? dirInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName
+                    : fileInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                if (!string.IsNullOrEmpty(target))
                 {
-                    var target = fileInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
-                    if (!string.IsNullOrEmpty(target))
-                    {
-                        rawTarget = target;
-                        return true;
-                    }
-                }
-                else if (Directory.Exists(candidatePath))
-                {
-                    var target = dirInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
-                    if (!string.IsNullOrEmpty(target))
-                    {
-                        rawTarget = target;
-                        return true;
-                    }
+                    rawTarget = target;
+                    return true;
                 }
             }
         }
