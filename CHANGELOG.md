@@ -5,6 +5,19 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-15
+
+Opt-in role-based model routing with per-role thinking levels, 4 new specialist roles (`architect`, `implementer`, `designer`, `artist`) + broadened `reviewer`, lazy-loaded RimWorld 1.7 `textures` skill, `subcore config roles` CLI, read-only `subcore_config` MCP inspection, and `subcore doctor` provider/fallback/sync-drift diagnostics.
+
+### Added
+
+- **Opt-In Role Routing & Per-Role Thinking Levels (`ENG-1032`):** Added opt-in `models` schema (`enabled`, `aliases`, `roles`, `fallback`, per-role `effort` thinking levels including shared-alias overrides, `read_only` enforcement on `architect`, and per-mod `subcore.json` overrides with `mod > global > inherit` resolution).
+- **11-Role Specialist Roster & RimWorld 1.7 `textures` Skill (`ENG-1033`):** Expanded the specialist roster to 11 roles (`architect`, `implementer`, `designer`, `artist`, plus a broadened `reviewer`) and added the lazy-loaded RimWorld 1.7 `textures` skill and `rimworld-textures.md` reference.
+- **Multi-Host Role Compilation (`ENG-1034`):** Compiled configured role routing in `subcore install` and `subcore agents sync` across Claude `model:` frontmatter, T3 Code `delegate_task` Role Routing tables with `thought_level`/`effort` mapping, Antigravity tier mapping, OpenCode `agent.subcore-*`, and Codex CLI managed `AGENTS.md`, with a zero-overhead off-by-default guarantee.
+- **Scriptable `subcore config roles` CLI & Read-Only MCP Inspection (`ENG-1035`):** Added `subcore config show` and `subcore config roles show|enable|disable|set|alias|reset` (`--thinking`/`--effort`, `--mod`, `--sync`, `--json`) alongside a read-only `models` summary in `subcore_config(action="get")` with zero MCP schema growth.
+- **Provider, Fallback & Sync-Drift Diagnostics (`ENG-1036`):** Extended `subcore doctor` to validate enabled role-routing provider availability, fallbacks, and sync drift across standalone hosts, T3 Code `providerInstances`, and mod `AGENTS.md`.
+- **Docs, Starter Recipes & `v1.6.0` Token-Budget Audit (`ENG-1037`, `ENG-1038`):** Added AI plan-combo starter recipes (`docs/07-configuration-and-safety.md`), updated the AI assistant guide (`docs/03-working-with-ai-assistants.md`), command cheat sheet (`docs/08-command-cheat-sheet.md`), `README.md`, and `CHANGELOG.md`, and verified the `v1.6.0` token-budget audit (`14` MCP tools, `ListToolsAsync < 14,500 B`, `ServerInstructions < 1,400 B`, `AGENTS.md < 3,200 B`).
+
 ## [1.5.0] - 2026-12-15
 
 Public release consolidating milestones `v1.1.0` through `v1.3.0` (Windows `x64`, T3 Code support, live C# hot reload, live inspector/eval/trace, TPS/method profiling, `.rws` save forensics, Roslyn semantic lint + `--fix`, cross-mod compatibility matrices, and `AGENTS.md` management) alongside a complete, human-friendly documentation rebuild for `docs.nmajestic.com`.
