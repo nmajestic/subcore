@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using NUnit.Framework;
 using Subcore.Core;
@@ -219,29 +220,107 @@ public class T3PresetTests
         Assert.That(path, Does.EndWith(".png"));
     }
 
-    private string CreateMinimalAdoptableMod(string folderName)
+    [Test]
+    public void Adopt_with_t3_validates_malformed_t3_json_before_mutating_and_reports_in_dry_run()
+    {
+        var malformedDir = CreateMinimalAdoptableMod("AdoptMalformedT3", include17: false);
+        File.WriteAllText(Path.Combine(malformedDir, "build.cs"), "// legacy build");
+        var aboutPath = Path.Combine(malformedDir, "About", "About.xml");
+        var originalAbout = File.ReadAllText(aboutPath);
+        File.WriteAllText(Path.Combine(malformedDir, "t3.json"), "{ malformed json");
+        InitGitRepo(malformedDir);
+
+        var failResult = ModAdoptService.Adopt(new ModAdoptRequest(
+            RepoRoot: malformedDir,
+            DryRun: false,
+            Confirm: true,
+            T3: true));
+
+        Assert.That(failResult.Ok, Is.False);
+        Assert.That(failResult.Error, Does.Contain("malformed JSON"));
+        Assert.That(RunGit(malformedDir, "branch", "--show-current"), Is.EqualTo("main"));
+        Assert.That(RunGit(malformedDir, "branch", "--list", "subcore/adopt"), Is.Empty);
+        Assert.That(File.Exists(Path.Combine(malformedDir, "build.cs")), Is.True);
+        Assert.That(File.ReadAllText(aboutPath), Is.EqualTo(originalAbout));
+
+        var dryRunDir = CreateMinimalAdoptableMod("AdoptDryRunT3");
+        var dryRunResult = ModAdoptService.Adopt(new ModAdoptRequest(
+            RepoRoot: dryRunDir,
+            DryRun: true,
+            Confirm: false,
+            T3: true));
+
+        Assert.That(dryRunResult.Ok, Is.True, dryRunResult.Error);
+        Assert.That(dryRunResult.DryRun, Is.True);
+        Assert.That(dryRunResult.RegeneratedFiles, Does.Contain("t3.json"));
+        Assert.That(ModAdoptService.FormatReport(dryRunResult), Does.Contain("t3.json"));
+        Assert.That(File.Exists(Path.Combine(dryRunDir, "t3.json")), Is.False);
+    }
+
+    private string CreateMinimalAdoptableMod(string folderName, bool include17 = true)
     {
         var dir = Path.Combine(_tempDir, folderName);
         Directory.CreateDirectory(Path.Combine(dir, "About"));
-        File.WriteAllText(Path.Combine(dir, "About", "About.xml"), """
+        var supported = include17
+            ? """
+              <supportedVersions>
+                <li>1.7</li>
+              </supportedVersions>
+              """
+            : """
+              <supportedVersions>
+                <li>1.6</li>
+              </supportedVersions>
+              """;
+        File.WriteAllText(Path.Combine(dir, "About", "About.xml"), $"""
             <?xml version="1.0" encoding="utf-8"?>
             <ModMetaData>
               <name>Adoptable Mod</name>
               <author>Author</author>
               <packageId>author.adoptable</packageId>
-              <supportedVersions>
-                <li>1.7</li>
-              </supportedVersions>
+              {supported}
               <description>Test mod.</description>
             </ModMetaData>
             """);
         return dir;
     }
 
+    private static void InitGitRepo(string dir)
+    {
+        RunGit(dir, "init", "-b", "main");
+        RunGit(dir, "config", "user.name", "Subcore Test");
+        RunGit(dir, "config", "user.email", "test@subcore.local");
+        RunGit(dir, "add", ".");
+        RunGit(dir, "commit", "-m", "initial");
+    }
+
+    private static string RunGit(string dir, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in args)
+            psi.ArgumentList.Add(arg);
+
+        using var process = Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return stdout.Trim();
+    }
+
     private static void AssertValidPresetSchema(string t3Path)
     {
         Assert.That(File.Exists(t3Path), Is.True, $"Expected '{t3Path}' to exist.");
-        var doc = JsonNode.Parse(File.ReadAllText(t3Path))!.AsObject();
+        var raw = File.ReadAllText(t3Path);
+        Assert.That(raw, Does.Contain("\"Build & Check\""));
+        Assert.That(raw, Does.Not.Contain("\\u0026"));
+        Assert.That(raw, Does.Contain("\"subcore deploy --watch --hot-reload\""));
+
+        var doc = JsonNode.Parse(raw)!.AsObject();
 
         Assert.That(doc["$schema"]?.GetValue<string>(), Is.EqualTo("https://t3.codes/schema/t3.json"));
         Assert.That(doc["defaultThreadEnvMode"]?.GetValue<string>(), Is.EqualTo("worktree"));

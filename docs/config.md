@@ -92,7 +92,7 @@ Place an optional `subcore.json` in the root of a mod repository to customize ho
 
 ### Opt-In T3 Code Preset (`t3.json`)
 
-Pass `--t3` to `subcore new`, `subcore adopt`, `subcore agents init`, or `subcore agents sync` to write a repo-root `t3.json` preset configured for RimWorld modding (`defaultThreadEnvMode: "worktree"` plus `subcore check`, `subcore deploy --launch`, `subcore scenario run`, and `subcore deploy --watch` scripts). Existing `t3.json` files are merged non-destructively unless `--overwrite` is passed.
+Pass `--t3` to `subcore new`, `subcore adopt`, `subcore agents init`, or `subcore agents sync` to write a repo-root `t3.json` preset configured for RimWorld modding (`defaultThreadEnvMode: "worktree"` plus `subcore check`, `subcore deploy --launch`, `subcore scenario run`, and `subcore deploy --watch --hot-reload` scripts). Existing `t3.json` files are merged non-destructively unless `--overwrite` is passed.
 
 ---
 

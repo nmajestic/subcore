@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -25,6 +26,7 @@ public static class T3PresetGenerator
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     private static readonly (string Name, string Command, string Icon)[] PresetScripts =
@@ -32,8 +34,15 @@ public static class T3PresetGenerator
         ("Build & Check", "subcore check", "build"),
         ("Deploy & Launch", "subcore deploy --launch", "play"),
         ("Run Scenarios", "subcore scenario run", "test"),
-        ("Hot Reload", "subcore deploy --watch", "debug"),
+        ("Hot Reload", "subcore deploy --watch --hot-reload", "debug"),
     ];
+
+    /// <summary>
+    /// Validates any existing <c>t3.json</c> and computes what <see cref="Apply"/> would create or update
+    /// without writing to disk.
+    /// </summary>
+    public static T3PresetResult ValidateOrPlan(string repoRoot, bool overwrite = false) =>
+        ComputePlan(repoRoot, overwrite).Result;
 
     /// <summary>
     /// Creates or non-destructively merges <c>t3.json</c> in <paramref name="repoRoot"/>.
@@ -42,6 +51,18 @@ public static class T3PresetGenerator
     /// appending only missing preset scripts.
     /// </summary>
     public static T3PresetResult Apply(string repoRoot, bool overwrite = false)
+    {
+        var (result, content) = ComputePlan(repoRoot, overwrite);
+        if (result.Changed && content is not null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(result.Path)!);
+            File.WriteAllText(result.Path, content, Utf8NoBom);
+        }
+
+        return result;
+    }
+
+    private static (T3PresetResult Result, string? Content) ComputePlan(string repoRoot, bool overwrite)
     {
         if (string.IsNullOrWhiteSpace(repoRoot))
             throw new SubcoreException("Repository root path is required.");
@@ -57,17 +78,13 @@ public static class T3PresetGenerator
             var existingJson = exists ? NormalizeLf(File.ReadAllText(targetPath)) : null;
             var changed = !exists || !string.Equals(existingJson, json, StringComparison.Ordinal);
 
-            if (changed)
-            {
-                Directory.CreateDirectory(fullRoot);
-                File.WriteAllText(targetPath, json, Utf8NoBom);
-            }
-
-            return new T3PresetResult(
-                Path: targetPath,
-                Created: !exists,
-                Updated: exists && changed,
-                Changed: changed);
+            return (
+                new T3PresetResult(
+                    Path: targetPath,
+                    Created: !exists,
+                    Updated: exists && changed,
+                    Changed: changed),
+                changed ? json : null);
         }
 
         var raw = File.ReadAllText(targetPath);
@@ -129,14 +146,13 @@ public static class T3PresetGenerator
         var normalizedRaw = NormalizeLf(raw);
         var updated = !string.Equals(normalizedRaw, mergedJson, StringComparison.Ordinal);
 
-        if (updated)
-            File.WriteAllText(targetPath, mergedJson, Utf8NoBom);
-
-        return new T3PresetResult(
-            Path: targetPath,
-            Created: false,
-            Updated: updated,
-            Changed: updated);
+        return (
+            new T3PresetResult(
+                Path: targetPath,
+                Created: false,
+                Updated: updated,
+                Changed: updated),
+            updated ? mergedJson : null);
     }
 
     public static JsonObject BuildPresetObject()

@@ -184,7 +184,7 @@ Verified in `apps/server/dist/src-CAerc8Mi.mjs`:
     },
     {
       "name": "Hot Reload",
-      "command": "subcore deploy --watch",
+      "command": "subcore deploy --watch --hot-reload",
       "icon": "debug"
     }
   ]
