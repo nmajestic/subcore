@@ -71,7 +71,8 @@ public static class T3CodeBundleSync
         string t3BaseDir,
         bool includeAntigravity,
         bool includeClaude,
-        bool includeCodex)
+        bool includeCodex,
+        ModelsConfig? models = null)
     {
         var (syncAntigravity, syncClaude, syncCodex) = ResolveEffectiveProviders(
             host, t3BaseDir, includeAntigravity, includeClaude, includeCodex);
@@ -89,7 +90,7 @@ public static class T3CodeBundleSync
             syncedTargets.Add(skillDir);
         }
 
-        var rulesMd = PluginBundle.RulesAgentsMarkdown();
+        var rulesMd = PluginBundle.RulesAgentsMarkdown(models);
 
         if (syncAntigravity)
         {
@@ -121,7 +122,7 @@ public static class T3CodeBundleSync
             }
 
             var claudeAgentsRoot = Path.Combine(host.Home, ".claude", "agents");
-            foreach (var (fileName, content) in PluginBundle.T3CodeClaudeAgentFiles())
+            foreach (var (fileName, content) in PluginBundle.T3CodeClaudeAgentFiles(models))
             {
                 var agentPath = Path.Combine(claudeAgentsRoot, fileName);
                 if (WriteIfChanged(agentPath, content))
@@ -138,7 +139,7 @@ public static class T3CodeBundleSync
             syncedTargets.Add(codexAgentsMd);
         }
 
-        var portableBundle = BuildManifestBundle(PluginBundle.T3CodePortableBundle(), syncedTargets);
+        var portableBundle = BuildManifestBundle(PluginBundle.T3CodePortableBundle(models), syncedTargets);
         if (SyncLayout(bundleRoot, portableBundle))
             changed = true;
 
@@ -151,7 +152,8 @@ public static class T3CodeBundleSync
         string t3BaseDir,
         bool includeAntigravity,
         bool includeClaude,
-        bool includeCodex)
+        bool includeCodex,
+        ModelsConfig? models = null)
     {
         var manifestPath = Path.Combine(bundleRoot, "manifest.json");
         if (!Directory.Exists(bundleRoot) || !File.Exists(manifestPath))
@@ -183,6 +185,21 @@ public static class T3CodeBundleSync
                     issues.Add(
                         $"T3 Code Subcore bundle version mismatch: found '{version ?? "(null)"}', expected '{SubcoreVersion.Current}'.");
                 }
+
+                var actualFp = root["models_fingerprint"]?.GetValue<string>();
+                if (models is { Enabled: true })
+                {
+                    var expectedFp = ModelRoutingCompiler.ComputeConfigFingerprint(models);
+                    if (!string.Equals(actualFp, expectedFp, StringComparison.Ordinal))
+                    {
+                        issues.Add(
+                            $"T3 Code Subcore bundle model routing mismatch: found '{actualFp ?? "(none)"}', expected '{expectedFp}'.");
+                    }
+                }
+                else if (actualFp is not null)
+                {
+                    issues.Add("T3 Code Subcore bundle has stale model routing configuration (models routing is currently disabled).");
+                }
             }
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
@@ -190,7 +207,7 @@ public static class T3CodeBundleSync
             issues.Add($"Failed to parse '{manifestPath}': {ex.Message}");
         }
 
-        var expectedBundle = PluginBundle.T3CodePortableBundle();
+        var expectedBundle = PluginBundle.T3CodePortableBundle(models);
         foreach (var (rel, content) in expectedBundle.Files)
         {
             if (string.Equals(rel, "manifest.json", StringComparison.Ordinal))
@@ -214,7 +231,7 @@ public static class T3CodeBundleSync
         var portableSkillsRoot = Path.Combine(host.Home, ".agents", "skills");
         CheckSkillLayouts(portableSkillsRoot, standardSkills, "portable", issues);
 
-        var rulesMd = PluginBundle.RulesAgentsMarkdown();
+        var rulesMd = PluginBundle.RulesAgentsMarkdown(models);
 
         if (syncAntigravity)
         {
@@ -232,7 +249,7 @@ public static class T3CodeBundleSync
             CheckSkillLayouts(claudeSkillsRoot, standardSkills, "T3 Claude", issues);
 
             var claudeAgentsRoot = Path.Combine(host.Home, ".claude", "agents");
-            foreach (var (fileName, content) in PluginBundle.T3CodeClaudeAgentFiles())
+            foreach (var (fileName, content) in PluginBundle.T3CodeClaudeAgentFiles(models))
             {
                 var agentPath = Path.Combine(claudeAgentsRoot, fileName);
                 if (!File.Exists(agentPath))
@@ -614,7 +631,7 @@ public static class T3CodeBundleSync
     private static string FormatManagedBlock(string rulesMarkdown) =>
         $"{BeginMarker}\n{rulesMarkdown.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n')}\n{EndMarker}";
 
-    private static bool UpsertManagedBlock(string path, string rulesMarkdown)
+    internal static bool UpsertManagedBlock(string path, string rulesMarkdown)
     {
         var block = FormatManagedBlock(rulesMarkdown);
         if (!File.Exists(path))
@@ -662,7 +679,7 @@ public static class T3CodeBundleSync
         return true;
     }
 
-    private static bool StripManagedBlock(string path)
+    internal static bool StripManagedBlock(string path)
     {
         if (!File.Exists(path))
             return false;

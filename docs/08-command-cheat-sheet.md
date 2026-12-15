@@ -38,7 +38,12 @@ See [Build your first mod](04-your-first-mod.md) for a hands-on walkthrough of s
 | `subcore agents init <mod>` | Generate a compact, repo-aware `AGENTS.md` and AI host shims for a mod or workspace. |
 | `subcore agents sync <mod>` | Refresh managed `AGENTS.md` blocks and host shims while keeping your custom notes intact. |
 | `subcore agents check <mod>` | Verify `AGENTS.md` and host shims are up to date (exits non-zero on drift). |
-| `subcore config` | Display the folders Subcore resolved and where each path came from. |
+| `subcore config` / `subcore config show` | Display resolved paths, active profiles, and model-routing summary (add `--json` for structured output). |
+| `subcore config roles show` | Show effective role-to-model routing, aliases, thinking levels, and per-mod overrides (`--mod <mod>`). |
+| `subcore config roles enable` / `disable` | Turn opt-in role-based model routing on or off (`--mod <mod>`, `--sync`). |
+| `subcore config roles alias [<name>]` | List, define, or `--remove` reusable model aliases (`--provider`, `--model`, `--tier`, `--effort`/`--thinking`). |
+| `subcore config roles set <role>` | Bind a specialist role (`--use`, `--provider`/`--model`/`--tier`, `--effort`/`--thinking`, `--fallback`, `--read-only`, `--mod`, `--sync`). |
+| `subcore config roles reset [<role>\|--all]` | Clear a single role binding or reset all role and alias configuration (`--mod <mod>`, `--sync`). |
 
 ### Checking, building, and packaging
 
@@ -167,7 +172,7 @@ See [Getting started](01-getting-started.md) and [Troubleshooting](09-troublesho
 | Command | What it does |
 | --- | --- |
 | `subcore install` | Register Subcore plugins and MCP servers with detected AI hosts. Add `--print-mcp-json` to print a generic snippet without touching host files. |
-| `subcore doctor` | Check AI host registrations, Subcore paths, Vulkan, `Subcore.Link`, and prerequisites. |
+| `subcore doctor` | Check AI host registrations, Subcore paths, Vulkan, `Subcore.Link`, enabled role-routing providers and fallbacks, host sync drift, and prerequisites. |
 | `subcore update` | Check for (`--check`) or install a newer Subcore release. |
 | `subcore uninstall` | Remove Subcore plugins and MCP registrations from AI hosts (add `--purge` to also delete `config.json`). |
 
@@ -178,7 +183,7 @@ AI assistants interact with Subcore through these 14 MCP tools. See [Working wit
 | Tool | Access | What it does |
 | --- | --- | --- |
 | `subcore_status` | Read-only | Reports Subcore version, resolved paths, active test game status, and background operation progress. |
-| `subcore_config` | Makes changes | Reads or updates Subcore paths and test mod-list profiles. |
+| `subcore_config` | Makes changes | Reads or updates Subcore paths and test mod-list profiles (`action="get"` also returns resolved read-only `models` role routing; `action="set"` keeps `models` read-only for safety). |
 | `subcore_dev` | Makes changes | Runs the core dev loop: build, test, format, check, deploy, launch, stop, modlist inspection, and hot sync. |
 | `subcore_log` | Read-only | Reads test-game errors and warnings (grouped summary, cursor delta, full stack trace by entry ID, or `.rws` save inspection). |
 | `subcore_src` | Read-only | Queries the RimWorld C# symbol graph and decompiled source (`find`, `type`, `callers`, `callees`, `refs`, `overrides`, `subtypes`, `source`). |

@@ -31,6 +31,8 @@ internal static class DoctorCommand
         lines.AddRange(report.Prerequisites.Select(p => FormatLine(p.Name, p.Status, p.Detail, p.Fix)));
         if (report.Link is { } linkItem)
             lines.Add(FormatLine(linkItem.Name, linkItem.Status, linkItem.Detail, linkItem.Fix));
+        if (report.ModelRouting is { Count: > 0 } modelRouting)
+            lines.AddRange(modelRouting.Select(m => FormatLine(m.Name, m.Status, m.Detail, m.Fix)));
         var text = string.Join('\n', lines);
 
         return Reporter.For(args).Finish(
@@ -72,6 +74,13 @@ internal static class DoctorCommand
                     link.Detail,
                     link.Fix,
                 } : null,
+                ModelRouting = (report.ModelRouting ?? []).Select(m => new
+                {
+                    m.Name,
+                    Status = Snake(m.Status),
+                    m.Detail,
+                    m.Fix,
+                }),
             },
             exitCode,
             report.Ok ? null : "One or more doctor checks failed.");

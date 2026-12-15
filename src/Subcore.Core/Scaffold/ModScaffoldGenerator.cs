@@ -65,7 +65,8 @@ public static partial class ModScaffoldGenerator
 
         var agentsResult = AgentsFileGenerator.Init(new AgentsRequest(
             TargetDir: modRoot,
-            Overwrite: true));
+            Overwrite: true,
+            GlobalModels: request.GlobalModels));
         if (agentsResult.Ok)
         {
             createdFiles.Add("AGENTS.md");

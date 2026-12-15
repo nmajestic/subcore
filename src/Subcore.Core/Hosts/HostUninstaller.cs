@@ -48,7 +48,7 @@ public static class HostUninstaller
 
         var openCode = detected.FirstOrDefault(h => h.Kind == HostKind.OpenCode);
         if (openCode is not null)
-            entries.Add(RemoveJsonServerEntry("opencode-mcp", openCode.TargetPath, "mcp"));
+            entries.Add(RemoveOpenCodeEntry(openCode.TargetPath));
 
         var vsCode = detected.FirstOrDefault(h => h.Kind == HostKind.VsCode);
         if (vsCode is not null)
@@ -90,13 +90,39 @@ public static class HostUninstaller
     private static UninstallEntry RemoveCodexEntry(string configPath)
     {
         const string target = "codex-cli-mcp";
+        var codexDir = Path.GetDirectoryName(configPath);
+        var agentsStripped = !string.IsNullOrEmpty(codexDir)
+            && T3CodeBundleSync.StripManagedBlock(Path.Combine(codexDir, "AGENTS.md"));
+
         if (!File.Exists(configPath))
-            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+        {
+            if (agentsStripped
+                && !string.IsNullOrEmpty(codexDir)
+                && Directory.Exists(codexDir)
+                && !Directory.EnumerateFileSystemEntries(codexDir).Any())
+            {
+                Directory.Delete(codexDir);
+            }
+
+            return new UninstallEntry(
+                target,
+                configPath,
+                agentsStripped ? UninstallStatus.Removed : UninstallStatus.NotInstalled,
+                BackupPath: null,
+                Detail: null);
+        }
 
         var existingText = File.ReadAllText(configPath, Utf8NoBom);
         var status = CodexToml.TryRemoveServer(existingText, out var updatedText);
         if (status == TomlRemoveStatus.NotFound)
-            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+        {
+            return new UninstallEntry(
+                target,
+                configPath,
+                agentsStripped ? UninstallStatus.Removed : UninstallStatus.NotInstalled,
+                BackupPath: null,
+                Detail: null);
+        }
 
         if (status == TomlRemoveStatus.Malformed)
         {
@@ -112,6 +138,66 @@ public static class HostUninstaller
         File.Copy(configPath, backupPath);
 
         HostInstaller.WriteAtomic(configPath, updatedText);
+        return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
+    }
+
+    private static UninstallEntry RemoveOpenCodeEntry(string configPath)
+    {
+        const string target = "opencode-mcp";
+        if (!File.Exists(configPath))
+            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+
+        JsonObject root;
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject parsed)
+            {
+                return new UninstallEntry(
+                    target,
+                    configPath,
+                    UninstallStatus.Manual,
+                    BackupPath: null,
+                    $"Fix invalid JSON in {configPath} and remove mcp.subcore manually.");
+            }
+
+            root = parsed;
+        }
+        catch (JsonException)
+        {
+            return new UninstallEntry(
+                target,
+                configPath,
+                UninstallStatus.Manual,
+                BackupPath: null,
+                $"Fix invalid JSON in {configPath} and remove mcp.subcore manually.");
+        }
+
+        var removedMcp = root["mcp"] is JsonObject servers && servers.Remove("subcore");
+        var removedAgents = false;
+        if (root["agent"] is JsonObject agentsObj)
+        {
+            var subcoreKeys = agentsObj
+                .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var key in subcoreKeys)
+            {
+                if (agentsObj.Remove(key))
+                    removedAgents = true;
+            }
+
+            if (agentsObj.Count == 0)
+                root.Remove("agent");
+        }
+
+        if (!removedMcp && !removedAgents)
+            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+
+        var backupPath = HostInstaller.NextBackupPath(configPath);
+        File.Copy(configPath, backupPath);
+
+        HostInstaller.WriteAtomic(configPath, PluginBundle.Serialize(root));
+
         return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
     }
 

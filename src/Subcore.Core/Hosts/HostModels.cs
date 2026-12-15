@@ -148,11 +148,13 @@ public sealed record DoctorReport(
     IReadOnlyList<HostDoctorItem> Hosts,
     IReadOnlyList<DoctorItem> Paths,
     IReadOnlyList<DoctorItem> Prerequisites,
-    DoctorItem? Link = null)
+    DoctorItem? Link = null,
+    IReadOnlyList<DoctorItem>? ModelRouting = null)
 {
     public bool Ok =>
         Hosts.All(h => h.Status != CheckStatus.Fail) &&
         Paths.All(p => p.Status != CheckStatus.Fail) &&
         Prerequisites.All(p => p.Status != CheckStatus.Fail) &&
-        (Link is null || Link.Status != CheckStatus.Fail);
+        (Link is null || Link.Status != CheckStatus.Fail) &&
+        (ModelRouting is null || ModelRouting.All(m => m.Status != CheckStatus.Fail));
 }

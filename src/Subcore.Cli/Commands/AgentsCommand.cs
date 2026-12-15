@@ -38,7 +38,8 @@ public static class AgentsCommand
             var overwrite = args.GetValue(overwriteOpt);
             var t3 = args.GetValue(t3Opt);
             var targetDir = Path.GetFullPath(args.GetValue(modArg) ?? ".");
-            var ignore = workspace ? GlobalOptions.Config().IgnoreProjects : null;
+            var config = GlobalOptions.Config();
+            var ignore = workspace ? config.IgnoreProjects : null;
 
             var result = AgentsFileGenerator.Init(new AgentsRequest(
                 TargetDir: targetDir,
@@ -47,7 +48,8 @@ public static class AgentsCommand
                 Workspace: workspace,
                 Overwrite: overwrite,
                 IgnoreProjects: ignore,
-                T3: t3));
+                T3: t3,
+                GlobalModels: config.Models));
 
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
@@ -97,7 +99,8 @@ public static class AgentsCommand
                     shims,
                     includeWorkspace: workspace,
                     overwrite: overwrite,
-                    t3: t3);
+                    t3: t3,
+                    globalModels: config.Models);
 
                 var exitCode = allResult.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
@@ -115,7 +118,8 @@ public static class AgentsCommand
                 Workspace: workspace,
                 Overwrite: overwrite,
                 IgnoreProjects: workspace ? config.IgnoreProjects : null,
-                T3: t3));
+                T3: t3,
+                GlobalModels: config.Models));
 
             var singleExitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
@@ -159,7 +163,8 @@ public static class AgentsCommand
                     config.IgnoreProjects,
                     mode,
                     shims,
-                    includeWorkspace: workspace);
+                    includeWorkspace: workspace,
+                    globalModels: config.Models);
 
                 var exitCode = allResult.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
@@ -175,7 +180,8 @@ public static class AgentsCommand
                 Mode: mode,
                 Shims: shims,
                 Workspace: workspace,
-                IgnoreProjects: workspace ? config.IgnoreProjects : null));
+                IgnoreProjects: workspace ? config.IgnoreProjects : null,
+                GlobalModels: config.Models));
 
             var singleExitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(

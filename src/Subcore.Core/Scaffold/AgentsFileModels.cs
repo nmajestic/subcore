@@ -1,3 +1,5 @@
+using Subcore.Core.Configuration;
+
 namespace Subcore.Core.Scaffold;
 
 public enum AgentsToolMode
@@ -37,7 +39,8 @@ public sealed record AgentsRequest(
     bool Workspace = false,
     bool Overwrite = false,
     IReadOnlyList<string>? IgnoreProjects = null,
-    bool T3 = false);
+    bool T3 = false,
+    ModelsConfig? GlobalModels = null);
 
 public sealed record AgentsShimResult(
     AgentsHostShim Shim,
@@ -65,7 +68,8 @@ public sealed record ModRepoProfile(
     bool HasTests,
     bool HasSubcoreJson,
     string? DocsSlug,
-    string? TestProfile);
+    string? TestProfile,
+    ModModelsConfig? ModModels = null);
 
 public sealed record WorkspaceProfile(
     string Root,

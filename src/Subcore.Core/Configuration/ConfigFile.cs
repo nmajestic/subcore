@@ -5,6 +5,11 @@ using System.Text.Json.Serialization;
 
 namespace Subcore.Core.Configuration;
 
+internal interface IValidatableConfig
+{
+    void Validate(string? path = null);
+}
+
 internal static class ConfigFile
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -30,18 +35,27 @@ internal static class ConfigFile
         if (!File.Exists(path))
             return new T();
 
+        T loaded;
         try
         {
-            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? new T();
+            loaded = JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? new T();
         }
         catch (JsonException e)
         {
             throw new SubcoreException($"The config file {path} is not valid: {e.Message}");
         }
+
+        if (loaded is IValidatableConfig validatable)
+            validatable.Validate(path);
+
+        return loaded;
     }
 
     public static void Save<T>(string path, T value)
     {
+        if (value is IValidatableConfig validatable)
+            validatable.Validate(path);
+
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);

@@ -70,6 +70,8 @@ Run `subcore install` any time you add a new editor or assistant, then restart i
 - **OpenCode**
 - **VS Code**
 
+Subcore ships **25 RimWorld 1.7 skills** (including `textures`) and **11 specialist subagents**. You can also enable opt-in **role-based model routing** with per-role thinking levels (`subcore config roles`) to assign different models and effort levels to planning, implementation, texture art, and review across supported AI hosts.
+
 See [Getting started](docs/01-getting-started.md) for what each host installs, and [Working with AI assistants](docs/03-working-with-ai-assistants.md) for copy-paste prompts, skills, specialist helpers, and `AGENTS.md` setup.
 
 ## Where to go next

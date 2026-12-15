@@ -1,3 +1,5 @@
+using Subcore.Core.Configuration;
+
 namespace Subcore.Core.Scaffold;
 
 public enum ModTemplateKind
@@ -18,7 +20,8 @@ public sealed record ModScaffoldRequest(
     string HarmonyRefVersion = "3.0.0-rc.11",
     bool InitGit = true,
     bool Overwrite = false,
-    bool T3 = false);
+    bool T3 = false,
+    ModelsConfig? GlobalModels = null);
 
 public sealed record ModScaffoldResult(
     bool Ok,

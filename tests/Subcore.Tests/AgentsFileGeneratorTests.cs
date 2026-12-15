@@ -106,7 +106,6 @@ public class AgentsFileGeneratorTests
             Assert.That(content, Does.Not.Contain("subcore_harmony"));
             Assert.That(content, Does.Not.Contain("subcore harmony"));
             Assert.That(content, Does.Not.Contain("0Harmony"));
-            Assert.That(content, Does.Not.Contain("reviewer"));
         }
     }
 

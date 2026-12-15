@@ -5,6 +5,20 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-15
+
+Opt-in role-based model routing with per-role thinking levels, 4 new specialist roles (`architect`, `implementer`, `designer`, `artist`) + broadened `reviewer`, lazy-loaded RimWorld 1.7 `textures` skill, `subcore config roles` CLI, read-only `subcore_config` MCP inspection, and `subcore doctor` provider/fallback/sync-drift diagnostics.
+
+### Added
+
+- **Opt-In Role Routing & Per-Role Thinking Levels (`ENG-1032`):** Added opt-in `models` schema (`enabled`, `aliases`, `roles`, `fallback`, per-role `effort` thinking levels including shared-alias overrides, `read_only` enforcement on `architect`, built-in 11-role registry, and per-mod `subcore.json` overrides with `mod > global > inherit` deterministic resolution).
+- **11-Role Specialist Roster (`ENG-1033`):** Added 4 new specialist subagents (`architect` read-only, `implementer`, `designer`, `artist`), broadened `reviewer`, and updated the managed `AGENTS.md` 11-role roster.
+- **Multi-Host Role Compilation (`ENG-1034`):** Compiled configured role routing in `subcore install` and `subcore agents sync` across Claude Code/Desktop (`model:` frontmatter), T3 Code (`delegate_task` Role Routing tables with `thought_level`/`effort` mapping), Antigravity, OpenCode (`agent.subcore-*`), Codex CLI, and repo `AGENTS.md` with off-by-default zero-overhead parity.
+- **Scriptable `subcore config roles` CLI & Read-Only MCP Inspection (`ENG-1035`):** Added `subcore config show` and `subcore config roles show|enable|disable|set|alias|reset` (`--thinking`/`--effort`, `--mod`, `--sync`, `--json`) alongside read-only `models` inspection in `subcore_config(action="get")` with zero MCP schema growth.
+- **RimWorld 1.7 `textures` Skill (`ENG-1036`):** Added the lazy-loaded RimWorld 1.7 `textures` skill and `references/rimworld-textures.md` guide synced across Claude Code, Antigravity, and T3 Code.
+- **Provider, Fallback & Sync-Drift Diagnostics (`ENG-1037`):** Extended `subcore doctor` with provider availability (`HostDetector` + T3 Code `providerInstances`), fallback warnings, and host/repo sync-drift checks.
+- **Docs, Starter Recipes & `v1.6.0` Token-Budget Audit (`ENG-1038`):** Updated documentation, added AI plan-combo starter recipes (`docs/07-configuration-and-safety.md`), bumped version to `1.6.0`, and verified the token-budget CI audit (`14` MCP tools, `ListToolsAsync < 14,500 B`, `ServerInstructions < 1,400 B`, `AGENTS.md < 3,200 B`).
+
 ## [1.5.0] - 2026-12-15
 
 Public release consolidating milestones `v1.1.0` through `v1.3.0` (Windows `x64`, T3 Code support, live C# hot reload, live inspector/eval/trace, TPS/method profiling, `.rws` save forensics, Roslyn semantic lint + `--fix`, cross-mod compatibility matrices, and `AGENTS.md` management) alongside a complete, human-friendly documentation rebuild for `docs.nmajestic.com`.
