@@ -75,10 +75,10 @@ public class T3CodeBundleTests
             Assert.That(withoutMcp.Files.ContainsKey("rules/AGENTS.md"), Is.True);
             Assert.That(
                 withoutMcp.Files.Keys.Count(k => k.StartsWith("skills/", StringComparison.Ordinal) && k.EndsWith("/SKILL.md", StringComparison.Ordinal)),
-                Is.EqualTo(24));
+                Is.EqualTo(25));
             Assert.That(
                 withoutMcp.Files.Keys.Count(k => k.StartsWith("agents/", StringComparison.Ordinal) && k.EndsWith(".md", StringComparison.Ordinal)),
-                Is.EqualTo(7));
+                Is.EqualTo(11));
             Assert.That(
                 withoutMcp.Files.Keys,
                 Is.EquivalentTo(withMcp.Files.Keys.Where(k => k != ".mcp.json")));
@@ -95,11 +95,13 @@ public class T3CodeBundleTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(agSkills.Count, Is.EqualTo(24));
-            Assert.That(ccSkills.Count, Is.EqualTo(24));
-            Assert.That(claudeAgents.Count, Is.EqualTo(7));
+            Assert.That(agSkills.Count, Is.EqualTo(25));
+            Assert.That(ccSkills.Count, Is.EqualTo(25));
+            Assert.That(claudeAgents.Count, Is.EqualTo(11));
 
             Assert.That(agSkills.ContainsKey("subcore-test"), Is.True);
+            Assert.That(agSkills.ContainsKey("subcore-textures"), Is.True);
+            Assert.That(agSkills["subcore-textures"].Files.ContainsKey("references/rimworld-textures.md"), Is.True);
             Assert.That(agSkills["subcore-test"].Files["SKILL.md"], Does.StartWith("---\nname: subcore-test\n"));
             Assert.That(ccSkills["subcore-test"].Files["SKILL.md"], Does.StartWith("---\nname: subcore-test\n"));
 
@@ -110,7 +112,7 @@ public class T3CodeBundleTests
             Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/transpilers-and-perf.md"), Is.True);
             Assert.That(
                 portable.Files.Keys.Count(k => k.Contains("/references/", StringComparison.Ordinal)),
-                Is.EqualTo(12));
+                Is.EqualTo(13));
 
             foreach (var (fileName, content) in claudeAgents)
             {
@@ -142,8 +144,8 @@ public class T3CodeBundleTests
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(_bundleRoot, "manifest.json")))!.AsObject();
         Assert.That(manifest["name"]?.GetValue<string>(), Is.EqualTo("subcore"));
         Assert.That(manifest["version"]?.GetValue<string>(), Is.EqualTo(SubcoreVersion.Current));
-        Assert.That(manifest["skills"]!.AsArray().Count, Is.EqualTo(24));
-        Assert.That(manifest["agents"]!.AsArray().Count, Is.EqualTo(7));
+        Assert.That(manifest["skills"]!.AsArray().Count, Is.EqualTo(25));
+        Assert.That(manifest["agents"]!.AsArray().Count, Is.EqualTo(11));
         Assert.That(manifest["managed_targets"]!.AsArray().Count, Is.GreaterThan(0));
 
         Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore-loop", "SKILL.md")), Is.True);
@@ -153,7 +155,9 @@ public class T3CodeBundleTests
         Assert.That(File.Exists(Path.Combine(_home, ".gemini", "AGENTS.md")), Is.True);
 
         Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-source", "SKILL.md")), Is.True);
+        Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-textures", "SKILL.md")), Is.True);
         Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.True);
+        Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-architect.md")), Is.True);
 
         Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
 

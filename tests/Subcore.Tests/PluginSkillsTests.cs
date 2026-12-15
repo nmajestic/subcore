@@ -13,7 +13,7 @@ public class PluginSkillsTests
 {
     private static readonly string[] AgentOnlySkills =
     [
-        "loop", "source", "defs", "patches", "harmony", "live", "ui", "rendering",
+        "loop", "source", "defs", "patches", "harmony", "live", "ui", "rendering", "textures",
         "storyteller", "world", "quests", "comps", "jobs", "localization", "saving", "performance",
     ];
 
@@ -31,12 +31,12 @@ public class PluginSkillsTests
 
     private static readonly string[] ReadOnlyAgents =
     [
-        "navigator", "researcher", "reviewer", "triager", "publisher",
+        "architect", "navigator", "researcher", "reviewer", "triager", "publisher",
     ];
 
     private static readonly string[] MutatingAgents =
     [
-        "runner", "migrator",
+        "implementer", "designer", "artist", "runner", "migrator",
     ];
 
     private static readonly string[] AllAgents = [.. ReadOnlyAgents, .. MutatingAgents];
@@ -54,6 +54,7 @@ public class PluginSkillsTests
         "skills/source/references/rimworld-entrypoints.md",
         "skills/storyteller/references/storyteller-comps.md",
         "skills/tutorial/references/first-mod-walkthrough.md",
+        "skills/textures/references/rimworld-textures.md",
         "skills/ui/references/ui-patterns.md",
     ];
 
@@ -78,7 +79,7 @@ public class PluginSkillsTests
     public void TearDown() => Directory.Delete(_root, recursive: true);
 
     [Test]
-    public void Antigravity_and_claude_code_bundles_include_all_24_skills_references_and_7_agents()
+    public void Antigravity_and_claude_code_bundles_include_all_25_skills_references_and_11_agents()
     {
         var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
         var ag = PluginBundle.Antigravity(mcp);
@@ -100,8 +101,8 @@ public class PluginSkillsTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(AllSkills.Length, Is.EqualTo(24));
-            Assert.That(AllAgents.Length, Is.EqualTo(7));
+            Assert.That(AllSkills.Length, Is.EqualTo(25));
+            Assert.That(AllAgents.Length, Is.EqualTo(11));
             Assert.That(AllSkills.Intersect(AllAgents, StringComparer.Ordinal), Is.Empty);
 
             foreach (var name in AllSkills.Concat(AllAgents))
@@ -235,6 +236,7 @@ public class PluginSkillsTests
             Assert.That(agentsMd, Does.Contain("`defs` skill (`subcore_def`)"));
             Assert.That(agentsMd, Does.Contain("`patches` skill (`subcore_verify`)"));
             Assert.That(agentsMd, Does.Contain("`harmony` skill (`subcore_harmony`)"));
+            Assert.That(agentsMd, Does.Contain("`textures`"));
             foreach (var cmd in new[] { "/test", "/scenario", "/new", "/adopt", "/docs", "/migrate", "/publish", "/tutorial" })
                 Assert.That(agentsMd, Does.Contain(cmd));
             foreach (var agent in AllAgents)

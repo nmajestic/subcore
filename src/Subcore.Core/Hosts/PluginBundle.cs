@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
@@ -80,6 +81,11 @@ public static class PluginBundle
             "Use when working with RimWorld 1.7 Waylith and Vulkan rendering, PawnRenderNode, Graphic subclasses, shaders, materials, or visual render captures.",
             SkillMode.AgentOnly,
             ["waylith-rendering.md"]),
+        new(
+            "textures",
+            "Use when authoring RimWorld 1.7 item, building, or apparel sprites under Textures/, directional sheets (_north/_south/_east/_west), _m.png color masks, Preview.png, or checking textures via subcore_capture.",
+            SkillMode.AgentOnly,
+            ["rimworld-textures.md"]),
         new(
             "storyteller",
             "Use when creating or tuning RimWorld 1.7 StorytellerDef, StorytellerCompProperties, IncidentDef, IncidentWorker, threat points, or colony event pacing.",
@@ -166,6 +172,28 @@ public static class PluginBundle
     private static readonly AgentSpec[] Agents =
     [
         new(
+            "architect",
+            "Strictly read-only RimWorld 1.7 system architect. Use for architecture, design, task breakdown, and trade-offs without writing production code.",
+            ["subcore_src", "subcore_def", "subcore_harmony", "subcore_diff"]),
+        new(
+            "implementer",
+            "Scoped RimWorld 1.7 mod implementer. Use to implement C#, Harmony 3.0 patches, and XML defs/patches with preflight verification.",
+            ["subcore_dev", "subcore_src", "subcore_def", "subcore_harmony", "subcore_verify", "subcore_log", "subcore_status"],
+            ["Read", "Write", "Edit", "Bash"],
+            ReadOnly: false),
+        new(
+            "designer",
+            "UI/UX and documentation designer for RimWorld 1.7 IMGUI windows, Starlight mod docs, custom web pages, and Workshop presentation.",
+            ["subcore_src", "subcore_def", "subcore_link_read", "subcore_capture", "subcore_verify", "subcore_project"],
+            ["Read", "Write", "Edit"],
+            ReadOnly: false),
+        new(
+            "artist",
+            "RimWorld 1.7 2D art and texture specialist. Use for Textures/ sprites, directional sheets, _m.png color masks, and Preview.png QA.",
+            ["subcore_def", "subcore_capture", "subcore_verify", "subcore_log"],
+            ["Read", "Write", "Edit"],
+            ReadOnly: false),
+        new(
             "navigator",
             "Read-only RimWorld 1.7 C# codebase navigator. Use to answer how vanilla implements a mechanic, trace callers/overrides, or inspect target IL.",
             ["subcore_src", "subcore_harmony"]),
@@ -175,8 +203,8 @@ public static class PluginBundle
             ["subcore_def", "subcore_src"]),
         new(
             "reviewer",
-            "Read-only RimWorld 1.7 Harmony 3.0 patch and cross-mod conflict reviewer. Use to audit Harmony patches, transpilers, and installed mod conflicts.",
-            ["subcore_harmony", "subcore_src", "subcore_link_read"]),
+            "Read-only RimWorld 1.7 C#, XML, Harmony 3.0, and cross-mod conflict reviewer. Use to audit code quality, regressions, patches, transpilers, and mod conflicts.",
+            ["subcore_harmony", "subcore_src", "subcore_def", "subcore_verify", "subcore_link_read"]),
         new(
             "triager",
             "Read-only RimWorld 1.7 test, log, and live crash triager. Use to pinpoint root causes and failing symbols from failed runs, logs, or live status.",
@@ -199,8 +227,9 @@ public static class PluginBundle
             ["subcore_verify"]),
     ];
 
-    public static PluginLayout Antigravity(McpServerCommand mcp)
+    public static PluginLayout Antigravity(McpServerCommand mcp, ModelsConfig? models = null)
     {
+        var resolved = models is { Enabled: true } ? ModelRoutingCompiler.Resolve(models) : null;
         var manifest = Serialize(new JsonObject
         {
             ["$schema"] = "https://antigravity.google/schemas/v1/plugin.json",
@@ -223,16 +252,17 @@ public static class PluginBundle
         {
             ["plugin.json"] = manifest,
             ["mcp_config.json"] = mcpConfig,
-            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+            ["rules/AGENTS.md"] = RulesAgentsMarkdown(models),
         };
 
-        AddSkillsAndAgents(files, isAntigravity: true);
+        AddSkillsAndAgents(files, isAntigravity: true, resolved);
 
         return new PluginLayout(files, []);
     }
 
-    public static PluginLayout ClaudeCode(McpServerCommand mcp, bool includeMcpConfig = true)
+    public static PluginLayout ClaudeCode(McpServerCommand mcp, bool includeMcpConfig = true, ModelsConfig? models = null)
     {
+        var resolved = models is { Enabled: true } ? ModelRoutingCompiler.Resolve(models) : null;
         var manifest = Serialize(new JsonObject
         {
             ["$schema"] = "https://anthropic.com/claude-code/plugin.schema.json",
@@ -248,7 +278,7 @@ public static class PluginBundle
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [".claude-plugin/plugin.json"] = manifest,
-            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+            ["rules/AGENTS.md"] = RulesAgentsMarkdown(models),
         };
 
         if (includeMcpConfig)
@@ -262,30 +292,47 @@ public static class PluginBundle
             });
         }
 
-        AddSkillsAndAgents(files, isAntigravity: false);
+        AddSkillsAndAgents(files, isAntigravity: false, resolved);
 
         return new PluginLayout(files, []);
     }
 
-    public static string RulesAgentsMarkdown() => ReadResource("Subcore.Plugin.rules.AGENTS.md");
-
-    public static PluginLayout T3CodePortableBundle()
+    public static string RulesAgentsMarkdown(ModelsConfig? models = null)
     {
-        var manifest = Serialize(new JsonObject
+        var baseRules = ReadResource("Subcore.Plugin.rules.AGENTS.md");
+        if (models is not { Enabled: true })
+            return baseRules;
+
+        var resolved = ModelRoutingCompiler.Resolve(models);
+        var maxSectionBytes = Math.Max(0, ModelRoutingCompiler.MaxManagedBlockBytes - Utf8NoBom.GetByteCount(baseRules) - 45);
+        var routingSection = ModelRoutingCompiler.RenderT3RoleRoutingSection(resolved, maxSectionBytes);
+        if (string.IsNullOrEmpty(routingSection))
+            return baseRules;
+
+        return baseRules.TrimEnd('\n') + "\n" + routingSection;
+    }
+
+    public static PluginLayout T3CodePortableBundle(ModelsConfig? models = null)
+    {
+        var resolved = models is { Enabled: true } ? ModelRoutingCompiler.Resolve(models) : null;
+        var manifestObj = new JsonObject
         {
             ["name"] = "subcore",
             ["version"] = SubcoreVersion.Current,
             ["skills"] = new JsonArray(Skills.Select(s => JsonValue.Create(s.Name)).ToArray<JsonNode?>()),
             ["agents"] = new JsonArray(Agents.Select(a => JsonValue.Create(a.Name)).ToArray<JsonNode?>()),
-        });
+        };
+
+        if (models is { Enabled: true })
+            manifestObj["models_fingerprint"] = ModelRoutingCompiler.ComputeConfigFingerprint(models);
 
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["manifest.json"] = manifest,
-            ["rules/AGENTS.md"] = RulesAgentsMarkdown(),
+            ["manifest.json"] = Serialize(manifestObj),
+            ["rules/AGENTS.md"] = RulesAgentsMarkdown(models),
         };
 
-        AddSkillsAndAgents(files, isAntigravity: false);
+        AddSkillsAndAgents(files, isAntigravity: false, resolved);
 
         return new PluginLayout(files, []);
     }
@@ -313,18 +360,99 @@ public static class PluginBundle
         return layouts;
     }
 
-    public static IReadOnlyDictionary<string, string> T3CodeClaudeAgentFiles()
+    public static IReadOnlyDictionary<string, string> T3CodeClaudeAgentFiles(ModelsConfig? models = null)
     {
+        var resolved = models is { Enabled: true } ? ModelRoutingCompiler.Resolve(models) : null;
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var agent in Agents)
         {
             var named = $"subcore-{agent.Name}";
-            var frontmatter = BuildT3ClaudeAgentFrontmatter(agent, named);
+            var resolvedRole = resolved?.GetRole(agent.Name);
+            var frontmatter = BuildT3ClaudeAgentFrontmatter(agent, named, resolvedRole);
             var body = ReadResource($"Subcore.Plugin.agents.{agent.Name}.body.md");
             files[$"{named}.md"] = BuildSkill(frontmatter, body);
         }
 
         return files;
+    }
+
+    public static JsonObject? BuildOpenCodeAgentsNode(ModelsConfig? models)
+    {
+        if (models is not { Enabled: true })
+            return null;
+
+        var resolved = ModelRoutingCompiler.Resolve(models);
+        var agentsObj = new JsonObject();
+        foreach (var role in resolved.Roles)
+        {
+            if (role.Source == RoleBindingSource.Inherit)
+                continue;
+
+            var openCodeModel = ModelRoutingCompiler.ResolveOpenCodeModel(role);
+            if (openCodeModel is null)
+                continue;
+
+            var builtInSpec = Agents.FirstOrDefault(a => string.Equals(a.Name, role.Role, StringComparison.Ordinal));
+            var description = builtInSpec?.Description ?? $"Subcore custom role '{role.Role}'.";
+            agentsObj[$"subcore-{role.Role}"] = new JsonObject
+            {
+                ["model"] = openCodeModel,
+                ["description"] = description,
+            };
+        }
+
+        return agentsObj.Count > 0 ? agentsObj : null;
+    }
+
+    public static bool OpenCodeMatchesRouting(string configPath, ModelsConfig? models)
+    {
+        if (!File.Exists(configPath))
+            return false;
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject root)
+                return false;
+
+            var expected = BuildOpenCodeAgentsNode(models);
+            var existingAgentNode = root["agent"];
+            if (expected is null)
+            {
+                if (existingAgentNode is null)
+                    return true;
+                if (existingAgentNode is not JsonObject existingObj)
+                    return false;
+                return !existingObj.Any(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal));
+            }
+
+            if (existingAgentNode is not JsonObject existingAgents)
+                return false;
+
+            var existingSubcoreKeys = existingAgents
+                .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal))
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+
+            if (existingSubcoreKeys.Count != expected.Count)
+                return false;
+
+            foreach (var (key, expectedVal) in expected)
+            {
+                if (!existingSubcoreKeys.TryGetValue(key, out var actualVal) || actualVal is null)
+                    return false;
+                if (!JsonNode.DeepEquals(actualVal, expectedVal))
+                    return false;
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     public static string GenericMcpJson(McpServerCommand mcp) => Serialize(new JsonObject
@@ -635,7 +763,7 @@ public static class PluginBundle
 
     internal static string Serialize(JsonNode node) => node.ToJsonString(WriteJson).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
 
-    private static void AddSkillsAndAgents(Dictionary<string, string> files, bool isAntigravity)
+    private static void AddSkillsAndAgents(Dictionary<string, string> files, bool isAntigravity, ResolvedModelsConfig? resolved = null)
     {
         foreach (var skill in Skills)
         {
@@ -659,7 +787,8 @@ public static class PluginBundle
 
         foreach (var agent in Agents)
         {
-            var frontmatter = BuildAgentFrontmatter(agent, isAntigravity);
+            var resolvedRole = resolved?.GetRole(agent.Name);
+            var frontmatter = BuildAgentFrontmatter(agent, isAntigravity, resolvedRole);
             var body = ReadResource($"Subcore.Plugin.agents.{agent.Name}.body.md");
             files[$"agents/{agent.Name}.md"] = BuildSkill(frontmatter, body);
         }
@@ -706,7 +835,7 @@ public static class PluginBundle
         return sb.ToString();
     }
 
-    private static string BuildT3ClaudeAgentFrontmatter(AgentSpec agent, string named)
+    private static string BuildT3ClaudeAgentFrontmatter(AgentSpec agent, string named, ResolvedRoleBinding? resolvedRole = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("---");
@@ -714,12 +843,17 @@ public static class PluginBundle
         sb.AppendLine("description: >-");
         sb.Append("  ").AppendLine(agent.Description);
 
+        var claudeModel = resolvedRole is not null ? ModelRoutingCompiler.ResolveClaudeModel(resolvedRole) : null;
+        if (claudeModel is not null)
+            sb.Append("model: ").AppendLine(claudeModel);
+
         var claudeTools = agent.McpTools.Select(t => $"mcp__subcore__{t}");
         if (agent.ClaudeFileTools is { Length: > 0 })
             claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
 
         sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
-        if (agent.ReadOnly)
+        var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
+        if (effectiveReadOnly)
         {
             sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
             sb.AppendLine("permissionMode: plan");
@@ -729,7 +863,7 @@ public static class PluginBundle
         return sb.ToString();
     }
 
-    private static string BuildAgentFrontmatter(AgentSpec agent, bool isAntigravity)
+    private static string BuildAgentFrontmatter(AgentSpec agent, bool isAntigravity, ResolvedRoleBinding? resolvedRole = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("---");
@@ -741,12 +875,20 @@ public static class PluginBundle
         {
             sb.AppendLine("subagent: true");
             sb.AppendLine("mainAgent: false");
+            var agModel = resolvedRole is not null ? ModelRoutingCompiler.ResolveAntigravityModel(resolvedRole) : null;
+            if (agModel is not null)
+                sb.Append("model: ").AppendLine(agModel);
+
             sb.AppendLine("tools:");
             foreach (var tool in agent.McpTools)
                 sb.Append("  - ").AppendLine(tool);
         }
         else
         {
+            var claudeModel = resolvedRole is not null ? ModelRoutingCompiler.ResolveClaudeModel(resolvedRole) : null;
+            if (claudeModel is not null)
+                sb.Append("model: ").AppendLine(claudeModel);
+
             var claudeTools = agent.McpTools.SelectMany(t => new[]
             {
                 $"mcp__subcore__{t}",
@@ -756,7 +898,8 @@ public static class PluginBundle
                 claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
 
             sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
-            if (agent.ReadOnly)
+            var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
+            if (effectiveReadOnly)
             {
                 sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
                 sb.AppendLine("permissionMode: plan");

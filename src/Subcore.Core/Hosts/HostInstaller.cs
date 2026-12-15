@@ -42,7 +42,7 @@ public static class HostInstaller
             {
                 case HostKind.ClaudeCode:
                     {
-                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
+                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp, models: config.Models));
                         results.Add(new HostInstallResult(
                             item.Kind,
                             item.Id,
@@ -61,7 +61,7 @@ public static class HostInstaller
                 case HostKind.AntigravityApp:
                 case HostKind.AntigravityCli:
                     {
-                        var status = SyncCached(synced, item.TargetPath, PluginBundle.Antigravity(mcp));
+                        var status = SyncCached(synced, item.TargetPath, PluginBundle.Antigravity(mcp, models: config.Models));
                         results.Add(new HostInstallResult(
                             item.Kind,
                             item.Id,
@@ -77,7 +77,7 @@ public static class HostInstaller
 
                 case HostKind.ClaudeDesktop:
                     {
-                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
+                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp, models: config.Models));
                         results.Add(InstallJsonConfigHost(
                             item,
                             mcp,
@@ -91,7 +91,7 @@ public static class HostInstaller
 
                 case HostKind.CodexCli:
                     {
-                        results.Add(InstallCodexCli(item, mcp));
+                        results.Add(InstallCodexCli(item, mcp, config.Models));
                         break;
                     }
 
@@ -108,12 +108,7 @@ public static class HostInstaller
 
                 case HostKind.OpenCode:
                     {
-                        results.Add(InstallJsonConfigHost(
-                            item,
-                            mcp,
-                            containerKey: "mcp",
-                            PluginBundle.OpenCodeHasServer,
-                            PluginBundle.CreateOpenCodeServerNode));
+                        results.Add(InstallOpenCode(item, mcp, config.Models));
                         break;
                     }
 
@@ -146,7 +141,8 @@ public static class HostInstaller
                                 t3BaseDir,
                                 agProvider,
                                 claudeProvider,
-                                codexProvider);
+                                codexProvider,
+                                config.Models);
                             if (bundleResult.Changed)
                                 bundleStatus = InstallStatus.Installed;
                         }
@@ -181,14 +177,94 @@ public static class HostInstaller
         return status;
     }
 
-    private static HostInstallResult InstallCodexCli(DetectedHost host, McpServerCommand mcp)
+    private static HostInstallResult InstallCodexCli(DetectedHost host, McpServerCommand mcp, ModelsConfig? models)
     {
         var configPath = host.TargetPath;
+        string? existingText = null;
+        var tomlUpToDate = false;
+        if (File.Exists(configPath))
+        {
+            existingText = File.ReadAllText(configPath, Utf8NoBom);
+            tomlUpToDate = CodexToml.HasServer(configPath, mcp);
+        }
+
+        string? backupPath = null;
+        if (!tomlUpToDate)
+        {
+            if (!CodexToml.TryUpsertServer(existingText, mcp, out var updatedText))
+            {
+                return new HostInstallResult(
+                    host.Kind,
+                    host.Id,
+                    host.DisplayName,
+                    Found: true,
+                    host.InstallMethod,
+                    InstallStatus.Manual,
+                    configPath,
+                    BackupPath: null,
+                    $"Fix invalid TOML in {configPath}, then add [mcp_servers.subcore] pointing to {mcp.Command}.");
+            }
+
+            if (existingText is not null)
+            {
+                backupPath = NextBackupPath(configPath);
+                File.Copy(configPath, backupPath);
+            }
+
+            WriteAtomic(configPath, updatedText);
+        }
+
+        var agentsChanged = false;
+        if (models is { Enabled: true })
+        {
+            var codexDir = Path.GetDirectoryName(configPath);
+            if (!string.IsNullOrEmpty(codexDir))
+            {
+                var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
+                agentsChanged = T3CodeBundleSync.UpsertManagedBlock(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
+            }
+        }
+
+        var status = tomlUpToDate && !agentsChanged
+            ? InstallStatus.UpToDate
+            : InstallStatus.Installed;
+
+        return new HostInstallResult(
+            host.Kind,
+            host.Id,
+            host.DisplayName,
+            Found: true,
+            host.InstallMethod,
+            status,
+            configPath,
+            backupPath,
+            Detail: null);
+    }
+
+    private static HostInstallResult InstallOpenCode(DetectedHost host, McpServerCommand mcp, ModelsConfig? models)
+    {
+        var configPath = host.TargetPath;
+        const string containerKey = "mcp";
+
+        JsonObject root;
         string? existingText = null;
         if (File.Exists(configPath))
         {
             existingText = File.ReadAllText(configPath, Utf8NoBom);
-            if (CodexToml.HasServer(configPath, mcp))
+            try
+            {
+                if (JsonNode.Parse(existingText) is not JsonObject parsed)
+                    return ManualJsonHost(host, mcp, containerKey);
+
+                root = parsed;
+            }
+            catch (JsonException)
+            {
+                return ManualJsonHost(host, mcp, containerKey);
+            }
+
+            if (PluginBundle.OpenCodeHasServer(configPath, mcp)
+                && PluginBundle.OpenCodeMatchesRouting(configPath, models))
             {
                 return new HostInstallResult(
                     host.Kind,
@@ -202,19 +278,69 @@ public static class HostInstaller
                     Detail: null);
             }
         }
-
-        if (!CodexToml.TryUpsertServer(existingText, mcp, out var updatedText))
+        else
         {
-            return new HostInstallResult(
-                host.Kind,
-                host.Id,
-                host.DisplayName,
-                Found: true,
-                host.InstallMethod,
-                InstallStatus.Manual,
-                configPath,
-                BackupPath: null,
-                $"Fix invalid TOML in {configPath}, then add [mcp_servers.subcore] pointing to {mcp.Command}.");
+            root = new JsonObject();
+        }
+
+        JsonObject servers;
+        if (root[containerKey] is null)
+        {
+            servers = new JsonObject();
+            root[containerKey] = servers;
+        }
+        else if (root[containerKey] is JsonObject existingServers)
+        {
+            servers = existingServers;
+        }
+        else
+        {
+            return ManualJsonHost(host, mcp, containerKey);
+        }
+
+        servers["subcore"] = PluginBundle.CreateOpenCodeServerNode(mcp);
+
+        var expectedAgents = PluginBundle.BuildOpenCodeAgentsNode(models);
+        if (expectedAgents is null)
+        {
+            if (root["agent"] is JsonObject existingAgents)
+            {
+                var toRemove = existingAgents
+                    .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal))
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in toRemove)
+                    existingAgents.Remove(key);
+                if (existingAgents.Count == 0)
+                    root.Remove("agent");
+            }
+        }
+        else
+        {
+            JsonObject agentObj;
+            if (root["agent"] is null)
+            {
+                agentObj = new JsonObject();
+                root["agent"] = agentObj;
+            }
+            else if (root["agent"] is JsonObject existingAgents)
+            {
+                agentObj = existingAgents;
+            }
+            else
+            {
+                return ManualJsonHost(host, mcp, containerKey);
+            }
+
+            var staleKeys = agentObj
+                .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal) && !expectedAgents.ContainsKey(kv.Key))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var key in staleKeys)
+                agentObj.Remove(key);
+
+            foreach (var (key, val) in expectedAgents)
+                agentObj[key] = val!.DeepClone();
         }
 
         string? backupPath = null;
@@ -224,7 +350,7 @@ public static class HostInstaller
             File.Copy(configPath, backupPath);
         }
 
-        WriteAtomic(configPath, updatedText);
+        WriteAtomic(configPath, PluginBundle.Serialize(root));
 
         return new HostInstallResult(
             host.Kind,
