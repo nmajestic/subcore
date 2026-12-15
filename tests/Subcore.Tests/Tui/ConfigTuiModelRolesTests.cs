@@ -110,8 +110,8 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
 
         // Tab from TabBar -> Checkbox -> Roles View -> Aliases View -> Template Picker -> Apply Template -> Roles List
-        // -> Custom Role TextBox -> Add Custom Role -> Target btn -> Thinking btn.
-        await TabTimesAsync(harness, 10);
+        // -> Custom Role TextBox -> Add Custom Role -> VScrollPanel -> Target btn -> Thinking btn.
+        await TabTimesAsync(harness, 11);
         // Cycle Thinking from "(inherit / alias default)" -> none -> low -> medium -> high -> xhigh (5 presses).
         for (var i = 0; i < 5; i++)
             await harness.Automator.EnterAsync();
@@ -123,13 +123,13 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.WaitUntilTextAsync("Updated role 'architect'");
 
         // Shift+Tab back to Roles List and move down 7 times to 'triager' (index 7).
-        await ShiftTabTimesAsync(harness, 6);
+        await ShiftTabTimesAsync(harness, 7);
         for (var i = 0; i < 7; i++)
             await harness.Automator.DownAsync();
         await harness.Automator.WaitUntilTextAsync("Role Editor: triager");
 
-        // Tab to Thinking btn (Custom Role TextBox -> Add Custom Role -> Boundary -> Target -> Thinking = 5 tabs).
-        await TabTimesAsync(harness, 5);
+        // Tab to Thinking btn (Custom Role TextBox -> Add Custom Role -> VScrollPanel -> Boundary -> Target -> Thinking = 6 tabs).
+        await TabTimesAsync(harness, 6);
         // Cycle Thinking from "(inherit / alias default)" -> none -> low -> medium (3 presses).
         for (var i = 0; i < 3; i++)
             await harness.Automator.EnterAsync();
@@ -186,7 +186,7 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
 
-        await harness.Automator.TabAsync(); // Name TextBox
+        await TabTimesAsync(harness, 2); // VScrollPanel -> Name TextBox
         await harness.Automator.TypeAsync("fast_claude");
         await harness.Automator.TabAsync(); // Target button
         await harness.Automator.TabAsync(); // Provider TextBox
@@ -332,13 +332,13 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
 
-        // Template Picker -> Apply Template -> Aliases List -> New Alias -> Name TextBox.
-        await TabTimesAsync(harness, 5);
+        // Template Picker -> Apply Template -> Aliases List -> New Alias -> VScrollPanel -> Name TextBox.
+        await TabTimesAsync(harness, 6);
         await harness.Automator.TypeAsync("temp_alias");
         await harness.Automator.WaitUntilTextAsync("temp_alias");
 
         // Shift+Tab back to New Alias button and click it.
-        await harness.Automator.Shift().KeyAsync(Hex1bKey.Tab);
+        await ShiftTabTimesAsync(harness, 2);
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilNoTextAsync("temp_alias");
 
@@ -387,8 +387,8 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
 
-        // Tab to Name TextBox (Template Picker -> Apply Template -> Aliases List -> New Alias -> Name TextBox).
-        await TabTimesAsync(harness, 5);
+        // Tab to Name TextBox (Template Picker -> Apply Template -> Aliases List -> New Alias -> VScrollPanel -> Name TextBox).
+        await TabTimesAsync(harness, 6);
         for (var i = 0; i < 4; i++)
             await harness.Automator.KeyAsync(Hex1bKey.Backspace);
         await harness.Automator.TypeAsync("other");
@@ -461,7 +461,7 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.EnterAsync();
         await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
 
-        await harness.Automator.TabAsync(); // Name
+        await TabTimesAsync(harness, 2); // VScrollPanel -> Name
         await harness.Automator.TypeAsync("zzz");
         await harness.Automator.TabAsync(); // Target
         await harness.Automator.TabAsync(); // Provider
@@ -481,6 +481,149 @@ public class ConfigTuiModelRolesTests
 
         Assert.That(harness.State.DraftConfig.Models!.Aliases.ContainsKey("zzz"), Is.False);
         Assert.That(harness.State.DraftConfig.Models.Aliases.ContainsKey("aaa"), Is.True);
+    }
+
+    [Test]
+    public async Task Renaming_alias_reloads_role_editor_when_switching_back_to_roles_view()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+        await harness.Automator.WaitUntilTextAsync("[ neon ]");
+
+        // Switch to Aliases View.
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
+
+        // Tab to Name TextBox and rename 'neon' -> 'neon_v2'.
+        await TabTimesAsync(harness, 6);
+        for (var i = 0; i < 4; i++)
+            await harness.Automator.KeyAsync(Hex1bKey.Backspace);
+        await harness.Automator.TypeAsync("neon_v2");
+
+        // Tab to Save Alias (Target -> Provider -> Model -> Tier -> Thinking -> Save Alias).
+        await TabTimesAsync(harness, 6);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Renamed alias 'neon' -> 'neon_v2'");
+
+        // Switch back to Roles View via Shift+Tab back to Roles View button.
+        await ShiftTabTimesAsync(harness, 13);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+        await harness.Automator.WaitUntilTextAsync("[ neon_v2 ]");
+        await harness.Automator.WaitUntilNoTextAsync("[ neon ]");
+
+        // Tab to Apply Role and click it; should succeed cleanly with neon_v2.
+        // Roles View -> Aliases View -> Template Picker -> Apply Template -> Roles List -> Custom Role -> Add Custom Role
+        // -> VScrollPanel -> Target -> Thinking -> Fallback -> Apply Role (11 tabs; FB Think is hidden when Fallback is (none)).
+        await TabTimesAsync(harness, 11);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Updated role 'architect'");
+        Assert.That(harness.State.DraftConfig.Models!.Roles["architect"].Use, Is.EqualTo("neon_v2"));
+    }
+
+    [Test]
+    public async Task Creating_new_alias_with_existing_name_rejects_and_preserves_original()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Switch to Aliases View.
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
+
+        // Click New Alias.
+        await TabTimesAsync(harness, 4);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
+
+        // Enter existing alias name 'neon' and provider/model, then click Save Alias.
+        await TabTimesAsync(harness, 2); // VScrollPanel -> Name
+        await harness.Automator.TypeAsync("neon");
+        await harness.Automator.TabAsync(); // Target
+        await harness.Automator.TabAsync(); // Provider
+        await harness.Automator.TypeAsync("codex");
+        await harness.Automator.TabAsync(); // Model
+        await harness.Automator.TypeAsync("gpt-5.4");
+        await TabTimesAsync(harness, 3); // Tier -> Thinking -> Save Alias
+        await harness.Automator.EnterAsync();
+
+        await harness.Automator.WaitUntilTextAsync("Alias 'neon' already exists.");
+        Assert.That(harness.State.DraftConfig.Models!.Aliases["neon"].Provider, Is.EqualTo("antigravity"));
+        Assert.That(harness.State.DraftConfig.Models.Aliases["neon"].Model, Is.EqualTo("gemini-4-neon"));
+    }
+
+    [Test]
+    public async Task Model_roles_tab_renders_cleanly_at_80x24()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 80,
+            height: 24,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+        await harness.Automator.WaitUntilTextAsync("Roles");
+
+        // Switch to Aliases View at 80x24 and verify it renders cleanly too.
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
     }
 
     private static async Task TabTimesAsync(ConfigTuiTestHarness harness, int count)

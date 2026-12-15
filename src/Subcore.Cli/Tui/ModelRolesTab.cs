@@ -270,15 +270,18 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                 ]).ContentHeight(),
             ]).Title("Roles").FillWidth(),
 
-            h.Border(right => BuildRoleEditorContent(
-                right,
-                state,
-                snapshot,
-                models,
-                selectedRoleName,
-                targetModeOptions,
-                fallbackModeOptions,
-                invalidate))
+            h.Border(right =>
+            [
+                right.VScrollPanel(inner => BuildRoleEditorContent(
+                    inner,
+                    state,
+                    snapshot,
+                    models,
+                    selectedRoleName,
+                    targetModeOptions,
+                    fallbackModeOptions,
+                    invalidate)).FillHeight(),
+            ])
             .Title($"Role Editor: {selectedRoleName}")
             .FillWidth(),
         ]).FillHeight();
@@ -432,8 +435,6 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         if (!string.IsNullOrEmpty(roleDiag))
             rows.Add(right.Text($"Status:   {roleDiag}"));
 
-        rows.Add(right.Text(string.Empty).FillHeight());
-
         rows.Add(right.HStack(r =>
         [
             r.Button("Apply Role").OnClick(_ => ApplyRoleEdit(state, models, roleName, invalidate)),
@@ -457,10 +458,19 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             : ["(no aliases configured)"];
 
         var chainOptions = new List<string> { InlineOption };
+        var currentAliasName = _aliasNameState.Text.Trim();
         foreach (var existing in aliasNames)
         {
-            if (!string.Equals(existing, _aliasNameState.Text.Trim(), StringComparison.Ordinal))
-                chainOptions.Add(existing);
+            if (string.Equals(existing, currentAliasName, StringComparison.Ordinal))
+                continue;
+            if (!_creatingNewAlias
+                && !string.IsNullOrWhiteSpace(_loadedAliasName)
+                && string.Equals(existing, _loadedAliasName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            chainOptions.Add(existing);
         }
 
         return v.HStack(h =>
@@ -494,85 +504,87 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             ]).Title("Aliases").FillWidth(),
 
             h.Border(right =>
-            {
-                var rows = new List<Hex1bWidget>
+            [
+                right.VScrollPanel(inner =>
                 {
-                    right.HStack(r =>
-                    [
-                        r.Text("Name:     "),
-                        r.TextBox().State(_aliasNameState).OnTextChanged(e =>
-                        {
-                            _aliasName = e.NewText;
-                            invalidate();
-                        }).FillWidth(),
-                    ]).ContentHeight(),
-                    right.HStack(r =>
-                    [
-                        r.Text("Target:   "),
-                        r.Button($"[ {_aliasTargetMode} ]").OnClick(_ =>
-                        {
-                            _aliasTargetMode = CycleOption(chainOptions, _aliasTargetMode);
-                            invalidate();
-                        }),
-                    ]).ContentHeight(),
-                };
-
-                if (string.Equals(_aliasTargetMode, InlineOption, StringComparison.Ordinal))
-                {
-                    rows.Add(right.HStack(r =>
-                    [
-                        r.Text("Provider: "),
-                        r.TextBox().State(_aliasProviderState).OnTextChanged(e =>
-                        {
-                            _aliasProvider = e.NewText;
-                            invalidate();
-                        }).FillWidth(),
-                    ]).ContentHeight());
-                    rows.Add(right.HStack(r =>
-                    [
-                        r.Text("Model:    "),
-                        r.TextBox().State(_aliasModelState).OnTextChanged(e =>
-                        {
-                            _aliasModel = e.NewText;
-                            invalidate();
-                        }).FillWidth(),
-                    ]).ContentHeight());
-                    rows.Add(right.HStack(r =>
-                    [
-                        r.Text("Tier:     "),
-                        r.Button($"[ {_aliasTier} ]").OnClick(_ =>
-                        {
-                            _aliasTier = CycleOption(TierOptions, _aliasTier);
-                            invalidate();
-                        }),
-                    ]).ContentHeight());
-                }
-
-                rows.Add(right.HStack(r =>
-                [
-                    r.Text("Thinking: "),
-                    r.Button($"[ {_aliasEffort} ]").OnClick(_ =>
+                    var rows = new List<Hex1bWidget>
                     {
-                        _aliasEffort = CycleOption(AliasEffortOptions, _aliasEffort);
-                        invalidate();
-                    }),
-                ]).ContentHeight());
+                        inner.HStack(r =>
+                        [
+                            r.Text("Name:     "),
+                            r.TextBox().State(_aliasNameState).OnTextChanged(e =>
+                            {
+                                _aliasName = e.NewText;
+                                invalidate();
+                            }).FillWidth(),
+                        ]).ContentHeight(),
+                        inner.HStack(r =>
+                        [
+                            r.Text("Target:   "),
+                            r.Button($"[ {_aliasTargetMode} ]").OnClick(_ =>
+                            {
+                                _aliasTargetMode = CycleOption(chainOptions, _aliasTargetMode);
+                                invalidate();
+                            }),
+                        ]).ContentHeight(),
+                    };
 
-                var messageText = string.IsNullOrEmpty(_aliasEditorMessage)
-                    ? string.Empty
-                    : $"{(_aliasEditorIsError ? "WARNING: " : string.Empty)}{_aliasEditorMessage}";
-                rows.Add(right.Text(messageText));
+                    if (string.Equals(_aliasTargetMode, InlineOption, StringComparison.Ordinal))
+                    {
+                        rows.Add(inner.HStack(r =>
+                        [
+                            r.Text("Provider: "),
+                            r.TextBox().State(_aliasProviderState).OnTextChanged(e =>
+                            {
+                                _aliasProvider = e.NewText;
+                                invalidate();
+                            }).FillWidth(),
+                        ]).ContentHeight());
+                        rows.Add(inner.HStack(r =>
+                        [
+                            r.Text("Model:    "),
+                            r.TextBox().State(_aliasModelState).OnTextChanged(e =>
+                            {
+                                _aliasModel = e.NewText;
+                                invalidate();
+                            }).FillWidth(),
+                        ]).ContentHeight());
+                        rows.Add(inner.HStack(r =>
+                        [
+                            r.Text("Tier:     "),
+                            r.Button($"[ {_aliasTier} ]").OnClick(_ =>
+                            {
+                                _aliasTier = CycleOption(TierOptions, _aliasTier);
+                                invalidate();
+                            }),
+                        ]).ContentHeight());
+                    }
 
-                rows.Add(right.Text(string.Empty).FillHeight());
-                rows.Add(right.HStack(r =>
-                [
-                    r.Button("Save Alias").OnClick(_ => SaveAlias(state, models, invalidate)),
-                    r.Text(" "),
-                    r.Button("Delete Alias").OnClick(_ => DeleteAlias(state, models, aliasNames, invalidate)),
-                ]).ContentHeight());
+                    rows.Add(inner.HStack(r =>
+                    [
+                        r.Text("Thinking: "),
+                        r.Button($"[ {_aliasEffort} ]").OnClick(_ =>
+                        {
+                            _aliasEffort = CycleOption(AliasEffortOptions, _aliasEffort);
+                            invalidate();
+                        }),
+                    ]).ContentHeight());
 
-                return [.. rows];
-            }).Title(_creatingNewAlias ? "Alias Editor: (new)" : $"Alias Editor: {_loadedAliasName ?? "(none)"}").FillWidth(),
+                    var messageText = string.IsNullOrEmpty(_aliasEditorMessage)
+                        ? string.Empty
+                        : $"{(_aliasEditorIsError ? "WARNING: " : string.Empty)}{_aliasEditorMessage}";
+                    rows.Add(inner.Text(messageText));
+
+                    rows.Add(inner.HStack(r =>
+                    [
+                        r.Button("Save Alias").OnClick(_ => SaveAlias(state, models, invalidate)),
+                        r.Text(" "),
+                        r.Button("Delete Alias").OnClick(_ => DeleteAlias(state, models, aliasNames, invalidate)),
+                    ]).ContentHeight());
+
+                    return [.. rows];
+                }).FillHeight(),
+            ]).Title(_creatingNewAlias ? "Alias Editor: (new)" : $"Alias Editor: {_loadedAliasName ?? "(none)"}").FillWidth(),
         ]).FillHeight();
     }
 
@@ -947,7 +959,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             && _loadedAliasName is not null
             && !string.Equals(_loadedAliasName, name, StringComparison.Ordinal);
 
-        if (isRename && baseModels.Aliases.ContainsKey(name))
+        if ((_creatingNewAlias || isRename) && baseModels.Aliases.ContainsKey(name))
         {
             var duplicateMessage = $"Alias '{name}' already exists.";
             _aliasEditorMessage = duplicateMessage;
@@ -1026,6 +1038,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         }
 
         state.UpdateGlobal(c => c with { Models = candidateModels }, statusMessage);
+        _roleEditorInitialized = false;
         var sorted = GetSortedAliasNames(candidateModels);
         var idx = IndexOfOrdinal(sorted, name);
         if (idx >= 0)
@@ -1099,6 +1112,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         nextAliases.Remove(targetName);
         var nextModels = models with { Aliases = nextAliases };
         state.UpdateGlobal(c => c with { Models = nextModels }, $"Deleted alias '{targetName}'");
+        _roleEditorInitialized = false;
 
         var remaining = GetSortedAliasNames(nextModels);
         if (remaining.Count > 0)
