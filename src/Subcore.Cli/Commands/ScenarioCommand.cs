@@ -26,41 +26,107 @@ public static class ScenarioCommand
             Description = "Path to the scenario YAML or JSON file (defaults to discovering scenarios under <mod>/Scenarios/).",
             Arity = ArgumentArity.ZeroOrOne,
         };
-        var cmd = new Command("validate", "Validate a scenario file and print its resolved configuration.") { fileArg };
+        var modOpt = new Option<string?>("--mod")
+        {
+            Description = "Mod folder path (defaults to auto-discovering from the current folder).",
+            HelpName = "path",
+        };
+        var cmd = new Command("validate", "Validate a scenario file and print its resolved configuration.") { fileArg, modOpt };
 
         cmd.SetAction(args =>
         {
             var reporter = Reporter.For(args);
             try
             {
-                var file = Path.GetFullPath(args.GetValue(fileArg)!);
-                var scenario = ScenarioParser.ParseFile(file);
-                var seeds = scenario.ExpandSeeds();
+                var rawFile = args.GetValue(fileArg);
+                var modPath = args.GetValue(modOpt);
 
-                var text = string.Join('\n',
-                    $"Scenario: {scenario.Name}",
-                    $"Seeds ({seeds.Count}): {string.Join(", ", seeds)}",
-                    $"Run ticks: {scenario.EffectiveRunTicks}",
-                    $"Setup steps: {scenario.Setup.Count}",
-                    $"Assertions: {scenario.Assertions.Count}");
+                if (!string.IsNullOrWhiteSpace(rawFile))
+                {
+                    var file = Path.GetFullPath(rawFile);
+                    var scenario = ScenarioParser.ParseFile(file);
+                    return FinishSingleValidate(reporter, scenario);
+                }
+
+                var mod = !string.IsNullOrWhiteSpace(modPath)
+                    ? ModRepo.Find(Path.GetFullPath(modPath))
+                    : ModRepo.Find(Directory.GetCurrentDirectory());
+                var files = DiscoverScenarioFiles(mod.Root, "validate");
+
+                if (files.Count == 1)
+                {
+                    var scenario = ScenarioParser.ParseFile(files[0]);
+                    return FinishSingleValidate(reporter, scenario);
+                }
+
+                var results = new List<(string File, ScenarioDefinition? Scenario, IReadOnlyList<string>? Seeds, string? Error)>(files.Count);
+                foreach (var file in files)
+                {
+                    try
+                    {
+                        var scenario = ScenarioParser.ParseFile(file);
+                        var seeds = scenario.ExpandSeeds();
+                        results.Add((file, scenario, seeds, null));
+                    }
+                    catch (Exception ex) when (Reporter.IsExpected(ex))
+                    {
+                        results.Add((file, null, null, ex.Message));
+                    }
+                }
+
+                var passedCount = results.Count(r => r.Error is null);
+                var failedCount = results.Count - passedCount;
+                var allOk = failedCount == 0;
+                var status = allOk ? "PASS" : "FAIL";
+                var summaryHeader = $"[{status}] {passedCount}/{results.Count} scenarios valid";
+                var itemTexts = results.Select(r => r.Error is null
+                    ? string.Join('\n',
+                        $"Scenario: {r.Scenario!.Name} ({Path.GetFileName(r.File)})",
+                        $"Seeds ({r.Seeds!.Count}): {string.Join(", ", r.Seeds)}",
+                        $"Run ticks: {r.Scenario.EffectiveRunTicks}",
+                        $"Setup steps: {r.Scenario.Setup.Count}",
+                        $"Assertions: {r.Scenario.Assertions.Count}")
+                    : $"FAIL {Path.GetFileName(r.File)}: {r.Error}");
+                var combinedText = summaryHeader + "\n\n" + string.Join("\n\n", itemTexts);
+                var combinedError = allOk
+                    ? null
+                    : string.Join("; ", results
+                        .Where(r => r.Error is not null)
+                        .Select(r => $"{Path.GetFileName(r.File)}: {r.Error}"));
 
                 return reporter.Finish(
-                    text,
+                    combinedText,
                     new
                     {
-                        scenario.Name,
-                        scenario.SourcePath,
-                        SeedCount = seeds.Count,
-                        Seeds = seeds,
-                        scenario.EffectiveRunTicks,
-                        SetupSteps = scenario.Setup.Count,
-                        Assertions = scenario.Assertions.Count,
-                        scenario.Storyteller,
-                        scenario.Difficulty,
-                        scenario.StorytellerOnlyMode,
-                        scenario.AllowErrors,
-                        scenario.MaxWallSeconds,
-                    });
+                        ScenariosValidated = results.Count,
+                        ScenariosPassed = passedCount,
+                        ScenariosFailed = failedCount,
+                        Scenarios = results.Select(r => r.Error is null
+                            ? (object)new
+                            {
+                                Ok = true,
+                                r.Scenario!.Name,
+                                r.Scenario.SourcePath,
+                                SeedCount = r.Seeds!.Count,
+                                Seeds = r.Seeds,
+                                r.Scenario.EffectiveRunTicks,
+                                SetupSteps = r.Scenario.Setup.Count,
+                                Assertions = r.Scenario.Assertions.Count,
+                                r.Scenario.Storyteller,
+                                r.Scenario.Difficulty,
+                                r.Scenario.StorytellerOnlyMode,
+                                r.Scenario.AllowErrors,
+                                r.Scenario.MaxWallSeconds,
+                            }
+                            : new
+                            {
+                                Ok = false,
+                                SourcePath = r.File,
+                                r.Error,
+                            }).ToList(),
+                    },
+                    allOk ? ExitCodes.Success : ExitCodes.Failure,
+                    combinedError);
             }
             catch (Exception e) when (Reporter.IsExpected(e))
             {
@@ -69,6 +135,36 @@ public static class ScenarioCommand
         });
 
         return cmd;
+    }
+
+    private static int FinishSingleValidate(Reporter reporter, ScenarioDefinition scenario)
+    {
+        var seeds = scenario.ExpandSeeds();
+
+        var text = string.Join('\n',
+            $"Scenario: {scenario.Name}",
+            $"Seeds ({seeds.Count}): {string.Join(", ", seeds)}",
+            $"Run ticks: {scenario.EffectiveRunTicks}",
+            $"Setup steps: {scenario.Setup.Count}",
+            $"Assertions: {scenario.Assertions.Count}");
+
+        return reporter.Finish(
+            text,
+            new
+            {
+                scenario.Name,
+                scenario.SourcePath,
+                SeedCount = seeds.Count,
+                Seeds = seeds,
+                scenario.EffectiveRunTicks,
+                SetupSteps = scenario.Setup.Count,
+                Assertions = scenario.Assertions.Count,
+                scenario.Storyteller,
+                scenario.Difficulty,
+                scenario.StorytellerOnlyMode,
+                scenario.AllowErrors,
+                scenario.MaxWallSeconds,
+            });
     }
 
     private static Command CreateRun()
@@ -312,13 +408,13 @@ public static class ScenarioCommand
         return cmd;
     }
 
-    private static IReadOnlyList<string> DiscoverScenarioFiles(string modRoot)
+    private static IReadOnlyList<string> DiscoverScenarioFiles(string modRoot, string commandName = "run")
     {
         var scenariosDir = Path.Combine(modRoot, "Scenarios");
         if (!Directory.Exists(scenariosDir))
         {
             throw new SubcoreException(
-                $"No scenario files found in '{scenariosDir}'. Create one or pass a scenario file path: subcore scenario run <file>.");
+                $"No scenario files found in '{scenariosDir}'. Create one or pass a scenario file path: subcore scenario {commandName} <file>.");
         }
 
         var files = Directory.EnumerateFiles(scenariosDir, "*.*", SearchOption.TopDirectoryOnly)
@@ -336,7 +432,7 @@ public static class ScenarioCommand
         if (files.Count == 0)
         {
             throw new SubcoreException(
-                $"No scenario files found in '{scenariosDir}'. Create one or pass a scenario file path: subcore scenario run <file>.");
+                $"No scenario files found in '{scenariosDir}'. Create one or pass a scenario file path: subcore scenario {commandName} <file>.");
         }
 
         return files;

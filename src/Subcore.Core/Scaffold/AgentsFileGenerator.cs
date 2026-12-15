@@ -521,6 +521,18 @@ public static class AgentsFileGenerator
         if (mergeError is not null)
             return Fail(operation, targetDir, request, agentsPath, mergeError);
 
+        if (request.T3)
+        {
+            try
+            {
+                T3PresetGenerator.ValidateOrPlan(targetDir, overwrite: request.Overwrite);
+            }
+            catch (SubcoreException ex)
+            {
+                return Fail(operation, targetDir, request, agentsPath, ex.Message);
+            }
+        }
+
         var agentsChanged = !string.Equals(existingContent, merged, StringComparison.Ordinal);
         if (agentsChanged)
             WriteFileAtomic(agentsPath, merged);

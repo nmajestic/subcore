@@ -257,6 +257,45 @@ public class T3PresetTests
         Assert.That(File.Exists(Path.Combine(dryRunDir, "t3.json")), Is.False);
     }
 
+    [Test]
+    public void Agents_with_t3_validates_malformed_t3_json_before_writing_agents_md_or_shims()
+    {
+        var modDir = CreateMinimalAdoptableMod("AgentsMalformedT3");
+        var t3Path = Path.Combine(modDir, "t3.json");
+        const string malformedJson = "{ malformed json";
+        File.WriteAllText(t3Path, malformedJson);
+
+        var agentsPath = Path.Combine(modDir, "AGENTS.md");
+        var claudePath = Path.Combine(modDir, "CLAUDE.md");
+
+        var initResult = AgentsFileGenerator.Init(new AgentsRequest(
+            TargetDir: modDir,
+            Overwrite: false,
+            T3: true));
+
+        Assert.That(initResult.Ok, Is.False);
+        Assert.That(initResult.Error, Does.Contain("malformed JSON"));
+        Assert.That(File.Exists(agentsPath), Is.False);
+        Assert.That(File.Exists(claudePath), Is.False);
+        Assert.That(File.ReadAllText(t3Path), Is.EqualTo(malformedJson));
+
+        const string existingAgents = "# Custom Header\n";
+        const string existingClaude = "# Custom Shim\n";
+        File.WriteAllText(agentsPath, existingAgents);
+        File.WriteAllText(claudePath, existingClaude);
+
+        var syncResult = AgentsFileGenerator.Sync(new AgentsRequest(
+            TargetDir: modDir,
+            Overwrite: false,
+            T3: true));
+
+        Assert.That(syncResult.Ok, Is.False);
+        Assert.That(syncResult.Error, Does.Contain("malformed JSON"));
+        Assert.That(File.ReadAllText(agentsPath), Is.EqualTo(existingAgents));
+        Assert.That(File.ReadAllText(claudePath), Is.EqualTo(existingClaude));
+        Assert.That(File.ReadAllText(t3Path), Is.EqualTo(malformedJson));
+    }
+
     private string CreateMinimalAdoptableMod(string folderName, bool include17 = true)
     {
         var dir = Path.Combine(_tempDir, folderName);
