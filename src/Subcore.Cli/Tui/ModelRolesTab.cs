@@ -60,6 +60,12 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
     private string _newCustomRoleName = string.Empty;
     private string? _roleEditorError;
 
+    private readonly TextBoxState _newCustomRoleState = new();
+    private readonly TextBoxState _roleProviderState = new();
+    private readonly TextBoxState _roleModelState = new();
+    private readonly TextBoxState _roleFallbackProviderState = new();
+    private readonly TextBoxState _roleFallbackModelState = new();
+
     // Alias editor draft fields
     private int _selectedAliasIndex;
     private string? _loadedAliasName;
@@ -73,6 +79,10 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
     private string _aliasEffort = NoneOption;
     private string? _aliasEditorMessage;
     private bool _aliasEditorIsError;
+
+    private readonly TextBoxState _aliasNameState = new();
+    private readonly TextBoxState _aliasProviderState = new();
+    private readonly TextBoxState _aliasModelState = new();
 
     public string Id => "models";
 
@@ -195,6 +205,10 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                 state.UpdateGlobal(
                     c => c with { Models = built },
                     $"Applied template '{template.Name}'");
+                _selectedRoleIndex = 0;
+                _selectedAliasIndex = 0;
+                _newCustomRoleName = string.Empty;
+                SetTextBoxState(_newCustomRoleState, string.Empty);
                 _roleEditorInitialized = false;
                 _aliasEditorInitialized = false;
                 _roleEditorError = null;
@@ -225,10 +239,10 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         [
             h.Border(left =>
             [
-                left.List(roleRows).InitialFocusedIndex(_selectedRoleIndex)
+                left.List(roleRows).FocusedIndex(_selectedRoleIndex)
                     .OnSelectionChanged(e =>
                     {
-                        if (e.SelectedIndex >= 0 && e.SelectedIndex < roleNames.Count)
+                        if (e.SelectedIndex >= 0 && e.SelectedIndex < roleNames.Count && e.SelectedIndex != _selectedRoleIndex)
                         {
                             _selectedRoleIndex = e.SelectedIndex;
                             LoadRoleIntoEditor(models, roleNames[_selectedRoleIndex]);
@@ -240,8 +254,13 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                 left.HStack(addRow =>
                 [
                     addRow.Text("Custom: "),
-                    addRow.TextBox(_newCustomRoleName)
-                        .OnTextChanged(e => _newCustomRoleName = e.NewText)
+                    addRow.TextBox()
+                        .State(_newCustomRoleState)
+                        .OnTextChanged(e =>
+                        {
+                            _newCustomRoleName = e.NewText;
+                            invalidate();
+                        })
                         .FillWidth(),
                     addRow.Text(" "),
                     addRow.Button("Add Custom Role").OnClick(_ =>
@@ -318,9 +337,17 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             rows.Add(right.HStack(r =>
             [
                 r.Text("Provider: "),
-                r.TextBox(_roleProvider).OnTextChanged(e => _roleProvider = e.NewText).FillWidth(),
+                r.TextBox().State(_roleProviderState).OnTextChanged(e =>
+                {
+                    _roleProvider = e.NewText;
+                    invalidate();
+                }).FillWidth(),
                 r.Text(" Model: "),
-                r.TextBox(_roleModel).OnTextChanged(e => _roleModel = e.NewText).FillWidth(),
+                r.TextBox().State(_roleModelState).OnTextChanged(e =>
+                {
+                    _roleModel = e.NewText;
+                    invalidate();
+                }).FillWidth(),
             ]).ContentHeight());
 
             rows.Add(right.HStack(r =>
@@ -360,9 +387,17 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             rows.Add(right.HStack(r =>
             [
                 r.Text("FB Prov:  "),
-                r.TextBox(_roleFallbackProvider).OnTextChanged(e => _roleFallbackProvider = e.NewText).FillWidth(),
+                r.TextBox().State(_roleFallbackProviderState).OnTextChanged(e =>
+                {
+                    _roleFallbackProvider = e.NewText;
+                    invalidate();
+                }).FillWidth(),
                 r.Text(" Model: "),
-                r.TextBox(_roleFallbackModel).OnTextChanged(e => _roleFallbackModel = e.NewText).FillWidth(),
+                r.TextBox().State(_roleFallbackModelState).OnTextChanged(e =>
+                {
+                    _roleFallbackModel = e.NewText;
+                    invalidate();
+                }).FillWidth(),
             ]).ContentHeight());
 
             rows.Add(right.HStack(r =>
@@ -389,8 +424,9 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             ]).ContentHeight());
         }
 
-        if (!string.IsNullOrEmpty(_roleEditorError))
-            rows.Add(right.Text($"ERROR: {_roleEditorError}"));
+        rows.Add(!string.IsNullOrEmpty(_roleEditorError)
+            ? right.Text($"ERROR: {_roleEditorError}")
+            : right.Text(string.Empty));
 
         var roleDiag = GetRoleDiagnosticBadge(roleName, models, snapshot);
         if (!string.IsNullOrEmpty(roleDiag))
@@ -423,7 +459,7 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         var chainOptions = new List<string> { InlineOption };
         foreach (var existing in aliasNames)
         {
-            if (!string.Equals(existing, _aliasName.Trim(), StringComparison.Ordinal))
+            if (!string.Equals(existing, _aliasNameState.Text.Trim(), StringComparison.Ordinal))
                 chainOptions.Add(existing);
         }
 
@@ -431,10 +467,11 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         [
             h.Border(left =>
             [
-                left.List(aliasRows).InitialFocusedIndex(_selectedAliasIndex)
+                left.List(aliasRows).FocusedIndex(_selectedAliasIndex)
                     .OnSelectionChanged(e =>
                     {
-                        if (aliasNames.Count > 0 && e.SelectedIndex >= 0 && e.SelectedIndex < aliasNames.Count)
+                        if (aliasNames.Count > 0 && e.SelectedIndex >= 0 && e.SelectedIndex < aliasNames.Count
+                            && (e.SelectedIndex != _selectedAliasIndex || _creatingNewAlias))
                         {
                             _selectedAliasIndex = e.SelectedIndex;
                             LoadAliasIntoEditor(models, aliasNames[_selectedAliasIndex]);
@@ -463,7 +500,11 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                     right.HStack(r =>
                     [
                         r.Text("Name:     "),
-                        r.TextBox(_aliasName).OnTextChanged(e => _aliasName = e.NewText).FillWidth(),
+                        r.TextBox().State(_aliasNameState).OnTextChanged(e =>
+                        {
+                            _aliasName = e.NewText;
+                            invalidate();
+                        }).FillWidth(),
                     ]).ContentHeight(),
                     right.HStack(r =>
                     [
@@ -481,12 +522,20 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                     rows.Add(right.HStack(r =>
                     [
                         r.Text("Provider: "),
-                        r.TextBox(_aliasProvider).OnTextChanged(e => _aliasProvider = e.NewText).FillWidth(),
+                        r.TextBox().State(_aliasProviderState).OnTextChanged(e =>
+                        {
+                            _aliasProvider = e.NewText;
+                            invalidate();
+                        }).FillWidth(),
                     ]).ContentHeight());
                     rows.Add(right.HStack(r =>
                     [
                         r.Text("Model:    "),
-                        r.TextBox(_aliasModel).OnTextChanged(e => _aliasModel = e.NewText).FillWidth(),
+                        r.TextBox().State(_aliasModelState).OnTextChanged(e =>
+                        {
+                            _aliasModel = e.NewText;
+                            invalidate();
+                        }).FillWidth(),
                     ]).ContentHeight());
                     rows.Add(right.HStack(r =>
                     [
@@ -509,11 +558,10 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
                     }),
                 ]).ContentHeight());
 
-                if (!string.IsNullOrEmpty(_aliasEditorMessage))
-                {
-                    var prefix = _aliasEditorIsError ? "WARNING: " : string.Empty;
-                    rows.Add(right.Text($"{prefix}{_aliasEditorMessage}"));
-                }
+                var messageText = string.IsNullOrEmpty(_aliasEditorMessage)
+                    ? string.Empty
+                    : $"{(_aliasEditorIsError ? "WARNING: " : string.Empty)}{_aliasEditorMessage}";
+                rows.Add(right.Text(messageText));
 
                 rows.Add(right.Text(string.Empty).FillHeight());
                 rows.Add(right.HStack(r =>
@@ -600,53 +648,59 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             _roleFallbackTier = NoneOption;
             _roleFallbackEffort = EffortAliasDefaultOption;
             _roleReadOnly = null;
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(binding.Use))
-        {
-            _roleTargetMode = binding.Use;
-            _roleProvider = string.Empty;
-            _roleModel = string.Empty;
-            _roleTier = NoneOption;
         }
         else
         {
-            _roleTargetMode = InlineOption;
-            _roleProvider = binding.Provider ?? string.Empty;
-            _roleModel = binding.Model ?? string.Empty;
-            _roleTier = binding.Tier ?? NoneOption;
+            if (!string.IsNullOrEmpty(binding.Use))
+            {
+                _roleTargetMode = binding.Use;
+                _roleProvider = string.Empty;
+                _roleModel = string.Empty;
+                _roleTier = NoneOption;
+            }
+            else
+            {
+                _roleTargetMode = InlineOption;
+                _roleProvider = binding.Provider ?? string.Empty;
+                _roleModel = binding.Model ?? string.Empty;
+                _roleTier = binding.Tier ?? NoneOption;
+            }
+
+            _roleEffort = binding.Effort ?? EffortAliasDefaultOption;
+            _roleReadOnly = string.Equals(roleName, ModelRoutingValidator.ArchitectRoleName, StringComparison.Ordinal)
+                ? true
+                : binding.ReadOnly;
+
+            if (binding.Fallback is null)
+            {
+                _roleFallbackMode = NoneOption;
+                _roleFallbackProvider = string.Empty;
+                _roleFallbackModel = string.Empty;
+                _roleFallbackTier = NoneOption;
+                _roleFallbackEffort = EffortAliasDefaultOption;
+            }
+            else if (!string.IsNullOrEmpty(binding.Fallback.Use))
+            {
+                _roleFallbackMode = binding.Fallback.Use;
+                _roleFallbackProvider = string.Empty;
+                _roleFallbackModel = string.Empty;
+                _roleFallbackTier = NoneOption;
+                _roleFallbackEffort = binding.Fallback.Effort ?? EffortAliasDefaultOption;
+            }
+            else
+            {
+                _roleFallbackMode = InlineOption;
+                _roleFallbackProvider = binding.Fallback.Provider ?? string.Empty;
+                _roleFallbackModel = binding.Fallback.Model ?? string.Empty;
+                _roleFallbackTier = binding.Fallback.Tier ?? NoneOption;
+                _roleFallbackEffort = binding.Fallback.Effort ?? EffortAliasDefaultOption;
+            }
         }
 
-        _roleEffort = binding.Effort ?? EffortAliasDefaultOption;
-        _roleReadOnly = string.Equals(roleName, ModelRoutingValidator.ArchitectRoleName, StringComparison.Ordinal)
-            ? true
-            : binding.ReadOnly;
-
-        if (binding.Fallback is null)
-        {
-            _roleFallbackMode = NoneOption;
-            _roleFallbackProvider = string.Empty;
-            _roleFallbackModel = string.Empty;
-            _roleFallbackTier = NoneOption;
-            _roleFallbackEffort = EffortAliasDefaultOption;
-        }
-        else if (!string.IsNullOrEmpty(binding.Fallback.Use))
-        {
-            _roleFallbackMode = binding.Fallback.Use;
-            _roleFallbackProvider = string.Empty;
-            _roleFallbackModel = string.Empty;
-            _roleFallbackTier = NoneOption;
-            _roleFallbackEffort = binding.Fallback.Effort ?? EffortAliasDefaultOption;
-        }
-        else
-        {
-            _roleFallbackMode = InlineOption;
-            _roleFallbackProvider = binding.Fallback.Provider ?? string.Empty;
-            _roleFallbackModel = binding.Fallback.Model ?? string.Empty;
-            _roleFallbackTier = binding.Fallback.Tier ?? NoneOption;
-            _roleFallbackEffort = binding.Fallback.Effort ?? EffortAliasDefaultOption;
-        }
+        SetTextBoxState(_roleProviderState, _roleProvider);
+        SetTextBoxState(_roleModelState, _roleModel);
+        SetTextBoxState(_roleFallbackProviderState, _roleFallbackProvider);
+        SetTextBoxState(_roleFallbackModelState, _roleFallbackModel);
     }
 
     private void ApplyRoleEdit(
@@ -681,8 +735,8 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             fallback = string.Equals(_roleFallbackMode, InlineOption, StringComparison.Ordinal)
                 ? new RoleFallbackConfig
                 {
-                    Provider = NullIfWhiteSpace(_roleFallbackProvider),
-                    Model = NullIfWhiteSpace(_roleFallbackModel),
+                    Provider = NullIfWhiteSpace(_roleFallbackProviderState.Text),
+                    Model = NullIfWhiteSpace(_roleFallbackModelState.Text),
                     Tier = string.Equals(_roleFallbackTier, NoneOption, StringComparison.Ordinal) ? null : _roleFallbackTier,
                     Effort = fbEffort,
                 }
@@ -699,8 +753,8 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         var binding = string.Equals(_roleTargetMode, InlineOption, StringComparison.Ordinal)
             ? new RoleBindingConfig
             {
-                Provider = NullIfWhiteSpace(_roleProvider),
-                Model = NullIfWhiteSpace(_roleModel),
+                Provider = NullIfWhiteSpace(_roleProviderState.Text),
+                Model = NullIfWhiteSpace(_roleModelState.Text),
                 Tier = string.Equals(_roleTier, NoneOption, StringComparison.Ordinal) ? null : _roleTier,
                 Effort = effort,
                 Fallback = fallback,
@@ -759,13 +813,31 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         nextRoles.Remove(roleName);
         var nextModels = models with { Roles = nextRoles };
         state.UpdateGlobal(c => c with { Models = nextModels }, $"Reset role '{roleName}' to inherit");
-        LoadRoleIntoEditor(nextModels, roleName);
+
+        var updatedNames = GetAllRoleNames(nextModels);
+        var idx = IndexOfOrdinal(updatedNames, roleName);
+        if (idx >= 0)
+        {
+            _selectedRoleIndex = idx;
+            LoadRoleIntoEditor(nextModels, roleName);
+        }
+        else
+        {
+            _selectedRoleIndex = updatedNames.Count > 0
+                ? Math.Clamp(_selectedRoleIndex, 0, updatedNames.Count - 1)
+                : 0;
+            var fallbackRole = updatedNames.Count > 0
+                ? updatedNames[_selectedRoleIndex]
+                : ModelRoutingValidator.ArchitectRoleName;
+            LoadRoleIntoEditor(nextModels, fallbackRole);
+        }
+
         invalidate();
     }
 
     private void AddCustomRole(ConfigTuiState state, ModelsConfig? models, Action invalidate)
     {
-        var name = _newCustomRoleName.Trim();
+        var name = _newCustomRoleState.Text.Trim();
         if (!IdentifierRegex().IsMatch(name))
         {
             _roleEditorError = $"Invalid role name '{name}'. Must match ^[a-z][a-z0-9_-]{{0,47}}$.";
@@ -792,15 +864,11 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         state.UpdateGlobal(c => c with { Models = nextModels }, $"Added custom role '{name}'");
 
         _newCustomRoleName = string.Empty;
+        SetTextBoxState(_newCustomRoleState, string.Empty);
         var updatedNames = GetAllRoleNames(nextModels);
-        for (var i = 0; i < updatedNames.Count; i++)
-        {
-            if (string.Equals(updatedNames[i], name, StringComparison.Ordinal))
-            {
-                _selectedRoleIndex = i;
-                break;
-            }
-        }
+        var idx = IndexOfOrdinal(updatedNames, name);
+        if (idx >= 0)
+            _selectedRoleIndex = idx;
 
         LoadRoleIntoEditor(nextModels, name);
         invalidate();
@@ -835,6 +903,9 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         }
 
         _aliasEffort = target.Effort ?? NoneOption;
+        SetTextBoxState(_aliasNameState, _aliasName);
+        SetTextBoxState(_aliasProviderState, _aliasProvider);
+        SetTextBoxState(_aliasModelState, _aliasModel);
     }
 
     private void ResetAliasEditorForNew()
@@ -848,17 +919,20 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         _aliasModel = string.Empty;
         _aliasTier = NoneOption;
         _aliasEffort = NoneOption;
+        SetTextBoxState(_aliasNameState, string.Empty);
+        SetTextBoxState(_aliasProviderState, string.Empty);
+        SetTextBoxState(_aliasModelState, string.Empty);
     }
 
     private void SaveAlias(ConfigTuiState state, ModelsConfig? models, Action invalidate)
     {
-        var name = _aliasName.Trim();
+        var name = _aliasNameState.Text.Trim();
         var effort = string.Equals(_aliasEffort, NoneOption, StringComparison.Ordinal) ? null : _aliasEffort;
         var target = string.Equals(_aliasTargetMode, InlineOption, StringComparison.Ordinal)
             ? new ModelTargetConfig
             {
-                Provider = NullIfWhiteSpace(_aliasProvider),
-                Model = NullIfWhiteSpace(_aliasModel),
+                Provider = NullIfWhiteSpace(_aliasProviderState.Text),
+                Model = NullIfWhiteSpace(_aliasModelState.Text),
                 Tier = string.Equals(_aliasTier, NoneOption, StringComparison.Ordinal) ? null : _aliasTier,
                 Effort = effort,
             }
@@ -869,11 +943,72 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             };
 
         var baseModels = models ?? new ModelsConfig();
-        var nextAliases = new Dictionary<string, ModelTargetConfig>(baseModels.Aliases, StringComparer.Ordinal)
+        var isRename = !_creatingNewAlias
+            && _loadedAliasName is not null
+            && !string.Equals(_loadedAliasName, name, StringComparison.Ordinal);
+
+        if (isRename && baseModels.Aliases.ContainsKey(name))
         {
-            [name] = target,
-        };
-        var candidateModels = baseModels with { Aliases = nextAliases };
+            var duplicateMessage = $"Alias '{name}' already exists.";
+            _aliasEditorMessage = duplicateMessage;
+            _aliasEditorIsError = true;
+            state.SetStatus(duplicateMessage, isError: true);
+            invalidate();
+            return;
+        }
+
+        var nextAliases = new Dictionary<string, ModelTargetConfig>(baseModels.Aliases, StringComparer.Ordinal);
+        var nextRoles = baseModels.Roles;
+        string statusMessage;
+
+        if (isRename)
+        {
+            var oldName = _loadedAliasName!;
+            nextAliases.Remove(oldName);
+
+            foreach (var key in nextAliases.Keys.ToArray())
+            {
+                var existingTarget = nextAliases[key];
+                if (string.Equals(existingTarget.Use, oldName, StringComparison.Ordinal))
+                    nextAliases[key] = existingTarget with { Use = name };
+            }
+
+            nextAliases[name] = target;
+
+            var updatedRoles = new Dictionary<string, RoleBindingConfig>(baseModels.Roles, StringComparer.Ordinal);
+            foreach (var (roleKey, binding) in baseModels.Roles)
+            {
+                var updatedBinding = binding;
+                var changed = false;
+                if (string.Equals(binding.Use, oldName, StringComparison.Ordinal))
+                {
+                    updatedBinding = updatedBinding with { Use = name };
+                    changed = true;
+                }
+
+                if (binding.Fallback is not null && string.Equals(binding.Fallback.Use, oldName, StringComparison.Ordinal))
+                {
+                    updatedBinding = updatedBinding with
+                    {
+                        Fallback = binding.Fallback with { Use = name },
+                    };
+                    changed = true;
+                }
+
+                if (changed)
+                    updatedRoles[roleKey] = updatedBinding;
+            }
+
+            nextRoles = updatedRoles;
+            statusMessage = $"Renamed alias '{oldName}' -> '{name}'";
+        }
+        else
+        {
+            nextAliases[name] = target;
+            statusMessage = $"Saved alias '{name}'";
+        }
+
+        var candidateModels = baseModels with { Aliases = nextAliases, Roles = nextRoles };
         var candidateConfig = state.DraftConfig with { Models = candidateModels };
 
         try
@@ -890,19 +1025,14 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
             return;
         }
 
-        state.UpdateGlobal(c => c with { Models = candidateModels }, $"Saved alias '{name}'");
+        state.UpdateGlobal(c => c with { Models = candidateModels }, statusMessage);
         var sorted = GetSortedAliasNames(candidateModels);
-        for (var i = 0; i < sorted.Count; i++)
-        {
-            if (string.Equals(sorted[i], name, StringComparison.Ordinal))
-            {
-                _selectedAliasIndex = i;
-                break;
-            }
-        }
+        var idx = IndexOfOrdinal(sorted, name);
+        if (idx >= 0)
+            _selectedAliasIndex = idx;
 
         LoadAliasIntoEditor(candidateModels, name);
-        _aliasEditorMessage = $"Saved alias '{name}'";
+        _aliasEditorMessage = statusMessage;
         _aliasEditorIsError = false;
         invalidate();
     }
@@ -1216,6 +1346,24 @@ internal sealed partial class ModelRolesTab : IConfigTuiTab
         }
 
         return options[0];
+    }
+
+    private static void SetTextBoxState(TextBoxState state, string value)
+    {
+        state.Text = value;
+        state.ClearSelection();
+        state.CursorPosition = value.Length;
+    }
+
+    private static int IndexOfOrdinal(IReadOnlyList<string> items, string value)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], value, StringComparison.Ordinal))
+                return i;
+        }
+
+        return -1;
     }
 
     private static string? NullIfWhiteSpace(string? value) =>

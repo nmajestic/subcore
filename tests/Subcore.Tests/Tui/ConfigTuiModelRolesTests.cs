@@ -203,7 +203,7 @@ public class ConfigTuiModelRolesTests
         await harness.Automator.WaitUntilTextAsync("Saved alias 'fast_claude'");
 
         // Edit 'fast_claude' (change thinking level to 'medium') and save.
-        await TabTimesAsync(harness, 13); // Wrap around to Thinking button
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.Tab); // Back to Thinking button
         await harness.Automator.EnterAsync(); // medium
         await harness.Automator.WaitUntilTextAsync("[ medium ]");
         await harness.Automator.TabAsync(); // Save Alias button
@@ -281,6 +281,206 @@ public class ConfigTuiModelRolesTests
         var screen = harness.GetScreenText();
         Assert.That(screen, Does.Contain("architect [RO]"));
         Assert.That(screen, Does.Not.Contain("[read-write]"));
+    }
+
+    [Test]
+    public async Task Adding_custom_role_clears_input_and_moves_list_cursor_to_new_role()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // TabBar -> Checkbox -> Roles View -> Aliases View -> Template Picker -> Apply Template -> Roles List -> Custom TextBox.
+        await TabTimesAsync(harness, 7);
+        await harness.Automator.TypeAsync("lore_writer");
+        await harness.Automator.WaitUntilTextAsync("Custom: lore_writer");
+
+        await harness.Automator.TabAsync(); // Add Custom Role button
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added custom role 'lore_writer'");
+        await harness.Automator.WaitUntilTextAsync("Role Editor: lore_writer");
+
+        var screen = harness.GetScreenText();
+        var customLine = screen.Split('\n').FirstOrDefault(l => l.Contains("Custom:", StringComparison.Ordinal));
+        Assert.That(customLine, Is.Not.Null);
+        Assert.That(customLine!, Does.Not.Contain("lore_writer"));
+
+        // Shift+Tab back to Roles List and press Up once: if cursor was on 'lore_writer' (last item),
+        // moving Up lands on the last built-in role ('publisher'), not 'architect'.
+        await ShiftTabTimesAsync(harness, 2);
+        await harness.Automator.UpAsync();
+        await harness.Automator.WaitUntilTextAsync("Role Editor: publisher");
+    }
+
+    [Test]
+    public async Task Clicking_new_alias_clears_name_textbox_on_screen()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Switch to Aliases View (starts in New Alias mode because no aliases exist).
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
+
+        // Template Picker -> Apply Template -> Aliases List -> New Alias -> Name TextBox.
+        await TabTimesAsync(harness, 5);
+        await harness.Automator.TypeAsync("temp_alias");
+        await harness.Automator.WaitUntilTextAsync("temp_alias");
+
+        // Shift+Tab back to New Alias button and click it.
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.Tab);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilNoTextAsync("temp_alias");
+
+        var screen = harness.GetScreenText();
+        var nameLine = screen.Split('\n').FirstOrDefault(l => l.Contains("Name:", StringComparison.Ordinal));
+        Assert.That(nameLine, Is.Not.Null);
+        Assert.That(nameLine!, Does.Not.Contain("temp_alias"));
+    }
+
+    [Test]
+    public async Task Renaming_existing_alias_updates_references_atomically_and_rejects_duplicate()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
+                    ["other"] = new() { Provider = "claude", Model = "sonnet" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon", Effort = "xhigh" },
+                    ["implementer"] = new()
+                    {
+                        Provider = "claude",
+                        Model = "sonnet",
+                        Fallback = new RoleFallbackConfig { Use = "neon" },
+                    },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Switch to Aliases View ('neon' is index 0 before 'other').
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
+
+        // Tab to Name TextBox (Template Picker -> Apply Template -> Aliases List -> New Alias -> Name TextBox).
+        await TabTimesAsync(harness, 5);
+        for (var i = 0; i < 4; i++)
+            await harness.Automator.KeyAsync(Hex1bKey.Backspace);
+        await harness.Automator.TypeAsync("other");
+
+        // Tab to Save Alias (Target -> Provider -> Model -> Tier -> Thinking -> Save Alias).
+        await TabTimesAsync(harness, 6);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias 'other' already exists.");
+        Assert.That(harness.State.DraftConfig.Models!.Aliases.ContainsKey("neon"), Is.True);
+        Assert.That(harness.State.DraftConfig.Models.Aliases["other"].Provider, Is.EqualTo("claude"));
+
+        // Shift+Tab back to Name TextBox and rename 'neon' -> 'neon_v2'.
+        await ShiftTabTimesAsync(harness, 6);
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.KeyAsync(Hex1bKey.Backspace);
+        await harness.Automator.TypeAsync("neon_v2");
+
+        await TabTimesAsync(harness, 6);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Renamed alias 'neon' -> 'neon_v2'");
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon_v2");
+
+        var models = harness.State.DraftConfig.Models!;
+        Assert.That(models.Aliases.Count, Is.EqualTo(2));
+        Assert.That(models.Aliases.ContainsKey("neon"), Is.False);
+        Assert.That(models.Aliases.ContainsKey("neon_v2"), Is.True);
+        Assert.That(models.Roles["architect"].Use, Is.EqualTo("neon_v2"));
+        Assert.That(models.Roles["implementer"].Fallback!.Use, Is.EqualTo("neon_v2"));
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Models!.Aliases.ContainsKey("neon"), Is.False);
+        Assert.That(saved.Models.Aliases.ContainsKey("neon_v2"), Is.True);
+        Assert.That(saved.Models.Roles["architect"].Use, Is.EqualTo("neon_v2"));
+        Assert.That(saved.Models.Roles["implementer"].Fallback!.Use, Is.EqualTo("neon_v2"));
+    }
+
+    [Test]
+    public async Task Creating_alias_zzz_when_aaa_exists_highlights_zzz_and_deletes_zzz()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["aaa"] = new() { Provider = "claude", Model = "sonnet" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Switch to Aliases View.
+        await TabTimesAsync(harness, 3);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: aaa");
+
+        // New Alias -> Name -> Provider -> Model -> Save Alias.
+        await TabTimesAsync(harness, 4);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
+
+        await harness.Automator.TabAsync(); // Name
+        await harness.Automator.TypeAsync("zzz");
+        await harness.Automator.TabAsync(); // Target
+        await harness.Automator.TabAsync(); // Provider
+        await harness.Automator.TypeAsync("codex");
+        await harness.Automator.TabAsync(); // Model
+        await harness.Automator.TypeAsync("gpt-5.4");
+        await TabTimesAsync(harness, 3); // Tier -> Thinking -> Save Alias
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Saved alias 'zzz'");
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: zzz");
+
+        // Delete Alias should target the newly highlighted 'zzz', leaving 'aaa' intact.
+        await harness.Automator.TabAsync(); // Delete Alias
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Deleted alias 'zzz'");
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: aaa");
+
+        Assert.That(harness.State.DraftConfig.Models!.Aliases.ContainsKey("zzz"), Is.False);
+        Assert.That(harness.State.DraftConfig.Models.Aliases.ContainsKey("aaa"), Is.True);
     }
 
     private static async Task TabTimesAsync(ConfigTuiTestHarness harness, int count)
