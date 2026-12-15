@@ -501,12 +501,14 @@ public class HostExpansionTests
         }
 
         // Disable OpenCode entry and break Codex command
+        var mcpCommandJson = JsonSerializer.Serialize(mcp.Command);
+        var mcpArgJson = JsonSerializer.Serialize(mcp.Args[0]);
         TouchFile(Path.Combine(_configHome, "opencode", "opencode.json"), $$"""
             {
               "mcp": {
                 "subcore": {
                   "type": "local",
-                  "command": ["{{mcp.Command}}", "{{mcp.Args[0]}}"],
+                  "command": [{{mcpCommandJson}}, {{mcpArgJson}}],
                   "enabled": false
                 }
               }
@@ -552,8 +554,8 @@ public class HostExpansionTests
         // Disabled Codex entry reports Warn (disabled) and remains idempotent under install
         TouchFile(Path.Combine(_home, ".codex", "config.toml"), $"""
             [mcp_servers.subcore]
-            command = "{mcp.Command}"
-            args = ["{mcp.Args[0]}"]
+            command = {mcpCommandJson}
+            args = [{mcpArgJson}]
             enabled = false
             """);
 

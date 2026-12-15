@@ -420,6 +420,7 @@ public class UninstallAndDoctorTests
         TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
         var settingsPath = Path.Combine(_home, ".t3", "userdata", "settings.json");
         var mcpBin = TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "subcore-mcp"));
+        var mcpBinJson = JsonSerializer.Serialize(mcpBin);
         var projectsDir = Path.Combine(_root, "projects");
         var modsDir = Path.Combine(_root, "mods");
         var gameDir = Path.Combine(_root, "RimWorld");
@@ -459,7 +460,7 @@ public class UninstallAndDoctorTests
               "mcpServers": {
                 "subcore": {
                   "enabled": false,
-                  "transport": { "type": "stdio", "command": "{{mcpBin}}", "args": [], "env": [] }
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
                 }
               }
             }
@@ -479,7 +480,7 @@ public class UninstallAndDoctorTests
               "mcpServers": {
                 "subcore": {
                   "enabled": true,
-                  "transport": { "type": "stdio", "command": "{{mcpBin}}", "args": [], "env": [] }
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
                 }
               }
             }
@@ -545,7 +546,7 @@ public class UninstallAndDoctorTests
               "mcpServers": {
                 "subcore": {
                   "enabled": true,
-                  "transport": { "type": "stdio", "command": "{{mcpBin}}", "args": [], "env": [] }
+                  "transport": { "type": "stdio", "command": {{mcpBinJson}}, "args": [], "env": [] }
                 }
               }
             }
