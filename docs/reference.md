@@ -1090,6 +1090,12 @@ Validate a scenario file and print its resolved configuration.
 | --- | --- |
 | `<file>` | Path to the scenario YAML or JSON file (defaults to discovering scenarios under <mod>/Scenarios/). |
 
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--mod <path>` | Mod folder path (defaults to auto-discovering from the current folder). |
+
 ##### `subcore scenario run`
 
 Execute a scenario against RimWorld through Subcore Link.
