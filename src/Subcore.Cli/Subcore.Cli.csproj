@@ -6,8 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Hex1b" />
     <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../Subcore.Core/Subcore.Core.csproj" />
+    <InternalsVisibleTo Include="Subcore.Tests" />
   </ItemGroup>
 
 </Project>
