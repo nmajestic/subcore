@@ -82,12 +82,16 @@ internal static class ConfigCommand
         var providerOpt = new Option<string?>("--provider") { Description = "Provider name for the primary target.", HelpName = "provider" };
         var modelOpt = new Option<string?>("--model") { Description = "Model identifier for the primary target.", HelpName = "model" };
         var tierOpt = new Option<string?>("--tier") { Description = "Model tier (fast, balanced, deep, inherit).", HelpName = "tier" };
-        var effortOpt = new Option<string?>("--effort") { Description = "Reasoning effort (low, medium, high, xhigh, max).", HelpName = "effort" };
+        var effortOpt = new Option<string?>("--effort") { Description = "Reasoning effort / thinking level (none, low, medium, high, xhigh, max, ultrathink).", HelpName = "effort" };
+        effortOpt.Aliases.Add("--thinking");
+        var clearEffortOpt = new Option<bool>("--clear-effort") { Description = "Clear any per-role effort/thinking override." };
+        clearEffortOpt.Aliases.Add("--clear-thinking");
         var fallbackOpt = new Option<string?>("--fallback") { Description = "Alias name for the fallback model target.", HelpName = "alias" };
         var fallbackProviderOpt = new Option<string?>("--fallback-provider") { Description = "Provider name for the fallback target.", HelpName = "provider" };
         var fallbackModelOpt = new Option<string?>("--fallback-model") { Description = "Model identifier for the fallback target.", HelpName = "model" };
         var fallbackTierOpt = new Option<string?>("--fallback-tier") { Description = "Model tier for the fallback target.", HelpName = "tier" };
-        var fallbackEffortOpt = new Option<string?>("--fallback-effort") { Description = "Reasoning effort for the fallback target.", HelpName = "effort" };
+        var fallbackEffortOpt = new Option<string?>("--fallback-effort") { Description = "Reasoning effort / thinking level for the fallback target.", HelpName = "effort" };
+        fallbackEffortOpt.Aliases.Add("--fallback-thinking");
         var clearFallbackOpt = new Option<bool>("--clear-fallback") { Description = "Clear any configured fallback target." };
         var readOnlyOpt = new Option<bool?>("--read-only") { Description = "Override read-only constraint (true or false).", HelpName = "bool" };
 
@@ -99,6 +103,7 @@ internal static class ConfigCommand
             modelOpt,
             tierOpt,
             effortOpt,
+            clearEffortOpt,
             fallbackOpt,
             fallbackProviderOpt,
             fallbackModelOpt,
@@ -117,6 +122,7 @@ internal static class ConfigCommand
             modelOpt,
             tierOpt,
             effortOpt,
+            clearEffortOpt,
             fallbackOpt,
             fallbackProviderOpt,
             fallbackModelOpt,
@@ -139,7 +145,8 @@ internal static class ConfigCommand
         var providerOpt = new Option<string?>("--provider") { Description = "Provider name.", HelpName = "provider" };
         var modelOpt = new Option<string?>("--model") { Description = "Model identifier.", HelpName = "model" };
         var tierOpt = new Option<string?>("--tier") { Description = "Model tier (fast, balanced, deep, inherit).", HelpName = "tier" };
-        var effortOpt = new Option<string?>("--effort") { Description = "Reasoning effort (low, medium, high, xhigh, max).", HelpName = "effort" };
+        var effortOpt = new Option<string?>("--effort") { Description = "Reasoning effort / thinking level (none, low, medium, high, xhigh, max, ultrathink).", HelpName = "effort" };
+        effortOpt.Aliases.Add("--thinking");
         var removeOpt = new Option<bool>("--remove") { Description = "Remove the named alias." };
 
         var command = new Command("alias", "List, add, update, or remove model aliases.")
@@ -367,6 +374,7 @@ internal static class ConfigCommand
         Option<string?> modelOpt,
         Option<string?> tierOpt,
         Option<string?> effortOpt,
+        Option<bool> clearEffortOpt,
         Option<string?> fallbackOpt,
         Option<string?> fallbackProviderOpt,
         Option<string?> fallbackModelOpt,
@@ -381,6 +389,7 @@ internal static class ConfigCommand
         var model = args.GetValue(modelOpt);
         var tier = args.GetValue(tierOpt);
         var effort = args.GetValue(effortOpt);
+        var clearEffort = args.GetValue(clearEffortOpt);
         var fallbackUse = args.GetValue(fallbackOpt);
         var fallbackProvider = args.GetValue(fallbackProviderOpt);
         var fallbackModel = args.GetValue(fallbackModelOpt);
@@ -390,17 +399,20 @@ internal static class ConfigCommand
         var readOnly = args.GetValue(readOnlyOpt);
         var syncRequested = args.GetValue(SyncOpt);
 
+        if (clearEffort && effort is not null)
+            throw new SubcoreException("Cannot mix '--clear-effort' with '--effort'.");
+
         var hasUse = use is not null;
-        var hasInlineTarget = provider is not null || model is not null || tier is not null || effort is not null;
+        var hasInlineTarget = provider is not null || model is not null || tier is not null;
         if (hasUse && hasInlineTarget)
-            throw new SubcoreException("Cannot mix '--use' with inline target options (--provider, --model, --tier, --effort).");
+            throw new SubcoreException("Cannot mix '--use' with inline target options (--provider, --model, --tier).");
 
         var hasFallbackUse = fallbackUse is not null;
-        var hasInlineFallback = fallbackProvider is not null || fallbackModel is not null || fallbackTier is not null || fallbackEffort is not null;
-        if (clearFallback && (hasFallbackUse || hasInlineFallback))
+        var hasInlineFallback = fallbackProvider is not null || fallbackModel is not null || fallbackTier is not null;
+        if (clearFallback && (hasFallbackUse || hasInlineFallback || fallbackEffort is not null))
             throw new SubcoreException("Cannot mix '--clear-fallback' with fallback options.");
         if (hasFallbackUse && hasInlineFallback)
-            throw new SubcoreException("Cannot mix '--fallback' with inline fallback options (--fallback-provider, --fallback-model, --fallback-tier, --fallback-effort).");
+            throw new SubcoreException("Cannot mix '--fallback' with inline fallback options (--fallback-provider, --fallback-model, --fallback-tier).");
 
         var host = HostEnvironment.Current;
         var modTarget = ResolveModTarget(args.GetValue(ModOpt));
@@ -421,15 +433,15 @@ internal static class ConfigCommand
                 nextProvider = provider;
                 nextModel = model;
                 nextTier = tier;
-                nextEffort = effort;
+                nextEffort = clearEffort ? null : effort;
             }
-            else if (existing is not null && (clearFallback || hasFallbackUse || hasInlineFallback || readOnly.HasValue))
+            else if (existing is not null && (effort is not null || clearEffort || clearFallback || hasFallbackUse || hasInlineFallback || fallbackEffort is not null || readOnly.HasValue))
             {
                 nextUse = existing.Use;
                 nextProvider = existing.Provider;
                 nextModel = existing.Model;
                 nextTier = existing.Tier;
-                nextEffort = existing.Effort;
+                nextEffort = clearEffort ? null : (effort ?? existing.Effort);
             }
             else
             {
@@ -437,7 +449,7 @@ internal static class ConfigCommand
                 nextProvider = null;
                 nextModel = null;
                 nextTier = null;
-                nextEffort = null;
+                nextEffort = effort;
             }
 
             RoleFallbackConfig? nextFallback;
@@ -445,19 +457,24 @@ internal static class ConfigCommand
             {
                 nextFallback = null;
             }
-            else if (hasFallbackUse)
-            {
-                nextFallback = new RoleFallbackConfig { Use = fallbackUse };
-            }
-            else if (hasInlineFallback)
+            else if (hasFallbackUse || hasInlineFallback)
             {
                 nextFallback = new RoleFallbackConfig
                 {
+                    Use = fallbackUse,
                     Provider = fallbackProvider,
                     Model = fallbackModel,
                     Tier = fallbackTier,
                     Effort = fallbackEffort,
                 };
+            }
+            else if (fallbackEffort is not null && existing?.Fallback is not null)
+            {
+                nextFallback = existing.Fallback with { Effort = fallbackEffort };
+            }
+            else if (fallbackEffort is not null)
+            {
+                nextFallback = new RoleFallbackConfig { Effort = fallbackEffort };
             }
             else
             {
@@ -823,7 +840,7 @@ internal static class ConfigCommand
                     });
             }
 
-            var result = AgentsFileGenerator.Sync(new AgentsRequest(modTarget.ModDir));
+            var result = AgentsFileGenerator.Sync(new AgentsRequest(modTarget.ModDir, GlobalModels: global.Models));
             if (!result.Ok)
                 throw new SubcoreException(result.Error ?? $"Failed to sync AGENTS.md in {modTarget.ModDir}.");
 

@@ -266,17 +266,68 @@ public class ConfigRolesCliTests
             Assert.That(Directory.Exists(Path.Combine(_temp, ".claude", "skills", "subcore")), Is.True);
         }
 
-        // Mod --sync: creates/updates AGENTS.md in mod directory with About/About.xml.
+        // Mod --sync: creates/updates AGENTS.md in mod directory with About/About.xml and resolves global models.
+        Assert.That(Run("config", "roles", "alias", "neon", "--provider", "antigravity", "--model", "gemini-4-neon", "--thinking", "medium").ExitCode, Is.Zero);
+        Assert.That(Run("config", "roles", "set", "architect", "--use", "neon", "--thinking", "xhigh").ExitCode, Is.Zero);
+
         var modDir = CreateModDir("SyncMod", withAboutXml: true);
         var modSync = Run("config", "roles", "enable", "--mod", modDir, "--sync", "--json");
         Assert.That(modSync.ExitCode, Is.Zero, modSync.Output);
         var modSyncObj = JsonDocument.Parse(modSync.Output).RootElement.GetProperty("sync");
+        var agentsPath = Path.Combine(modDir, "AGENTS.md");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(modSyncObj.GetProperty("performed").GetBoolean(), Is.True);
             Assert.That(modSyncObj.GetProperty("scope").GetString(), Is.EqualTo("mod"));
             Assert.That(modSyncObj.GetProperty("ok").GetBoolean(), Is.True);
-            Assert.That(File.Exists(Path.Combine(modDir, "AGENTS.md")), Is.True);
+            Assert.That(File.Exists(agentsPath), Is.True);
+            Assert.That(File.ReadAllText(agentsPath), Does.Contain("Model routing: enabled via global config"));
+        }
+
+        // Mod role referencing a global alias also syncs cleanly via GlobalModels.
+        var modRoleSync = Run("config", "roles", "set", "implementer", "--use", "neon", "--thinking", "medium", "--mod", modDir, "--sync", "--json");
+        Assert.That(modRoleSync.ExitCode, Is.Zero, modRoleSync.Output);
+        Assert.That(File.ReadAllText(agentsPath), Does.Contain("implementer=antigravity/gemini-4-neon(medium)"));
+    }
+
+    [Test]
+    public void Set_supports_thinking_override_on_alias_partial_update_and_clear_thinking()
+    {
+        Assert.That(Run("config", "roles", "alias", "neon", "--provider", "antigravity", "--model", "gemini-4-neon", "--thinking", "medium").ExitCode, Is.Zero);
+
+        var archRes = Run("config", "roles", "set", "architect", "--use", "neon", "--thinking", "xhigh", "--json");
+        Assert.That(archRes.ExitCode, Is.Zero, archRes.Output);
+        var revRes = Run("config", "roles", "set", "reviewer", "--use", "neon", "--thinking", "medium", "--json");
+        Assert.That(revRes.ExitCode, Is.Zero, revRes.Output);
+
+        var archTarget = JsonDocument.Parse(archRes.Output).RootElement.GetProperty("role").GetProperty("target");
+        var revTarget = JsonDocument.Parse(revRes.Output).RootElement.GetProperty("role").GetProperty("target");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(archTarget.GetProperty("alias_name").GetString(), Is.EqualTo("neon"));
+            Assert.That(archTarget.GetProperty("effort").GetString(), Is.EqualTo("xhigh"));
+            Assert.That(revTarget.GetProperty("alias_name").GetString(), Is.EqualTo("neon"));
+            Assert.That(revTarget.GetProperty("effort").GetString(), Is.EqualTo("medium"));
+        }
+
+        // Update only --thinking low on existing alias-backed role preserves use and updates effort.
+        var updateOnly = Run("config", "roles", "set", "architect", "--thinking", "low", "--json");
+        Assert.That(updateOnly.ExitCode, Is.Zero, updateOnly.Output);
+        var updatedTarget = JsonDocument.Parse(updateOnly.Output).RootElement.GetProperty("role").GetProperty("target");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(updatedTarget.GetProperty("alias_name").GetString(), Is.EqualTo("neon"));
+            Assert.That(updatedTarget.GetProperty("effort").GetString(), Is.EqualTo("low"));
+        }
+
+        // --clear-thinking clears per-role effort override back to alias default.
+        var cleared = Run("config", "roles", "set", "architect", "--clear-thinking", "--json");
+        Assert.That(cleared.ExitCode, Is.Zero, cleared.Output);
+        var clearedTarget = JsonDocument.Parse(cleared.Output).RootElement.GetProperty("role").GetProperty("target");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(clearedTarget.GetProperty("alias_name").GetString(), Is.EqualTo("neon"));
+            Assert.That(clearedTarget.GetProperty("effort").GetString(), Is.EqualTo("medium"));
         }
     }
 

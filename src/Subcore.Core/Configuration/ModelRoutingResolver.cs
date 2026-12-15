@@ -123,7 +123,7 @@ public static class ModelRoutingResolver
                 throw new SubcoreException($"Alias '{aliasName}' references unknown alias '{target.Use}'.");
 
             var inner = ResolveAlias(target.Use, mergedAliases, resolved);
-            result = inner with { AliasName = aliasName };
+            result = inner with { AliasName = aliasName, Effort = target.Effort ?? inner.Effort };
         }
         else
         {
@@ -188,14 +188,14 @@ public static class ModelRoutingResolver
         }
 
         var target = binding.Use is not null
-            ? ResolveAliasRef(binding.Use, $"role '{roleName}'", resolvedAliases)
+            ? WithEffortOverride(ResolveAliasRef(binding.Use, $"role '{roleName}'", resolvedAliases), binding.Effort)
             : new ResolvedModelTarget(binding.Provider, binding.Model, binding.Tier, binding.Effort);
 
         ResolvedModelTarget? fallback = null;
         if (binding.Fallback is not null)
         {
             fallback = binding.Fallback.Use is not null
-                ? ResolveAliasRef(binding.Fallback.Use, $"fallback for role '{roleName}'", resolvedAliases)
+                ? WithEffortOverride(ResolveAliasRef(binding.Fallback.Use, $"fallback for role '{roleName}'", resolvedAliases), binding.Fallback.Effort)
                 : new ResolvedModelTarget(binding.Fallback.Provider, binding.Fallback.Model, binding.Fallback.Tier, binding.Fallback.Effort);
         }
 
@@ -218,4 +218,7 @@ public static class ModelRoutingResolver
 
         return target;
     }
+
+    private static ResolvedModelTarget WithEffortOverride(ResolvedModelTarget target, string? effort) =>
+        effort is not null ? target with { Effort = effort } : target;
 }

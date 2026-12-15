@@ -410,7 +410,7 @@ public class ModelRoutingConfigTests
 
     [TestCase("""{ "models": { "aliases": { "a": { "tier": "fast" }, "b": { "use": "a", "tier": "deep" } } } }""")]
     [TestCase("""{ "models": { "aliases": { "a": { "tier": "fast" } }, "roles": { "implementer": { "use": "a", "model": "gpt-5.4" } } } }""")]
-    [TestCase("""{ "models": { "aliases": { "a": { "tier": "fast" } }, "roles": { "implementer": { "tier": "deep", "fallback": { "use": "a", "effort": "low" } } } } }""")]
+    [TestCase("""{ "models": { "aliases": { "a": { "tier": "fast" } }, "roles": { "implementer": { "tier": "deep", "fallback": { "use": "a", "provider": "claude" } } } } }""")]
     public void Mixing_use_with_inline_fields_is_rejected(string json)
     {
         var path = Path.Combine(_tempDir, "config.json");
@@ -490,7 +490,7 @@ public class ModelRoutingConfigTests
 
         Assert.That(
             () => config.Validate(),
-            Throws.TypeOf<SubcoreException>().With.Message.Contains("low, medium, high, xhigh, max"));
+            Throws.TypeOf<SubcoreException>().With.Message.Contains("none, low, medium, high, xhigh, max, ultrathink"));
     }
 
     [Test]
@@ -589,5 +589,89 @@ public class ModelRoutingConfigTests
 
         File.WriteAllText(path, """{ "models": { "roles": { "implementer": null } } }""");
         Assert.That(() => SubcoreConfig.Load(path), Throws.TypeOf<SubcoreException>().With.Message.Contains("cannot be null"));
+    }
+
+    [Test]
+    public void Use_with_effort_round_trips_and_overrides_alias_default_without_mutating_other_roles()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        var original = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Effort = "medium" },
+                    ["neon_deep"] = new() { Use = "neon", Effort = "xhigh" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["architect"] = new()
+                    {
+                        Use = "neon",
+                        Effort = "ultrathink",
+                        Fallback = new RoleFallbackConfig { Use = "neon", Effort = "none" },
+                    },
+                    ["reviewer"] = new()
+                    {
+                        Use = "neon",
+                        Effort = "low",
+                    },
+                    ["navigator"] = new()
+                    {
+                        Use = "neon",
+                    },
+                    ["implementer"] = new()
+                    {
+                        Use = "neon_deep",
+                    },
+                },
+            },
+        };
+
+        original.Save(path);
+        var json = File.ReadAllText(path);
+        var reloaded = SubcoreConfig.Load(path);
+        var resolved = ModelRoutingResolver.Resolve(reloaded);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(json, Does.Contain("\"fallback\": {"));
+            Assert.That(json, Does.Contain("\"use\": \"neon\""));
+            Assert.That(json, Does.Contain("\"effort\": \"none\""));
+
+            Assert.That(resolved.Aliases["neon"].Effort, Is.EqualTo("medium"));
+            Assert.That(resolved.Aliases["neon_deep"].Effort, Is.EqualTo("xhigh"));
+
+            Assert.That(resolved.GetRole("architect")!.Target!.Effort, Is.EqualTo("ultrathink"));
+            Assert.That(resolved.GetRole("architect")!.Fallback!.Effort, Is.EqualTo("none"));
+            Assert.That(resolved.GetRole("reviewer")!.Target!.Effort, Is.EqualTo("low"));
+            Assert.That(resolved.GetRole("navigator")!.Target!.Effort, Is.EqualTo("medium"));
+            Assert.That(resolved.GetRole("implementer")!.Target!.Effort, Is.EqualTo("xhigh"));
+        }
+    }
+
+    [Test]
+    public void Invalid_effort_alongside_use_is_rejected()
+    {
+        var config = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Aliases = new Dictionary<string, ModelTargetConfig>
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>
+                {
+                    ["architect"] = new() { Use = "neon", Effort = "turbo" },
+                },
+            },
+        };
+
+        Assert.That(
+            () => config.Validate(),
+            Throws.TypeOf<SubcoreException>().With.Message.Contains("Invalid effort 'turbo'"));
     }
 }

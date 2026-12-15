@@ -209,7 +209,7 @@ public static partial class ModelRoutingValidator
     public const string ArchitectRoleName = "architect";
 
     public static readonly IReadOnlyList<string> AllowedTiers = ["fast", "balanced", "deep", "inherit"];
-    public static readonly IReadOnlyList<string> AllowedEfforts = ["low", "medium", "high", "xhigh", "max"];
+    public static readonly IReadOnlyList<string> AllowedEfforts = ["none", "low", "medium", "high", "xhigh", "max", "ultrathink"];
 
     private static readonly HashSet<string> AllowedTierSet = new(AllowedTiers, StringComparer.Ordinal);
     private static readonly HashSet<string> AllowedEffortSet = new(AllowedEfforts, StringComparer.Ordinal);
@@ -307,7 +307,8 @@ public static partial class ModelRoutingValidator
 
                 if (binding.Use is not null
                     && binding.Fallback.Use is not null
-                    && string.Equals(binding.Use, binding.Fallback.Use, StringComparison.Ordinal))
+                    && string.Equals(binding.Use, binding.Fallback.Use, StringComparison.Ordinal)
+                    && (binding.Fallback.Effort is null || string.Equals(binding.Fallback.Effort, binding.Effort, StringComparison.Ordinal)))
                 {
                     throw new SubcoreException($"Role '{roleName}' in {sourceLabel} cannot use the same alias '{binding.Use}' for both its primary target and its fallback.");
                 }
@@ -365,7 +366,10 @@ public static partial class ModelRoutingValidator
         string? tier,
         string? effort)
     {
-        var hasInlineTarget = provider is not null || model is not null || tier is not null || effort is not null;
+        var hasInlineTarget = provider is not null || model is not null || tier is not null;
+
+        if (effort is not null && !AllowedEffortSet.Contains(effort))
+            throw new SubcoreException($"Invalid effort '{effort}' in {context}. Allowed values: {string.Join(", ", AllowedEfforts)}.");
 
         if (use is not null)
         {
@@ -373,7 +377,7 @@ public static partial class ModelRoutingValidator
                 throw new SubcoreException($"Invalid alias reference '{use}' in {context}. Must match ^[a-z][a-z0-9_-]{{0,47}}$.");
 
             if (hasInlineTarget)
-                throw new SubcoreException($"Cannot mix 'use' with inline target fields (provider, model, tier, effort) in {context}.");
+                throw new SubcoreException($"Cannot mix 'use' with inline target fields (provider, model, tier) in {context}.");
 
             return;
         }
@@ -392,8 +396,5 @@ public static partial class ModelRoutingValidator
 
         if (tier is not null && !AllowedTierSet.Contains(tier))
             throw new SubcoreException($"Invalid tier '{tier}' in {context}. Allowed values: {string.Join(", ", AllowedTiers)}.");
-
-        if (effort is not null && !AllowedEffortSet.Contains(effort))
-            throw new SubcoreException($"Invalid effort '{effort}' in {context}. Allowed values: {string.Join(", ", AllowedEfforts)}.");
     }
 }

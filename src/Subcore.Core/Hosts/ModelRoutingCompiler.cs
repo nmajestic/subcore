@@ -73,7 +73,7 @@ public static class ModelRoutingCompiler
         sb.AppendLine();
         sb.AppendLine("## Role Routing");
         sb.AppendLine();
-        sb.AppendLine("Delegate via `delegate_task` using each role's target/effort/fallback; `architect` is strictly read-only and never writes production code.");
+        sb.AppendLine("Delegate via `delegate_task` using each role's target, thinking level (`thought_level` for Antigravity, `effort` for Claude/Codex), and fallback; `architect` is strictly read-only and never writes production code.");
         sb.AppendLine();
         sb.AppendLine("| Role | Target | Fallback | Bounds |");
         sb.AppendLine("| --- | --- | --- | --- |");

@@ -164,7 +164,39 @@ public class ModelRoutingBundleTests
         {
             Assert.That(rules, Does.Contain("## Role Routing"));
             Assert.That(rules, Does.Contain("delegate_task"));
+            Assert.That(rules, Does.Contain("thought_level"));
+            Assert.That(rules, Does.Contain("effort"));
             Assert.That(rules, Does.Contain("`architect`"));
+            Assert.That(byteCount, Is.LessThan(3200));
+        }
+    }
+
+    [Test]
+    public void Rules_agents_markdown_renders_per_role_overridden_thinking_levels_under_3200_bytes()
+    {
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+            {
+                ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Effort = "medium" },
+            },
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["architect"] = new() { Use = "neon", Effort = "xhigh" },
+                ["reviewer"] = new() { Use = "neon", Effort = "low" },
+            },
+        };
+
+        var rules = PluginBundle.RulesAgentsMarkdown(models);
+        var wrapped = $"{T3CodeBundleSync.BeginMarker}\n{rules.TrimEnd('\n')}\n{T3CodeBundleSync.EndMarker}\n";
+        var byteCount = Encoding.UTF8.GetByteCount(wrapped);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rules, Does.Contain("`thought_level` for Antigravity, `effort` for Claude/Codex"));
+            Assert.That(rules, Does.Contain("| `architect` | antigravity/gemini-4-neon (xhigh) |"));
+            Assert.That(rules, Does.Contain("| `reviewer` | antigravity/gemini-4-neon (low) |"));
             Assert.That(byteCount, Is.LessThan(3200));
         }
     }
