@@ -51,25 +51,35 @@ Subcore ships 8 MCP prompts that appear as slash commands in hosts that support 
 
 > **Note:** `/adopt` and `/publish` are marked **user-only** on purpose (`disable-model-invocation: true`). Your assistant will never run repository migrations or release staging unless *you* invoke them explicitly.
 
-### 24 RimWorld 1.7 skills
+### 25 RimWorld 1.7 skills
 
-Subcore bundles 24 focused RimWorld 1.7 skills: the 8 workflows above plus 16 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
+Subcore bundles 25 focused RimWorld 1.7 skills: the 8 workflows above plus 17 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, `textures` (sprites, `_north`/`_south`/`_east`/`_west` directional sheets, `_m.png` masks, and `Preview.png`), storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
 
-In skill-aware hosts (such as Claude Code, Antigravity, and T3 Code), skills load **only when relevant to your task**. Tweaking a `ThingDef` will not clutter your context with Waylith shader rules or storyteller math; your assistant pulls in just the guide it needs for the work in front of it.
+In skill-aware hosts (such as Claude Code, Antigravity, and T3 Code), skills load **only when relevant to your task**. Tweaking a `ThingDef` will not clutter your context with Waylith shader rules or texture sheet rules; your assistant pulls in just the guide it needs for the work in front of it.
 
-### 7 specialist helpers (subagents)
+### 11 specialist helpers (subagents)
 
-In hosts that support subagents, Subcore installs 7 specialist helpers your main assistant can delegate focused work to. Five are strictly **read-only** investigators, and two can make **tightly scoped edits**:
+In hosts that support subagents, Subcore installs 11 specialist helpers your main assistant can delegate focused work to. Six are strictly **read-only** investigators, and five can make **scoped edits**:
 
 | Helper | Access | What it does |
 | --- | --- | --- |
+| `architect` | Read-only | **Strictly read-only** system design, task breakdown, and trade-off analysis; never writes production code (delegates coding, UI, or art to `implementer`, `designer`, or `artist`). |
 | `navigator` | Read-only | Traces RimWorld 1.7 C# source, callers, overrides, and IL to explain how vanilla implements a mechanic or inspect patch targets. |
 | `researcher` | Read-only | Searches vanilla and DLC XML defs, checks `ParentName` inheritance, and traces how C# reads def fields. |
-| `reviewer` | Read-only | Audits Harmony 3.0 patches, transpilers, and potential conflicts with other installed mods. |
+| `reviewer` | Read-only | Audits general RimWorld 1.7 C#/XML quality and architectural regressions alongside Harmony 3.0 patches, transpilers, and cross-mod conflicts. |
 | `triager` | Read-only | Investigates failed test runs, logs, and live crashes to isolate root causes and failing symbols. |
 | `publisher` | Read-only | Runs a release pre-flight audit on mod lint, `About.xml`, `Preview.png`, and documentation readiness. |
+| `implementer` | Scoped edits | Writes scoped RimWorld 1.7 C#, Harmony 3.0, and XML def/patch code with preflight verification. |
+| `designer` | Scoped edits | Builds RimWorld IMGUI (`MainTabWindow`, dialogs, `ModSettings`), Starlight docs & custom web pages, and Workshop presentation (verified with `ui_tree`, `capture window`, and `docs_check`). |
+| `artist` | Scoped edits | Creates RimWorld 1.7 2D art, `Textures/` sprites, `_north`/`_south`/`_east`/`_west` sheets, `_m.png` masks, and `Preview.png`, paired with the lazy-loaded `textures` skill and `subcore_capture(action="def")`. |
 | `runner` | Scoped edits | Authors and runs deterministic seeded test scenarios under `Scenarios/` and reports pass/fail and TPS metrics. |
 | `migrator` | Scoped edits | Runs cross-build RimWorld update impact reports and applies focused migration fixes for a single mod. |
+
+#### Multi-model orchestration & per-role thinking levels
+
+By default, every helper inherits your current chat model so there are no surprise token bills. When you opt into **role-based model routing**, you can pair specialized models, providers, and reasoning effort levels per role — for example, running `architect` and `reviewer` on a deep-reasoning model at `high` or `xhigh` effort, `implementer` on a fast coding model at `medium` effort, and `designer` or `artist` on Opus or a strong visual model, with automatic fallbacks if a provider hits a limit.
+
+See [Role-based model routing](07-configuration-and-safety.md#role-based-model-routing) for the schema, CLI commands, and copy-paste starter recipes for Claude, Antigravity, Codex, T3 Code, and OpenCode.
 
 ## How to prompt your AI for great RimWorld mods
 

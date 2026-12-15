@@ -29,6 +29,7 @@ Every field is optional. If `config.json` does not exist, Subcore behaves the sa
 | `profiles` | object | Named test setups, each containing a `mods` array of RimWorld package IDs to load alongside the mod under test. |
 | `mcp_command` | string | Explicit executable path for `subcore-mcp`, overriding automatic discovery during `subcore install` and `subcore doctor`. |
 | `hosts` | object | Per-host overrides (`binary`, `plugin_dir`, `config_file`) for supported AI clients. |
+| `models` | object | Opt-in role-based model routing, aliases, reasoning effort levels, and fallbacks (`"enabled": false` by default). |
 
 #### About `profiles`
 
@@ -114,6 +115,7 @@ Drop an optional `subcore.json` file at the root of a mod repository to customiz
 | `extra_files` | string[] | Additional files or folders to include in deployed builds alongside standard RimWorld mod folders. |
 | `docs_slug` | string | URL slug for this mod's documentation section when syncing to a docs site. |
 | `test_profile` | string | Default named test profile from `config.json` to use when launching or testing this mod. |
+| `models` | object | Per-mod role routing overrides (`enabled`, `aliases`, `roles`) merged over global `config.json` settings. |
 
 Example `subcore.json`:
 
@@ -142,6 +144,271 @@ The preset configures T3 Code to open threads in isolated git worktrees (`"defau
 - **Hot Reload:** `subcore deploy --watch --hot-reload`
 
 When `t3.json` already exists, Subcore merges non-destructively: your existing top-level properties and custom scripts stay intact, and only missing preset scripts are added. See [Working with AI assistants](03-working-with-ai-assistants.md) for host setup details.
+
+## Role-based model routing
+
+Subcore's `models` section lets you route each of the [11 specialist helpers](03-working-with-ai-assistants.md#11-specialist-helpers-subagents) to a specific provider, model, reasoning effort level, and fallback target.
+
+- **Opt-in by default (`"enabled": false`):** Until you set `"enabled": true` (or run `subcore config roles enable`), Subcore adds zero extra prompt tokens, zero `model:` frontmatter overrides, and zero routing tables—every helper simply inherits your active chat model with no surprise spend.
+- **Layered precedence (`mod > global > inherit`):** Per-mod settings in `subcore.json` override global `config.json` settings for that repository, while any unconfigured role inherits your current session model.
+
+### Configuration schema (`models`)
+
+Both `config.json` (`models`) and `subcore.json` (`models`) share the same `snake_case` structure:
+
+| Field | Scope | What it controls |
+| --- | --- | --- |
+| `enabled` | Global / Mod | Enables (`true`) or disables (`false`) role routing. Defaults to `false`. |
+| `aliases` | Global / Mod | Named reusable targets. Each alias sets `provider`, `model`, `tier`, and/or `effort` (or `use` to point to another alias). |
+| `roles` | Global / Mod | Per-role bindings keyed by role name (`architect`, `implementer`, `designer`, `artist`, `navigator`, `researcher`, `reviewer`, `triager`, `runner`, `migrator`, `publisher`, or custom roles). |
+
+Each entry under `roles` accepts:
+
+- **Target selection (pick one):** Either `"use": "<alias>"` to reference an alias, **or** an inline target using `provider`, `model`, `tier` (`fast`, `balanced`, `deep`, `inherit`), and/or `effort` (`low`, `medium`, `high`, `xhigh`, `max`).
+  > **Note:** `use` cannot be combined with `provider`, `model`, `tier`, or `effort` on the same object. To run the same model at two different thinking levels, define separate aliases (for example `neon_xhigh` and `neon_high`) or set the target and `effort` inline on the role.
+- **`fallback` (optional):** A string alias name (e.g. `"fallback": "fast_low"`) or an inline target object (`provider`, `model`, `tier`, `effort`) used when the primary provider or model is unavailable.
+- **`read_only` (optional boolean):** Overrides whether a role is read-only. Note that `architect` is **strictly read-only**—Subcore enforces `read_only: true` and rejects `"read_only": false` for `architect`.
+
+#### Per-mod override example (`subcore.json`)
+
+A graphics-heavy mod can override just `artist` and `designer` locally while inheriting all global aliases and other role bindings:
+
+```json
+{
+  "folder": "RimPaintings",
+  "models": {
+    "roles": {
+      "artist": {
+        "use": "opus_xhigh",
+        "fallback": "neon_high"
+      },
+      "designer": {
+        "provider": "claude",
+        "model": "opus",
+        "effort": "high"
+      }
+    }
+  }
+}
+```
+
+### How routing compiles across AI hosts
+
+When you run `subcore install` or `subcore config roles ... --sync`, Subcore compiles your resolved routing into each installed host's native format:
+
+- **Claude Code / Claude Desktop / T3 Claude agents:** Writes `model:` frontmatter onto generated specialist agent definitions, mapping tiers (`fast` → `haiku`, `balanced` → `sonnet`, `deep` → `opus`) or explicit Claude models.
+- **T3 Code:** Renders a compact `## Role Routing` table into host and repo instructions so the coordinator passes each role's target, `effort`, fallback, and `ro`/`rw` bounds into `delegate_task`.
+- **Antigravity:** Maps `fast` → `flash`, `balanced`/`deep` → `pro`, and `inherit` → `inherit` (or passes through explicit Antigravity model IDs).
+- **OpenCode:** Populates `agent.subcore-*` entries in OpenCode's configuration.
+- **Codex CLI:** Renders the routing table into `~/.codex/AGENTS.md`.
+- **Repo `AGENTS.md`:** Includes compact per-mod overrides in the Subcore-managed block whenever `subcore.json` defines `models`.
+
+### Managing routing via CLI, Doctor, and MCP
+
+- **Inspect resolved config:** Run `subcore config show` (or `subcore config roles show`, adding `--mod <path>` for a specific mod or `--json` for structured output).
+- **Toggle and edit from the terminal:**
+  ```bash
+  subcore config roles enable --sync
+  subcore config roles disable --sync
+  subcore config roles alias fast_low --tier fast --effort low
+  subcore config roles set architect --use opus_xhigh --fallback neon_high --sync
+  subcore config roles set implementer --provider codex --model gpt-5.4 --effort medium --mod . --sync
+  subcore config roles reset implementer --mod . --sync
+  ```
+- **Verify with Doctor:** Run `subcore doctor` to check for missing providers, invalid fallbacks, or host bundle drift after editing `models`.
+- **Read-only MCP inspection:** AI assistants can inspect resolved role bindings via `subcore_config(action="get")`, but `models` is **intentionally non-mutable via MCP** (`action="set"` cannot modify routing or `read_only` bounds) so an assistant can never escalate its own model tier or relax a read-only boundary.
+
+### Copy-paste AI plan-combo starter recipes
+
+Drop any of these `"models"` blocks directly into `~/.config/subcore/config.json` (or `%APPDATA%\subcore\config.json` on Windows), then run `subcore install` (or `subcore agents sync` for repo `AGENTS.md`).
+
+#### 1. Claude-only (Pro — budget-conscious)
+
+Keeps `opus` focused on architecture, UI, and art while `implementer` uses `sonnet` and read-only lookups run on `haiku`:
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "opus_high": { "provider": "claude", "model": "opus", "effort": "high" },
+      "sonnet_med": { "provider": "claude", "model": "sonnet", "effort": "medium" },
+      "haiku_low": { "provider": "claude", "model": "haiku", "effort": "low" }
+    },
+    "roles": {
+      "architect": { "use": "opus_high", "fallback": "sonnet_med" },
+      "designer": { "use": "opus_high", "fallback": "sonnet_med" },
+      "artist": { "use": "opus_high", "fallback": "sonnet_med" },
+      "reviewer": { "use": "sonnet_med", "fallback": "haiku_low" },
+      "implementer": { "use": "sonnet_med", "fallback": "haiku_low" },
+      "runner": { "use": "sonnet_med", "fallback": "haiku_low" },
+      "migrator": { "use": "sonnet_med", "fallback": "haiku_low" },
+      "navigator": { "use": "haiku_low" },
+      "researcher": { "use": "haiku_low" },
+      "triager": { "use": "haiku_low" },
+      "publisher": { "use": "haiku_low" }
+    }
+  }
+}
+```
+
+#### 2. Claude-only (Max — quality-first)
+
+Uses `opus` at `xhigh`/`max` reasoning for design, review, UI, and art, `sonnet` at `high` for implementation, and `haiku` for fast lookups:
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "opus_max": { "provider": "claude", "model": "opus", "effort": "max" },
+      "opus_xhigh": { "provider": "claude", "model": "opus", "effort": "xhigh" },
+      "sonnet_high": { "provider": "claude", "model": "sonnet", "effort": "high" },
+      "haiku_med": { "provider": "claude", "model": "haiku", "effort": "medium" }
+    },
+    "roles": {
+      "architect": { "use": "opus_max", "fallback": "sonnet_high" },
+      "reviewer": { "use": "opus_xhigh", "fallback": "sonnet_high" },
+      "designer": { "use": "opus_xhigh", "fallback": "sonnet_high" },
+      "artist": { "use": "opus_xhigh", "fallback": "sonnet_high" },
+      "implementer": { "use": "sonnet_high", "fallback": "haiku_med" },
+      "runner": { "use": "sonnet_high", "fallback": "haiku_med" },
+      "migrator": { "use": "opus_xhigh", "fallback": "sonnet_high" },
+      "navigator": { "use": "haiku_med" },
+      "researcher": { "use": "haiku_med" },
+      "triager": { "use": "sonnet_high", "fallback": "haiku_med" },
+      "publisher": { "use": "sonnet_high", "fallback": "haiku_med" }
+    }
+  }
+}
+```
+
+#### 3. Antigravity-only
+
+Uses reusable aliases for Neon and Hydrogen with per-role reasoning effort, plus the `fast` tier for quick C# and XML lookups:
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "neon_xhigh": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "xhigh" },
+      "neon_high": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "high" },
+      "hydrogen_med": { "provider": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium" },
+      "agy_fast": { "provider": "antigravity", "tier": "fast", "effort": "low" }
+    },
+    "roles": {
+      "architect": { "use": "neon_xhigh", "fallback": "hydrogen_med" },
+      "reviewer": { "use": "neon_high", "fallback": "hydrogen_med" },
+      "designer": { "use": "neon_high", "fallback": "hydrogen_med" },
+      "artist": { "use": "neon_high", "fallback": "hydrogen_med" },
+      "implementer": { "use": "hydrogen_med", "fallback": "agy_fast" },
+      "runner": { "use": "hydrogen_med", "fallback": "agy_fast" },
+      "migrator": { "use": "neon_high", "fallback": "hydrogen_med" },
+      "navigator": { "use": "agy_fast" },
+      "researcher": { "use": "agy_fast" },
+      "triager": { "use": "hydrogen_med", "fallback": "agy_fast" },
+      "publisher": { "use": "agy_fast" }
+    }
+  }
+}
+```
+
+#### 4. Claude + Codex (e.g., via T3 Code)
+
+Pairs Claude `opus` (`xhigh`) for architecture, UI, and art with Codex `gpt-5.4` (`medium`/`high`) for coding, scenarios, and migrations, with cross-provider fallbacks:
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "claude_opus_xhigh": { "provider": "claude", "model": "opus", "effort": "xhigh" },
+      "claude_sonnet_med": { "provider": "claude", "model": "sonnet", "effort": "medium" },
+      "claude_haiku_low": { "provider": "claude", "model": "haiku", "effort": "low" },
+      "codex_high": { "provider": "codex", "model": "gpt-5.4", "effort": "high" },
+      "codex_med": { "provider": "codex", "model": "gpt-5.4", "effort": "medium" }
+    },
+    "roles": {
+      "architect": { "use": "claude_opus_xhigh", "fallback": "codex_high" },
+      "designer": { "use": "claude_opus_xhigh", "fallback": "claude_sonnet_med" },
+      "artist": { "use": "claude_opus_xhigh", "fallback": "claude_sonnet_med" },
+      "reviewer": { "use": "codex_high", "fallback": "claude_opus_xhigh" },
+      "implementer": { "use": "codex_med", "fallback": "claude_sonnet_med" },
+      "runner": { "use": "codex_med", "fallback": "claude_sonnet_med" },
+      "migrator": { "use": "codex_high", "fallback": "claude_sonnet_med" },
+      "navigator": { "use": "claude_haiku_low", "fallback": "codex_med" },
+      "researcher": { "use": "claude_haiku_low", "fallback": "codex_med" },
+      "triager": { "use": "codex_med", "fallback": "claude_sonnet_med" },
+      "publisher": { "use": "claude_sonnet_med", "fallback": "codex_med" }
+    }
+  }
+}
+```
+
+#### 5. Claude + Codex + Antigravity (full T3 Code multi-provider)
+
+Combines all three providers across the 11 roles with explicit cross-provider fallback chains:
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "opus_xhigh": { "provider": "claude", "model": "opus", "effort": "xhigh" },
+      "codex_high": { "provider": "codex", "model": "gpt-5.4", "effort": "high" },
+      "codex_med": { "provider": "codex", "model": "gpt-5.4", "effort": "medium" },
+      "neon_high": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "high" },
+      "hydrogen_med": { "provider": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium" },
+      "agy_fast": { "provider": "antigravity", "tier": "fast", "effort": "low" }
+    },
+    "roles": {
+      "architect": { "use": "opus_xhigh", "fallback": "neon_high" },
+      "designer": { "use": "opus_xhigh", "fallback": "neon_high" },
+      "artist": { "use": "opus_xhigh", "fallback": "neon_high" },
+      "reviewer": { "use": "codex_high", "fallback": "opus_xhigh" },
+      "implementer": { "use": "codex_med", "fallback": "hydrogen_med" },
+      "runner": { "use": "codex_med", "fallback": "hydrogen_med" },
+      "migrator": { "use": "codex_high", "fallback": "neon_high" },
+      "navigator": { "use": "agy_fast", "fallback": "hydrogen_med" },
+      "researcher": { "use": "agy_fast", "fallback": "hydrogen_med" },
+      "triager": { "use": "hydrogen_med", "fallback": "codex_med" },
+      "publisher": { "use": "hydrogen_med", "fallback": "codex_med" }
+    }
+  }
+}
+```
+
+#### 6. OpenCode / BYOK
+
+Routes roles using OpenCode `provider/model` identifiers (including OpenRouter or local Ollama models):
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "byok_deep": { "provider": "opencode", "model": "anthropic/claude-opus-4-6", "effort": "high" },
+      "byok_code": { "provider": "opencode", "model": "openai/gpt-5.4", "effort": "medium" },
+      "byok_fast": { "provider": "opencode", "model": "openrouter/google/gemini-2.5-flash", "effort": "low" },
+      "local_fallback": { "provider": "opencode", "model": "ollama/qwen3-coder:30b", "effort": "low" }
+    },
+    "roles": {
+      "architect": { "use": "byok_deep", "fallback": "byok_code" },
+      "designer": { "use": "byok_deep", "fallback": "byok_code" },
+      "artist": { "use": "byok_deep", "fallback": "byok_code" },
+      "reviewer": { "use": "byok_code", "fallback": "byok_deep" },
+      "implementer": { "use": "byok_code", "fallback": "local_fallback" },
+      "runner": { "use": "byok_code", "fallback": "local_fallback" },
+      "migrator": { "use": "byok_code", "fallback": "byok_deep" },
+      "navigator": { "use": "byok_fast", "fallback": "local_fallback" },
+      "researcher": { "use": "byok_fast", "fallback": "local_fallback" },
+      "triager": { "use": "byok_fast", "fallback": "byok_code" },
+      "publisher": { "use": "byok_fast", "fallback": "local_fallback" }
+    }
+  }
+}
+```
 
 ## Useful environment variables
 
