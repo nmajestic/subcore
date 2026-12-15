@@ -23,6 +23,7 @@ public class TokenBudgetV160Tests
 
     private string _temp = null!;
     private string? _origConfigHome;
+    private string? _origAppData;
     private string? _origCacheHome;
 
     [SetUp]
@@ -30,11 +31,13 @@ public class TokenBudgetV160Tests
     {
         _temp = Directory.CreateTempSubdirectory("subcore-v160-audit-").FullName;
         _origConfigHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        _origAppData = Environment.GetEnvironmentVariable("APPDATA");
         _origCacheHome = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
 
         var home = Path.Combine(_temp, "home");
         Directory.CreateDirectory(home);
         Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", home);
+        Environment.SetEnvironmentVariable("APPDATA", home);
         Environment.SetEnvironmentVariable("XDG_CACHE_HOME", home);
     }
 
@@ -42,6 +45,7 @@ public class TokenBudgetV160Tests
     public void TearDown()
     {
         Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _origConfigHome);
+        Environment.SetEnvironmentVariable("APPDATA", _origAppData);
         Environment.SetEnvironmentVariable("XDG_CACHE_HOME", _origCacheHome);
         if (Directory.Exists(_temp))
             Directory.Delete(_temp, recursive: true);

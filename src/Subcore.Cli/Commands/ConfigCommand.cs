@@ -10,14 +10,14 @@ namespace Subcore.Cli.Commands;
 
 internal static class ConfigCommand
 {
-    private static readonly Option<string?> ModOpt = new("--mod")
+    private static Option<string?> CreateModOption() => new("--mod")
     {
         Description = "Path to a mod directory or subcore.json file.",
         HelpName = "path",
         Recursive = true,
     };
 
-    private static readonly Option<bool> SyncOpt = new("--sync")
+    private static Option<bool> CreateSyncOption() => new("--sync")
     {
         Description = "Synchronize host bundles (global) or AGENTS.md (--mod) after saving.",
     };
@@ -40,42 +40,45 @@ internal static class ConfigCommand
 
     private static Command CreateRoles()
     {
+        var modOpt = CreateModOption();
         var roles = new Command("roles", "Inspect and configure role-based model routing.");
-        roles.Options.Add(ModOpt);
-        roles.SetAction(RunRolesShow);
-        roles.Subcommands.Add(CreateRolesShow());
-        roles.Subcommands.Add(CreateRolesEnable());
-        roles.Subcommands.Add(CreateRolesDisable());
-        roles.Subcommands.Add(CreateRolesSet());
-        roles.Subcommands.Add(CreateRolesAlias());
-        roles.Subcommands.Add(CreateRolesReset());
+        roles.Options.Add(modOpt);
+        roles.SetAction(args => RunRolesShow(args, modOpt));
+        roles.Subcommands.Add(CreateRolesShow(modOpt));
+        roles.Subcommands.Add(CreateRolesEnable(modOpt));
+        roles.Subcommands.Add(CreateRolesDisable(modOpt));
+        roles.Subcommands.Add(CreateRolesSet(modOpt));
+        roles.Subcommands.Add(CreateRolesAlias(modOpt));
+        roles.Subcommands.Add(CreateRolesReset(modOpt));
         return roles;
     }
 
-    private static Command CreateRolesShow()
+    private static Command CreateRolesShow(Option<string?> modOpt)
     {
         var command = new Command("show", "Show resolved role-based model routing and aliases.");
-        command.SetAction(RunRolesShow);
+        command.SetAction(args => RunRolesShow(args, modOpt));
         return command;
     }
 
-    private static Command CreateRolesEnable()
+    private static Command CreateRolesEnable(Option<string?> modOpt)
     {
+        var syncOpt = CreateSyncOption();
         var command = new Command("enable", "Enable role-based model routing.");
-        command.Options.Add(SyncOpt);
-        command.SetAction(args => RunRolesToggle(args, enable: true));
+        command.Options.Add(syncOpt);
+        command.SetAction(args => RunRolesToggle(args, modOpt, syncOpt, enable: true));
         return command;
     }
 
-    private static Command CreateRolesDisable()
+    private static Command CreateRolesDisable(Option<string?> modOpt)
     {
+        var syncOpt = CreateSyncOption();
         var command = new Command("disable", "Disable role-based model routing.");
-        command.Options.Add(SyncOpt);
-        command.SetAction(args => RunRolesToggle(args, enable: false));
+        command.Options.Add(syncOpt);
+        command.SetAction(args => RunRolesToggle(args, modOpt, syncOpt, enable: false));
         return command;
     }
 
-    private static Command CreateRolesSet()
+    private static Command CreateRolesSet(Option<string?> modOpt)
     {
         var roleArg = new Argument<string>("role") { Description = "Role name to configure." };
         var useOpt = new Option<string?>("--use") { Description = "Alias name for the primary model target.", HelpName = "alias" };
@@ -94,6 +97,7 @@ internal static class ConfigCommand
         fallbackEffortOpt.Aliases.Add("--fallback-thinking");
         var clearFallbackOpt = new Option<bool>("--clear-fallback") { Description = "Clear any configured fallback target." };
         var readOnlyOpt = new Option<bool?>("--read-only") { Description = "Override read-only constraint (true or false).", HelpName = "bool" };
+        var syncOpt = CreateSyncOption();
 
         var command = new Command("set", "Configure a role's model target, fallback, or read-only bound.")
         {
@@ -111,11 +115,13 @@ internal static class ConfigCommand
             fallbackEffortOpt,
             clearFallbackOpt,
             readOnlyOpt,
-            SyncOpt,
+            syncOpt,
         };
 
         command.SetAction(args => RunRolesSet(
             args,
+            modOpt,
+            syncOpt,
             roleArg,
             useOpt,
             providerOpt,
@@ -134,7 +140,7 @@ internal static class ConfigCommand
         return command;
     }
 
-    private static Command CreateRolesAlias()
+    private static Command CreateRolesAlias(Option<string?> modOpt)
     {
         var nameArg = new Argument<string?>("name")
         {
@@ -148,6 +154,7 @@ internal static class ConfigCommand
         var effortOpt = new Option<string?>("--effort") { Description = "Reasoning effort / thinking level (none, low, medium, high, xhigh, max, ultrathink).", HelpName = "effort" };
         effortOpt.Aliases.Add("--thinking");
         var removeOpt = new Option<bool>("--remove") { Description = "Remove the named alias." };
+        var syncOpt = CreateSyncOption();
 
         var command = new Command("alias", "List, add, update, or remove model aliases.")
         {
@@ -158,11 +165,13 @@ internal static class ConfigCommand
             tierOpt,
             effortOpt,
             removeOpt,
-            SyncOpt,
+            syncOpt,
         };
 
         command.SetAction(args => RunRolesAlias(
             args,
+            modOpt,
+            syncOpt,
             nameArg,
             useOpt,
             providerOpt,
@@ -174,7 +183,7 @@ internal static class ConfigCommand
         return command;
     }
 
-    private static Command CreateRolesReset()
+    private static Command CreateRolesReset(Option<string?> modOpt)
     {
         var roleArg = new Argument<string?>("role")
         {
@@ -182,15 +191,16 @@ internal static class ConfigCommand
             Arity = ArgumentArity.ZeroOrOne,
         };
         var allOpt = new Option<bool>("--all") { Description = "Reset all roles and aliases in the target config." };
+        var syncOpt = CreateSyncOption();
 
         var command = new Command("reset", "Reset a role binding or all model routing configuration.")
         {
             roleArg,
             allOpt,
-            SyncOpt,
+            syncOpt,
         };
 
-        command.SetAction(args => RunRolesReset(args, roleArg, allOpt));
+        command.SetAction(args => RunRolesReset(args, modOpt, syncOpt, roleArg, allOpt));
         return command;
     }
 
@@ -260,10 +270,10 @@ internal static class ConfigCommand
         }
     }
 
-    private static int RunRolesShow(ParseResult args)
+    private static int RunRolesShow(ParseResult args, Option<string?> modOpt)
     {
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(ModOpt));
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
         var globalPath = SubcoreConfig.FilePath(host);
         var global = SubcoreConfig.Load(globalPath);
         var mod = modTarget is null ? null : ModConfig.Load(modTarget.ConfigPath);
@@ -325,11 +335,11 @@ internal static class ConfigCommand
         return Reporter.For(args).Finish(string.Join('\n', lines), payload);
     }
 
-    private static int RunRolesToggle(ParseResult args, bool enable)
+    private static int RunRolesToggle(ParseResult args, Option<string?> modOpt, Option<bool> syncOpt, bool enable)
     {
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(ModOpt));
-        var syncRequested = args.GetValue(SyncOpt);
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
+        var syncRequested = args.GetValue(syncOpt);
 
         var state = MutateModels(
             host,
@@ -368,6 +378,8 @@ internal static class ConfigCommand
 
     private static int RunRolesSet(
         ParseResult args,
+        Option<string?> modOpt,
+        Option<bool> syncOpt,
         Argument<string> roleArg,
         Option<string?> useOpt,
         Option<string?> providerOpt,
@@ -397,7 +409,7 @@ internal static class ConfigCommand
         var fallbackEffort = args.GetValue(fallbackEffortOpt);
         var clearFallback = args.GetValue(clearFallbackOpt);
         var readOnly = args.GetValue(readOnlyOpt);
-        var syncRequested = args.GetValue(SyncOpt);
+        var syncRequested = args.GetValue(syncOpt);
 
         if (clearEffort && effort is not null)
             throw new SubcoreException("Cannot mix '--clear-effort' with '--effort'.");
@@ -415,7 +427,7 @@ internal static class ConfigCommand
             throw new SubcoreException("Cannot mix '--fallback' with inline fallback options (--fallback-provider, --fallback-model, --fallback-tier).");
 
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(ModOpt));
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
 
         RoleBindingConfig BuildUpdatedBinding(IReadOnlyDictionary<string, RoleBindingConfig> existingRoles)
         {
@@ -543,6 +555,8 @@ internal static class ConfigCommand
 
     private static int RunRolesAlias(
         ParseResult args,
+        Option<string?> modOpt,
+        Option<bool> syncOpt,
         Argument<string?> nameArg,
         Option<string?> useOpt,
         Option<string?> providerOpt,
@@ -558,12 +572,12 @@ internal static class ConfigCommand
         var tier = args.GetValue(tierOpt);
         var effort = args.GetValue(effortOpt);
         var remove = args.GetValue(removeOpt);
-        var syncRequested = args.GetValue(SyncOpt);
+        var syncRequested = args.GetValue(syncOpt);
 
         var hasTargetFlags = use is not null || provider is not null || model is not null || tier is not null || effort is not null;
 
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(ModOpt));
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
 
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -673,11 +687,11 @@ internal static class ConfigCommand
             });
     }
 
-    private static int RunRolesReset(ParseResult args, Argument<string?> roleArg, Option<bool> allOpt)
+    private static int RunRolesReset(ParseResult args, Option<string?> modOpt, Option<bool> syncOpt, Argument<string?> roleArg, Option<bool> allOpt)
     {
         var role = args.GetValue(roleArg);
         var all = args.GetValue(allOpt);
-        var syncRequested = args.GetValue(SyncOpt);
+        var syncRequested = args.GetValue(syncOpt);
 
         if (all && !string.IsNullOrWhiteSpace(role))
             throw new SubcoreException("Cannot specify both <role> and --all.");
@@ -685,7 +699,7 @@ internal static class ConfigCommand
             throw new SubcoreException("Specify a <role> to reset or pass --all to reset all role and alias configuration.");
 
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(ModOpt));
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
 
         var state = MutateModels(
             host,
@@ -760,17 +774,22 @@ internal static class ConfigCommand
         if (string.IsNullOrWhiteSpace(modPath))
             return null;
 
+        var full = Path.GetFullPath(modPath);
         string modConfigPath;
         string modDir;
-        if (modPath.EndsWith(ModConfig.FileName, StringComparison.OrdinalIgnoreCase) || File.Exists(modPath))
+        if (string.Equals(Path.GetFileName(full), ModConfig.FileName, StringComparison.OrdinalIgnoreCase))
         {
-            modConfigPath = Path.GetFullPath(modPath);
+            modConfigPath = full;
             modDir = Path.GetDirectoryName(modConfigPath)
                 ?? throw new SubcoreException($"Could not determine mod directory for '{modPath}'.");
         }
+        else if (File.Exists(full))
+        {
+            throw new SubcoreException($"Path '{modPath}' is a file, not a mod directory or '{ModConfig.FileName}'.");
+        }
         else
         {
-            modDir = Path.GetFullPath(modPath);
+            modDir = full;
             modConfigPath = Path.Combine(modDir, ModConfig.FileName);
         }
 
@@ -840,7 +859,13 @@ internal static class ConfigCommand
                     });
             }
 
-            var result = AgentsFileGenerator.Sync(new AgentsRequest(modTarget.ModDir, GlobalModels: global.Models));
+            var agentsPath = Path.Combine(modTarget.ModDir, "AGENTS.md");
+            var detectedMode = AgentsFileGenerator.DetectExistingMode(agentsPath);
+            var result = AgentsFileGenerator.Sync(new AgentsRequest(
+                modTarget.ModDir,
+                Mode: detectedMode,
+                Shims: [],
+                GlobalModels: global.Models));
             if (!result.Ok)
                 throw new SubcoreException(result.Error ?? $"Failed to sync AGENTS.md in {modTarget.ModDir}.");
 

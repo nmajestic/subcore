@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Scaffold;
 
@@ -229,7 +230,7 @@ public static partial class ModAdoptService
         EnsureAboutSupports17(aboutDoc!, aboutPath, regeneratedFiles, warnings);
         EnsureLoadFolders(repoRoot, regeneratedFiles);
         NormalizeCSharpSetup(repoRoot, request, regeneratedFiles, warnings);
-        WriteStandardFiles(repoRoot, metadata, regeneratedFiles);
+        WriteStandardFiles(repoRoot, metadata, regeneratedFiles, request.GlobalModels);
 
         if (request.T3)
         {
@@ -596,7 +597,8 @@ public static partial class ModAdoptService
     private static void WriteStandardFiles(
         string repoRoot,
         ModMetadata metadata,
-        List<string> regeneratedFiles)
+        List<string> regeneratedFiles,
+        ModelsConfig? globalModels)
     {
         var gitignore = """
             bin/
@@ -691,7 +693,8 @@ public static partial class ModAdoptService
 
         var agentsResult = AgentsFileGenerator.Init(new AgentsRequest(
             TargetDir: repoRoot,
-            Overwrite: false));
+            Overwrite: false,
+            GlobalModels: globalModels));
         if (agentsResult.Ok)
         {
             regeneratedFiles.Add("AGENTS.md");

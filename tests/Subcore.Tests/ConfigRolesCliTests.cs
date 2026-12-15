@@ -3,6 +3,7 @@ using System.Text.Json;
 using NUnit.Framework;
 using Subcore.Core.Configuration;
 using Subcore.Core.Mods;
+using Subcore.Core.Scaffold;
 
 namespace Subcore.Tests;
 
@@ -236,7 +237,7 @@ public class ConfigRolesCliTests
         Assert.That(resetAll.ExitCode, Is.Zero, resetAll.Output);
         Assert.That(JsonDocument.Parse(resetAll.Output).RootElement.GetProperty("changed").GetBoolean(), Is.True);
 
-        var globalCfg = SubcoreConfig.Load(SubcoreConfig.FilePath(new HostEnvironment(_temp, _ => null)));
+        var globalCfg = SubcoreConfig.Load(SubcoreConfig.FilePath(new HostEnvironment(_temp, k => k is "XDG_CONFIG_HOME" or "APPDATA" ? _temp : null)));
         Assert.That(globalCfg.Models, Is.Null);
 
         // Same for --mod
@@ -328,6 +329,45 @@ public class ConfigRolesCliTests
         {
             Assert.That(clearedTarget.GetProperty("alias_name").GetString(), Is.EqualTo("neon"));
             Assert.That(clearedTarget.GetProperty("effort").GetString(), Is.EqualTo("medium"));
+        }
+    }
+
+    [Test]
+    public void Mod_flag_rejects_arbitrary_non_subcore_json_file_without_modifying_it()
+    {
+        var unrelatedPath = Path.Combine(_temp, "unrelated.json");
+        const string originalContent = """{"hello":"world"}""";
+        File.WriteAllText(unrelatedPath, originalContent);
+
+        var res = Run("config", "roles", "set", "artist", "--provider", "claude", "--tier", "deep", "--mod", unrelatedPath);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(res.ExitCode, Is.Not.Zero);
+            Assert.That(File.ReadAllText(unrelatedPath), Is.EqualTo(originalContent));
+        }
+    }
+
+    [Test]
+    public void Mod_sync_preserves_existing_cli_mode_and_does_not_create_claude_md()
+    {
+        var modDir = CreateModDir("CliModeMod", withAboutXml: true);
+        var init = Run("agents", "init", modDir, "--mode", "cli", "--shims", "none");
+        Assert.That(init.ExitCode, Is.Zero, init.Output);
+
+        var claudePath = Path.Combine(modDir, "CLAUDE.md");
+        var agentsPath = Path.Combine(modDir, "AGENTS.md");
+        Assert.That(File.Exists(claudePath), Is.False);
+        Assert.That(AgentsFileGenerator.DetectExistingMode(agentsPath), Is.EqualTo(AgentsToolMode.Cli));
+
+        Assert.That(Run("config", "roles", "enable", "--mod", modDir).ExitCode, Is.Zero);
+        var setSync = Run("config", "roles", "set", "artist", "--provider", "claude", "--tier", "deep", "--mod", modDir, "--sync", "--json");
+        Assert.That(setSync.ExitCode, Is.Zero, setSync.Output);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(File.Exists(claudePath), Is.False);
+            Assert.That(AgentsFileGenerator.DetectExistingMode(agentsPath), Is.EqualTo(AgentsToolMode.Cli));
+            Assert.That(File.ReadAllText(agentsPath), Does.Contain("artist=claude|deep"));
         }
     }
 

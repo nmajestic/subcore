@@ -54,6 +54,46 @@ public static class AgentsFileGenerator
         }
     }
 
+    public static AgentsToolMode DetectExistingMode(string agentsPath)
+    {
+        if (string.IsNullOrWhiteSpace(agentsPath) || !File.Exists(agentsPath))
+            return AgentsToolMode.Mcp;
+
+        string content;
+        try
+        {
+            content = NormalizeLf(File.ReadAllText(agentsPath));
+        }
+        catch (IOException)
+        {
+            return AgentsToolMode.Mcp;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return AgentsToolMode.Mcp;
+        }
+
+        var startIdx = content.IndexOf(StartMarker, StringComparison.Ordinal);
+        var endIdx = startIdx >= 0 ? content.IndexOf(EndMarker, startIdx, StringComparison.Ordinal) : -1;
+        var block = startIdx >= 0 && endIdx > startIdx
+            ? content.Substring(startIdx, endIdx + EndMarker.Length - startIdx)
+            : content;
+
+        if (block.Contains("(`subcore ", StringComparison.Ordinal) ||
+            block.Contains(" / `subcore ", StringComparison.Ordinal))
+            return AgentsToolMode.Both;
+
+        if (block.Contains("subcore_dev", StringComparison.Ordinal) ||
+            block.Contains("subcore_def", StringComparison.Ordinal) ||
+            block.Contains("subcore_src", StringComparison.Ordinal))
+            return AgentsToolMode.Mcp;
+
+        if (block.Contains("`subcore ", StringComparison.Ordinal))
+            return AgentsToolMode.Cli;
+
+        return AgentsToolMode.Mcp;
+    }
+
     public static bool TryParseShims(string? raw, out IReadOnlyList<AgentsHostShim> shims, out string? error)
     {
         error = null;
@@ -333,7 +373,7 @@ public static class AgentsFileGenerator
             sb.AppendLine(BuildCliFallbackLine(profile));
         }
 
-        AppendModModelRoutingSection(sb, profile.ModModels, globalModels);
+        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -710,27 +750,35 @@ public static class AgentsFileGenerator
         kind = null;
         error = null;
 
-        if (request.Workspace)
+        try
         {
-            if (string.IsNullOrEmpty(targetDir) || !Directory.Exists(targetDir))
+            if (request.Workspace)
             {
-                error = $"Workspace directory '{request.TargetDir}' does not exist.";
-                return false;
+                if (string.IsNullOrEmpty(targetDir) || !Directory.Exists(targetDir))
+                {
+                    error = $"Workspace directory '{request.TargetDir}' does not exist.";
+                    return false;
+                }
+
+                var ws = InspectWorkspace(targetDir, request.IgnoreProjects);
+                managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels);
+                kind = "workspace";
+                return true;
             }
 
-            var ws = InspectWorkspace(targetDir, request.IgnoreProjects);
-            managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels);
-            kind = "workspace";
+            if (!TryInspectMod(targetDir, out var profile, out error))
+                return false;
+
+            managedBlock = RenderManagedBlock(profile!, request.Mode, request.GlobalModels);
+            packageId = profile!.PackageId;
+            kind = profile.Kind.ToString().ToLowerInvariant();
             return true;
         }
-
-        if (!TryInspectMod(targetDir, out var profile, out error))
+        catch (SubcoreException ex)
+        {
+            error = ex.Message;
             return false;
-
-        managedBlock = RenderManagedBlock(profile!, request.Mode, request.GlobalModels);
-        packageId = profile!.PackageId;
-        kind = profile.Kind.ToString().ToLowerInvariant();
-        return true;
+        }
     }
 
     private static bool TryInspectMod(string modRoot, out ModRepoProfile? profile, out string? error)
@@ -1123,7 +1171,8 @@ public static class AgentsFileGenerator
     private static void AppendModModelRoutingSection(
         StringBuilder sb,
         ModModelsConfig? modModels,
-        ModelsConfig? globalModels)
+        ModelsConfig? globalModels,
+        AgentsToolMode mode)
     {
         if (globalModels is null && modModels is null)
             return;
@@ -1135,12 +1184,17 @@ public static class AgentsFileGenerator
 
         var remaining = RemainingBudgetBytes(sb);
         var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
-        const string globalNotice = "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
+        var modOnly = modModels?.Enabled == true && globalModels?.Enabled != true;
+        var notice = modOnly
+            ? (mode == AgentsToolMode.Cli
+                ? "\nModel routing: enabled in `subcore.json` (inspect with `subcore config roles show`; `architect` is strictly read-only)."
+                : "\nModel routing: enabled in `subcore.json` (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).")
+            : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
 
         if (modOverrides.Count == 0)
         {
-            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
-                sb.AppendLine(globalNotice);
+            if (Utf8NoBom.GetByteCount(notice) <= remaining)
+                sb.AppendLine(notice);
             return;
         }
 
@@ -1148,8 +1202,8 @@ public static class AgentsFileGenerator
         var headerBytes = Utf8NoBom.GetByteCount(header);
         if (headerBytes >= remaining)
         {
-            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
-                sb.AppendLine(globalNotice);
+            if (Utf8NoBom.GetByteCount(notice) <= remaining)
+                sb.AppendLine(notice);
             return;
         }
 
@@ -1179,8 +1233,8 @@ public static class AgentsFileGenerator
 
         if (included.Count == 0)
         {
-            if (Utf8NoBom.GetByteCount(globalNotice) <= remaining)
-                sb.AppendLine(globalNotice);
+            if (Utf8NoBom.GetByteCount(notice) <= remaining)
+                sb.AppendLine(notice);
             return;
         }
 

@@ -59,7 +59,8 @@ public static class NewCommand
                 Template: template,
                 Description: description,
                 Overwrite: overwrite,
-                T3: t3);
+                T3: t3,
+                GlobalModels: GlobalOptions.Config().Models);
 
             var result = ModScaffoldGenerator.Generate(request);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;

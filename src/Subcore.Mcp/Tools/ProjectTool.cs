@@ -64,8 +64,8 @@ public sealed class ProjectTool(HostEnvironment host)
 
             return normalized switch
             {
-                "new" => RunNew(paths, name, template, author, package_id, dir, overwrite),
-                "adopt" => await RunAdoptAsync(server, paths, mod, dry_run, cancellationToken).ConfigureAwait(false),
+                "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite),
+                "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run, cancellationToken).ConfigureAwait(false),
                 "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run, all, cancellationToken).ConfigureAwait(false),
                 "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run, cancellationToken).ConfigureAwait(false),
                 "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite, cancellationToken).ConfigureAwait(false),
@@ -80,6 +80,7 @@ public sealed class ProjectTool(HostEnvironment host)
     }
 
     private string RunNew(
+        SubcoreConfig config,
         PathResolver paths,
         string? name,
         string? template,
@@ -119,7 +120,8 @@ public sealed class ProjectTool(HostEnvironment host)
             PackageId: resolvedPackageId,
             Template: templateKind,
             InitGit: true,
-            Overwrite: overwrite));
+            Overwrite: overwrite,
+            GlobalModels: config.Models));
 
         if (!result.Ok)
             return McpErrors.Fail("new", result.Error ?? "Mod scaffolding failed.", "new");
@@ -137,7 +139,7 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
-    private async Task<string> RunAdoptAsync(McpServer? server, PathResolver paths, string? mod, bool dryRun, CancellationToken cancellationToken)
+    private async Task<string> RunAdoptAsync(McpServer? server, SubcoreConfig config, PathResolver paths, string? mod, bool dryRun, CancellationToken cancellationToken)
     {
         var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         ProjectsBoundary.RequireInsideProjectsRoot(modRoot, paths, "adopt");
@@ -145,7 +147,8 @@ public sealed class ProjectTool(HostEnvironment host)
         var result = ModAdoptService.Adopt(new ModAdoptRequest(
             RepoRoot: modRoot,
             DryRun: dryRun,
-            Confirm: !dryRun));
+            Confirm: !dryRun,
+            GlobalModels: config.Models));
 
         if (!result.Ok)
             return McpErrors.Fail("adopt", result.Error ?? "Adopt failed.", "adopt");

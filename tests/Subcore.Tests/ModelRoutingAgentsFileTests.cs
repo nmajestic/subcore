@@ -244,6 +244,128 @@ public class ModelRoutingAgentsFileTests
         }
     }
 
+    [Test]
+    public void SyncAll_and_CheckAll_isolate_broken_mod_while_healthy_sibling_succeeds()
+    {
+        var projectsDir = Path.Combine(_temp, "Projects");
+        var modA = CreateModIn(projectsDir, "ModA", "author.moda", "Mod A", ModTemplateKind.Xml);
+        var modB = CreateModIn(projectsDir, "ModB", "author.modb", "Mod B", ModTemplateKind.Xml);
+
+        File.WriteAllText(Path.Combine(modA, "subcore.json"), """
+            {
+              "docs_slug": "mod-a",
+              "models": {
+                "enabled": true,
+                "roles": {
+                  "implementer": { "use": "nonexistent_alias" }
+                }
+              }
+            }
+            """);
+
+        var syncAll = AgentsFileGenerator.SyncAll(projectsDir);
+        var checkAll = AgentsFileGenerator.CheckAll(projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(syncAll.Ok, Is.False);
+            Assert.That(syncAll.Mods, Has.Count.EqualTo(2));
+            var syncA = syncAll.Mods.Single(m => m.TargetDir == modA);
+            var syncB = syncAll.Mods.Single(m => m.TargetDir == modB);
+            Assert.That(syncA.Ok, Is.False);
+            Assert.That(syncA.Error, Does.Contain("nonexistent_alias"));
+            Assert.That(syncB.Ok, Is.True, syncB.Error);
+            Assert.That(File.Exists(Path.Combine(modB, "AGENTS.md")), Is.True);
+
+            Assert.That(checkAll.Ok, Is.False);
+            Assert.That(checkAll.Mods, Has.Count.EqualTo(2));
+            var checkA = checkAll.Mods.Single(m => m.TargetDir == modA);
+            var checkB = checkAll.Mods.Single(m => m.TargetDir == modB);
+            Assert.That(checkA.Ok, Is.False);
+            Assert.That(checkA.Error, Does.Contain("nonexistent_alias"));
+            Assert.That(checkB.Ok, Is.True, checkB.Error);
+        }
+    }
+
+    [Test]
+    public void Mod_only_enabled_models_without_overrides_does_not_claim_global_config()
+    {
+        var modDir = CreateMod("ModOnlyEnabled", "author.modonly", "Mod Only Enabled", ModTemplateKind.Xml);
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """
+            {
+              "docs_slug": "mod-only",
+              "models": {
+                "enabled": true
+              }
+            }
+            """);
+
+        var mcpInit = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: AgentsToolMode.Mcp, Overwrite: true));
+        Assert.That(mcpInit.Ok, Is.True, mcpInit.Error);
+        var mcpContent = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(mcpContent, Does.Not.Contain("via global config"));
+            Assert.That(mcpContent, Does.Contain("enabled in `subcore.json`"));
+            Assert.That(mcpContent, Does.Contain("subcore_config(action=\"get\")"));
+        }
+
+        var cliInit = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: AgentsToolMode.Cli, Overwrite: true));
+        Assert.That(cliInit.Ok, Is.True, cliInit.Error);
+        var cliContent = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cliContent, Does.Not.Contain("via global config"));
+            Assert.That(cliContent, Does.Contain("enabled in `subcore.json`"));
+            Assert.That(cliContent, Does.Contain("subcore config roles show"));
+        }
+    }
+
+    [Test]
+    public void Scaffold_and_adopt_with_global_models_pass_immediate_agents_check()
+    {
+        var globalModels = new ModelsConfig { Enabled = true };
+
+        var scaffoldDir = Path.Combine(_temp, "ScaffoldedMod");
+        var scaffoldResult = ModScaffoldGenerator.Generate(new ModScaffoldRequest(
+            OutputDir: scaffoldDir,
+            Name: "Scaffolded Mod",
+            Author: "Author",
+            PackageId: "author.scaffolded",
+            Template: ModTemplateKind.Xml,
+            InitGit: false,
+            GlobalModels: globalModels));
+        Assert.That(scaffoldResult.Ok, Is.True, scaffoldResult.Error);
+
+        var scaffoldCheck = AgentsFileGenerator.Check(new AgentsRequest(scaffoldDir, GlobalModels: globalModels));
+        Assert.That(scaffoldCheck.Ok, Is.True, scaffoldCheck.Error);
+        Assert.That(scaffoldCheck.Status, Is.EqualTo(AgentsCheckStatus.UpToDate));
+
+        var adoptDir = Path.Combine(_temp, "AdoptedMod");
+        Directory.CreateDirectory(Path.Combine(adoptDir, "About"));
+        File.WriteAllText(Path.Combine(adoptDir, "About", "About.xml"), """
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModMetaData>
+              <packageId>author.adopted</packageId>
+              <name>Adopted Mod</name>
+              <author>Author</author>
+              <supportedVersions><li>1.7</li></supportedVersions>
+              <description>Adopt test.</description>
+            </ModMetaData>
+            """);
+
+        var adoptResult = ModAdoptService.Adopt(new ModAdoptRequest(
+            RepoRoot: adoptDir,
+            DryRun: false,
+            Confirm: true,
+            GlobalModels: globalModels));
+        Assert.That(adoptResult.Ok, Is.True, adoptResult.Error);
+
+        var adoptCheck = AgentsFileGenerator.Check(new AgentsRequest(adoptDir, GlobalModels: globalModels));
+        Assert.That(adoptCheck.Ok, Is.True, adoptCheck.Error);
+        Assert.That(adoptCheck.Status, Is.EqualTo(AgentsCheckStatus.UpToDate));
+    }
+
     private string CreateMod(string folderName, string packageId, string name, ModTemplateKind kind) =>
         CreateModIn(_temp, folderName, packageId, name, kind);
 

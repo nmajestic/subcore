@@ -73,7 +73,8 @@ public static class AdoptCommand
                 DryRun: dryRun,
                 Confirm: !dryRun,
                 BranchName: branch,
-                T3: t3));
+                T3: t3,
+                GlobalModels: GlobalOptions.Config().Models));
 
             if (!result.Ok)
                 return reporter.Finish(null, BuildPayload(result), ExitCodes.Failure, result.Error);
