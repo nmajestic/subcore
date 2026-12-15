@@ -127,7 +127,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }
 
         var modsDir = paths.ModsDir().Path;
-        ops.EnsureNoConflictingDeploy(modRepo, modsDir);
+        using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir);
         var tasks = CreateTasks(modRepo, paths, gameRefs);
         var steps = CollectSteps(tasks, tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover));
         var stepsOk = steps.All(s => !s.Result.Failed);
@@ -139,6 +139,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }
 
         var error = stepsOk ? null : BuildStepError(steps);
+        deployLease.Complete(stepsOk, error);
         return McpJson.Serialize(new
         {
             Ok = stepsOk,

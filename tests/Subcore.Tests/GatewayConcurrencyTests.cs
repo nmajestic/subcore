@@ -503,6 +503,168 @@ public class GatewayConcurrencyTests
         }
     }
 
+    [Test]
+    public void ReserveSyncDeploy_blocks_concurrent_sync_or_async_deploy_from_other_worktree_and_releases_on_Dispose()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDir = Directory.CreateDirectory(Path.Combine(gameDir, "Mods")).FullName;
+        var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.reserve.mod");
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.reserve.mod");
+
+        var host = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDir,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+
+        string leaseId;
+        using (var lease = ops.ReserveSyncDeploy(ModRepo.Open(wtARepo), modsDir))
+        {
+            leaseId = lease.OperationId;
+            var activeOp = store.GetOperation(leaseId);
+            Assert.That(activeOp, Is.Not.Null);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(activeOp!.Kind, Is.EqualTo("deploy"));
+                Assert.That(activeOp.State, Is.EqualTo(OperationStates.Deploying));
+                Assert.That(activeOp.Mod, Is.EqualTo("test.reserve.mod"));
+                Assert.That(activeOp.ModRoot, Is.EqualTo(wtARepo));
+                Assert.That(activeOp.ModsDir, Is.EqualTo(modsDir));
+            }
+
+            var syncEx = Assert.Throws<SubcoreException>(() =>
+                ops.ReserveSyncDeploy(ModRepo.Open(wtBRepo), modsDir));
+            Assert.That(syncEx!.Message, Does.Contain(leaseId));
+            Assert.That(syncEx.Message, Does.Contain("test.reserve.mod"));
+
+            var asyncEx = Assert.Throws<SubcoreException>(() =>
+                ops.StartDeploy(
+                    ModRepo.Open(wtBRepo),
+                    TestProfile.DefaultName,
+                    launch: false,
+                    noBuild: true,
+                    noTest: true,
+                    takeover: false,
+                    gameRefs: false,
+                    noMap: true,
+                    strict: false,
+                    showWindow: false,
+                    timeoutSeconds: 10));
+            Assert.That(asyncEx!.Message, Does.Contain(leaseId));
+            Assert.That(asyncEx.Message, Does.Contain("test.reserve.mod"));
+        }
+
+        var releasedOp = store.GetOperation(leaseId);
+        Assert.That(releasedOp, Is.Not.Null);
+        Assert.That(OperationStates.IsTerminal(releasedOp!.State), Is.True);
+
+        // After Dispose(), another worktree can reserve and complete cleanly.
+        string secondId;
+        using (var lease2 = ops.ReserveSyncDeploy(ModRepo.Open(wtBRepo), modsDir))
+        {
+            secondId = lease2.OperationId;
+            lease2.Complete(ok: true);
+        }
+
+        var completedOp = store.GetOperation(secondId);
+        Assert.That(completedOp, Is.Not.Null);
+        Assert.That(completedOp!.State, Is.EqualTo(OperationStates.Ready));
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [SupportedOSPlatform("linux")]
+    public void StartLaunch_restart_cancels_local_inflight_launch_and_rejects_foreign_process_launch()
+    {
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        game.WriteMod("game/Mods/test.restart.mod", "test.restart.mod");
+        var modDir = game.WriteMod("worktree-a/repo", "test.restart.mod");
+        var modRepo = ModRepo.Open(modDir);
+
+        var host = new HostEnvironment(game.Temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => game.Folder,
+            "SUBCORE_MODS_DIR" => modsDir,
+            "XDG_CACHE_HOME" => game.Temp,
+            "XDG_RUNTIME_DIR" => game.Temp,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(game.Temp, new ManualResetEventSlim(true)));
+
+        // Case 1: In-flight launch owned by another live process must be rejected even with restart=true.
+        using var foreignProc = Process.Start("/bin/sh", ["-c", "exec sleep 60"])!;
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            store.UpsertOperation(new OperationRecord(
+                Id: "op_foreign_launch",
+                Kind: "launch",
+                State: OperationStates.Loading,
+                Summary: "loading",
+                Mod: "test.restart.mod",
+                Profile: TestProfile.DefaultName,
+                OwnerPid: foreignProc.Id,
+                GamePid: null,
+                StartedAt: now,
+                UpdatedAt: now,
+                FinishedAt: null,
+                Error: null,
+                Hint: null,
+                Result: null));
+
+            var foreignEx = Assert.Throws<SubcoreException>(() =>
+                ops.StartLaunch(modRepo, TestProfile.DefaultName, noMap: true, strict: false, restart: true, showWindow: false, timeoutSeconds: 10));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(foreignEx!.Message, Does.Contain("op_foreign_launch"));
+                Assert.That(foreignEx.Message, Does.Contain(foreignProc.Id.ToString()));
+            }
+        }
+        finally
+        {
+            foreignProc.Kill(entireProcessTree: true);
+            foreignProc.WaitForExit();
+        }
+
+        // Case 2: Local in-flight launch owned by this BackgroundOperations is cancelled atomically on restart=true.
+        game.Does("exec sleep 60");
+        var op1 = ops.StartLaunch(modRepo, TestProfile.DefaultName, noMap: true, strict: false, restart: false, showWindow: false, timeoutSeconds: 15);
+        try
+        {
+            Assert.That(OperationStates.IsTerminal(store.GetOperation(op1.Id)!.State), Is.False);
+
+            var op2 = ops.StartLaunch(modRepo, TestProfile.DefaultName, noMap: true, strict: false, restart: true, showWindow: false, timeoutSeconds: 15);
+            try
+            {
+                var op1After = store.GetOperation(op1.Id)!;
+                var liveLaunches = store.Read().Operations
+                    .Where(o => o.Kind is "launch" or "deploy_launch" && !OperationStates.IsTerminal(o.State))
+                    .ToList();
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(op1After.State, Is.EqualTo(OperationStates.Failed));
+                    Assert.That(op1After.Error, Does.Contain("cancelled"));
+                    Assert.That(liveLaunches.Select(o => o.Id).ToList(), Is.EqualTo(new[] { op2.Id }));
+                }
+            }
+            finally
+            {
+                ops.CancelOperation(op2.Id);
+            }
+        }
+        finally
+        {
+            foreach (var profile in TestProfile.Running(host))
+                GameStopper.Stop(profile);
+        }
+    }
+
     private static string WriteMod(string root, string packageId)
     {
         var aboutDir = Directory.CreateDirectory(Path.Combine(root, "About")).FullName;

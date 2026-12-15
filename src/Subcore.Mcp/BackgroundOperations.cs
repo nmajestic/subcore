@@ -51,7 +51,32 @@ public sealed class BackgroundOperations(
 
         var op = sessionStore.Update(state =>
         {
-            if (!restart)
+            if (restart)
+            {
+                if (FindLiveLaunchOp(state.Operations) is { } live)
+                {
+                    if (live.OwnerPid != Environment.ProcessId || !_activeOps.TryRemove(live.Id, out var liveCts))
+                    {
+                        throw new SubcoreException(
+                            $"Another launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress and cannot be cancelled from this process. Wait for it to finish or check it with subcore_status.");
+                    }
+
+                    try
+                    {
+                        liveCts.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Operation completed concurrently and disposed its CTS.
+                    }
+
+                    var cancelNow = DateTimeOffset.UtcNow;
+                    var liveIndex = state.Operations.FindIndex(o => string.Equals(o.Id, live.Id, StringComparison.Ordinal));
+                    if (liveIndex >= 0 && !OperationStates.IsTerminal(state.Operations[liveIndex].State))
+                        state.Operations[liveIndex] = MarkCancelled(state.Operations[liveIndex], cancelNow);
+                }
+            }
+            else
             {
                 if (state.ActiveGame is { } active)
                 {
@@ -219,6 +244,39 @@ public sealed class BackgroundOperations(
         ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
     }
 
+    public SyncDeployLease ReserveSyncDeploy(ModRepo modRepo, string modsDir)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var op = sessionStore.Update(state =>
+        {
+            ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
+
+            var now = DateTimeOffset.UtcNow;
+            var created = new OperationRecord(
+                Id: NewOpId(),
+                Kind: "deploy",
+                State: OperationStates.Deploying,
+                Summary: $"deploying {modRepo.PackageId}",
+                Mod: modRepo.PackageId,
+                Profile: null,
+                OwnerPid: Environment.ProcessId,
+                GamePid: null,
+                StartedAt: now,
+                UpdatedAt: now,
+                FinishedAt: null,
+                Error: null,
+                Hint: null,
+                Result: null,
+                ModRoot: modRepo.Root,
+                ModsDir: modsDir);
+            state.Operations.Add(created);
+            return created;
+        });
+
+        NotifyChanged();
+        return new SyncDeployLease(this, op.Id);
+    }
+
     public bool CancelOperation(string opId)
     {
         if (!_activeOps.TryRemove(opId, out var cts))
@@ -234,21 +292,7 @@ public sealed class BackgroundOperations(
         }
 
         var now = DateTimeOffset.UtcNow;
-        UpdateOp(opId, o => o with
-        {
-            State = OperationStates.Failed,
-            Error = "Operation cancelled.",
-            Summary = "failed: Operation cancelled.",
-            UpdatedAt = now,
-            FinishedAt = now,
-            Result = ToElement(new
-            {
-                Ok = false,
-                Action = o.Kind,
-                Error = "Operation cancelled.",
-                Hint = o.Hint,
-            }),
-        });
+        UpdateOp(opId, o => MarkCancelled(o, now));
         return true;
     }
 
@@ -744,6 +788,79 @@ public sealed class BackgroundOperations(
     {
         lock (_signalLock)
             return _changed.Task;
+    }
+
+    private static OperationRecord MarkCancelled(OperationRecord o, DateTimeOffset now) =>
+        o with
+        {
+            State = OperationStates.Failed,
+            Error = "Operation cancelled.",
+            Summary = "failed: Operation cancelled.",
+            UpdatedAt = now,
+            FinishedAt = now,
+            Result = ToElement(new
+            {
+                Ok = false,
+                Action = o.Kind,
+                Error = "Operation cancelled.",
+                Hint = o.Hint,
+            }),
+        };
+
+    public sealed class SyncDeployLease : IDisposable
+    {
+        private readonly BackgroundOperations _ops;
+        private readonly string _opId;
+        private int _completed;
+
+        internal SyncDeployLease(BackgroundOperations ops, string opId)
+        {
+            _ops = ops;
+            _opId = opId;
+        }
+
+        public string OperationId => _opId;
+
+        public void Complete(bool ok, string? error = null)
+        {
+            if (Interlocked.Exchange(ref _completed, 1) != 0)
+                return;
+
+            var now = DateTimeOffset.UtcNow;
+            _ops.UpdateOp(_opId, o => ok
+                ? o with
+                {
+                    State = OperationStates.Ready,
+                    Summary = $"ready: deployed {o.Mod}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = true,
+                        Action = "deploy",
+                        Error = (string?)null,
+                        Hint = (string?)null,
+                    }),
+                }
+                : o with
+                {
+                    State = OperationStates.Failed,
+                    Error = error ?? "Deploy did not complete.",
+                    Hint = "See the `loop` skill.",
+                    Summary = $"failed: {error ?? "Deploy did not complete."}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = false,
+                        Action = "deploy",
+                        Error = error ?? "Deploy did not complete.",
+                        Hint = "See the `loop` skill.",
+                    }),
+                });
+        }
+
+        public void Dispose() => Complete(ok: false, error: "Deploy did not complete.");
     }
 
     private static OperationRecord? FindLiveLaunchOp(IEnumerable<OperationRecord> ops) =>
