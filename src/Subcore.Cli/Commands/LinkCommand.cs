@@ -62,6 +62,9 @@ public static class LinkCommand
         command.Subcommands.Add(CreateReloadXml());
         command.Subcommands.Add(CreateReloadCSharp());
         command.Subcommands.Add(CreateSimple("capabilities", "Query runtime C# hot-reload capabilities and loaded assemblies.", LinkMethods.ReloadCapabilities));
+        command.Subcommands.Add(CreateInspect());
+        command.Subcommands.Add(CreateEval());
+        command.Subcommands.Add(CreateTrace());
 
         return command;
     }
@@ -596,6 +599,92 @@ public static class LinkCommand
 
             return ExitCodes.Failure;
         }
+    }
+
+    private static Command CreateInspect()
+    {
+        var pathArg = new Argument<string>("path") { Description = "Reflection path (game, map, pawn:<id>, thing:<id>, def:<name>, static:<Type>, comp:<Type>)." };
+        var depthOpt = new Option<int?>("--depth") { Description = "Maximum traversal depth (default 2, max 5).", HelpName = "n" };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum items/members per container (default 20, max 50).", HelpName = "n" };
+        var maxBytesOpt = new Option<int?>("--max-bytes") { Description = "Maximum response payload size in UTF-8 bytes (default 4096).", HelpName = "n" };
+
+        var sub = new Command("inspect", "Inspect a live C# object graph path with strict depth, item, cycle, and byte caps.")
+        {
+            pathArg,
+            depthOpt,
+            limitOpt,
+            maxBytesOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateInspect, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["path"] = a.GetValue(pathArg),
+            };
+            AddIfHasValue(p, "max_depth", a.GetValue(depthOpt));
+            AddIfHasValue(p, "max_items", a.GetValue(limitOpt));
+            AddIfHasValue(p, "max_bytes", a.GetValue(maxBytesOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateEval()
+    {
+        var exprArg = new Argument<string>("expr") { Description = "Read-only expression (member chains, Count/Where/First/Select, parameterless getters)." };
+        var maxBytesOpt = new Option<int?>("--max-bytes") { Description = "Maximum response payload size in UTF-8 bytes (default 4096).", HelpName = "n" };
+
+        var sub = new Command("eval", "Evaluate a safe read-only C# expression on the RimWorld main thread.")
+        {
+            exprArg,
+            maxBytesOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateEval, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["expr"] = a.GetValue(exprArg),
+            };
+            AddIfHasValue(p, "max_bytes", a.GetValue(maxBytesOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateTrace()
+    {
+        var targetArg = new Argument<string>("target") { Description = "Target method to trace (Namespace.Type.Method or Namespace.Type.Method(Args))." };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum call records to capture before auto-unpatching (default 20, max 50).", HelpName = "n" };
+        var timeoutMsOpt = new Option<int?>("--timeout-ms") { Description = "Trace capture duration cap in milliseconds before auto-unpatching (default 5000).", HelpName = "n" };
+
+        var sub = new Command("trace", "Attach a temporary auto-unpatching Harmony tracepoint to a target method.")
+        {
+            targetArg,
+            limitOpt,
+            timeoutMsOpt,
+        };
+
+        sub.SetAction((args, ct) =>
+        {
+            var timeoutMs = args.GetValue(timeoutMsOpt) ?? LiveTraceEngine.DefaultTimeoutMs;
+            var rpcTimeoutSec = Math.Max(30, (Math.Clamp(timeoutMs, 100, LiveTraceEngine.HardMaxTimeoutMs) / 1000) + 10);
+            return ExecuteAsync(args, LinkMethods.StateTrace, a =>
+            {
+                var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["target"] = a.GetValue(targetArg),
+                };
+                AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+                AddIfHasValue(p, "timeout_ms", a.GetValue(timeoutMsOpt));
+                return p;
+            }, ct, defaultTimeoutSeconds: rpcTimeoutSec);
+        });
+
+        return sub;
     }
 
     private static async Task<int> ExecuteAsync(

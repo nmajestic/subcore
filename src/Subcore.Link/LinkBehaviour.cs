@@ -212,16 +212,16 @@ internal sealed class LinkBehaviour : MonoBehaviour
 
     private static void DisposeOperation(ILinkMultiTickOperation operation)
     {
-        if (operation is IDisposable disposable)
+        if (operation is not IDisposable disposable)
+            return;
+
+        try
         {
-            try
-            {
-                disposable.Dispose();
-            }
-            catch
-            {
-                // Never let cleanup throw on the main Unity thread.
-            }
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[Subcore Link] Failed to dispose multi-tick operation '{operation.GetType().Name}': {ex}");
         }
     }
 }
