@@ -316,6 +316,21 @@ public static class ProjectsBoundary
     private static StringComparison PathComparison() =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    /// <summary>
+    /// Normalizes alternate directory separators in a path root to the platform's directory separator.
+    /// </summary>
+    public static string NormalizeRoot(string root) =>
+        NormalizeRoot(root, Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    /// <summary>
+    /// Normalizes <paramref name="altDirSep"/> to <paramref name="dirSep"/> in <paramref name="root"/>
+    /// when the two separator characters differ.
+    /// </summary>
+    public static string NormalizeRoot(string root, char dirSep, char altDirSep) =>
+        altDirSep != dirSep && !string.IsNullOrEmpty(root)
+            ? root.Replace(altDirSep, dirSep)
+            : root;
+
     private const int MaxSymlinkHops = 40;
 
     /// <summary>
@@ -332,8 +347,9 @@ public static class ProjectsBoundary
 
         if (Path.IsPathFullyQualified(path))
         {
-            currentRoot = Path.GetPathRoot(path)!;
-            EnqueueSegmentsBack(queue, path[currentRoot.Length..]);
+            var rawRoot = Path.GetPathRoot(path)!;
+            currentRoot = NormalizeRoot(rawRoot);
+            EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
         }
         else if (Path.IsPathRooted(path))
         {
@@ -341,24 +357,26 @@ public static class ProjectsBoundary
             if (IsDriveRelativeRoot(rawRoot))
             {
                 var driveCwd = Path.GetFullPath(rawRoot);
-                currentRoot = Path.GetPathRoot(driveCwd)!;
-                EnqueueSegmentsBack(queue, driveCwd[currentRoot.Length..]);
+                var driveRoot = Path.GetPathRoot(driveCwd)!;
+                currentRoot = NormalizeRoot(driveRoot);
+                EnqueueSegmentsBack(queue, driveCwd[driveRoot.Length..]);
                 EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
             }
             else
             {
                 var cwdRoot = Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty;
                 currentRoot = rawRoot is "\\" or "/" && cwdRoot.Length >= 2 && cwdRoot[1] == ':'
-                    ? string.Concat(cwdRoot.AsSpan(0, 2), "\\")
-                    : rawRoot;
+                    ? NormalizeRoot(string.Concat(cwdRoot.AsSpan(0, 2), "\\"))
+                    : NormalizeRoot(rawRoot);
                 EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
             }
         }
         else
         {
             var cwd = Environment.CurrentDirectory;
-            currentRoot = Path.GetPathRoot(cwd) ?? string.Empty;
-            EnqueueSegmentsBack(queue, cwd[currentRoot.Length..]);
+            var cwdRoot = Path.GetPathRoot(cwd) ?? string.Empty;
+            currentRoot = NormalizeRoot(cwdRoot);
+            EnqueueSegmentsBack(queue, cwd[cwdRoot.Length..]);
             EnqueueSegmentsBack(queue, path);
         }
 
@@ -396,17 +414,18 @@ public static class ProjectsBoundary
                     if (IsDriveRelativeRoot(targetRoot))
                     {
                         var driveCwd = Path.GetFullPath(targetRoot);
-                        currentRoot = Path.GetPathRoot(driveCwd)!;
+                        var driveRoot = Path.GetPathRoot(driveCwd)!;
+                        currentRoot = NormalizeRoot(driveRoot);
                         resolved.Clear();
                         EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
-                        EnqueueSegmentsFront(queue, driveCwd[currentRoot.Length..]);
+                        EnqueueSegmentsFront(queue, driveCwd[driveRoot.Length..]);
                     }
                     else
                     {
                         if (targetRoot is "\\" or "/" && currentRoot.Length >= 2 && currentRoot[1] == ':')
-                            currentRoot = string.Concat(currentRoot.AsSpan(0, 2), "\\");
+                            currentRoot = NormalizeRoot(string.Concat(currentRoot.AsSpan(0, 2), "\\"));
                         else
-                            currentRoot = targetRoot;
+                            currentRoot = NormalizeRoot(targetRoot);
 
                         resolved.Clear();
                         EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);

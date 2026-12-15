@@ -642,6 +642,53 @@ public class SecuritySafetyTests
         }
     }
 
+    [Test]
+    public void NormalizeRoot_replaces_alt_directory_separators_when_distinct()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.NormalizeRoot("C:/", '\\', '/'), Is.EqualTo("C:\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("C:\\", '\\', '/'), Is.EqualTo("C:\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("//server/share", '\\', '/'), Is.EqualTo("\\\\server\\share"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("/", '\\', '/'), Is.EqualTo("\\"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("/", '/', '/'), Is.EqualTo("/"));
+            Assert.That(ProjectsBoundary.NormalizeRoot("", '\\', '/'), Is.EqualTo(""));
+        }
+    }
+
+    [Test]
+    public void Canonicalize_and_IsInsideRoot_handle_forward_slash_roots_and_linked_worktrees()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "fwd-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "fwd-wt")).FullName;
+        var adminDir = CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "fwd-wt");
+
+        var dotGitPath = Path.Combine(worktreeDir, ".git");
+        File.WriteAllText(dotGitPath, $"gitdir: {adminDir.Replace('\\', '/')}\n");
+        File.WriteAllText(Path.Combine(adminDir, "gitdir"), $"{dotGitPath.Replace('\\', '/')}\n");
+
+        var paths = CreatePathResolver(_projectsDir.Replace('\\', '/'));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot("/foo", "/"), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot("/", "/"), Is.True);
+            Assert.That(
+                ProjectsBoundary.IsInsideRoot(
+                    Path.Combine(repoDir, "Source", "Mod.cs").Replace('\\', '/'),
+                    _projectsDir.Replace('\\', '/')),
+                Is.True);
+            Assert.That(
+                ProjectsBoundary.Canonicalize(_projectsDir.Replace('\\', '/') + "/fwd-mod/./Source/../Mod.cs"),
+                Is.EqualTo(Path.Combine(ProjectsBoundary.Canonicalize(_projectsDir), "fwd-mod", "Mod.cs")));
+            Assert.DoesNotThrow(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(
+                    Path.Combine(worktreeDir, "Source", "Mod.cs").Replace('\\', '/'),
+                    paths,
+                    "build"));
+        }
+    }
+
     private PathResolver CreatePathResolver(string projectsDir, IReadOnlyList<string>? ignoreProjects = null)
     {
         var host = new HostEnvironment(_game.Temp, _ => null);
