@@ -1084,21 +1084,21 @@ Validate or run deterministic RimWorld 1.7 test scenarios through Subcore Link.
 
 Validate a scenario file and print its resolved configuration.
 
-**Usage:** `subcore scenario validate <file> [options]`
+**Usage:** `subcore scenario validate [<file>] [options]`
 
 | Argument | Description |
 | --- | --- |
-| `<file>` | Path to the scenario YAML or JSON file. |
+| `<file>` | Path to the scenario YAML or JSON file (defaults to discovering scenarios under <mod>/Scenarios/). |
 
 ##### `subcore scenario run`
 
 Execute a scenario against RimWorld through Subcore Link.
 
-**Usage:** `subcore scenario run <file> [options]`
+**Usage:** `subcore scenario run [<file>] [options]`
 
 | Argument | Description |
 | --- | --- |
-| `<file>` | Path to the scenario YAML or JSON file. |
+| `<file>` | Path to the scenario YAML or JSON file (defaults to discovering scenarios under <mod>/Scenarios/). |
 
 **Options:**
 
