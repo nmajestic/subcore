@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Evals;
 
@@ -896,8 +897,7 @@ public static class EvalRunner
         }
         finally
         {
-            if (Directory.Exists(tmpRoot))
-                Directory.Delete(tmpRoot, recursive: true);
+            DeleteDirectoryForce(tmpRoot);
         }
     }
 
@@ -1158,13 +1158,66 @@ public static class EvalRunner
         }
     }
 
+    /// <summary>
+    /// Recursively deletes a directory, clearing any <see cref="FileAttributes.ReadOnly"/> attributes
+    /// (such as those created by <c>git</c> in <c>.git/objects</c> on Windows) first.
+    /// </summary>
+    public static void DeleteDirectoryForce(string path)
+    {
+        if (!Directory.Exists(path))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                File.SetAttributes(entry, FileAttributes.Normal);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        File.SetAttributes(path, FileAttributes.Normal);
+        Directory.Delete(path, recursive: true);
+    }
+
+    /// <summary>
+    /// Resolves a bare command name on <c>PATH</c> (including <c>PATHEXT</c> shims such as
+    /// <c>.cmd</c> and <c>.exe</c> on Windows) so <see cref="ProcessStartInfo"/> with
+    /// <c>UseShellExecute = false</c> can invoke CLI shims like <c>t3.cmd</c>, <c>claude.cmd</c>,
+    /// and <c>agy.cmd</c>.
+    /// </summary>
+    public static string ResolveCommand(string fileName, HostEnvironment? host = null)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)
+            || Path.IsPathRooted(fileName)
+            || fileName.Contains(Path.DirectorySeparatorChar)
+            || fileName.Contains(Path.AltDirectorySeparatorChar)
+            || Path.HasExtension(fileName))
+        {
+            return fileName;
+        }
+
+        host ??= HostEnvironment.Current;
+        if (!host.IsWindows)
+            return fileName;
+
+        var dirs = PlatformPaths.SplitPathList(host.Variable("PATH"), host.IsWindows);
+        return PlatformPaths.FindCommand(fileName, dirs, host) ?? fileName;
+    }
+
     private static (int ExitCode, string Stdout, string Stderr, bool TimedOut) RunCommand(
         string fileName,
         IReadOnlyList<string> arguments,
         string workingDirectory,
         TimeSpan timeout)
     {
-        var psi = new ProcessStartInfo(fileName)
+        var resolvedFile = ResolveCommand(fileName);
+        var psi = new ProcessStartInfo(resolvedFile)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -1564,7 +1617,8 @@ public static class EvalRunner
         WriteT3Settings(t3BaseDir, mode, subcoreMcpPath, extraEnv);
 
         var port = AllocateLoopbackPort();
-        var servePsi = CreateT3ServeStartInfo("t3", t3BaseDir, port, mode == "with-subcore");
+        var t3Bin = ResolveCommand("t3");
+        var servePsi = CreateT3ServeStartInfo(t3Bin, t3BaseDir, port, mode == "with-subcore");
 
         using var serveProc = Process.Start(servePsi)
             ?? throw new InvalidOperationException("Failed to start t3 serve");

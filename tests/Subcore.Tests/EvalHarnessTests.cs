@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using NUnit.Framework;
+using Subcore.Core.Configuration;
 using Subcore.Evals;
 
 namespace Subcore.Tests;
@@ -120,8 +121,7 @@ public class EvalHarnessTests
         }
         finally
         {
-            if (Directory.Exists(tmp))
-                Directory.Delete(tmp, recursive: true);
+            EvalRunner.DeleteDirectoryForce(tmp);
         }
     }
 
@@ -273,6 +273,11 @@ public class EvalHarnessTests
             var showWithPath = """{"thread":{"id":"th_1","worktreePath":"/tmp/custom-wt"}}""";
             Assert.That(EvalRunner.TryExtractT3WorktreePath(showWithPath, tmpBase), Is.EqualTo("/tmp/custom-wt"));
 
+            var showWithWinPath = """{"thread":{"id":"th_1","worktreePath":"C:\\Users\\runner\\worktrees\\repo\\feat"}}""";
+            Assert.That(
+                EvalRunner.TryExtractT3WorktreePath(showWithWinPath, tmpBase),
+                Is.EqualTo(@"C:\Users\runner\worktrees\repo\feat"));
+
             var singleWt = Path.Combine(tmpBase, "worktrees", "wt-1");
             Directory.CreateDirectory(singleWt);
             File.WriteAllText(Path.Combine(singleWt, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-1\n");
@@ -303,8 +308,7 @@ public class EvalHarnessTests
         }
         finally
         {
-            if (Directory.Exists(tmpBase))
-                Directory.Delete(tmpBase, recursive: true);
+            EvalRunner.DeleteDirectoryForce(tmpBase);
         }
     }
 
@@ -328,8 +332,64 @@ public class EvalHarnessTests
         }
         finally
         {
-            if (Directory.Exists(tmpRoot))
-                Directory.Delete(tmpRoot, recursive: true);
+            EvalRunner.DeleteDirectoryForce(tmpRoot);
+        }
+    }
+
+    [Test]
+    public void DeleteDirectoryForce_clears_readonly_attributes_and_deletes_tree()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"subcore_force_del_test_{Guid.NewGuid():N}");
+        try
+        {
+            var objectsDir = Path.Combine(tmpRoot, ".git", "objects", "ab");
+            Directory.CreateDirectory(objectsDir);
+            var objFile = Path.Combine(objectsDir, "cdef1234567890");
+            File.WriteAllText(objFile, "blob");
+            File.SetAttributes(objFile, FileAttributes.ReadOnly);
+            File.SetAttributes(objectsDir, FileAttributes.ReadOnly);
+
+            EvalRunner.DeleteDirectoryForce(tmpRoot);
+            Assert.That(Directory.Exists(tmpRoot), Is.False);
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpRoot);
+        }
+    }
+
+    [Test]
+    public void ResolveCommand_resolves_windows_cmd_shim_via_pathext()
+    {
+        var tmpBin = Path.Combine(Path.GetTempPath(), $"subcore_resolve_cmd_test_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(tmpBin);
+            var t3Cmd = Path.Combine(tmpBin, "t3.cmd");
+            File.WriteAllText(t3Cmd, "@echo off\r\n");
+
+            var env = new Dictionary<string, string?>
+            {
+                ["PATH"] = tmpBin,
+                ["PATHEXT"] = ".EXE;.CMD;.BAT",
+            };
+            var winHost = new HostEnvironment(
+                @"C:\Users\runner",
+                name => env.GetValueOrDefault(name))
+            {
+                IsWindows = true,
+            };
+
+            var resolved = EvalRunner.ResolveCommand("t3", winHost);
+            Assert.That(resolved, Is.EqualTo(Path.GetFullPath(t3Cmd)));
+
+            // Already-rooted or extension-qualified commands are returned unchanged.
+            Assert.That(EvalRunner.ResolveCommand(t3Cmd, winHost), Is.EqualTo(t3Cmd));
+            Assert.That(EvalRunner.ResolveCommand("git.exe", winHost), Is.EqualTo("git.exe"));
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpBin);
         }
     }
 
