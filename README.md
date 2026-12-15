@@ -1,124 +1,97 @@
 # Subcore
 
-**Local-first Linux CLI, MCP server, and companion `Subcore.Link` mod for RimWorld 1.7 (Waylith / .NET 10 / Harmony 3.0) modding with AI coding agents.**
+Subcore is a RimWorld 1.7 modding toolkit for you and your AI coding assistant. Instead of guessing at vanilla XML names, digging through log walls, or sitting through full game restarts after every tweak, you can look up the real game on your machine, test changes in a safe sandbox, and reload them while RimWorld is running.
 
-Subcore gives AI coding agents structured access to your local RimWorld 1.7 install—an IL-derived C# symbol graph, vanilla/DLC XML `Def` index, Harmony 3.0 conflict checks, deterministic seeded scenarios, isolated test launches, and an in-game `Subcore.Link` bridge—without ever shipping game assemblies or decompiled code.
+It works two ways: as a standalone command-line tool (`subcore`) you can drive yourself, and as an MCP server (`subcore-mcp`) paired with a companion in-game bridge mod (`Subcore.Link`) so your AI assistant can inspect the game, build, test, and debug right alongside you.
 
----
+Subcore supports **RimWorld 1.7 (Waylith)** on **Linux (`x86_64`)** and **Windows (`x64`)**.
 
-## Quick Start
+## What Subcore helps you do
 
-Install the latest release (`subcore`, `subcore-mcp`, and `Subcore.Link`) and register detected AI hosts in one line:
+- **Look up the real game instead of guessing.** Search vanilla and DLC XML defs, trace inheritance, and inspect real RimWorld C# types and methods straight from your local install.
+- **Test without touching your real colonies.** Subcore launches RimWorld into isolated test profiles with their own mod lists and settings, so your personal saves and everyday load order stay untouched.
+- **Hot-reload changes without restarting.** Push edited XML, textures, and even C# code into a running game through `Subcore.Link`, and inspect live state or capture screenshots on the spot.
+- **Catch Harmony and cross-mod issues early.** Lint your mod, verify Harmony patches and transpilers, and check `LoadFolders.xml`, `MayRequire`, and XPath patches against other mods before players hit them.
+- **Run repeatable scenarios and debug real saves.** Script seeded scenarios to verify gameplay and performance, or inspect and replay bug-report `.rws` saves in an isolated profile.
+- **Stage clean Steam Workshop releases.** Validate metadata, update changelogs, and build a release zip with a clear manual upload checklist—Subcore never asks for your Steam credentials or uploads anything behind your back.
+
+## Install
+
+Install `subcore`, `subcore-mcp`, and `Subcore.Link`, and automatically configure any supported AI assistants already on your machine.
+
+### Linux (`x86_64`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nmajestic/subcore/main/scripts/install.sh | bash
 ```
 
-Ensure `~/.local/bin` is on your `PATH`, then verify your environment and run the full mod loop:
+### Windows (`x64`, PowerShell)
 
-```bash
-# 1. Check RimWorld 1.7 install, .NET 10, Vulkan/headless mode, and host plugins
-subcore doctor
-
-# 2. Scaffold a new RimWorld 1.7 mod
-subcore new "Trail Rations" --template xml --author YourName
-cd trail-rations
-
-# 3. Validate XML/packaging, deploy to an isolated profile, and launch RimWorld
-subcore lint
-subcore deploy --launch
-
-# 4. Inspect live game state or run a deterministic scenario
-subcore link overview
-subcore scenario run
+```powershell
+irm https://raw.githubusercontent.com/nmajestic/subcore/main/scripts/install.ps1 | iex
 ```
 
-See [docs/install.md](docs/install.md) for offline tarball/checksum installs and [docs/first-mod.md](docs/first-mod.md) for a step-by-step walkthrough.
+For offline downloads, custom paths, or a closer look at what the installer sets up, see [Getting started](docs/01-getting-started.md).
 
----
+## A quick taste of the workflow
 
-## Supported Linux Hosts & Distros
+Once installed, verify your environment and take a brand-new mod from idea to running in RimWorld in a handful of commands:
 
-Subcore targets **Linux `x86_64`** (verified on Ubuntu/Debian and Arch Linux). Run `subcore install` after adding a host, then restart it:
+```bash
+# Check your RimWorld 1.7 install, .NET SDK, and AI assistant setup
+subcore doctor
 
-| Host | Linux Packaging | Integration Surface | Modding Mode |
-| --- | --- | --- | --- |
-| **Claude Code** | Native CLI | `~/.claude/skills/subcore/` (`.mcp.json`, skills, `/subcore:test`, subagents) | **Full modding mode** |
-| **Claude Desktop (Code tab)** | `.deb` (Ubuntu/Debian), AUR / AppImage (Arch) | Reuses `~/.claude/skills/subcore/` native plugin | **Full modding mode** (recommended) |
-| **Claude Desktop (Chat tab)** | `.deb`, AUR / AppImage | `claude_desktop_config.json` (`mcpServers.subcore` + MCP Prompts) | **Inspect & launch-only** unless paired with a filesystem MCP |
-| **Antigravity App** | Official `.tar.gz` or AUR | `~/.gemini/config/plugins/subcore/` (`mcp_config.json`, `AGENTS.md`, skills, subagents) | **Full modding mode** |
-| **Antigravity CLI (`agy`)** | Native CLI | Shares `~/.gemini/config/plugins/subcore/` with Antigravity App | **Full modding mode** |
-| **T3 Code (`t3-code`)** | Official CLI/App, AUR, AppImage (plus Windows) | `userdata/settings.json` (`mcpServers.subcore`) + synced skills/rules/subagents across `antigravity`, `claudeAgent`, and `codex` (optional `--t3` `t3.json` preset) | **Full modding mode** |
+# Create a new XML mod ready to build and test
+subcore new "Trail Rations" --template xml
+cd TrailRations
 
-> **Note:** Claude Desktop's **Cowork** mode is unsupported because it runs inside a QEMU/KVM VM boundary without access to your host RimWorld install or GPU.
+# Run a fast preflight check before launching
+subcore check --preflight
 
----
+# Deploy to an isolated test profile and launch RimWorld
+subcore deploy --launch
 
-## Measured Impact (Evals & Token Budget)
+# Inspect the running game and read cleaned-up logs
+subcore link overview
+subcore log
+```
 
-### Live Coding Agent Evals (Claude Code)
+If you work with an AI assistant, you do not need to memorize these commands—just describe what you want to build or fix, and your assistant can run the same loop for you.
 
-Measured across `claude-s1`, `claude-s2`, and `claude-s3` compare runs (`with-subcore` vs. `without-subcore`):
+## Works with your AI assistant
 
-- **Completed tasks:** `with-subcore` passed **8/10 raw (9/10 with `Common/Languages/` path fix)** vs. **6/10** for `without-subcore`.
-- **Skill trigger precision:** **100%** across all shards (zero false-positive skill triggers).
-- **Harmony token savings:** **11–14% fewer total tokens** on Harmony tasks (`06-harmony-postfix`: 313,095 vs. 362,438; `07-harmony-transpiler`: 322,769 vs. 362,611) with faster wall times.
-- **Tasks unlocked:** `01-beginner-food-item`, `08-debug-broken-mod`, and `15-perf-audit` passed with Subcore where the baseline timed out or failed.
-- **Scope caveat:** 5 of the 15 suite tasks (`03`, `04`, `05`, `09`, `10`) hit Anthropic's 7-day quota limit during the run and are excluded from the 10 completed tasks above; Antigravity CLI, T3 Code (`--host t3-code`), and GUI evaluation runs remain tracked in [evals/README.md](evals/README.md).
+Run `subcore install` any time you add a new editor or assistant, then restart it. Subcore backs up existing config files before editing them and automatically sets up all 9 supported hosts:
 
-### MCP Session Footprint & Symbol Graph Efficiency
+- **Claude Code**
+- **Claude Desktop** (Code tab for full modding, plus Chat tab for inspecting and launching)
+- **Antigravity App**
+- **Antigravity CLI (`agy`)**
+- **T3 Code**
+- **Codex CLI**
+- **Cursor**
+- **OpenCode**
+- **VS Code**
 
-Measured against `subcore-mcp` v1.0.0 ([docs/research/eng-996-token-budget.md](docs/research/eng-996-token-budget.md)):
+See [Getting started](docs/01-getting-started.md) for what each host installs, and [Working with AI assistants](docs/03-working-with-ai-assistants.md) for prompts, skills, specialist helpers, and `AGENTS.md` setup.
 
-- **14 MCP tools:** **13,428 bytes (~3,357 tokens)**
-- **8 MCP prompts:** **2,551 bytes (~638 tokens)**
-- **Server instructions:** **1,001 bytes (~251 tokens)**
-- **Plugin knowledge:** **24 skills + 7 specialist subagents** (with 12 lazy reference files); only ~6,017–6,578 tokens are loaded at session start (~3.0–3.3% of a 200K context), keeping **78.5% (88,395 bytes)** lazy-loaded on demand.
-- **Symbol graph speedup:** On the 5-question RimWorld 1.7 benchmark ([docs/research/eng-957-index-benchmarks.md](docs/research/eng-957-index-benchmarks.md)), `subcore_src` used **41.4% fewer total tokens** and ran **5.34x faster** (33.6 s vs. 179.6 s) than plain grep/read over decompiled `.cs` files.
+## Where to go next
 
----
+| I want to | Read |
+| --- | --- |
+| Install Subcore and verify my setup | [Getting started](docs/01-getting-started.md) |
+| Understand the whole toolkit from end to end | [The complete guide](docs/02-complete-guide.md) |
+| Set up Claude, Cursor, Antigravity, T3 Code, or another host | [Working with AI assistants](docs/03-working-with-ai-assistants.md) |
+| Walk through creating and testing a mod step by step | [Build your first mod](docs/04-your-first-mod.md) |
+| Hot-reload changes, inspect live state, and debug `.rws` saves | [Live testing and debugging](docs/05-live-testing-and-debugging.md) |
+| Write repeatable scenarios and check cross-mod compatibility | [Scenarios and compatibility](docs/06-scenarios-and-compatibility.md) |
+| Configure paths, test profiles, and safety boundaries | [Configuration and safety](docs/07-configuration-and-safety.md) |
+| Look up a command or flag quickly | [Command cheat sheet](docs/08-command-cheat-sheet.md) |
+| Fix an install, launch, or link hiccup | [Troubleshooting](docs/09-troubleshooting.md) |
 
-## Autonomy, Safety & Permissions
+## Contributing, changelog, and license
 
-Out of the box, `subcore-mcp` can autonomously run `dotnet build` / `test` / `format`, edit mod files, deploy mods to isolated test profiles, launch RimWorld 1.7, and execute live `Subcore.Link` actions. You can tighten permissions or rely on Subcore's built-in boundaries at any time:
+Want to report a bug, suggest an improvement, or send a pull request? Read [CONTRIBUTING.md](CONTRIBUTING.md). To see what changed in each release, check [CHANGELOG.md](CHANGELOG.md).
 
-- **MCP Tool Annotations:** Every tool declares `readOnlyHint` and `destructiveHint` (`subcore_status`, `subcore_log`, `subcore_src`, `subcore_def`, `subcore_verify`, and `subcore_harmony` are read-only; mutating tools like `subcore_dev` and `subcore_config` can be gated behind host approval prompts).
-- **`ProjectsDir` Boundary Enforcement:** Autonomous mod operations validate target paths against your configured `projects_dir` (with `ignore_projects` exclusions in `~/.config/subcore/config.json`) and permit linked git worktrees (such as `~/.t3/worktrees/<repo>/<branch>/`) only when verified bidirectional `.git` pointers resolve back to an allowed repo inside `projects_dir`.
-- **User-Only Slash Commands:** High-impact workflows (`/adopt`, `/publish`) require explicit user invocation and cannot be triggered autonomously by the agent.
-- **User-Only Link Sockets:** `Subcore.Link` is inert unless `SUBCORE_LINK=1` and `SUBCORE_LINK_SOCKET` are set by `subcore launch`, and binds Unix domain sockets under `0700` directories with `0600` socket permissions.
-- **Backup-Before-Edit & Isolated Profiles:** `subcore install` and `uninstall` create timestamped `.bak.<timestamp>` backups of host config files (such as `claude_desktop_config.json`), while test launches use isolated `ModsConfig.xml` and `Prefs.xml` profile directories.
-- **Manual-Only Steam Workshop Uploads:** `subcore publish` validates metadata, updates changelogs, and builds a deterministic release zip with a manual upload checklist—Subcore never stores Steam credentials or uploads automatically.
-
-Full details are in [docs/security-and-autonomy.md](docs/security-and-autonomy.md).
-
----
-
-## Documentation
-
-- [Installation & Host Setup](docs/install.md) — One-line installer, tarball verification, host setup, and Vulkan/headless notes
-- [Your First RimWorld 1.7 Mod](docs/first-mod.md) — End-to-end XML mod tutorial using `subcore def`, `lint`, and `link`
-- [CLI & MCP Reference](docs/reference.md) — Complete command, flag, and MCP tool/action reference
-- [Deterministic Scenarios](docs/scenarios.md) — Seeded scenario format and automated regression testing
-- [Configuration](docs/config.md) — Paths, test profiles, `subcore.json`, and environment overrides
-- [Security & Autonomy](docs/security-and-autonomy.md) — Permission controls, Link socket isolation, and workspace safety
-- [Architecture](docs/architecture.md) — Solution layout, symbol graph, `Subcore.Link`, and MCP server design
-- [Evaluation Suite](evals/README.md) — Automated compare harness and GUI host evaluation runbooks
-- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
-
----
-
-## Known Gaps (v1.0.0)
-
-- **Platform support:** Linux `x86_64` only (Windows and macOS are not supported in v1.0.0).
-- **Windowed capture:** Full-frame `capture screen` and `capture map` require `--window visible`; `capture def` works in `--window hidden`.
-- **Manual Workshop uploads:** Steam Workshop publishing is intentionally manual via `subcore publish` checklist.
-- **Claude Desktop Chat tab:** Inspect/launch-only unless paired with a filesystem MCP server (use the **Code** tab for full modding).
-- **Pending verification runs:** Antigravity CLI/GUI live eval runs and fresh zero-`.NET` VM install runs are still pending full matrix completion.
-
----
-
-## License & Disclaimer
-
-Licensed under the [MIT License](LICENSE).
+Subcore is released under the [MIT License](LICENSE).
 
 RimWorld is a trademark of Ludeon Studios. Subcore is an independent community development tool and is not endorsed by, affiliated with, or sponsored by Ludeon Studios. Subcore does not distribute any RimWorld assemblies, decompiled code, or game assets.
