@@ -7,6 +7,10 @@ namespace Subcore.Cli.Tui;
 
 internal sealed class PathsTab : IConfigTuiTab
 {
+    private readonly TextBoxState _pathInputState = new();
+    private bool _pathInputInitialized;
+    private string? _lastSyncedPathKey;
+    private string? _lastSyncedConfiguredValue;
     private int _selectedPathIndex;
     private int _selectedIgnoreIndex;
     private string _newIgnoreProject = string.Empty;
@@ -45,11 +49,7 @@ internal sealed class PathsTab : IConfigTuiTab
         Action invalidate)
     {
         var listItems = diagnostics
-            .Select(d =>
-            {
-                var status = d.IsValid ? $"OK: {d.Badge}" : $"INVALID: {d.Badge}";
-                return $"{d.Key,-14} [{status}] {d.SourceLabel}";
-            })
+            .Select(d => $"{d.Key,-14} [{d.Badge}] {d.SourceLabel}")
             .ToArray();
 
         return h.VStack(left =>
@@ -57,23 +57,24 @@ internal sealed class PathsTab : IConfigTuiTab
             left.Border(b =>
             [
                 b.List(listItems)
+                    .FocusedIndex(_selectedPathIndex)
                     .OnSelectionChanged(e =>
                     {
-                        _selectedPathIndex = e.SelectedIndex;
+                        _selectedPathIndex = Math.Clamp(e.SelectedIndex, 0, diagnostics.Count - 1);
                         invalidate();
-                    })
-                    .OnItemActivated(_ =>
-                    {
-                        ResetPathField(state, selected, invalidate);
                     })
                     .InputBindings(bindings =>
                     {
-                        bindings.Key(Hex1bKey.R).Action(_ => ResetPathField(state, selected, invalidate));
+                        bindings.Key(Hex1bKey.R).Action(_ =>
+                        {
+                            var current = diagnostics[Math.Clamp(_selectedPathIndex, 0, diagnostics.Count - 1)];
+                            ResetPathField(state, current, invalidate);
+                        });
                     })
                     .FillHeight(),
-            ]).Title("Paths (4)").FillHeight(),
+            ]).Title($"Paths ({diagnostics.Count}) — r: Reset").FillHeight(),
             left.Border(b => BuildSummaryLines(b, selected)).Title($"Details: {selected.Label}").ContentHeight(),
-        ]).FixedWidth(64).FillHeight();
+        ]).FillWidth(1).FillHeight();
     }
 
     private static Hex1bWidget[] BuildSummaryLines(
@@ -83,7 +84,7 @@ internal sealed class PathsTab : IConfigTuiTab
         var lines = new List<Hex1bWidget>
         {
             b.Text($"Key: {selected.Key} | Source: {selected.SourceLabel}"),
-            b.Text($"Validation: [{(selected.IsValid ? "OK" : "INVALID")}: {selected.Badge}]"),
+            b.Text($"Validation: [{selected.Badge}]"),
             b.Text($"Resolved: {selected.ResolvedPath ?? "(not set)"}"),
         };
 
@@ -115,23 +116,27 @@ internal sealed class PathsTab : IConfigTuiTab
         ConfigTuiState state,
         Action invalidate)
     {
-        var configuredValue = GetConfiguredValue(state.DraftConfig, selected.Key) ?? string.Empty;
+        var configuredValue = GetConfiguredValue(state.DraftConfig, selected.Key);
+        SyncPathInput(selected.Key, configuredValue);
 
         return h.VStack(right =>
         [
             right.Border(b =>
             [
                 b.Text($"Editing {selected.Label} ({selected.Key})"),
-                b.Text($"Source: {selected.SourceLabel} | Status: [{(selected.IsValid ? "OK" : "INVALID")}: {selected.Badge}]"),
+                b.Text($"Source: {selected.SourceLabel} | Status: [{selected.Badge}]"),
                 b.Text($"Preview: {selected.ResolvedPath ?? "(not set)"}"),
                 b.Text("Configured value (leave blank for auto-detect):"),
                 b.HStack(row =>
                 [
-                    row.TextBox(configuredValue)
+                    row.TextBox()
+                        .State(_pathInputState)
                         .OnTextChanged(e =>
                         {
-                            var next = string.IsNullOrWhiteSpace(e.NewText) ? null : e.NewText;
-                            state.UpdateGlobal(c => SetPathValue(c, selected.Key, next));
+                            var normalized = NormalizeNullablePath(e.NewText);
+                            _lastSyncedPathKey = selected.Key;
+                            _lastSyncedConfiguredValue = normalized;
+                            state.UpdateGlobal(c => SetPathValue(c, selected.Key, normalized));
                             invalidate();
                         })
                         .FillWidth(),
@@ -140,7 +145,7 @@ internal sealed class PathsTab : IConfigTuiTab
                 ]).ContentHeight(),
             ]).Title("Path Editor").ContentHeight(),
             BuildIgnoreProjectsSection(right, ignored, state, invalidate),
-        ]).FillWidth().FillHeight();
+        ]).FillWidth(1).FillHeight();
     }
 
     private Hex1bWidget BuildIgnoreProjectsSection(
@@ -157,6 +162,7 @@ internal sealed class PathsTab : IConfigTuiTab
         [
             b.Text("Folder names excluded from project discovery:"),
             b.List(ignoreItems)
+                .FocusedIndex(_selectedIgnoreIndex)
                 .OnSelectionChanged(e =>
                 {
                     if (ignored.Count > 0)
@@ -226,12 +232,37 @@ internal sealed class PathsTab : IConfigTuiTab
         invalidate();
     }
 
-    private static void ResetPathField(ConfigTuiState state, PathFieldDiagnostic selected, Action invalidate)
+    private void SyncPathInput(string key, string? configuredValue)
     {
+        if (!_pathInputInitialized ||
+            !string.Equals(_lastSyncedPathKey, key, StringComparison.Ordinal) ||
+            !string.Equals(_lastSyncedConfiguredValue, configuredValue, StringComparison.Ordinal))
+        {
+            _pathInputState.Text = configuredValue ?? string.Empty;
+            _lastSyncedPathKey = key;
+            _lastSyncedConfiguredValue = configuredValue;
+            _pathInputInitialized = true;
+        }
+    }
+
+    private void ResetPathField(ConfigTuiState state, PathFieldDiagnostic selected, Action invalidate)
+    {
+        if (string.Equals(_lastSyncedPathKey, selected.Key, StringComparison.Ordinal))
+        {
+            _pathInputState.Text = string.Empty;
+            _lastSyncedConfiguredValue = null;
+        }
+
         state.UpdateGlobal(
             c => SetPathValue(c, selected.Key, null),
             $"Reset {selected.Key} to auto-detect");
         invalidate();
+    }
+
+    private static string? NormalizeNullablePath(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
     private static string? GetConfiguredValue(SubcoreConfig config, string key) => key switch

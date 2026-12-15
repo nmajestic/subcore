@@ -30,7 +30,7 @@ public class ConfigTuiPathsAndProfilesTests
         {
             await validHarness.Automator.WaitUntilTextAsync("game_dir");
             await validHarness.Automator.WaitUntilTextAsync("config.json");
-            await validHarness.Automator.WaitUntilTextAsync("OK: ok (1.7.5028");
+            await validHarness.Automator.WaitUntilTextAsync("[ok (1.7.5028");
             await validHarness.Automator.WaitUntilTextAsync("RimWorld 1.7.5028");
             await validHarness.Automator.WaitUntilTextAsync("mods_dir");
             await validHarness.Automator.WaitUntilTextAsync("projects_dir");
@@ -45,7 +45,7 @@ public class ConfigTuiPathsAndProfilesTests
 
         await using var invalidHarness = ConfigTuiTestHarness.StartGlobal(invalidConfig, tabs: CreateTabs());
         await invalidHarness.Automator.WaitUntilTextAsync("game_dir");
-        await invalidHarness.Automator.WaitUntilTextAsync("INVALID: invalid");
+        await invalidHarness.Automator.WaitUntilTextAsync("[invalid]");
         await invalidHarness.Automator.WaitUntilTextAsync("Directory does not exist");
     }
 
@@ -66,7 +66,7 @@ public class ConfigTuiPathsAndProfilesTests
         };
 
         await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
-        await harness.Automator.WaitUntilTextAsync("OK: ok (1.7.5028");
+        await harness.Automator.WaitUntilTextAsync("[ok (1.7.5028");
 
         // Tab into path list (0: game_dir) -> move down twice to projects_dir (index 2).
         await harness.Automator.TabAsync();
@@ -227,7 +227,7 @@ public class ConfigTuiPathsAndProfilesTests
         // 8: Move Up button
         // 9: Move Down button
         // 10: Manual Mod ID TextBox
-        for (var i = 0; i < 13; i++)
+        for (var i = 0; i < 14; i++)
             await harness.Automator.TabAsync();
 
         await harness.Automator.TypeAsync("custom.extra");
@@ -261,6 +261,143 @@ public class ConfigTuiPathsAndProfilesTests
 
         var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
         Assert.That(saved.Profiles["dev"].Mods, Is.EqualTo(new[] { "brrainz.harmony", "author.coolmod" }));
+    }
+
+    [Test]
+    [SupportedOSPlatform("linux")]
+    public async Task Paths_tab_enter_is_non_destructive_and_tab_switch_preserves_selected_index_for_r_reset()
+    {
+        using var game = new FakeGame();
+        var customModsDir = Path.Combine(game.Temp, "custom-mods");
+        Directory.CreateDirectory(customModsDir);
+
+        var initialConfig = new SubcoreConfig
+        {
+            GameDir = game.Folder,
+            ModsDir = customModsDir,
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths (4) — r: Reset");
+        await harness.Automator.WaitUntilTextAsync("[ok (1.7.5028");
+
+        // Tab into Paths list (index 0: game_dir) and press Enter — must NOT wipe game_dir.
+        await harness.Automator.TabAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Editing Game Dir (game_dir)");
+        Assert.That(harness.State.DraftConfig.GameDir, Is.EqualTo(game.Folder));
+
+        // Move to mods_dir (index 1), switch to Test Profiles and back, then press 'r'.
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Editing Mods Dir (mods_dir)");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Profiles (0)");
+        await harness.Automator.KeyAsync(Hex1bKey.D1);
+        await harness.Automator.WaitUntilTextAsync("Editing Mods Dir (mods_dir)");
+
+        for (var i = 0; i < 3; i++)
+            await harness.Automator.Shift().TabAsync();
+        await harness.Automator.KeyAsync(Hex1bKey.R);
+        await harness.Automator.WaitUntilTextAsync("Reset mods_dir to auto-detect");
+
+        Assert.That(harness.State.DraftConfig.ModsDir, Is.Null);
+        Assert.That(harness.State.DraftConfig.GameDir, Is.EqualTo(game.Folder));
+    }
+
+    [Test]
+    [SupportedOSPlatform("linux")]
+    public async Task Paths_tab_trims_whitespace_padded_path_on_save()
+    {
+        using var game = new FakeGame();
+        var initialConfig = new SubcoreConfig
+        {
+            GameDir = game.Folder,
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("[ok (1.7.5028");
+
+        await harness.Automator.TabAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Editing Projects Dir (projects_dir)");
+
+        await harness.Automator.TabAsync();
+        await harness.Automator.TypeAsync("  /tmp/trimmed  ");
+        await harness.Automator.WaitUntilTextAsync("[unsaved]");
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.ProjectsDir, Is.EqualTo("/tmp/trimmed"));
+    }
+
+    [Test]
+    [SupportedOSPlatform("linux")]
+    public async Task Paths_tab_renders_cleanly_at_80x24()
+    {
+        using var game = new FakeGame();
+        var validConfig = new SubcoreConfig
+        {
+            GameDir = game.Folder,
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(validConfig, width: 80, height: 24, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths (4) — r: Reset");
+        await harness.Automator.WaitUntilTextAsync("Path Editor");
+        await harness.Automator.WaitUntilTextAsync("Details: Game Dir");
+        await harness.Automator.WaitUntilTextAsync("Ignored Projects (0)");
+
+        var screen = harness.GetScreenText();
+        Assert.That(screen, Does.Contain("game_dir"));
+        Assert.That(screen, Does.Contain("Editing Game Dir"));
+    }
+
+    [Test]
+    public async Task Test_profiles_tab_deleting_last_profile_keeps_list_cursor_and_target_in_sync()
+    {
+        var initialConfig = new SubcoreConfig
+        {
+            Profiles = new Dictionary<string, ProfileConfig>(StringComparer.Ordinal)
+            {
+                ["alpha"] = new ProfileConfig(),
+                ["beta"] = new ProfileConfig(),
+                ["gamma"] = new ProfileConfig(),
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Profiles (3)");
+        await harness.Automator.WaitUntilTextAsync("Mods in 'alpha' (0)");
+
+        // Shift+Tab into Profiles list (index 0: "alpha"); move down twice to "gamma".
+        for (var i = 0; i < 6; i++)
+            await harness.Automator.Shift().TabAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Mods in 'gamma' (0)");
+
+        // Tab x5 to Delete Profile button (New profile -> Add Profile -> Rename -> Rename btn -> Delete Profile).
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.TabAsync();
+
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Deleted profile 'gamma'");
+        await harness.Automator.WaitUntilTextAsync("Profiles (2)");
+        await harness.Automator.WaitUntilTextAsync("Mods in 'alpha' (0)");
+        Assert.That(harness.State.DraftConfig.Profiles.Keys, Is.EquivalentTo(new[] { "alpha", "beta" }));
+
+        // Pressing Enter again on Delete Profile deletes "alpha" (matching both cursor and target), leaving "beta".
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Deleted profile 'alpha'");
+        await harness.Automator.WaitUntilTextAsync("Profiles (1)");
+        await harness.Automator.WaitUntilTextAsync("Mods in 'beta' (0)");
+        Assert.That(harness.State.DraftConfig.Profiles.Keys, Is.EquivalentTo(new[] { "beta" }));
     }
 
     private static void WriteModWithAbout(string modsDir, string folderName, string packageId, string name)

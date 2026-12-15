@@ -1,11 +1,11 @@
-using System.Text.RegularExpressions;
 using Hex1b;
 using Hex1b.Widgets;
 using Subcore.Core.Configuration;
+using Subcore.Core.Launch;
 
 namespace Subcore.Cli.Tui;
 
-internal sealed partial class TestProfilesTab : IConfigTuiTab
+internal sealed class TestProfilesTab : IConfigTuiTab
 {
     private string? _selectedProfileName;
     private string _newProfileName = string.Empty;
@@ -17,6 +17,11 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
     private string? _modError;
 
     private int _selectedInstalledIndex;
+
+    private bool _hasCachedModsKey;
+    private (string? GameDirCfg, string? ModsDirCfg, string? EnvGame, string? EnvMods) _cachedModsKey;
+    private string? _cachedModsDir;
+    private IReadOnlyList<InstalledModSummary> _cachedInstalledMods = [];
 
     public string Id => "profiles";
 
@@ -69,10 +74,15 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
             ? profileNames
             : ["(no configured profiles)"];
 
+        var selectedProfileIdx = _selectedProfileName is null
+            ? 0
+            : Math.Max(0, Array.IndexOf(profileNames, _selectedProfileName));
+
         var widgets = new List<Hex1bWidget>
         {
             h.Text("\"default\" works implicitly if unlisted."),
             h.List(listItems)
+                .FocusedIndex(selectedProfileIdx)
                 .OnSelectionChanged(e =>
                 {
                     if (profileNames.Length == 0)
@@ -209,6 +219,7 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
         Action invalidate)
     {
         return h.List(modItems)
+            .FocusedIndex(_selectedModIndex)
             .OnSelectionChanged(e =>
             {
                 if (modCount > 0)
@@ -226,15 +237,14 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
         IReadOnlyList<string> profileMods,
         Action invalidate)
     {
-        var modsDir = ConfigPathDiagnostics.InspectPaths(state.Host, state.DraftConfig)
-            .FirstOrDefault(p => p.Key == "mods_dir")?.ResolvedPath;
-        var installedMods = ConfigPathDiagnostics.ScanInstalledMods(modsDir);
+        var installedMods = GetInstalledMods(state);
 
         if (installedMods.Count == 0)
         {
             return right.Border(b =>
             [
                 b.Text("No mods discovered in mods_dir — enter package IDs manually above"),
+                b.Button("Refresh Mods").OnClick(_ => RefreshInstalledMods(state, invalidate)),
             ]).Title("Installed Mods (mods_dir)").ContentHeight();
         }
 
@@ -250,6 +260,7 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
         return right.Border(b =>
         [
             b.List(pickerItems)
+                .FocusedIndex(_selectedInstalledIndex)
                 .OnSelectionChanged(e =>
                 {
                     _selectedInstalledIndex = Math.Clamp(e.SelectedIndex, 0, installedMods.Count - 1);
@@ -268,8 +279,58 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
                     var mod = installedMods[_selectedInstalledIndex];
                     ToggleInstalledMod(state, profileMods, mod.PackageId, invalidate);
                 }),
+                row.Text(" "),
+                row.Button("Refresh Mods").OnClick(_ => RefreshInstalledMods(state, invalidate)),
             ]).ContentHeight(),
         ]).Title($"Installed Mods ({installedMods.Count})").FillHeight();
+    }
+
+    private IReadOnlyList<InstalledModSummary> GetInstalledMods(ConfigTuiState state, bool forceRefresh = false)
+    {
+        var key = (
+            state.DraftConfig.GameDir,
+            state.DraftConfig.ModsDir,
+            state.Host.Variable("SUBCORE_GAME_DIR"),
+            state.Host.Variable("SUBCORE_MODS_DIR"));
+
+        if (forceRefresh || !_hasCachedModsKey || _cachedModsKey != key)
+        {
+            var modsDir = ResolveModsDir(state, key);
+            if (forceRefresh || !_hasCachedModsKey || !string.Equals(_cachedModsDir, modsDir, StringComparison.Ordinal))
+            {
+                _cachedInstalledMods = ConfigPathDiagnostics.ScanInstalledMods(modsDir);
+                _cachedModsDir = modsDir;
+            }
+
+            _cachedModsKey = key;
+            _hasCachedModsKey = true;
+        }
+
+        return _cachedInstalledMods;
+    }
+
+    private void RefreshInstalledMods(ConfigTuiState state, Action invalidate)
+    {
+        var mods = GetInstalledMods(state, forceRefresh: true);
+        state.SetStatus($"Refreshed mods ({mods.Count} found)");
+        invalidate();
+    }
+
+    private static string? ResolveModsDir(
+        ConfigTuiState state,
+        (string? GameDirCfg, string? ModsDirCfg, string? EnvGame, string? EnvMods) key)
+    {
+        if (key.EnvMods is { } envMods)
+            return state.Host.FullPath(envMods, Environment.CurrentDirectory);
+
+        if (!string.IsNullOrWhiteSpace(key.ModsDirCfg))
+        {
+            var configDir = Path.GetDirectoryName(SubcoreConfig.FilePath(state.Host))!;
+            return state.Host.FullPath(key.ModsDirCfg, configDir);
+        }
+
+        return ConfigPathDiagnostics.InspectPaths(state.Host, state.DraftConfig)
+            .FirstOrDefault(p => p.Key == "mods_dir")?.ResolvedPath;
     }
 
     private void AddProfile(ConfigTuiState state, Action invalidate)
@@ -494,7 +555,7 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
         if (string.IsNullOrEmpty(candidate))
             return "Profile name cannot be empty.";
 
-        if (!ValidProfileName().IsMatch(candidate))
+        if (!TestProfile.IsValidName(candidate))
             return $"'{candidate}' is invalid. Use lowercase letters, digits, '-' and '_', starting with a letter or digit.";
 
         if (existing.ContainsKey(candidate))
@@ -522,7 +583,7 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
         if (string.IsNullOrEmpty(candidate))
             return "Profile name cannot be empty.";
 
-        if (!ValidProfileName().IsMatch(candidate))
+        if (!TestProfile.IsValidName(candidate))
             return $"'{candidate}' is invalid. Use lowercase letters, digits, '-' and '_', starting with a letter or digit.";
 
         if (!string.Equals(currentName, candidate, StringComparison.Ordinal) &&
@@ -533,7 +594,4 @@ internal sealed partial class TestProfilesTab : IConfigTuiTab
 
         return null;
     }
-
-    [GeneratedRegex("^[a-z0-9][a-z0-9_-]*$")]
-    private static partial Regex ValidProfileName();
 }
