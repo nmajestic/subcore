@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using NUnit.Framework;
 using Subcore.Evals;
@@ -144,6 +145,18 @@ public class EvalHarnessTests
         Assert.That(withoutObj["mcpServers"]!.AsObject(), Is.Empty);
         var withoutDisabled = withoutObj["disabledAgentMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         Assert.That(withoutDisabled, Is.EqualTo(["subcore"]));
+
+        var withEnvJson = EvalRunner.BuildT3SettingsJson(
+            "with-subcore",
+            "/opt/subcore/subcore-mcp",
+            new Dictionary<string, string> { ["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1" });
+        var withEnvObj = JsonNode.Parse(withEnvJson)!.AsObject();
+        var envArr = withEnvObj["mcpServers"]!["subcore"]!["transport"]!["env"]!.AsArray();
+        Assert.That(envArr.Count, Is.EqualTo(1));
+        var envEntry = envArr[0]!.AsObject();
+        Assert.That(envEntry["name"]!.GetValue<string>(), Is.EqualTo("SUBCORE_ALLOW_OUTSIDE_PROJECTS"));
+        Assert.That(envEntry["value"]!.GetValue<string>(), Is.EqualTo("1"));
+        Assert.That(envEntry["sensitive"]!.GetValue<bool>(), Is.False);
     }
 
     [Test]
@@ -262,6 +275,7 @@ public class EvalHarnessTests
 
             var singleWt = Path.Combine(tmpBase, "worktrees", "wt-1");
             Directory.CreateDirectory(singleWt);
+            File.WriteAllText(Path.Combine(singleWt, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-1\n");
             Assert.That(EvalRunner.TryExtractT3WorktreePath("""{"thread":{"id":"th_1"}}""", tmpBase), Is.EqualTo(singleWt));
 
             var nestedBase = Path.Combine(tmpBase, "nested");
@@ -269,12 +283,73 @@ public class EvalHarnessTests
             Directory.CreateDirectory(nestedWt);
             File.WriteAllText(Path.Combine(nestedWt, ".git"), "gitdir: /tmp/repo/.git/worktrees/feat-branch\n");
             Assert.That(EvalRunner.TryExtractT3WorktreePath(string.Empty, nestedBase), Is.EqualTo(nestedWt));
+
+            var emptyContainerBase = Path.Combine(tmpBase, "empty-container");
+            Directory.CreateDirectory(Path.Combine(emptyContainerBase, "worktrees", "repo"));
+            Assert.That(EvalRunner.TryExtractT3WorktreePath(string.Empty, emptyContainerBase), Is.Null);
+
+            var multiNestedBase = Path.Combine(tmpBase, "multi-nested");
+            var multiNested1 = Path.Combine(multiNestedBase, "worktrees", "repo", "wt-a");
+            var multiNested2 = Path.Combine(multiNestedBase, "worktrees", "repo", "wt-b");
+            Directory.CreateDirectory(multiNested1);
+            Directory.CreateDirectory(multiNested2);
+            File.WriteAllText(Path.Combine(multiNested1, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-a\n");
+            File.WriteAllText(Path.Combine(multiNested2, ".git"), "gitdir: /tmp/repo/.git/worktrees/wt-b\n");
+            Assert.That(EvalRunner.TryExtractT3WorktreePath(string.Empty, multiNestedBase), Is.Null);
+
+            var noGitNestedBase = Path.Combine(tmpBase, "no-git-nested");
+            Directory.CreateDirectory(Path.Combine(noGitNestedBase, "worktrees", "repo", "plain-dir"));
+            Assert.That(EvalRunner.TryExtractT3WorktreePath(string.Empty, noGitNestedBase), Is.Null);
         }
         finally
         {
             if (Directory.Exists(tmpBase))
                 Directory.Delete(tmpBase, recursive: true);
         }
+    }
+
+    [Test]
+    public void EnsureGitRepoForWorktree_initializes_HEAD_and_branch_refs_cleanly()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"subcore_git_init_test_{Guid.NewGuid():N}");
+        try
+        {
+            var headDir = Path.Combine(tmpRoot, "head-repo");
+            Directory.CreateDirectory(headDir);
+            Assert.That(EvalRunner.EnsureGitRepoForWorktree(headDir, "HEAD"), Is.Null);
+            Assert.That(Directory.Exists(Path.Combine(headDir, ".git")), Is.True);
+            Assert.That(GitVerifyHead(headDir), Is.True);
+
+            var mainDir = Path.Combine(tmpRoot, "main-repo");
+            Directory.CreateDirectory(mainDir);
+            Assert.That(EvalRunner.EnsureGitRepoForWorktree(mainDir, "main"), Is.Null);
+            Assert.That(Directory.Exists(Path.Combine(mainDir, ".git")), Is.True);
+            Assert.That(GitVerifyHead(mainDir), Is.True);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+                Directory.Delete(tmpRoot, recursive: true);
+        }
+    }
+
+    private static bool GitVerifyHead(string workdir)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workdir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add("rev-parse");
+        psi.ArgumentList.Add("--verify");
+        psi.ArgumentList.Add("HEAD");
+        using var proc = Process.Start(psi);
+        if (proc is null)
+            return false;
+        proc.WaitForExit(10000);
+        return proc.ExitCode == 0;
     }
 
     private static TaskRunResult MakeRow(

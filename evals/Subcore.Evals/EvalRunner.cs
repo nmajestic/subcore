@@ -556,12 +556,29 @@ public static class EvalRunner
             ? "t3-code"
             : host.Trim();
 
-    public static string BuildT3SettingsJson(string mode, string? subcoreMcpPath = null)
+    public static string BuildT3SettingsJson(
+        string mode,
+        string? subcoreMcpPath = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         JsonObject root;
         if (mode == "with-subcore")
         {
             var mcpCommand = string.IsNullOrWhiteSpace(subcoreMcpPath) ? "subcore-mcp" : subcoreMcpPath;
+            var envArray = new JsonArray();
+            if (extraEnv is not null)
+            {
+                foreach (var (key, value) in extraEnv)
+                {
+                    envArray.Add(new JsonObject
+                    {
+                        ["name"] = key,
+                        ["value"] = value,
+                        ["sensitive"] = false,
+                    });
+                }
+            }
+
             root = new JsonObject
             {
                 ["mcpServers"] = new JsonObject
@@ -574,7 +591,7 @@ public static class EvalRunner
                             ["type"] = "stdio",
                             ["command"] = mcpCommand,
                             ["args"] = new JsonArray(),
-                            ["env"] = new JsonArray(),
+                            ["env"] = envArray,
                         },
                     },
                 },
@@ -597,12 +614,16 @@ public static class EvalRunner
         return root.ToJsonString(JsonOptions) + "\n";
     }
 
-    public static string WriteT3Settings(string baseDir, string mode, string? subcoreMcpPath = null)
+    public static string WriteT3Settings(
+        string baseDir,
+        string mode,
+        string? subcoreMcpPath = null,
+        IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         var userDataDir = Path.Combine(baseDir, "userdata");
         Directory.CreateDirectory(userDataDir);
         var settingsPath = Path.Combine(userDataDir, "settings.json");
-        File.WriteAllText(settingsPath, BuildT3SettingsJson(mode, subcoreMcpPath), Utf8NoBom);
+        File.WriteAllText(settingsPath, BuildT3SettingsJson(mode, subcoreMcpPath, extraEnv), Utf8NoBom);
         return settingsPath;
     }
 
@@ -1362,8 +1383,7 @@ public static class EvalRunner
         if (!HasGitEntry(single))
         {
             var nested = Directory.GetDirectories(single);
-            if (nested.Length == 1 && HasGitEntry(nested[0]))
-                return nested[0];
+            return nested.Length == 1 && HasGitEntry(nested[0]) ? nested[0] : null;
         }
 
         return single;
@@ -1393,22 +1413,39 @@ public static class EvalRunner
         }
     }
 
-    private static string? EnsureGitRepoForWorktree(string workdir, string branchRef)
+    public static string? EnsureGitRepoForWorktree(string workdir, string branchRef)
     {
         if (HasGitEntry(workdir))
             return null;
 
         var timeout = TimeSpan.FromSeconds(15);
-        var (initExit, _, initErr, initTimedOut) = RunCommand("git", ["init", "-b", branchRef], workdir, timeout);
-        if (initTimedOut || initExit != 0)
+        var isBranchRef = !string.IsNullOrWhiteSpace(branchRef)
+            && !string.Equals(branchRef, "HEAD", StringComparison.OrdinalIgnoreCase);
+        if (isBranchRef)
         {
-            var (fallbackInitExit, _, fallbackInitErr, fallbackInitTimedOut) = RunCommand("git", ["init"], workdir, timeout);
-            if (fallbackInitTimedOut || fallbackInitExit != 0)
-                return $"git init failed ({fallbackInitExit}): {(fallbackInitTimedOut ? "timed out" : fallbackInitErr.Trim())}";
+            var (refExit, _, _, refTimedOut) = RunCommand("git", ["check-ref-format", "--branch", branchRef], workdir, timeout);
+            isBranchRef = !refTimedOut && refExit == 0;
+        }
 
-            var (checkoutExit, _, checkoutErr, checkoutTimedOut) = RunCommand("git", ["checkout", "-B", branchRef], workdir, timeout);
-            if (checkoutTimedOut || checkoutExit != 0)
-                return $"git checkout -B {branchRef} failed ({checkoutExit}): {(checkoutTimedOut ? "timed out" : checkoutErr.Trim())}";
+        if (isBranchRef)
+        {
+            var (initExit, _, _, initTimedOut) = RunCommand("git", ["init", "-b", branchRef], workdir, timeout);
+            if (initTimedOut || initExit != 0)
+            {
+                var (fallbackInitExit, _, fallbackInitErr, fallbackInitTimedOut) = RunCommand("git", ["init"], workdir, timeout);
+                if (fallbackInitTimedOut || fallbackInitExit != 0)
+                    return $"git init failed ({fallbackInitExit}): {(fallbackInitTimedOut ? "timed out" : fallbackInitErr.Trim())}";
+
+                var (checkoutExit, _, checkoutErr, checkoutTimedOut) = RunCommand("git", ["checkout", "-B", branchRef], workdir, timeout);
+                if (checkoutTimedOut || checkoutExit != 0)
+                    return $"git checkout -B {branchRef} failed ({checkoutExit}): {(checkoutTimedOut ? "timed out" : checkoutErr.Trim())}";
+            }
+        }
+        else
+        {
+            var (initExit, _, initErr, initTimedOut) = RunCommand("git", ["init"], workdir, timeout);
+            if (initTimedOut || initExit != 0)
+                return $"git init failed ({initExit}): {(initTimedOut ? "timed out" : initErr.Trim())}";
         }
 
         var (emailExit, _, emailErr, emailTimedOut) = RunCommand("git", ["config", "user.email", "eval@subcore.local"], workdir, timeout);
@@ -1423,7 +1460,11 @@ public static class EvalRunner
         if (addTimedOut || addExit != 0)
             return $"git add -A failed ({addExit}): {addErr.Trim()}";
 
-        var (commitExit, _, commitErr, commitTimedOut) = RunCommand("git", ["commit", "--allow-empty", "-m", "initial fixture"], workdir, timeout);
+        var (commitExit, _, commitErr, commitTimedOut) = RunCommand(
+            "git",
+            ["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "initial fixture"],
+            workdir,
+            timeout);
         if (commitTimedOut || commitExit != 0)
             return $"git commit failed ({commitExit}): {commitErr.Trim()}";
 
@@ -1450,7 +1491,10 @@ public static class EvalRunner
 
         var t3BaseDir = Path.Combine(tmpRoot, "t3-home", mode);
         var subcoreMcpPath = mode == "with-subcore" ? ResolveSubcoreMcpPath(repoRoot, subcoreBin) : null;
-        WriteT3Settings(t3BaseDir, mode, subcoreMcpPath);
+        IReadOnlyDictionary<string, string>? extraEnv = mode == "with-subcore"
+            ? new Dictionary<string, string> { ["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1" }
+            : null;
+        WriteT3Settings(t3BaseDir, mode, subcoreMcpPath, extraEnv);
 
         var servePsi = new ProcessStartInfo("t3")
         {
@@ -1459,6 +1503,8 @@ public static class EvalRunner
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        if (mode == "with-subcore")
+            servePsi.Environment["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1";
         servePsi.ArgumentList.Add("serve");
         servePsi.ArgumentList.Add("--base-dir");
         servePsi.ArgumentList.Add(t3BaseDir);
