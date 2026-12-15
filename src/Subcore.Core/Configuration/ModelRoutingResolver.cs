@@ -1,0 +1,221 @@
+using Subcore.Core.Mods;
+
+namespace Subcore.Core.Configuration;
+
+public enum RoleBindingSource
+{
+    Inherit,
+    Global,
+    Mod,
+}
+
+public sealed record ResolvedModelTarget(
+    string? Provider,
+    string? Model,
+    string? Tier,
+    string? Effort,
+    string? AliasName = null);
+
+public sealed record ResolvedRoleBinding(
+    string Role,
+    bool IsBuiltIn,
+    bool ReadOnly,
+    RoleBindingSource Source,
+    ResolvedModelTarget? Target,
+    ResolvedModelTarget? Fallback);
+
+public sealed record ResolvedModelsConfig(
+    bool Enabled,
+    bool HasGlobalConfig,
+    bool HasModOverride,
+    IReadOnlyDictionary<string, ResolvedModelTarget> Aliases,
+    IReadOnlyList<ResolvedRoleBinding> Roles)
+{
+    public bool HasAnyModRoleOverrides { get; init; }
+
+    public ResolvedRoleBinding? GetRole(string name) =>
+        Roles.FirstOrDefault(r => string.Equals(r.Role, name, StringComparison.Ordinal));
+}
+
+public static class ModelRoutingResolver
+{
+    public static ResolvedModelsConfig Resolve(SubcoreConfig global, ModConfig? mod = null)
+    {
+        ArgumentNullException.ThrowIfNull(global);
+
+        ModelRoutingValidator.ValidateGlobal(global);
+        if (mod is not null)
+            ModelRoutingValidator.ValidateMod(mod);
+
+        var mergedAliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal);
+        if (global.Models is not null)
+        {
+            foreach (var (name, target) in global.Models.Aliases)
+                mergedAliases[name] = target;
+        }
+
+        if (mod?.Models is not null)
+        {
+            foreach (var (name, target) in mod.Models.Aliases)
+                mergedAliases[name] = target;
+        }
+
+        ModelRoutingValidator.ValidateAliasCycles(mergedAliases, "merged global + mod configuration");
+
+        var resolvedAliases = ResolveAliases(mergedAliases);
+        var enabled = mod?.Models?.Enabled ?? global.Models?.Enabled ?? false;
+
+        var customRoles = new SortedSet<string>(StringComparer.Ordinal);
+        CollectCustomRoles(global.Models?.Roles, customRoles);
+        CollectCustomRoles(mod?.Models?.Roles, customRoles);
+
+        var resolvedRoles = new List<ResolvedRoleBinding>(BuiltInRoles.All.Count + customRoles.Count);
+        foreach (var builtIn in BuiltInRoles.All)
+        {
+            resolvedRoles.Add(ResolveRole(builtIn.Name, builtIn, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases));
+        }
+
+        foreach (var customRole in customRoles)
+        {
+            resolvedRoles.Add(ResolveRole(customRole, builtIn: null, global.Models?.Roles, mod?.Models?.Roles, resolvedAliases));
+        }
+
+        var hasAnyModOverride = mod?.Models is { } modModels
+            && (modModels.Enabled.HasValue || modModels.Aliases.Count > 0 || modModels.Roles.Count > 0);
+
+        return new ResolvedModelsConfig(
+            Enabled: enabled,
+            HasGlobalConfig: global.Models is not null,
+            HasModOverride: mod?.Models is not null,
+            Aliases: resolvedAliases,
+            Roles: resolvedRoles)
+        {
+            HasAnyModRoleOverrides = hasAnyModOverride,
+        };
+    }
+
+    private static Dictionary<string, ResolvedModelTarget> ResolveAliases(IReadOnlyDictionary<string, ModelTargetConfig> mergedAliases)
+    {
+        var resolved = new Dictionary<string, ResolvedModelTarget>(StringComparer.Ordinal);
+        foreach (var aliasName in mergedAliases.Keys)
+        {
+            ResolveAlias(aliasName, mergedAliases, resolved);
+        }
+
+        return resolved;
+    }
+
+    private static ResolvedModelTarget ResolveAlias(
+        string aliasName,
+        IReadOnlyDictionary<string, ModelTargetConfig> mergedAliases,
+        Dictionary<string, ResolvedModelTarget> resolved)
+    {
+        if (resolved.TryGetValue(aliasName, out var existing))
+            return existing;
+
+        if (!mergedAliases.TryGetValue(aliasName, out var target))
+            throw new SubcoreException($"Alias reference '{aliasName}' does not exist in configured aliases.");
+
+        ResolvedModelTarget result;
+        if (target.Use is not null)
+        {
+            if (!mergedAliases.ContainsKey(target.Use))
+                throw new SubcoreException($"Alias '{aliasName}' references unknown alias '{target.Use}'.");
+
+            var inner = ResolveAlias(target.Use, mergedAliases, resolved);
+            result = inner with { AliasName = aliasName };
+        }
+        else
+        {
+            result = new ResolvedModelTarget(
+                Provider: target.Provider,
+                Model: target.Model,
+                Tier: target.Tier,
+                Effort: target.Effort,
+                AliasName: aliasName);
+        }
+
+        resolved[aliasName] = result;
+        return result;
+    }
+
+    private static void CollectCustomRoles(IReadOnlyDictionary<string, RoleBindingConfig>? roles, SortedSet<string> customRoles)
+    {
+        if (roles is null)
+            return;
+
+        foreach (var roleName in roles.Keys)
+        {
+            if (!BuiltInRoles.IsBuiltIn(roleName))
+                customRoles.Add(roleName);
+        }
+    }
+
+    private static ResolvedRoleBinding ResolveRole(
+        string roleName,
+        RoleDefinition? builtIn,
+        IReadOnlyDictionary<string, RoleBindingConfig>? globalRoles,
+        IReadOnlyDictionary<string, RoleBindingConfig>? modRoles,
+        IReadOnlyDictionary<string, ResolvedModelTarget> resolvedAliases)
+    {
+        RoleBindingConfig? binding = null;
+        var source = RoleBindingSource.Inherit;
+
+        if (modRoles is not null && modRoles.TryGetValue(roleName, out var modBinding))
+        {
+            binding = modBinding;
+            source = RoleBindingSource.Mod;
+        }
+        else if (globalRoles is not null && globalRoles.TryGetValue(roleName, out var globalBinding))
+        {
+            binding = globalBinding;
+            source = RoleBindingSource.Global;
+        }
+
+        var readOnly = builtIn?.EnforceReadOnly == true
+            ? true
+            : binding?.ReadOnly ?? builtIn?.DefaultReadOnly ?? false;
+
+        if (binding is null)
+        {
+            return new ResolvedRoleBinding(
+                Role: roleName,
+                IsBuiltIn: builtIn is not null,
+                ReadOnly: readOnly,
+                Source: source,
+                Target: null,
+                Fallback: null);
+        }
+
+        var target = binding.Use is not null
+            ? ResolveAliasRef(binding.Use, $"role '{roleName}'", resolvedAliases)
+            : new ResolvedModelTarget(binding.Provider, binding.Model, binding.Tier, binding.Effort);
+
+        ResolvedModelTarget? fallback = null;
+        if (binding.Fallback is not null)
+        {
+            fallback = binding.Fallback.Use is not null
+                ? ResolveAliasRef(binding.Fallback.Use, $"fallback for role '{roleName}'", resolvedAliases)
+                : new ResolvedModelTarget(binding.Fallback.Provider, binding.Fallback.Model, binding.Fallback.Tier, binding.Fallback.Effort);
+        }
+
+        return new ResolvedRoleBinding(
+            Role: roleName,
+            IsBuiltIn: builtIn is not null,
+            ReadOnly: readOnly,
+            Source: source,
+            Target: target,
+            Fallback: fallback);
+    }
+
+    private static ResolvedModelTarget ResolveAliasRef(
+        string aliasName,
+        string context,
+        IReadOnlyDictionary<string, ResolvedModelTarget> resolvedAliases)
+    {
+        if (!resolvedAliases.TryGetValue(aliasName, out var target))
+            throw new SubcoreException($"{context} references unknown alias '{aliasName}'.");
+
+        return target;
+    }
+}

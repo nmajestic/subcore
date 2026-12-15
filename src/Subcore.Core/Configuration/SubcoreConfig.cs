@@ -2,7 +2,7 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Core.Configuration;
 
-public sealed record SubcoreConfig
+public sealed record SubcoreConfig : IValidatableConfig
 {
     public string? ProjectsDir { get; init; }
 
@@ -19,6 +19,10 @@ public sealed record SubcoreConfig
     public HostOverridesConfig? Hosts { get; init; }
 
     public string? DocsSitePath { get; init; }
+
+    public ModelsConfig? Models { get; init; }
+
+    public void Validate(string? path = null) => ModelRoutingValidator.ValidateGlobal(this, path);
 
     /// <summary>
     /// The setup with this name. An unknown name is an error, so a typo cannot silently run without
