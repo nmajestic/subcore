@@ -5,6 +5,15 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-15
+
+Public release consolidating milestones `v1.1.0` through `v1.3.0` (Windows `x64`, T3 Code support, live C# hot reload, live inspector/eval/trace, TPS/method profiling, `.rws` save forensics, Roslyn semantic lint + `--fix`, cross-mod compatibility matrices, and `AGENTS.md` management) alongside a complete, human-friendly documentation rebuild for `docs.nmajestic.com`.
+
+### Changed
+
+- **Rebuilt Documentation & Complete Guide (`#30`):** Replaced legacy docs with a fresh `README.md` and 9 numbered Starlight-ready guides under `docs/` (`01-getting-started.md` through `09-troubleshooting.md`), including `02-complete-guide.md`, updated for Linux + Windows and all 9 supported AI hosts.
+- **Version Alignment:** Bumped Subcore (`Directory.Build.props`) and `Subcore.Link` (`LinkMarkers.LinkVersion`) to `1.5.0`.
+
 ## [1.3.0] - 2026-12-15
 
 First-class T3 Code host support, cross-provider Subcore skills/rules/subagents delivery, linked git worktree boundary validation, opt-in `t3.json` repo presets, and automated `--host t3-code` evaluations.
