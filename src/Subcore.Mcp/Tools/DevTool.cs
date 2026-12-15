@@ -5,6 +5,7 @@ using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
+using Subcore.Core.HotReload;
 using Subcore.Core.Launch;
 using Subcore.Core.LoadOrder;
 using Subcore.Core.Mods;
@@ -16,9 +17,9 @@ namespace Subcore.Mcp.Tools;
 public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
 {
     [McpServerTool(Name = "subcore_dev", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Mod dev: build, test, format, check, deploy, launch, stop, modlist.")]
-    public string Dev(
-        [Description("build|test|format|check|deploy|launch|stop|modlist")] string action,
+    [Description("Mod dev: build, test, format, check, deploy, launch, stop, modlist, sync.")]
+    public async Task<string> Dev(
+        [Description("build|test|format|check|deploy|launch|stop|modlist|sync")] string action,
         [Description("Mod dir.")] string? mod = null,
         [Description("Profile.")] string? profile = null,
         [Description("deploy: launch.")] bool launch = false,
@@ -33,7 +34,10 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         [Description("Require 1.7.")] bool strict = false,
         [Description("launch: restart.")] bool restart = false,
         [Description("launch: show window.")] bool show_window = false,
-        [Description("Timeout s.")] int timeout_seconds = 180)
+        [Description("Timeout s.")] int timeout_seconds = 180,
+        string? socket = null,
+        [Description("sync: no restart.")] bool no_restart = false,
+        CancellationToken cancellationToken = default)
     {
         var act = action.Trim().ToLowerInvariant();
         try
@@ -48,7 +52,8 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
                 "launch" => Launch(mod, profile, no_map, strict, restart, show_window, timeout_seconds),
                 "stop" => Stop(),
                 "modlist" => Modlist(mod, profile, strict),
-                _ => McpErrors.Fail(act, $"Unknown action '{action}'. Use one of: build, test, format, check, deploy, launch, stop, modlist.", "loop"),
+                "sync" => await SyncAsync(mod, profile, socket, no_restart, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds, cancellationToken).ConfigureAwait(false),
+                _ => McpErrors.Fail(act, $"Unknown action '{action}'. Use one of: build, test, format, check, deploy, launch, stop, modlist, sync.", "loop"),
             };
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
@@ -117,8 +122,16 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }
 
         var tasks = CreateTasks(modRepo, paths, gameRefs);
-        var steps = CollectSteps(tasks, tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover));
+        var modsDir = paths.ModsDir().Path;
+        var steps = CollectSteps(tasks, tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover));
         var stepsOk = steps.All(s => !s.Result.Failed);
+        if (stepsOk)
+        {
+            var deployedModDir = Path.Combine(modsDir, modRepo.FolderName);
+            CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
+            SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
+        }
+
         var error = stepsOk ? null : BuildStepError(steps);
         return McpJson.Serialize(new
         {
@@ -128,6 +141,63 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
             Hint = stepsOk ? null : "See the `loop` skill.",
             Mod = McpFormat.Mod(modRepo),
             Steps = McpFormat.Steps(steps),
+        });
+    }
+
+    private async Task<string> SyncAsync(
+        string? mod,
+        string? profile,
+        string? socket,
+        bool noRestart,
+        bool noBuild,
+        bool noTest,
+        bool takeover,
+        bool gameRefs,
+        bool noMap,
+        bool strict,
+        bool showWindow,
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+        var paths = new PathResolver(host, config, new PathOverrides());
+        var modRepo = OpenMod(mod, paths, "sync");
+        var profileName = ResolveProfile(profile);
+        var service = new SmartSyncService(host, CSharpHotReloadCoordinator.Shared, config, paths);
+        var options = new SmartSyncOptions(
+            Profile: profileName,
+            SocketPath: socket,
+            NoRestart: noRestart,
+            NoTest: noTest,
+            NoBuild: noBuild,
+            Takeover: takeover,
+            GameRefs: gameRefs,
+            NoMap: noMap,
+            Strict: strict,
+            ShowWindow: showWindow,
+            TimeoutSeconds: timeoutSeconds);
+
+        var result = await service.SmartSyncAsync(modRepo, options, cancellationToken).ConfigureAwait(false);
+        return McpJson.Serialize(new
+        {
+            result.Ok,
+            Action = "sync",
+            result.Mode,
+            result.HotReloaded,
+            result.RestartRequired,
+            result.Restarted,
+            result.ChangedXmlCount,
+            result.ChangedTextureCount,
+            result.ChangedCSharpCount,
+            result.UpdatedMethodsCount,
+            result.RudeEdits,
+            result.RestartReasons,
+            result.ElapsedSeconds,
+            result.Summary,
+            result.Pid,
+            Error = result.Ok ? null : McpErrors.OneLine(result.Error ?? result.Summary),
+            Hint = result.Ok ? null : "See the `loop` skill.",
+            Mod = McpFormat.Mod(modRepo),
         });
     }
 

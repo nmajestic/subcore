@@ -89,6 +89,104 @@ public sealed class CSharpHotReloadSession : IDisposable
             syntaxTrees.Add(CSharpSyntaxTree.ParseText(text, _parseOptions, path: fullPath, encoding: Encoding.UTF8));
         }
 
+        return FinalizeBaseline(
+            projectPath,
+            copiedDllPath,
+            copiedPdbPath,
+            baselineStoreDir,
+            dllBytes,
+            pdbBytes,
+            mvid,
+            syntaxTrees,
+            referencePaths,
+            effectiveCompilationOptions);
+    }
+
+    /// <summary>
+    /// Captures or hydrates a baseline using explicit in-memory source texts keyed by canonical file path.
+    /// Used when reconstructing a persisted baseline across CLI/MCP processes after disk files have been edited.
+    /// </summary>
+    public CSharpBaselineInfo CaptureBaselineFromContents(
+        string projectPath,
+        string builtDllPath,
+        string builtPdbPath,
+        string baselineStoreDir,
+        IReadOnlyDictionary<string, string> sourceContents,
+        IReadOnlyList<string> referencePaths,
+        CSharpParseOptions? parseOptions = null,
+        CSharpCompilationOptions? compilationOptions = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(builtDllPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(builtPdbPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(baselineStoreDir);
+        ArgumentNullException.ThrowIfNull(sourceContents);
+        ArgumentNullException.ThrowIfNull(referencePaths);
+
+        if (!File.Exists(builtDllPath))
+            throw new FileNotFoundException($"Built assembly not found: '{builtDllPath}'.", builtDllPath);
+
+        if (!File.Exists(builtPdbPath))
+            throw new FileNotFoundException($"Built portable PDB not found: '{builtPdbPath}'.", builtPdbPath);
+
+        Directory.CreateDirectory(baselineStoreDir);
+
+        var copiedDllPath = Path.Combine(baselineStoreDir, Path.GetFileName(builtDllPath));
+        var copiedPdbPath = Path.Combine(baselineStoreDir, Path.GetFileName(builtPdbPath));
+        if (!string.Equals(Path.GetFullPath(builtDllPath), Path.GetFullPath(copiedDllPath), StringComparison.OrdinalIgnoreCase))
+            File.Copy(builtDllPath, copiedDllPath, overwrite: true);
+        if (!string.Equals(Path.GetFullPath(builtPdbPath), Path.GetFullPath(copiedPdbPath), StringComparison.OrdinalIgnoreCase))
+            File.Copy(builtPdbPath, copiedPdbPath, overwrite: true);
+
+        var dllBytes = ImmutableArray.Create(File.ReadAllBytes(copiedDllPath));
+        var pdbBytes = ImmutableArray.Create(File.ReadAllBytes(copiedPdbPath));
+
+        Guid mvid;
+        using (var peReader = new PEReader(dllBytes))
+        {
+            var metadataReader = peReader.GetMetadataReader();
+            mvid = metadataReader.GetGuid(metadataReader.GetModuleDefinition().Mvid);
+        }
+
+        _parseOptions = parseOptions ?? CSharpParseOptions.Default;
+        var effectiveCompilationOptions = compilationOptions
+            ?? new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Debug);
+
+        var syntaxTrees = new List<SyntaxTree>(sourceContents.Count);
+        foreach (var (rawPath, text) in sourceContents.OrderBy(static kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var fullPath = Path.GetFullPath(rawPath);
+            syntaxTrees.Add(CSharpSyntaxTree.ParseText(text, _parseOptions, path: fullPath, encoding: Encoding.UTF8));
+        }
+
+        return FinalizeBaseline(
+            projectPath,
+            copiedDllPath,
+            copiedPdbPath,
+            baselineStoreDir,
+            dllBytes,
+            pdbBytes,
+            mvid,
+            syntaxTrees,
+            referencePaths,
+            effectiveCompilationOptions);
+    }
+
+    private CSharpBaselineInfo FinalizeBaseline(
+        string projectPath,
+        string copiedDllPath,
+        string copiedPdbPath,
+        string baselineStoreDir,
+        ImmutableArray<byte> dllBytes,
+        ImmutableArray<byte> pdbBytes,
+        Guid mvid,
+        List<SyntaxTree> syntaxTrees,
+        IReadOnlyList<string> referencePaths,
+        CSharpCompilationOptions effectiveCompilationOptions)
+    {
         var references = BuildMetadataReferences(referencePaths);
         var assemblyName = Path.GetFileNameWithoutExtension(copiedDllPath);
         var compilation = CSharpCompilation.Create(
@@ -512,6 +610,12 @@ public sealed class CSharpHotReloadSession : IDisposable
                 continue;
             }
 
+            if (!HarmonyAttributesEqual(oldType, newType))
+            {
+                rudeEdits.Add($"Changed Harmony attribute on type requires restart: {newType.ToDisplayString()}");
+                continue;
+            }
+
             AnalyzeTypeMembers(oldType, newType, edits, rudeEdits);
         }
     }
@@ -574,6 +678,19 @@ public sealed class CSharpHotReloadSession : IDisposable
                 if (newMethod.MethodKind == MethodKind.StaticConstructor)
                 {
                     rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {newMethod.ToDisplayString()}");
+                    continue;
+                }
+
+                if (!MethodSignatureCompatible(oldMethod, newMethod))
+                {
+                    rudeEdits.Add($"Changed method signature requires restart: {newMethod.ToDisplayString()}");
+                    continue;
+                }
+
+                if (!HarmonyAttributesEqual(oldMethod, newMethod)
+                    || (IsHarmonyPatchMethod(oldMethod, oldType) && !ParameterNamesEqual(oldMethod, newMethod)))
+                {
+                    rudeEdits.Add($"Changed Harmony patch signature or attribute requires restart: {newMethod.ToDisplayString()}");
                     continue;
                 }
 
@@ -684,6 +801,97 @@ public sealed class CSharpHotReloadSession : IDisposable
             return false;
 
         return SyntaxFactory.AreEquivalent(oldSyntax, newSyntax);
+    }
+
+    private static bool MethodSignatureCompatible(IMethodSymbol oldMethod, IMethodSymbol newMethod)
+    {
+        if (oldMethod.IsStatic != newMethod.IsStatic)
+            return false;
+
+        var oldRet = oldMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var newRet = newMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        if (!string.Equals(oldRet, newRet, StringComparison.Ordinal))
+            return false;
+
+        if (oldMethod.Parameters.Length != newMethod.Parameters.Length)
+            return false;
+
+        for (var i = 0; i < oldMethod.Parameters.Length; i++)
+        {
+            if (oldMethod.Parameters[i].RefKind != newMethod.Parameters[i].RefKind)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool ParameterNamesEqual(IMethodSymbol oldMethod, IMethodSymbol newMethod)
+    {
+        if (oldMethod.Parameters.Length != newMethod.Parameters.Length)
+            return false;
+
+        for (var i = 0; i < oldMethod.Parameters.Length; i++)
+        {
+            if (!string.Equals(oldMethod.Parameters[i].Name, newMethod.Parameters[i].Name, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsHarmonyPatchMethod(IMethodSymbol method, INamedTypeSymbol containingType)
+    {
+        if (HasHarmonyAttribute(method) || HasHarmonyAttribute(containingType))
+            return true;
+
+        return method.Name is "Prefix" or "Postfix" or "Transpiler" or "Finalizer" or "Prepare" or "TargetMethod" or "TargetMethods"
+            && method.Parameters.Any(static p => p.Name.StartsWith("__", StringComparison.Ordinal));
+    }
+
+    private static bool HasHarmonyAttribute(ISymbol symbol) =>
+        GetHarmonyAttributeTexts(symbol).Length > 0;
+
+    private static bool HarmonyAttributesEqual(ISymbol oldSymbol, ISymbol newSymbol)
+    {
+        var oldAttrs = GetHarmonyAttributeTexts(oldSymbol);
+        var newAttrs = GetHarmonyAttributeTexts(newSymbol);
+        if (oldAttrs.Length != newAttrs.Length)
+            return false;
+
+        for (var i = 0; i < oldAttrs.Length; i++)
+        {
+            if (!string.Equals(oldAttrs[i], newAttrs[i], StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string[] GetHarmonyAttributeTexts(ISymbol symbol)
+    {
+        var list = new List<string>();
+        foreach (var syntaxRef in symbol.DeclaringSyntaxReferences)
+        {
+            var syntax = syntaxRef.GetSyntax();
+            var attrLists = syntax switch
+            {
+                MemberDeclarationSyntax member => member.AttributeLists,
+                _ => default,
+            };
+
+            foreach (var attrList in attrLists)
+            {
+                foreach (var attr in attrList.Attributes)
+                {
+                    var name = attr.Name.ToString();
+                    if (name.Contains("Harmony", StringComparison.Ordinal))
+                        list.Add(attr.NormalizeWhitespace().ToFullString());
+                }
+            }
+        }
+
+        list.Sort(StringComparer.Ordinal);
+        return [.. list];
     }
 
     private static Func<SyntaxNode, SyntaxNode?>? BuildSyntaxMap(IMethodSymbol oldMethod, IMethodSymbol newMethod)

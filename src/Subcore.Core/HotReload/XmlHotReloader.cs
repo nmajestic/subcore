@@ -118,7 +118,10 @@ public static class XmlHotReloader
                 }
                 else if (ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
                     || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-                    || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+                    || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                    || ext.Equals(".dds", StringComparison.OrdinalIgnoreCase)
+                    || ext.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+                    || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
                 {
                     if (TryNormalizeTexturePath(rawPath, out var texPath) && seenTex.Add(texPath))
                         changedTextureFiles.Add(texPath);

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
 using Subcore.Core.Configuration;
+using Subcore.Core.HotReload;
 using Subcore.Link;
 
 namespace Subcore.Mcp.Tools;
@@ -11,13 +12,13 @@ public sealed class LinkActTool(HostEnvironment host)
 {
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
-        "spawn", "incident", "time", "pawn", "dev_action", "save_reload", "reload_xml",
+        "spawn", "incident", "time", "pawn", "dev_action", "save_reload", "reload_xml", "reload_csharp",
     };
 
     [McpServerTool(Name = "subcore_link_act", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Live RimWorld dev actions or XML hot reload.")]
+    [Description("Live RimWorld dev actions or XML/C# hot reload.")]
     public async Task<string> LinkAct(
-        [Description("spawn|incident|time|pawn|dev_action|save_reload|reload_xml")] string action,
+        [Description("spawn|incident|time|pawn|dev_action|save_reload|reload_xml|reload_csharp")] string action,
         string? profile = null,
         string? socket = null,
         [Description("Def/kind/pawn/action.")] string? target = null,
@@ -40,12 +41,38 @@ public sealed class LinkActTool(HostEnvironment host)
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "link_act" : normalized,
-                $"Unknown action '{action}'. Expected: spawn, incident, time, pawn, dev_action, save_reload, reload_xml.",
+                $"Unknown action '{action}'. Expected: spawn, incident, time, pawn, dev_action, save_reload, reload_xml, reload_csharp.",
                 "live");
         }
 
         try
         {
+            if (normalized == "reload_csharp")
+            {
+                var modRepo = CSharpHotReloadCoordinator.ResolveMod(host, mod, profile);
+                var reloadResult = await CSharpHotReloadCoordinator.Shared
+                    .ReloadCSharpAsync(host, modRepo, profile, socket, ct: cancellationToken)
+                    .ConfigureAwait(false);
+                var errorText = reloadResult.Ok
+                    ? null
+                    : McpErrors.OneLine(reloadResult.Error ?? reloadResult.Summary ?? "C# hot reload failed.");
+                return McpJson.Serialize(new
+                {
+                    reloadResult.Ok,
+                    Action = normalized,
+                    reloadResult.Reloaded,
+                    reloadResult.RestartRequired,
+                    reloadResult.UpdatedMethodsCount,
+                    reloadResult.RudeEdits,
+                    reloadResult.ElapsedSeconds,
+                    reloadResult.AssemblyName,
+                    reloadResult.RegeneratedPatches,
+                    reloadResult.Summary,
+                    Error = errorText,
+                    Hint = reloadResult.Ok ? null : "See the `live` skill.",
+                });
+            }
+
             var (method, rpcParams, error) = BuildRequest(
                 normalized, target, op, count, x, z, ticks, days, speed, pause, points, force, mod, files);
             if (error is not null)

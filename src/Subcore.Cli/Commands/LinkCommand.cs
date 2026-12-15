@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.HotReload;
 using Subcore.Core.Link;
 using Subcore.Link;
 
@@ -59,6 +60,7 @@ public static class LinkCommand
         command.Subcommands.Add(CreateSaveReload());
         command.Subcommands.Add(CreatePatches());
         command.Subcommands.Add(CreateReloadXml());
+        command.Subcommands.Add(CreateReloadCSharp());
         command.Subcommands.Add(CreateSimple("capabilities", "Query runtime C# hot-reload capabilities and loaded assemblies.", LinkMethods.ReloadCapabilities));
 
         return command;
@@ -497,6 +499,84 @@ public static class LinkCommand
         }, ct, defaultTimeoutSeconds: 120));
 
         return sub;
+    }
+
+    private static Command CreateReloadCSharp()
+    {
+        var modArg = new Argument<string?>("mod")
+        {
+            Description = "Optional mod folder or packageId to hot-reload. Defaults to the active game's mod or current directory.",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
+
+        var sub = new Command("reload-csharp", "Emit a Roslyn Edit-and-Continue C# delta and apply it to the running game.")
+        {
+            modArg,
+        };
+
+        sub.SetAction((args, ct) => ExecuteReloadCSharpAsync(args, modArg, ct));
+        return sub;
+    }
+
+    private static async Task<int> ExecuteReloadCSharpAsync(ParseResult args, Argument<string?> modArg, CancellationToken ct)
+    {
+        var wantsJson = WantsJson(args);
+        try
+        {
+            var timeoutResult = args.GetResult(TimeoutOption);
+            var timeoutSeconds = timeoutResult is { Implicit: false }
+                ? args.GetValue(TimeoutOption)
+                : 30;
+            var timeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : TimeSpan.FromSeconds(30);
+            var socketPath = args.GetValue(SocketOption);
+            var profile = args.GetValue(ProfileOption);
+            var modValue = args.GetValue(modArg);
+
+            var mod = CSharpHotReloadCoordinator.ResolveMod(
+                HostEnvironment.Current,
+                modValue,
+                profile,
+                GlobalOptions.Paths(args));
+
+            var result = await CSharpHotReloadCoordinator.Shared
+                .ReloadCSharpAsync(HostEnvironment.Current, mod, profile, socketPath, timeout, ct)
+                .ConfigureAwait(false);
+
+            if (wantsJson)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(result, LinkProtocol.JsonOptions));
+            }
+            else if (result.Ok)
+            {
+                Console.WriteLine(result.Summary ?? "ok");
+            }
+            else
+            {
+                Console.Error.WriteLine(result.Summary ?? $"error: {result.Error}");
+            }
+
+            return result.Ok ? ExitCodes.Success : ExitCodes.Failure;
+        }
+        catch (Exception ex) when (ex is LinkRemoteException or SubcoreException or IOException or UnauthorizedAccessException or OperationCanceledException or TimeoutException)
+        {
+            if (wantsJson)
+            {
+                var err = new JsonObject
+                {
+                    ["ok"] = false,
+                    ["error"] = ex.Message,
+                };
+                if (ex is LinkRemoteException remote)
+                    err["code"] = remote.Code;
+                Console.WriteLine(err.ToJsonString());
+            }
+            else
+            {
+                Console.Error.WriteLine($"error: {ex.Message}");
+            }
+
+            return ExitCodes.Failure;
+        }
     }
 
     private static async Task<int> ExecuteAsync(
