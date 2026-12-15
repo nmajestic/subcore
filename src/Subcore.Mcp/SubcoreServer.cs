@@ -22,7 +22,7 @@ public static class SubcoreServer
         - Live game state/actions/XML reload/PNG capture: `live` (`subcore_link_read`, `subcore_link_act`, `subcore_capture`).
         - Deterministic scenarios: `scenario` (`subcore_scenario`).
         - Build diffs & update impact: `migrate` (`subcore_diff`).
-        - Scaffold/adopt/docs sync/publish: `subcore_project`.
+        - Scaffold/adopt/docs/agents/publish: `subcore_project`.
         - Paths & profiles: `subcore_config` or `subcore_status`.
         Prompts: `test`, `scenario`, `new`, `adopt`, `docs`, `migrate`, `publish`, `tutorial`.
         Rules: Read `subcore_log` summary first; pass `entry_id` only when needed. Use `subcore_src` queries instead of reading decompiled files. Poll long ops with `subcore_status(op_id, wait_seconds=15)`.

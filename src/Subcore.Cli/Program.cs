@@ -31,6 +31,7 @@ root.Subcommands.Add(AdoptCommand.Create());
 root.Subcommands.Add(LintCommand.Create());
 root.Subcommands.Add(DocsCommand.Create());
 root.Subcommands.Add(PublishCommand.Create());
+root.Subcommands.Add(AgentsCommand.Create());
 
 var command = root.Parse(args);
 try

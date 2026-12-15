@@ -51,8 +51,6 @@ public static partial class ModScaffoldGenerator
         WriteText(modRoot, "docs/index.md", BuildDocsIndex(request.Name.Trim(), description), createdFiles);
         WriteText(modRoot, "docs/guides/getting-started.md", BuildDocsGettingStarted(request.Name.Trim(), request.Template), createdFiles);
         WriteText(modRoot, "subcore.json", $"{{ \"docs_slug\": \"{slug}\" }}\n", createdFiles);
-        WriteText(modRoot, "AGENTS.md", BuildAgentsMd(request, id), createdFiles);
-        WriteText(modRoot, "CLAUDE.md", "@AGENTS.md\n", createdFiles);
 
         if (request.Template is ModTemplateKind.CSharp or ModTemplateKind.Harmony)
         {
@@ -64,6 +62,20 @@ public static partial class ModScaffoldGenerator
             {
                 WriteText(modRoot, $"Source/{id}/Patches/GameFinalizeInitPatch.cs", BuildFinalizeInitPatch(id), createdFiles);
             }
+        }
+
+        var agentsResult = AgentsFileGenerator.Init(new AgentsRequest(
+            TargetDir: modRoot,
+            Overwrite: true));
+        if (agentsResult.Ok)
+        {
+            createdFiles.Add("AGENTS.md");
+            foreach (var shim in agentsResult.Shims)
+                createdFiles.Add(shim.RelativePath);
+        }
+        else if (!string.IsNullOrEmpty(agentsResult.Error))
+        {
+            warnings.Add($"Could not generate AGENTS.md: {agentsResult.Error}");
         }
 
         var gitInitialized = false;
@@ -271,22 +283,6 @@ public static partial class ModScaffoldGenerator
         ## Installation
 
         Subscribe on Steam Workshop or place the mod folder inside RimWorld's `Mods/` directory.
-        """.Replace("\r\n", "\n") + "\n";
-    }
-
-    private static string BuildAgentsMd(ModScaffoldRequest request, string id)
-    {
-        var buildLine = request.Template == ModTemplateKind.Xml
-            ? "- This is an XML-only mod (no C# projects)."
-            : $"- Build output goes to `1.7/Assemblies/{id}.dll`. Never ship `0Harmony.dll` or game DLLs.";
-
-        return $"""
-        # {request.Name.Trim()}
-
-        - Package ID: `{request.PackageId.Trim()}`
-        - Target game version: RimWorld `1.7`
-        - Template: `{request.Template}`
-        {buildLine}
         """.Replace("\r\n", "\n") + "\n";
     }
 

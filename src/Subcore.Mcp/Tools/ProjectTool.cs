@@ -22,13 +22,13 @@ public sealed class ProjectTool(HostEnvironment host)
 
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
-        "new", "adopt", "docs_sync", "publish",
+        "new", "adopt", "docs_sync", "publish", "agents_sync", "agents_check",
     };
 
     [McpServerTool(Name = "subcore_project", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Scaffold, adopt, sync docs, or publish a mod.")]
+    [Description("Scaffold, adopt, sync docs/AGENTS.md, or publish a mod.")]
     public string Project(
-        [Description("new|adopt|docs_sync|publish")] string action,
+        [Description("new|adopt|docs_sync|publish|agents_sync|agents_check")] string action,
         string? mod = null,
         string? name = null,
         [Description("xml|csharp|harmony")] string? template = null,
@@ -39,6 +39,9 @@ public sealed class ProjectTool(HostEnvironment host)
         string? slug = null,
         [Description("none|patch|minor|major")] string? bump = null,
         string? version = null,
+        [Description("mcp|cli|both")] string? mode = null,
+        string? shims = null,
+        bool workspace = false,
         bool dry_run = false,
         bool all = false,
         bool overwrite = false)
@@ -48,7 +51,7 @@ public sealed class ProjectTool(HostEnvironment host)
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "project" : normalized,
-                $"Unknown action '{action}'. Expected: new, adopt, docs_sync, publish.",
+                $"Unknown action '{action}'. Expected: new, adopt, docs_sync, publish, agents_sync, agents_check.",
                 "new");
         }
 
@@ -64,6 +67,8 @@ public sealed class ProjectTool(HostEnvironment host)
                 "adopt" => RunAdopt(paths, mod, dry_run),
                 "docs_sync" => RunDocsSync(config, paths, mod, site, slug, dry_run, all),
                 "publish" => RunPublish(paths, mod, bump, version, dry_run),
+                "agents_sync" => RunAgents(config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite),
+                "agents_check" => RunAgents(config, paths, normalized, mod, dir, mode, shims, workspace, dryRun: true, all, overwrite: false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
         }
@@ -248,6 +253,134 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
+    private string RunAgents(
+        SubcoreConfig config,
+        PathResolver paths,
+        string actionName,
+        string? mod,
+        string? dir,
+        string? mode,
+        string? shims,
+        bool workspace,
+        bool dryRun,
+        bool all,
+        bool overwrite)
+    {
+        if (!AgentsFileGenerator.TryParseMode(mode, out var parsedMode, out var modeErr))
+            return McpErrors.Fail(actionName, modeErr!, "new");
+
+        if (!AgentsFileGenerator.TryParseShims(shims, out var parsedShims, out var shimsErr))
+            return McpErrors.Fail(actionName, shimsErr!, "new");
+
+        if (all)
+        {
+            var projectsDir = paths.ProjectsDir().Path;
+            var allResult = dryRun
+                ? AgentsFileGenerator.CheckAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace)
+                : AgentsFileGenerator.SyncAll(projectsDir, config.IgnoreProjects, parsedMode, parsedShims, includeWorkspace: workspace, overwrite: overwrite);
+
+            if (!string.IsNullOrEmpty(allResult.Error))
+                return McpErrors.Fail(actionName, allResult.Error, "new");
+
+            return JsonSerializer.Serialize(new
+            {
+                allResult.Ok,
+                Action = actionName,
+                All = true,
+                allResult.ProjectsDir,
+                allResult.ModsProcessed,
+                allResult.ModsChanged,
+                allResult.ModsFailed,
+                Workspace = allResult.WorkspaceResult is null ? null : ToAgentsSummary(allResult.WorkspaceResult),
+                Mods = allResult.Mods.Select(ToAgentsSummary).ToList(),
+            }, CompactJson);
+        }
+
+        string targetDir;
+        if (workspace)
+        {
+            var raw = !string.IsNullOrWhiteSpace(mod) ? mod.Trim() : !string.IsNullOrWhiteSpace(dir) ? dir.Trim() : null;
+            targetDir = raw is not null
+                ? host.FullPath(raw, Environment.CurrentDirectory)
+                : paths.ProjectsDir().Path;
+            ProjectsBoundary.RequireInsideProjectsRoot(targetDir, paths, actionName);
+        }
+        else
+        {
+            targetDir = ResolveModRoot(string.IsNullOrWhiteSpace(mod) ? dir : mod);
+            ProjectsBoundary.RequireInsideProjectsRoot(targetDir, paths, actionName);
+        }
+
+        var request = new AgentsRequest(
+            TargetDir: targetDir,
+            Mode: parsedMode,
+            Shims: parsedShims,
+            Workspace: workspace,
+            Overwrite: overwrite,
+            IgnoreProjects: workspace ? config.IgnoreProjects : null);
+
+        var result = dryRun ? AgentsFileGenerator.Check(request) : AgentsFileGenerator.Sync(request);
+        if (!string.IsNullOrEmpty(result.Error))
+            return McpErrors.Fail(actionName, result.Error, "new");
+
+        return JsonSerializer.Serialize(new
+        {
+            result.Ok,
+            Action = actionName,
+            result.TargetDir,
+            result.Workspace,
+            Mode = result.Mode.ToString().ToLowerInvariant(),
+            Status = FormatAgentsStatus(result.Status),
+            result.Changed,
+            result.AgentsPath,
+            result.ManagedByteCount,
+            result.TotalByteCount,
+            result.PackageId,
+            result.Kind,
+            Shims = result.Shims.Select(s => new
+            {
+                Shim = s.Shim.ToString().ToLowerInvariant(),
+                s.RelativePath,
+                Status = FormatShimStatus(s.Status),
+                s.Note,
+            }).ToList(),
+            Reasons = result.Reasons.Count > 0 ? result.Reasons : null,
+            Warnings = result.Warnings.Count > 0 ? result.Warnings : null,
+            result.DiffSummary,
+        }, CompactJson);
+    }
+
+    private static object ToAgentsSummary(AgentsActionResult r) => new
+    {
+        r.Ok,
+        r.TargetDir,
+        r.PackageId,
+        r.Kind,
+        Status = FormatAgentsStatus(r.Status),
+        r.Changed,
+        r.ManagedByteCount,
+        Reasons = r.Reasons.Count > 0 ? r.Reasons : null,
+        Warnings = r.Warnings.Count > 0 ? r.Warnings : null,
+    };
+
+    private static string FormatAgentsStatus(AgentsCheckStatus status) => status switch
+    {
+        AgentsCheckStatus.UpToDate => "up_to_date",
+        AgentsCheckStatus.Drifted => "drifted",
+        AgentsCheckStatus.Missing => "missing",
+        _ => status.ToString().ToLowerInvariant(),
+    };
+
+    private static string FormatShimStatus(AgentsShimStatus status) => status switch
+    {
+        AgentsShimStatus.UpToDate => "up_to_date",
+        AgentsShimStatus.Created => "created",
+        AgentsShimStatus.Updated => "updated",
+        AgentsShimStatus.Missing => "missing",
+        AgentsShimStatus.CustomPreserved => "custom_preserved",
+        _ => status.ToString().ToLowerInvariant(),
+    };
+
     private string ResolveModRoot(string? mod)
     {
         var raw = string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod.Trim(), Environment.CurrentDirectory);
@@ -364,6 +497,8 @@ public sealed class ProjectTool(HostEnvironment host)
         "adopt" => "adopt",
         "docs_sync" => "docs",
         "publish" => "publish",
+        "agents_sync" => "new",
+        "agents_check" => "new",
         _ => "new",
     };
 }
