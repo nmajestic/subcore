@@ -9,6 +9,7 @@ using Subcore.Core.Configuration;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class McpToolTests
 {
     private FakeGame _game = null!;

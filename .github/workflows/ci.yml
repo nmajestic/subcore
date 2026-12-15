@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   build:
-    name: Format, build and test
-    runs-on: ubuntu-latest
+    name: Format, build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -26,8 +30,9 @@ jobs:
       - name: Test
         run: dotnet test --no-build -c Release
       - name: Check, package and deploy Subcore Link and every fixture mod
+        shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/Mods"
+          mkdir -p "$RUNNER_TEMP/Mods"
           for mod in src/Subcore.Link/ fixtures/*/; do
             dotnet src/Subcore.Cli/bin/Release/net10.0/subcore.dll check --compact "$mod"
             dotnet src/Subcore.Cli/bin/Release/net10.0/subcore.dll package --no-build --no-test --compact "$mod"

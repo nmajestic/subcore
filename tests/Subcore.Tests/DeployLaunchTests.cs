@@ -8,6 +8,7 @@ namespace Subcore.Tests;
 
 // Runs `deploy --launch` from the command line, with a shell script as the game.
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class DeployLaunchTests
 {
     private FakeGame _game = null!;

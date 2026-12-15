@@ -1,5 +1,7 @@
 using System.Text.Json;
 using NUnit.Framework;
+using Subcore.Core.Configuration;
+using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
@@ -68,10 +70,15 @@ public class CliTests
     [Test]
     public void Log_errors_have_their_own_exit_code()
     {
-        Write("subcore/profiles/default/subcore-run.json", """{"Mod":"test.mod","Mods":[{"PackageId":"test.mod","Name":"Test Mod","Root":"/mods/Test"}]}""");
+        var host = new HostEnvironment(_temp, name => name is "XDG_CACHE_HOME" or "LOCALAPPDATA" ? _temp : null);
+        var profile = TestProfile.Open(host);
+        var runFile = TestRun.FilePath(profile);
+        Directory.CreateDirectory(Path.GetDirectoryName(runFile)!);
+        File.WriteAllText(runFile, """{"Mod":"test.mod","Mods":[{"PackageId":"test.mod","Name":"Test Mod","Root":"/mods/Test"}]}""");
         // A log older than its run is ignored, so the run has to be older than this made-up date.
-        File.SetLastWriteTimeUtc(Path.Combine(_temp, "subcore/profiles/default/subcore-run.json"), new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        Write("subcore/profiles/default/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Logs/Player.log", """
+        File.SetLastWriteTimeUtc(runFile, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Directory.CreateDirectory(Path.GetDirectoryName(profile.PlayerLog)!);
+        File.WriteAllText(profile.PlayerLog, """
             Started:   2030-01-02 10:00:00.000 -08:00
 
             2030-01-02 10:00:01.000 ERROR [Verse] [Test Mod] Made-up error
@@ -99,7 +106,7 @@ public class CliTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(exitCode, Is.Zero);
-            Assert.That(output, Is.EqualTo("No test game is running.\n"));
+            Assert.That(output.Replace("\r\n", "\n"), Is.EqualTo("No test game is running.\n"));
             Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(json.GetProperty("games").GetArrayLength(), Is.Zero);
         }

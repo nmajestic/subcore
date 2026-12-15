@@ -10,6 +10,7 @@ namespace Subcore.Tests;
 
 // Runs against a made-up install, where the game is a shell script that writes a log.
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class LaunchTests
 {
     private FakeGame _game = null!;

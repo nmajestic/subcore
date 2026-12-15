@@ -1,13 +1,14 @@
 using System.Collections;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace Subcore.Core.Launch;
 
 /// <summary>
-/// Starts a program that keeps running after Subcore exits, and that shares one open file with it.
-/// <see cref="System.Diagnostics.Process"/> cannot do this: .NET opens its files so that no child
-/// gets them, and making one inheritable would leak it to every other process started meanwhile.
+/// Starts a program that keeps running after Subcore exits, and on Unix shares one open file with it.
+/// On Windows, uses <see cref="Process"/> with <see cref="ProcessStartInfo.CreateNoWindow"/>.
 /// </summary>
 internal static class DetachedProcess
 {
@@ -23,8 +24,8 @@ internal static class DetachedProcess
     private static readonly List<int> Started = [];
 
     /// <summary>
-    /// Returns the process id, which is also the id of the program's own process group. The program
-    /// gets no input, its output is dropped, and the only other file it has open is
+    /// Returns the process id (and on Unix, the id of the program's own process group). The program
+    /// gets no input, its output is dropped, and on Unix the only other file it has open is
     /// <paramref name="shared"/>. While Subcore is still running, a program that has ended stays
     /// behind as a zombie until the next one is started, so a process id that exists does not mean the program is still alive.
     /// </summary>
@@ -36,6 +37,9 @@ internal static class DetachedProcess
         IReadOnlyDictionary<string, string> environment,
         SafeFileHandle shared)
     {
+        if (OperatingSystem.IsWindows())
+            return StartWindows(file, args, workingDir, environment);
+
         var variables = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
             .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value);
         foreach (var (name, value) in environment)
@@ -78,6 +82,36 @@ internal static class DetachedProcess
         {
             if (error != 0)
                 throw new SubcoreException($"Could not start {file} in {workingDir}: {Marshal.GetPInvokeErrorMessage(error)}.");
+        }
+    }
+
+    private static int StartWindows(
+        string file,
+        IEnumerable<string> args,
+        string workingDir,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        var argList = args.ToList();
+        var startInfo = new ProcessStartInfo(file)
+        {
+            WorkingDirectory = workingDir,
+            UseShellExecute = false,
+            CreateNoWindow = argList.Contains("-NoWindow", StringComparer.OrdinalIgnoreCase),
+        };
+        foreach (var arg in argList)
+            startInfo.ArgumentList.Add(arg);
+        foreach (var (name, value) in environment)
+            startInfo.Environment[name] = value;
+
+        try
+        {
+            using var process = Process.Start(startInfo)
+                ?? throw new SubcoreException($"Could not start {file} in {workingDir}.");
+            return process.Id;
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException)
+        {
+            throw new SubcoreException($"Could not start {file} in {workingDir}: {ex.Message}.");
         }
     }
 

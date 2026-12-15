@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using RimWorld;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Verse;
 
 namespace Subcore.Link.Handlers;
@@ -14,6 +15,10 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
     private const int MinDefSize = 32;
     private const int MaxDefSize = 1024;
     private const int DefaultDefSize = 256;
+    private const int DefaultOffscreenWidth = 1280;
+    private const int DefaultOffscreenHeight = 720;
+    private const int MinOffscreenDimension = 64;
+    private const int MaxOffscreenDimension = 4096;
 
     private static readonly (Rot4 Rot, string Name)[] AllRotations =
     [
@@ -83,14 +88,15 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             waitFrames,
             timeoutMs,
             onCapture: null,
-            buildResult: bytes => new
+            buildResult: captured => new
             {
                 ok = true,
                 path = outputPath,
-                screen_width = Screen.width,
-                screen_height = Screen.height,
+                screen_width = captured.Width,
+                screen_height = captured.Height,
                 ui_scale = Prefs.UIScale,
-                bytes,
+                bytes = captured.Bytes,
+                capture_mode = captured.CaptureMode,
             });
     }
 
@@ -122,7 +128,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
 
                 capturedScale = Prefs.UIScale;
             },
-            buildResult: _ => new
+            buildResult: captured => new
             {
                 ok = true,
                 path = outputPath,
@@ -130,8 +136,10 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                 window_rect = ToRectDto(capturedRect),
                 ui_scale = capturedScale,
                 crop_rect = ComputePixelRect(capturedRect, capturedScale),
-                screen_width = Screen.width,
-                screen_height = Screen.height,
+                screen_width = captured.Width,
+                screen_height = captured.Height,
+                bytes = captured.Bytes,
+                capture_mode = captured.CaptureMode,
             });
     }
 
@@ -190,13 +198,15 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             waitFrames: 2,
             timeoutMs,
             onCapture: null,
-            buildResult: _ => new
+            buildResult: captured => new
             {
                 ok = true,
                 path = outputPath,
                 cell = new { x, z },
-                screen_width = Screen.width,
-                screen_height = Screen.height,
+                screen_width = captured.Width,
+                screen_height = captured.Height,
+                bytes = captured.Bytes,
+                capture_mode = captured.CaptureMode,
             });
     }
 
@@ -499,18 +509,162 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         height = (int)Math.Round(rect.height * scale, MidpointRounding.AwayFromZero),
     };
 
+    private readonly record struct ScreenshotCaptureResult(long Bytes, int Width, int Height, string CaptureMode);
+
+    private static bool IsNullGraphicsDevice()
+    {
+        if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            return true;
+
+        return HasAnyCommandLineArg("-Headless", "-nographics");
+    }
+
+    private static bool IsHeadlessOrNoWindow()
+    {
+        if (Application.isBatchMode)
+            return true;
+
+        if (Screen.windowWidth <= 0 || Screen.windowHeight <= 0)
+            return true;
+
+        return HasAnyCommandLineArg("-NoWindow", "-batchmode");
+    }
+
+    private static bool HasAnyCommandLineArg(params string[] flags)
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            for (var j = 0; j < flags.Length; j++)
+            {
+                if (string.Equals(arg, flags[j], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Camera? ResolveActiveCamera()
+    {
+        if (Camera.main is { } main && main.isActiveAndEnabled)
+            return main;
+
+        if (Find.Camera is { } gameCamera && gameCamera.isActiveAndEnabled)
+            return gameCamera;
+
+        var cameras = Camera.allCameras;
+        if (cameras is not null)
+        {
+            Camera? best = null;
+            for (var i = 0; i < cameras.Length; i++)
+            {
+                var candidate = cameras[i];
+                if (candidate is null || !candidate.isActiveAndEnabled)
+                    continue;
+
+                if (best is null || candidate.depth > best.depth)
+                    best = candidate;
+            }
+
+            if (best is not null)
+                return best;
+        }
+
+        return Camera.main ?? Find.Camera;
+    }
+
+    private static bool TryCaptureOffscreenCamera(
+        string outputPath,
+        string captureMode,
+        out ScreenshotCaptureResult capture,
+        out string failureReason)
+    {
+        capture = default;
+        failureReason = string.Empty;
+
+        var camera = ResolveActiveCamera();
+        if (camera is null)
+        {
+            failureReason =
+                "Headless/no-window capture unavailable: no active camera (Camera.main is null) and no swapchain framebuffer is present. "
+                + "Launch with --window virtual (Xvfb) or --window visible for full screen/UI capture, or use 'subcore link ui-tree' to inspect UI layout.";
+            return false;
+        }
+
+        var width = Screen.width > 0
+            ? Screen.width
+            : (camera.pixelWidth > 0 ? camera.pixelWidth : DefaultOffscreenWidth);
+        var height = Screen.height > 0
+            ? Screen.height
+            : (camera.pixelHeight > 0 ? camera.pixelHeight : DefaultOffscreenHeight);
+        width = Math.Clamp(width, MinOffscreenDimension, MaxOffscreenDimension);
+        height = Math.Clamp(height, MinOffscreenDimension, MaxOffscreenDimension);
+
+        var prevTarget = camera.targetTexture;
+        var prevActive = RenderTexture.active;
+        RenderTexture? rt = null;
+        Texture2D? tex2d = null;
+
+        try
+        {
+            rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
+            camera.targetTexture = rt;
+            camera.Render();
+
+            RenderTexture.active = rt;
+            tex2d = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false);
+            tex2d.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+            tex2d.Apply();
+
+            var pngBytes = ImageConversion.EncodeToPNG(tex2d);
+            if (pngBytes is null || pngBytes.Length == 0)
+            {
+                failureReason =
+                    "Offscreen RenderTexture camera fallback produced empty PNG data. "
+                    + "Launch with --window virtual (Xvfb) or --window visible for full capture, or use 'subcore link ui-tree' to inspect UI layout.";
+                return false;
+            }
+
+            WriteBytesAtomically(outputPath, pngBytes);
+            capture = new ScreenshotCaptureResult(pngBytes.Length, width, height, captureMode);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            failureReason =
+                $"Offscreen RenderTexture camera fallback failed ({ex.GetType().Name}: {ex.Message}). "
+                + "Launch with --window virtual (Xvfb) or --window visible for full capture, or use 'subcore link ui-tree' to inspect UI layout.";
+            return false;
+        }
+        finally
+        {
+            camera.targetTexture = prevTarget;
+            RenderTexture.active = prevActive;
+
+            if (rt is not null)
+                RenderTexture.ReleaseTemporary(rt);
+
+            if (tex2d is not null)
+                UnityEngine.Object.Destroy(tex2d);
+        }
+    }
+
     private sealed class ScreenshotCaptureOperation(
         string outputPath,
         int waitFrames,
         int timeoutMs,
         Action? onCapture,
-        Func<long, object?> buildResult) : ILinkMultiTickOperation
+        Func<ScreenshotCaptureResult, object?> buildResult) : ILinkMultiTickOperation
     {
         private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         private static readonly byte[] PngIendTrailer = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
 
         private int _remainingWaitFrames = waitFrames;
         private bool _captureTriggered;
+        private bool _fallbackAttempted;
+        private string? _fallbackFailure;
         private Stopwatch? _writeTimer;
 
         public bool Step(Stopwatch frameBudget, out object? result)
@@ -526,6 +680,26 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                 }
 
                 onCapture?.Invoke();
+
+                if (IsNullGraphicsDevice())
+                {
+                    throw new LinkCommandException(
+                        LinkErrorCodes.NotAvailable,
+                        "Cannot capture screenshot: running without a graphics device (-Headless/-nographics). "
+                        + "Launch with --window virtual (Xvfb) or --window visible for PNG capture, or use 'subcore link ui-tree' to inspect UI layout.");
+                }
+
+                if (IsHeadlessOrNoWindow())
+                {
+                    if (TryCaptureOffscreenCamera(outputPath, "offscreen_camera", out var offscreen, out var reason))
+                    {
+                        result = buildResult(offscreen);
+                        return true;
+                    }
+
+                    throw new LinkCommandException(LinkErrorCodes.NotAvailable, reason);
+                }
+
                 ScreenCapture.CaptureScreenshot(outputPath);
                 _captureTriggered = true;
                 _writeTimer = Stopwatch.StartNew();
@@ -534,15 +708,32 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
 
             if (TryGetCompletePngSize(outputPath, out var bytes))
             {
-                result = buildResult(bytes);
+                result = buildResult(new ScreenshotCaptureResult(bytes, Screen.width, Screen.height, "swapchain"));
                 return true;
             }
 
-            if (_writeTimer is not null && _writeTimer.ElapsedMilliseconds >= timeoutMs)
+            var elapsedMs = _writeTimer?.ElapsedMilliseconds ?? 0;
+            var fallbackAfterMs = Math.Min(timeoutMs / 2, 1500);
+            if (!_fallbackAttempted && elapsedMs >= fallbackAfterMs)
             {
+                _fallbackAttempted = true;
+                if (TryCaptureOffscreenCamera(outputPath, "offscreen_fallback", out var fallback, out var reason))
+                {
+                    result = buildResult(fallback);
+                    return true;
+                }
+
+                _fallbackFailure = reason;
+            }
+
+            if (elapsedMs >= timeoutMs)
+            {
+                var detail = string.IsNullOrWhiteSpace(_fallbackFailure)
+                    ? "Launch with --window virtual (Xvfb) or --window visible for swapchain capture."
+                    : $"Offscreen fallback also failed: {_fallbackFailure}";
                 throw new LinkCommandException(
                     LinkErrorCodes.Timeout,
-                    $"Timed out after {timeoutMs} ms waiting for screenshot file '{outputPath}'.");
+                    $"Timed out after {timeoutMs} ms waiting for screenshot file '{outputPath}'. {detail}");
             }
 
             return false;

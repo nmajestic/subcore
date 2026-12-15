@@ -5,6 +5,21 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-14
+
+Live C# debugging & profiling, streaming `.rws` save forensics, Roslyn semantic RimWorld 1.7 lint rules + `--fix`, headless visual/UI layout inspection, cross-mod compatibility matrices, and Windows `x64` support.
+
+### Added
+
+- **Live C# Inspector, Eval & Harmony Tracepoints (`ENG-1018`):** `subcore link inspect|eval|trace` and `subcore_link_read(action="inspect"|"eval"|"trace")` with cycle detection, depth/item caps, and `< 4 KB` payload caps.
+- **Per-Mod/Method Live TPS & Allocation Profiler (`ENG-1019`):** Opt-in zero-idle-overhead `subcore link perf --profile-methods` / `subcore_link_read(action="perf", profile_methods=true)` plus scenario performance assertions (`max_method_ms`, `max_alloc_bytes_per_tick`, `min_tps`).
+- **Streaming `.rws` Save Forensics & Replay (`ENG-1020`):** `subcore save inspect` / `subcore save replay` and `subcore_log(save_file=...)` using `XmlReader` (`DtdProcessing.Prohibit`) with `< 4 KB` bounded summaries and isolated profile replay.
+- **Roslyn Semantic Lint Rules & Safe `--fix` (`ENG-1021`):** Static Roslyn checks for per-tick allocations, un-scribed `IExposable`/`ModSettings` fields, `[DefOf]` hygiene, Harmony 3.0 footguns, and untranslated UI strings, plus deterministic `subcore lint --fix`.
+- **Headless Capture Fallback & Live IMGUI UI Tree (`ENG-1022`):** Offscreen `RenderTexture` fallback + Linux `--window virtual` (`xvfb-run`) support and `subcore link ui-tree` / `subcore_link_read(action="ui_tree")` with overlap/clipping diagnostics.
+- **Cross-Mod Compatibility Matrix (`ENG-1023`):** `subcore compat` / `subcore_verify(action="compat")` validating `LoadFolders.xml` conditionals, `MayRequire`, `PatchOperationFindMod`/XPath no-ops, and static Harmony conflicts across named profiles with deduplicated output.
+- **Windows `x64` Platform Support & Cross-Platform Pipeline (`ENG-1024`):** Windows Steam/LocalLow/host-config paths, `RimWorldWin64.exe` process lifecycle, Windows `.zip` self-updater, `scripts/install.ps1`, and `ubuntu-latest` + `windows-latest` CI/release matrices.
+- **Token-Budget Gate (`ENG-1025`):** Zero new top-level MCP tools across `v1.1.0` and `v1.2.0`; `ListToolsAsync < 14,500 B`, `ServerInstructions < 1,400 B`, and `< 4 KB` bounded outputs enforced across all live diagnostics.
+
 ## [1.1.0] - 2026-12-14
 
 Workflow-driven `AGENTS.md` setup, sub-second C# hot reload in CLI/MCP, compound token-efficient verification/log/source operations, and expanded AI host support.

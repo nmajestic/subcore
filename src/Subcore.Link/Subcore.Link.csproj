@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Subcore.Core/Link/MethodProfileModels.cs" Link="MethodProfileModels.cs" />
+    <Compile Include="../Subcore.Core/Link/UiLayoutAnalyzer.cs" Link="UiLayoutAnalyzer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Krafs.Rimworld.Ref" ExcludeAssets="runtime" />
   </ItemGroup>
 

@@ -76,6 +76,7 @@ public class TestProfileTests
     }
 
     [Test]
+    [Platform("Linux")]
     public void A_run_that_is_killed_leaves_the_players_folder_alone()
     {
         var player = Directory.CreateDirectory(Path.Combine(_home, ".config", GameFolder, "Config")).FullName;
@@ -99,6 +100,7 @@ public class TestProfileTests
     }
 
     [Test]
+    [Platform("Linux")]
     public void The_game_keeps_the_profile_locked_until_it_dies()
     {
         using (var held = _profile.TryLock())
@@ -130,6 +132,7 @@ public class TestProfileTests
     }
 
     [Test]
+    [Platform("Linux")]
     public void The_game_is_cut_off_from_subcore()
     {
         var game = Directory.CreateDirectory(Path.Combine(_home, "game")).FullName;

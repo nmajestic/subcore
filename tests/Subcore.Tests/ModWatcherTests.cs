@@ -214,6 +214,17 @@ public class ModWatcherTests
         var save = Interlocked.Increment(ref _saves);
         var temp = Path.Combine(_temp, $"save-{save}");
         File.WriteAllText(temp, content ?? new string('x', save));
-        File.Move(temp, target, overwrite: true);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, target, overwrite: true);
+                break;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException && attempt < 10)
+            {
+                Thread.Sleep(25);
+            }
+        }
     }
 }

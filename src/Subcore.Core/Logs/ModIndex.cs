@@ -56,11 +56,12 @@ public sealed partial class ModIndex
     internal IReadOnlyList<string> Stated(string message)
     {
         var found = new List<string?>();
+        var normalized = message.Contains('\\') ? message.Replace('\\', '/') : message;
         foreach (var parent in _parents)
         {
-            for (var at = message.IndexOf(parent, StringComparison.Ordinal); at >= 0; at = message.IndexOf(parent, at + 1, StringComparison.Ordinal))
+            for (var at = normalized.IndexOf(parent, StringComparison.Ordinal); at >= 0; at = normalized.IndexOf(parent, at + 1, StringComparison.Ordinal))
             {
-                var folder = message.AsSpan(at + parent.Length);
+                var folder = normalized.AsSpan(at + parent.Length);
                 if (folder.IndexOf('/') is > 0 and var length)
                     found.Add(_folders.Owner($"{parent[1..]}{folder[..length]}"));
             }

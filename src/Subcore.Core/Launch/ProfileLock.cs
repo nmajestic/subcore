@@ -20,6 +20,31 @@ public sealed class ProfileLock : IDisposable
     }
 
     /// <summary>
+    /// Builds the effective command-line arguments for launching the game in <paramref name="profile"/>.
+    /// On Windows, appends <c>-savedatafolder</c> and <c>-logFile</c> unless already supplied by the caller.
+    /// </summary>
+    public static IReadOnlyList<string> BuildEffectiveArgs(TestProfile profile, IEnumerable<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(args);
+
+        var effectiveArgs = args.ToList();
+        if (!profile.Host.IsWindows)
+            return effectiveArgs;
+
+        if (!effectiveArgs.Any(arg => arg.StartsWith("-savedatafolder", StringComparison.OrdinalIgnoreCase)))
+            effectiveArgs.Add($"-savedatafolder={profile.DataFolder}");
+
+        if (!effectiveArgs.Any(arg => string.Equals(arg, "-logFile", StringComparison.OrdinalIgnoreCase)))
+        {
+            effectiveArgs.Add("-logFile");
+            effectiveArgs.Add(profile.PlayerLog);
+        }
+
+        return effectiveArgs;
+    }
+
+    /// <summary>
     /// Starts the game in this profile, detached from Subcore and in its own process group. Returns
     /// the process id, which is also the id of the group. Dispose the lock afterwards, and
     /// <see cref="TestProfile.InUse"/> tells when the game has ended.
@@ -28,11 +53,19 @@ public sealed class ProfileLock : IDisposable
     public int Start(
         string file, IEnumerable<string> args, string workingDir, IReadOnlyDictionary<string, string>? environment = null)
     {
+        if (_profile.Host.IsWindows)
+        {
+            var logDir = Path.GetDirectoryName(_profile.PlayerLog);
+            if (!string.IsNullOrEmpty(logDir))
+                Directory.CreateDirectory(logDir);
+        }
+
+        var effectiveArgs = BuildEffectiveArgs(_profile, args);
         var variables = new Dictionary<string, string>(environment ?? new Dictionary<string, string>())
         {
             ["XDG_CONFIG_HOME"] = _profile.Root,
         };
-        var pid = DetachedProcess.Start(file, args, workingDir, variables, _file);
+        var pid = DetachedProcess.Start(file, effectiveArgs, workingDir, variables, _file);
         RandomAccess.Write(_file, Encoding.ASCII.GetBytes(pid.ToString(CultureInfo.InvariantCulture)), 0);
         return pid;
     }

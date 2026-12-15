@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Subcore.Core.Configuration;
@@ -70,7 +72,7 @@ public sealed class RuntimeSessionStore
     public RuntimeSessionStore(HostEnvironment host)
     {
         _host = host;
-        _dir = Path.Combine(host.RuntimeDir, "subcore");
+        _dir = host.SubcoreRuntimeDir;
         SessionPath = Path.Combine(_dir, "session.json");
         LockPath = Path.Combine(_dir, "session.lock");
     }
@@ -232,6 +234,20 @@ public sealed class RuntimeSessionStore
     {
         if (pid <= 0)
             return false;
+
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                return !process.HasExited;
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                return false;
+            }
+        }
+
         try
         {
             var stat = File.ReadAllText($"/proc/{pid}/stat");
@@ -265,7 +281,7 @@ public sealed class RuntimeSessionStore
         if (Directory.Exists(_dir))
             return;
         Directory.CreateDirectory(_dir);
-        if (OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(_dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 

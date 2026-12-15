@@ -152,7 +152,7 @@ Build and test the mod, and install it in the game's mods folder.
 | `--no-map` | Stop at the main menu instead of loading a test map. |
 | `--profile <name>` | The test setup to use, from "profiles" in the config file. [default: default] |
 | `--strict` | Fail when a mod does not list RimWorld 1.7 as supported. |
-| `--window <hidden\|visible>` | Whether the game gets a window. [default: hidden] |
+| `--window <hidden\|virtual\|visible>` | How the game window is shown: hidden (-NoWindow), visible, or virtual (Xvfb on Linux). [default: hidden] |
 | `--timeout <seconds>` | How long the game may take to load. [default: 180] |
 
 #### `subcore launch`
@@ -172,7 +172,7 @@ Start a test game with the deployed mod, and wait until it has loaded.
 | `--no-map` | Stop at the main menu instead of loading a test map. |
 | `--profile <name>` | The test setup to use, from "profiles" in the config file. [default: default] |
 | `--strict` | Fail when a mod does not list RimWorld 1.7 as supported. |
-| `--window <hidden\|visible>` | Whether the game gets a window. [default: hidden] |
+| `--window <hidden\|virtual\|visible>` | How the game window is shown: hidden (-NoWindow), visible, or virtual (Xvfb on Linux). [default: hidden] |
 | `--timeout <seconds>` | How long the game may take to load. [default: 180] |
 | `--restart` | Close the test game that is running first. |
 | `--wait` | Keep running until the game closes. Ctrl+C closes the game. |
@@ -229,7 +229,7 @@ Check for or install a new Subcore release.
 | Option | Description |
 | --- | --- |
 | `--check` | Check latest GitHub release without modifying installed binaries. |
-| `--from-tarball <path>` | Apply update from a local .tar.gz tarball. |
+| `--from-tarball <path>` | Apply update from a local .tar.gz or .zip release archive. |
 | `--checksum <sha256>` | Expected SHA-256 hex digest for --from-tarball. |
 | `--repo <owner/name>` | GitHub repository slug (owner/name). [default: nmajestic/subcore] |
 | `--install-dir <path>` | Override target install directory. |
@@ -785,7 +785,7 @@ Read recent in-game messages, letters, and archived notifications.
 
 ##### `subcore link perf`
 
-Sample live TPS, tick-list counts, and memory usage.
+Sample live TPS, tick-list counts, memory usage, and optional per-method timings.
 
 **Usage:** `subcore link perf [options]`
 
@@ -794,6 +794,24 @@ Sample live TPS, tick-list counts, and memory usage.
 | Option | Description |
 | --- | --- |
 | `--ticks <n>` | Number of ticks to sample. [default: 60] |
+| `--profile-methods` | Profile active mod tick and Harmony patch methods during the sample window. |
+| `--top <n>` | Maximum ranked methods to return (1-25, default 10). |
+| `--profile <name>` | Test profile name of the running game. |
+| `--socket <path>` | Direct Unix socket path to connect to. |
+| `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
+
+##### `subcore link ui-tree`
+
+Inspect live IMGUI windows, widget bounds, and layout warnings.
+
+**Usage:** `subcore link ui-tree [options]`
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--window <name>` | Filter open windows by type name, class name, or title substring. |
+| `--limit <n>` | Maximum number of windows to return (default 20). |
 | `--profile <name>` | Test profile name of the running game. |
 | `--socket <path>` | Direct Unix socket path to connect to. |
 | `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
@@ -992,6 +1010,66 @@ Query runtime C# hot-reload capabilities and loaded assemblies.
 
 | Option | Description |
 | --- | --- |
+| `--profile <name>` | Test profile name of the running game. |
+| `--socket <path>` | Direct Unix socket path to connect to. |
+| `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
+
+##### `subcore link inspect`
+
+Inspect a live C# object graph path with strict depth, item, cycle, and byte caps.
+
+**Usage:** `subcore link inspect <path> [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<path>` | Reflection path (game, map, pawn:<id>, thing:<id>, def:<name>, static:<Type>, comp:<Type>). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--depth <n>` | Maximum traversal depth (default 2, max 5). |
+| `--limit <n>` | Maximum items/members per container (default 20, max 50). |
+| `--max-bytes <n>` | Maximum response payload size in UTF-8 bytes (default 4096). |
+| `--profile <name>` | Test profile name of the running game. |
+| `--socket <path>` | Direct Unix socket path to connect to. |
+| `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
+
+##### `subcore link eval`
+
+Evaluate a safe read-only C# expression on the RimWorld main thread.
+
+**Usage:** `subcore link eval <expr> [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<expr>` | Read-only expression (member chains, Count/Where/First/Select, parameterless getters). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--max-bytes <n>` | Maximum response payload size in UTF-8 bytes (default 4096). |
+| `--profile <name>` | Test profile name of the running game. |
+| `--socket <path>` | Direct Unix socket path to connect to. |
+| `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
+
+##### `subcore link trace`
+
+Attach a temporary auto-unpatching Harmony tracepoint to a target method.
+
+**Usage:** `subcore link trace <target> [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<target>` | Target method to trace (Namespace.Type.Method or Namespace.Type.Method(Args)). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--limit <n>` | Maximum call records to capture before auto-unpatching (default 20, max 50). |
+| `--timeout-ms <n>` | Trace capture duration cap in milliseconds before auto-unpatching (default 5000). |
 | `--profile <name>` | Test profile name of the running game. |
 | `--socket <path>` | Direct Unix socket path to connect to. |
 | `--timeout <seconds>` | RPC timeout in seconds. [default: 30] |
@@ -1271,6 +1349,24 @@ Run static checks on a RimWorld 1.7 mod repository.
 | `--only <csv>` | Comma-separated lint categories to include. |
 | `--skip <csv>` | Comma-separated lint categories to skip. |
 | `--strict` | Fail on warnings as well as errors. |
+| `--fix` | Apply safe, deterministic auto-fixes and re-run lint. |
+
+#### `subcore compat`
+
+Run cross-mod compatibility matrix checks across modlist profiles.
+
+**Usage:** `subcore compat [<mod>] [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<mod>` | The mod's folder, packageId, or name (defaults to the current folder). |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--profiles <csv>` | Comma-separated profiles to test (built-ins: core-only, all-dlc, harmony, plus config profiles). |
+| `--strict` | Fail on warnings as well as errors. |
 
 #### `subcore docs`
 
@@ -1376,6 +1472,48 @@ Verify AGENTS.md and host shims are present and up to date (non-zero on drift).
 | `--mode <mode>` | Instruction mode: mcp, cli, or both. [default: mcp] |
 | `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
 | `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
+
+#### `subcore save`
+
+Inspect RimWorld .rws save files and replay them in isolated profiles.
+
+**Usage:** `subcore save [command] [options]`
+
+##### `subcore save inspect`
+
+Stream-parse a .rws save file and emit a compact (< 4 KB) forensic summary.
+
+**Usage:** `subcore save inspect <file> [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<file>` | Path to the RimWorld .rws save file. |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--mod <packageId>` | Filter issues to a single mod packageId. |
+| `--limit <n>` | Maximum entries per issue list (default 25). [default: 25] |
+
+##### `subcore save replay`
+
+Replay a .rws save file inside an isolated Subcore test profile.
+
+**Usage:** `subcore save replay <file> [options]`
+
+| Argument | Description |
+| --- | --- |
+| `<file>` | Path to the RimWorld .rws save file. |
+
+**Options:**
+
+| Option | Description |
+| --- | --- |
+| `--profile <name>` | Isolated test profile name (default: save-replay). [default: save-replay] |
+| `--ticks <n>` | Number of simulation ticks to advance via Subcore Link after load. [default: 0] |
+| `--timeout <seconds>` | Timeout in seconds waiting for the save to load and advance (default 180). [default: 180] |
+| `--dry-run` | Prepare the isolated profile and copy the save without launching RimWorld. |
 
 ---
 
@@ -1534,13 +1672,13 @@ Live RimWorld dev actions or XML/C# hot reload.
 
 ### `subcore_link_read`
 
-Live RimWorld state, TPS, or Harmony patches.
+Live RimWorld state, inspect/eval/trace, ui_tree, TPS, or patches.
 
 **Annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | ping\|status\|overview\|pawns\|things\|def\|storyteller\|messages\|perf\|patches\|capabilities |
+| `action` | `string` | yes | - | ping\|status\|overview\|pawns\|things\|def\|storyteller\|messages\|perf\|patches\|capabilities\|inspect\|eval\|trace\|ui_tree |
 | `profile` | `string | null` | no | `null` |  |
 | `socket` | `string | null` | no | `null` |  |
 | `filter` | `string | null` | no | `null` |  |
@@ -1551,10 +1689,14 @@ Live RimWorld state, TPS, or Harmony patches.
 | `mod` | `string | null` | no | `null` |  |
 | `limit` | `integer | null` | no | `null` |  |
 | `ticks` | `integer | null` | no | `null` |  |
+| `profile_methods` | `boolean | null` | no | `null` |  |
+| `depth` | `integer | null` | no | `null` |  |
+| `max_bytes` | `integer | null` | no | `null` |  |
+| `timeout_ms` | `integer | null` | no | `null` |  |
 
 ### `subcore_log`
 
-Read test game log errors/warnings (summary, delta via since, or entry_id).
+Read test game log errors/warnings (summary, delta via since, entry_id, or .rws save_file).
 
 **Annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`
 
@@ -1565,6 +1707,7 @@ Read test game log errors/warnings (summary, delta via since, or entry_id).
 | `entry_id` | `integer | null` | no | `null` | Summary item # for detail. |
 | `all` | `boolean` | no | `false` | Return all items. |
 | `since` | `string | null` | no | `null` | Cursor for delta. |
+| `save_file` | `string | null` | no | `null` | .rws save to inspect. |
 
 ### `subcore_project`
 
@@ -1644,13 +1787,13 @@ Report Subcore version, paths, active test game, or background op progress.
 
 ### `subcore_verify`
 
-Verify preflight, XML patches, lint, or docs.
+Verify preflight, XML patches, lint, compat, or docs.
 
 **Annotations:** `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `action` | `string` | yes | - | preflight\|patch_test\|lint\|docs_check |
+| `action` | `string` | yes | - | preflight\|patch_test\|lint\|compat\|docs_check |
 | `mod` | `string | null` | no | `null` |  |
 | `patch_file` | `string | null` | no | `null` |  |
 | `include_mods` | `boolean` | no | `true` |  |

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Subcore.Core.Link;
 
 namespace Subcore.Core.Scenarios;
 
@@ -229,11 +230,30 @@ public static class ScenarioAssertionEvaluator
                 stringValue = LookupString(snapshot.DefFieldValues, target);
                 return true;
             case "tps_min":
+            case "min_tps":
                 numericValue = snapshot.MinTps;
                 return true;
             case "tps_mean":
                 numericValue = snapshot.MeanTps;
                 return true;
+            case "max_method_ms":
+                return TryResolveMethodMetric(
+                    snapshot.MethodProfile,
+                    target,
+                    static e => e.MeanMs,
+                    snapshot.MethodProfile?.MaxMeanMs,
+                    out numericValue,
+                    out stringValue,
+                    out isNumeric);
+            case "max_alloc_bytes_per_tick":
+                return TryResolveMethodMetric(
+                    snapshot.MethodProfile,
+                    target,
+                    static e => e.BytesPerTick,
+                    snapshot.MethodProfile?.MaxBytesPerTick,
+                    out numericValue,
+                    out stringValue,
+                    out isNumeric);
             case "ticks_elapsed":
                 numericValue = snapshot.TicksElapsed;
                 return true;
@@ -303,6 +323,128 @@ public static class ScenarioAssertionEvaluator
         }
 
         return null;
+    }
+
+    private static bool TryResolveMethodMetric(
+        MethodProfileResult? profile,
+        string? target,
+        Func<MethodProfileEntry, double> selector,
+        double? overallMax,
+        out double numericValue,
+        out string? stringValue,
+        out bool isNumeric)
+    {
+        numericValue = 0.0;
+        stringValue = null;
+
+        if (profile is null)
+        {
+            isNumeric = false;
+            return true;
+        }
+
+        if (profile.InstrumentedCount == 0
+            && profile.TopMethods.Count == 0
+            && !string.IsNullOrWhiteSpace(profile.Note))
+        {
+            isNumeric = false;
+            stringValue = profile.Note;
+            return true;
+        }
+
+        isNumeric = true;
+        numericValue = ResolveMethodMetric(profile, target, selector, overallMax);
+        return true;
+    }
+
+    private static double ResolveMethodMetric(
+        MethodProfileResult profile,
+        string? target,
+        Func<MethodProfileEntry, double> selector,
+        double? overallMax)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            var worst = 0.0;
+            foreach (var entry in profile.TopMethods)
+            {
+                var value = selector(entry);
+                if (value > worst)
+                {
+                    worst = value;
+                }
+            }
+
+            if (overallMax is { } max && double.IsFinite(max))
+            {
+                worst = Math.Max(worst, max);
+            }
+
+            return worst;
+        }
+
+        if (profile.TopMethods.Count == 0)
+        {
+            return 0.0;
+        }
+
+        var trimmed = target.Trim();
+        var foundExact = false;
+        var exactMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (string.Equals(entry.Symbol, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundExact = true;
+                var value = selector(entry);
+                if (value > exactMax)
+                {
+                    exactMax = value;
+                }
+            }
+        }
+
+        if (foundExact)
+        {
+            return exactMax;
+        }
+
+        var foundMod = false;
+        var modMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (string.Equals(entry.Mod, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundMod = true;
+                var value = selector(entry);
+                if (value > modMax)
+                {
+                    modMax = value;
+                }
+            }
+        }
+
+        if (foundMod)
+        {
+            return modMax;
+        }
+
+        var foundPartial = false;
+        var partialMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (entry.Symbol.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundPartial = true;
+                var value = selector(entry);
+                if (value > partialMax)
+                {
+                    partialMax = value;
+                }
+            }
+        }
+
+        return foundPartial ? partialMax : 0.0;
     }
 
     private static string FormatExpected(ScenarioAssertion assertion)

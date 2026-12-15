@@ -146,6 +146,17 @@ internal sealed class LinkBehaviour : MonoBehaviour
         }
     }
 
+    private void OnDestroy()
+    {
+        for (var i = _activeMultiTick.Count - 1; i >= 0; i--)
+        {
+            DisposeOperation(_activeMultiTick[i].Operation);
+            _activeMultiTick[i].Tcs.TrySetCanceled();
+        }
+
+        _activeMultiTick.Clear();
+    }
+
     private void StepMultiTickOperations(Stopwatch frameBudget)
     {
         for (var i = _activeMultiTick.Count - 1; i >= 0; i--)
@@ -154,6 +165,7 @@ internal sealed class LinkBehaviour : MonoBehaviour
 
             if (active.Ct.IsCancellationRequested)
             {
+                DisposeOperation(active.Operation);
                 active.Tcs.TrySetCanceled(active.Ct);
                 _activeMultiTick.RemoveAt(i);
                 continue;
@@ -163,33 +175,53 @@ internal sealed class LinkBehaviour : MonoBehaviour
             {
                 if (active.Operation.Step(frameBudget, out var result))
                 {
+                    DisposeOperation(active.Operation);
                     active.Tcs.TrySetResult(result);
                     _activeMultiTick.RemoveAt(i);
                 }
             }
             catch (LinkCommandException ex)
             {
+                DisposeOperation(active.Operation);
                 active.Tcs.TrySetException(new LinkTransportException(ex.Code, ex.Message));
                 _activeMultiTick.RemoveAt(i);
             }
             catch (LinkTransportException ex)
             {
+                DisposeOperation(active.Operation);
                 active.Tcs.TrySetException(ex);
                 _activeMultiTick.RemoveAt(i);
             }
             catch (OperationCanceledException)
             {
+                DisposeOperation(active.Operation);
                 active.Tcs.TrySetCanceled(active.Ct);
                 _activeMultiTick.RemoveAt(i);
             }
             catch (Exception ex)
             {
+                DisposeOperation(active.Operation);
                 active.Tcs.TrySetException(new LinkTransportException(LinkErrorCodes.InternalError, ex.Message));
                 _activeMultiTick.RemoveAt(i);
             }
 
             if (frameBudget.Elapsed.TotalMilliseconds >= DefaultFrameBudgetMs)
                 break;
+        }
+    }
+
+    private static void DisposeOperation(ILinkMultiTickOperation operation)
+    {
+        if (operation is not IDisposable disposable)
+            return;
+
+        try
+        {
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[Subcore Link] Failed to dispose multi-tick operation '{operation.GetType().Name}': {ex}");
         }
     }
 }

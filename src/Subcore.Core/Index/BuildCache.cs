@@ -26,21 +26,21 @@ public static class BuildCache
     public static string BuildsRoot(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return Path.Combine(host.CacheHome, "subcore", "builds");
+        return Path.Combine(host.SubcoreCacheDir, "builds");
     }
 
     /// <summary>Path to the separate SQLite database for indexed mod assemblies.</summary>
     public static string ModsSymbolsDbPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return Path.Combine(host.CacheHome, "subcore", "mods-symbols.db");
+        return Path.Combine(host.SubcoreCacheDir, "mods-symbols.db");
     }
 
     /// <summary>Path to the lock file guarding writes to <c>mods-symbols.db</c>.</summary>
     public static string ModsLockPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return Path.Combine(host.CacheHome, "subcore", "mods-index.lock");
+        return Path.Combine(host.SubcoreCacheDir, "mods-index.lock");
     }
 
     /// <summary>Computes a deterministic, filesystem-safe cache key for a RimWorld install.</summary>

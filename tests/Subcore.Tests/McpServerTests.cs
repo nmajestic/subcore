@@ -11,6 +11,7 @@ using Subcore.Core.Mods;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class McpServerTests
 {
     private FakeGame _game = null!;

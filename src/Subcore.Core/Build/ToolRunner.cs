@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Build;
 
@@ -55,9 +56,8 @@ public sealed class ToolRunner(bool capture)
     /// <summary>The full path of a tool on <c>PATH</c>, or null.</summary>
     public static string? Find(string tool)
     {
-        return (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(dir => Path.Combine(dir, tool))
-            .FirstOrDefault(File.Exists);
+        var host = HostEnvironment.Current;
+        var dirs = PlatformPaths.SplitPathList(host.Variable("PATH"), host.IsWindows);
+        return PlatformPaths.FindCommand(tool, dirs, host);
     }
 }

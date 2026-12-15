@@ -12,6 +12,8 @@
   <ItemGroup>
     <Compile Include="../Subcore.Link/LinkMarkers.cs" Link="Mods/LinkMarkers.cs" />
     <Compile Include="../Subcore.Link/LinkProtocol.cs" Link="Mods/LinkProtocol.cs" />
+    <Compile Include="../Subcore.Link/LiveInspector.cs" Link="Mods/LiveInspector.cs" />
+    <Compile Include="../Subcore.Link/LiveTraceEngine.cs" Link="Mods/LiveTraceEngine.cs" />
   </ItemGroup>
 
   <!--

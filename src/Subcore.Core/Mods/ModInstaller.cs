@@ -78,7 +78,7 @@ public static class ModInstaller
             return false;
 
         var installed = Directory.GetFiles(target, "*", SearchOption.AllDirectories)
-            .Select(file => Path.GetRelativePath(target, file))
+            .Select(file => Path.GetRelativePath(target, file).Replace(Path.DirectorySeparatorChar, '/'))
             .Where(path => path != MarkerName);
         return installed.ToHashSet().SetEquals(files.Select(file => file.Path))
             && files.All(file => File.ReadAllBytes(file.FullPath).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(target, file.Path))));
@@ -223,7 +223,9 @@ public static class ModInstaller
     private static bool IsLink(string path) => new DirectoryInfo(path).LinkTarget is not null;
 
     private static bool Contains(string folder, string path) =>
-        (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(RealPath(folder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(
+            RealPath(folder) + Path.DirectorySeparatorChar,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The path with every link in it resolved. .NET only resolves the last part.</summary>
     internal static string RealPath(string path)

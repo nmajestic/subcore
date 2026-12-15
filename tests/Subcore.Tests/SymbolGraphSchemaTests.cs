@@ -158,7 +158,10 @@ public class SymbolGraphSchemaTests
     [Test]
     public void BuildCache_computes_sanitized_build_keys_and_cache_paths()
     {
-        var host = new HostEnvironment(_tempDir, name => name == "XDG_CACHE_HOME" ? Path.Combine(_tempDir, "cache") : null);
+        var host = new HostEnvironment(_tempDir, name => name == "XDG_CACHE_HOME" ? Path.Combine(_tempDir, "cache") : null)
+        {
+            IsWindows = false
+        };
 
         var keyWithSteam = BuildCache.BuildKey("1.7.5028 rev893", "1.7.9833.26819", "27117547");
         var keyWithoutSteam = BuildCache.BuildKey("1.7.5028 rev893", "1.7.9833.26819", null);

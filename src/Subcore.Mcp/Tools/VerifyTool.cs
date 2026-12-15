@@ -27,9 +27,9 @@ public sealed class VerifyTool(
     };
 
     [McpServerTool(Name = "subcore_verify", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Verify preflight, XML patches, lint, or docs.")]
+    [Description("Verify preflight, XML patches, lint, compat, or docs.")]
     public string Verify(
-        [Description("preflight|patch_test|lint|docs_check")] string action,
+        [Description("preflight|patch_test|lint|compat|docs_check")] string action,
         string? mod = null,
         string? patch_file = null,
         bool include_mods = true,
@@ -44,17 +44,17 @@ public sealed class VerifyTool(
         if (normalized is "patch")
             normalized = "patch_test";
 
-        if (normalized is not ("preflight" or "patch_test" or "lint" or "docs_check"))
+        if (normalized is not ("preflight" or "patch_test" or "lint" or "compat" or "docs_check"))
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "verify" : normalized,
-                $"Unknown action '{action}'. Expected: preflight, patch_test, lint, docs_check.",
+                $"Unknown action '{action}'. Expected: preflight, patch_test, lint, compat, docs_check.",
                 "patches");
         }
 
         var skill = normalized switch
         {
-            "preflight" or "lint" => "lint",
+            "preflight" or "lint" or "compat" => "lint",
             "docs_check" => "docs",
             _ => "patches",
         };
@@ -67,6 +67,7 @@ public sealed class VerifyTool(
                 "preflight" => RunPreflight(config, mod, include_mods, include_conflicts, strict),
                 "patch_test" => RunPatchTest(config, mod, patch_file, include_mods),
                 "lint" => RunLint(config, mod, include_mods, only, skip, strict),
+                "compat" => RunCompat(config, mod, include_mods, include_conflicts, only, strict),
                 "docs_check" => RunDocsCheck(mod, site, slug, strict),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
@@ -248,6 +249,66 @@ public sealed class VerifyTool(
             report.WarningCount,
             report.CountsByArea,
             Text = ModLinter.FormatReport(report),
+            Issues = report.Issues.Count > 0 ? report.Issues : null,
+        }, CompactJson);
+    }
+
+    private string RunCompat(
+        SubcoreConfig config,
+        string? mod,
+        bool includeMods,
+        bool includeConflicts,
+        string? profilesCsv,
+        bool strict)
+    {
+        var modRoot = ResolveModRoot(mod);
+        var profiles = ParseCsvSet(profilesCsv)?.ToList();
+        var gameDir = TryGameDir(config);
+
+        DefDatabaseHandle? defHandle = null;
+        SourceIndexHandle? sourceHandle = null;
+        if (gameDir is not null)
+        {
+            try
+            {
+                defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: [modRoot]);
+            }
+            catch (SubcoreException)
+            {
+                // Best-effort: compat still runs without a cached DefDatabase.
+            }
+
+            try
+            {
+                sourceHandle = indexProvider.EnsureReady(includeMods: includeMods || includeConflicts);
+            }
+            catch (SubcoreException)
+            {
+                // Best-effort: compat still runs without a cached SourceIndex.
+            }
+        }
+
+        var report = ModCompatService.Analyze(
+            modRoot,
+            new ModCompatOptions(
+                Profiles: profiles,
+                Config: config,
+                GameDir: gameDir,
+                SourceIndex: sourceHandle,
+                DefDatabase: defHandle,
+                PatchApplicator: patchApplicator));
+
+        var ok = report.Ok && (!strict || report.WarningCount == 0);
+        return JsonSerializer.Serialize(new
+        {
+            Ok = ok,
+            Action = "compat",
+            report.ModRoot,
+            report.PackageId,
+            report.ErrorCount,
+            report.WarningCount,
+            report.Profiles,
+            Text = ModCompatService.FormatReport(report),
             Issues = report.Issues.Count > 0 ? report.Issues : null,
         }, CompactJson);
     }

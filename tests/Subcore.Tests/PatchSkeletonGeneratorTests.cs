@@ -21,8 +21,19 @@ public class PatchSkeletonGeneratorTests
     [TearDown]
     public void TearDown()
     {
-        if (Directory.Exists(_tempDir))
+        if (!Directory.Exists(_tempDir))
+            return;
+
+        try
+        {
             Directory.Delete(_tempDir, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     [Test]
@@ -202,8 +213,10 @@ public class PatchSkeletonGeneratorTests
         var harmony = new Harmony("test.skeletons." + Guid.NewGuid().ToString("N"));
         try
         {
-            alc.LoadFromAssemblyPath(targetDll);
-            var patchAssembly = alc.LoadFromAssemblyPath(patchDll);
+            using (var targetStream = new MemoryStream(File.ReadAllBytes(targetDll)))
+                alc.LoadFromStream(targetStream);
+            using var patchStream = new MemoryStream(File.ReadAllBytes(patchDll));
+            var patchAssembly = alc.LoadFromStream(patchStream);
 
             Assert.DoesNotThrow(() => harmony.PatchAll(patchAssembly));
             Assert.That(harmony.GetPatchedMethods().Count(), Is.GreaterThanOrEqualTo(6));

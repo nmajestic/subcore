@@ -23,13 +23,18 @@ internal sealed class GameProcesses
     /// Whether a crash report is being written. <c>createdump</c> runs in the game's process group, and
     /// <c>Waylith.CrashHandler</c> outlives the game in a group of its own.
     /// </summary>
-    // The system cuts process names off after 15 characters.
-    public bool HandlingCrash => _ids.Any(id => Read(id, "comm").TrimEnd('\n') is "createdump" or "Waylith.CrashHa");
+    // On Linux, the system cuts process names off after 15 characters.
+    public bool HandlingCrash => OperatingSystem.IsWindows()
+        ? _ids.Any(IsWindowsCrashHandler)
+        : _ids.Any(id => Read(id, "comm").TrimEnd('\n') is "createdump" or "Waylith.CrashHa");
 
     public static GameProcesses Find(TestProfile profile)
     {
         if (!File.Exists(profile.LockFile))
             return new([]);
+
+        if (OperatingSystem.IsWindows())
+            return FindWindows(profile);
 
         // Links in /proc have the real path, so get that of the lock file in the same way.
         using var file = FileLock.OpenFile(profile.LockFile, out _);
@@ -44,11 +49,88 @@ internal sealed class GameProcesses
         return new(ids);
     }
 
-    /// <summary>Sends a signal to the process groups these processes are in.</summary>
+    /// <summary>Returns whether a Windows process with <paramref name="pid"/> is still running for <paramref name="lockFile"/>.</summary>
+    internal static bool IsAliveForProfile(int pid, string lockFile)
+    {
+        if (pid <= 0 || !File.Exists(lockFile))
+            return false;
+
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (process.HasExited)
+                return false;
+            return process.StartTime.ToUniversalTime() <= File.GetLastWriteTimeUtc(lockFile).AddSeconds(2);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Sends a signal (or Windows close/kill equivalent) to the processes.</summary>
     public void Signal(int signal)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            SignalWindows(signal);
+            return;
+        }
+
         foreach (var group in _ids.Select(getpgid).Where(group => group > 1 && group != getpgid(0)).Distinct().ToList())
             _ = kill(-group, signal); // Fails when the group has just ended, which is fine.
+    }
+
+    /// <summary>Whether <paramref name="processId"/> currently belongs to process group <paramref name="groupId"/>.</summary>
+    public static bool IsInProcessGroup(int processId, int groupId) =>
+        !OperatingSystem.IsWindows() && processId > 0 && groupId > 0 && getpgid(processId) == groupId;
+
+    private static GameProcesses FindWindows(TestProfile profile)
+    {
+        List<int> ids = [];
+        if (profile.GamePid is { } pid && IsAliveForProfile(pid, profile.LockFile))
+            ids.Add(pid);
+        return new(ids);
+    }
+
+    private void SignalWindows(int signal)
+    {
+        foreach (var id in _ids)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(id);
+                if (process.HasExited)
+                    continue;
+
+                if (signal == Terminate)
+                {
+                    if (!process.CloseMainWindow())
+                        process.Kill(entireProcessTree: true);
+                }
+                else
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Process already ended.
+            }
+        }
+    }
+
+    private static bool IsWindowsCrashHandler(int id)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            return !process.HasExited && process.ProcessName is "createdump" or "Waylith.CrashHandler" or "UnityCrashHandler64";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>

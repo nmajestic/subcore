@@ -31,17 +31,20 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".claude", "skills", "subcore");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "claude",
-            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm"), Path.Combine(host.LocalAppData, "Programs", "claude")]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin ?? FindCommand("claude", searchDirs, host);
 
         var versionsDir = Path.Combine(host.Home, ".local", "share", "claude", "versions");
         var hasVersions = Directory.Exists(versionsDir) && Directory.EnumerateFileSystemEntries(versionsDir).Any();
         var claudeDir = Path.Combine(host.Home, ".claude");
         var claudeJson = Path.Combine(host.Home, ".claude.json");
-        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
-            name.StartsWith("claude-code", StringComparison.OrdinalIgnoreCase) &&
-            name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase));
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                name.StartsWith("claude-code", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase));
 
         string? detectedBy = ovr?.Binary is not null || ovr?.PluginDir is not null ? "config override"
             : binary is not null ? $"binary ({binary})"
@@ -76,6 +79,9 @@ public static class HostDetector
     {
         if (binary is not null)
         {
+            if (host.IsWindows)
+                return InstallMethod.Official;
+
             var resolved = ResolveSymlink(binary);
             if (IsUnderDir(resolved, Path.Combine(host.Home, ".local", "share", "claude")) ||
                 IsUnderDir(resolved, Path.Combine(host.Home, ".local", "bin")) ||
@@ -109,28 +115,39 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".claude", "skills", "subcore");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        string[] searchDirs = [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")];
+        string[] installDirs = host.IsWindows
+            ? [
+                Path.Combine(host.LocalAppData, "AnthropicClaude"),
+                Path.Combine(host.LocalAppData, "Programs", "Claude"),
+                Path.Combine(WindowsProgramFiles(host), "Claude"),
+            ]
+            : [
+                Path.Combine(sys.OptDir, "claude-desktop"),
+                Path.Combine(sys.OptDir, "Claude"),
+                Path.Combine(sys.UsrLibDir, "claude-desktop"),
+                Path.Combine(host.Home, ".local", "share", "claude-desktop"),
+                Path.Combine(host.Home, ".local", "opt", "claude-desktop"),
+            ];
+
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, .. installDirs]
+            : [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")];
         var binary = overrideBin
-            ?? FindCommand("claude-desktop", searchDirs)
-            ?? FindCommand("claude-desktop-native", searchDirs)
-            ?? FindCommand("claude-desktop-app", searchDirs);
+            ?? FindCommand("claude-desktop", searchDirs, host)
+            ?? FindCommand("claude-desktop-native", searchDirs, host)
+            ?? FindCommand("claude-desktop-app", searchDirs, host)
+            ?? (host.IsWindows ? FindCommand("claude", installDirs, host) : null);
 
-        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
-            (name.StartsWith("claude-desktop", StringComparison.OrdinalIgnoreCase) &&
-             name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)) ||
-            string.Equals(name, "claude.desktop", StringComparison.OrdinalIgnoreCase));
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                (name.StartsWith("claude-desktop", StringComparison.OrdinalIgnoreCase) &&
+                 name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)) ||
+                string.Equals(name, "claude.desktop", StringComparison.OrdinalIgnoreCase));
 
-        string[] installDirs =
-        [
-            Path.Combine(sys.OptDir, "claude-desktop"),
-            Path.Combine(sys.OptDir, "Claude"),
-            Path.Combine(sys.UsrLibDir, "claude-desktop"),
-            Path.Combine(host.Home, ".local", "share", "claude-desktop"),
-            Path.Combine(host.Home, ".local", "opt", "claude-desktop"),
-        ];
         var installDir = installDirs.FirstOrDefault(Directory.Exists);
 
-        var appImage = FindAppImage(host, sys, "claude");
+        var appImage = host.IsWindows ? null : FindAppImage(host, sys, "claude");
         var configDir = Path.GetDirectoryName(target);
         var hasConfigDir = !string.IsNullOrEmpty(configDir) && Directory.Exists(configDir);
 
@@ -167,6 +184,9 @@ public static class HostDetector
         string? installDir,
         string? appImage)
     {
+        if (host.IsWindows)
+            return binary is not null || installDir is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
         var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
         var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
 
@@ -211,16 +231,19 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".gemini", "config", "plugins", "subcore");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "antigravity",
-            [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")]);
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, Path.Combine(host.LocalAppData, "Programs", "Antigravity"), Path.Combine(host.LocalAppData, "Programs", "Antigravity", "bin")]
+            : [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")];
+        var binary = overrideBin ?? FindCommand("antigravity", searchDirs, host);
 
-        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
-            name.Contains("antigravity", StringComparison.OrdinalIgnoreCase) &&
-            name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase));
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                name.Contains("antigravity", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase));
 
         var appDirBin = FindAntigravityAppDirBinary(host, sys);
-        var appImage = FindAppImage(host, sys, "antigravity");
+        var appImage = host.IsWindows ? null : FindAppImage(host, sys, "antigravity");
 
         var appConfigDir = Path.Combine(host.ConfigHome, "Antigravity");
         var hasAppConfigProfile = Directory.Exists(appConfigDir) &&
@@ -265,6 +288,9 @@ public static class HostDetector
         string? desktop,
         string? appImage)
     {
+        if (host.IsWindows)
+            return binary is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
         var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
         var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
 
@@ -317,9 +343,10 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".gemini", "config", "plugins", "subcore");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "agy",
-            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm"), Path.Combine(host.LocalAppData, "Programs", "agy")]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin ?? FindCommand("agy", searchDirs, host);
 
         var cliDir = Path.Combine(host.Home, ".gemini", "antigravity-cli");
         var hasCliDir = Directory.Exists(cliDir);
@@ -348,6 +375,9 @@ public static class HostDetector
 
     private static InstallMethod ClassifyAntigravityCli(HostEnvironment host, SystemPaths sys, string? binary)
     {
+        if (host.IsWindows)
+            return binary is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
         var resolved = binary is not null ? ResolveSymlink(binary) : null;
         if (resolved is not null && IsUnderDir(resolved, Path.Combine(host.Home, ".local", "bin")))
             return InstallMethod.Official;
@@ -381,9 +411,10 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".codex", "config.toml");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "codex",
-            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm")]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin ?? FindCommand("codex", searchDirs, host);
 
         var codexDir = Path.Combine(host.Home, ".codex");
         var hasCodexDir = Directory.Exists(codexDir);
@@ -417,16 +448,24 @@ public static class HostDetector
             ?? Path.Combine(host.Home, ".cursor", "mcp.json");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "cursor",
-            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+        string[] searchDirs = host.IsWindows
+            ? [
+                .. sys.PathDirs,
+                Path.Combine(host.LocalAppData, "Programs", "cursor", "resources", "app", "bin"),
+                Path.Combine(host.LocalAppData, "Programs", "cursor"),
+                Path.Combine(WindowsProgramFiles(host), "cursor", "resources", "app", "bin"),
+            ]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin ?? FindCommand("cursor", searchDirs, host);
 
-        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
-            string.Equals(name, "cursor.desktop", StringComparison.OrdinalIgnoreCase) ||
-            (name.StartsWith("cursor-", StringComparison.OrdinalIgnoreCase) &&
-             name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                string.Equals(name, "cursor.desktop", StringComparison.OrdinalIgnoreCase) ||
+                (name.StartsWith("cursor-", StringComparison.OrdinalIgnoreCase) &&
+                 name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
 
-        var appImage = FindAppImage(host, sys, "cursor");
+        var appImage = host.IsWindows ? null : FindAppImage(host, sys, "cursor");
         var cursorDir = Path.Combine(host.Home, ".cursor");
         var hasCursorDir = Directory.Exists(cursorDir);
 
@@ -462,6 +501,9 @@ public static class HostDetector
         string? desktop,
         string? appImage)
     {
+        if (host.IsWindows)
+            return binary is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
         var resolvedBin = binary is not null ? ResolveSymlink(binary) : null;
         var desktopExec = desktop is not null ? ReadDesktopExec(desktop) : null;
 
@@ -498,9 +540,10 @@ public static class HostDetector
             ?? Path.Combine(host.ConfigHome, "opencode", "opencode.json");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        var binary = overrideBin ?? FindCommand(
-            "opencode",
-            [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir]);
+        string[] searchDirs = host.IsWindows
+            ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), Path.Combine(host.AppData, "npm")]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        var binary = overrideBin ?? FindCommand("opencode", searchDirs, host);
 
         var configDir = Path.Combine(host.ConfigHome, "opencode");
         var hasConfigDir = Directory.Exists(configDir);
@@ -546,16 +589,25 @@ public static class HostDetector
             ?? Path.Combine(host.ConfigHome, "Code", "User", "mcp.json");
 
         var overrideBin = ResolveOverride(host, ovr?.Binary);
-        string[] searchDirs = [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
+        string[] searchDirs = host.IsWindows
+            ? [
+                .. sys.PathDirs,
+                Path.Combine(host.LocalAppData, "Programs", "Microsoft VS Code", "bin"),
+                Path.Combine(WindowsProgramFiles(host), "Microsoft VS Code", "bin"),
+                Path.Combine(host.LocalAppData, "Programs", "Microsoft VS Code Insiders", "bin"),
+            ]
+            : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
         var binary = overrideBin
-            ?? FindCommand("code", searchDirs)
-            ?? FindCommand("code-insiders", searchDirs);
+            ?? FindCommand("code", searchDirs, host)
+            ?? FindCommand("code-insiders", searchDirs, host);
 
-        var desktop = FindDesktopEntry(sys.ApplicationDirs, name =>
-            string.Equals(name, "code.desktop", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(name, "code-insiders.desktop", StringComparison.OrdinalIgnoreCase) ||
-            (name.StartsWith("visual-studio-code", StringComparison.OrdinalIgnoreCase) &&
-             name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
+        var desktop = host.IsWindows
+            ? null
+            : FindDesktopEntry(sys.ApplicationDirs, name =>
+                string.Equals(name, "code.desktop", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "code-insiders.desktop", StringComparison.OrdinalIgnoreCase) ||
+                (name.StartsWith("visual-studio-code", StringComparison.OrdinalIgnoreCase) &&
+                 name.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase)));
 
         var userDir = Path.Combine(host.ConfigHome, "Code", "User");
         var hasUserDir = Directory.Exists(userDir);
@@ -589,6 +641,9 @@ public static class HostDetector
         string? binary,
         string? desktop)
     {
+        if (host.IsWindows)
+            return binary is not null ? InstallMethod.Official : InstallMethod.Unknown;
+
         if (HasMatchingEntry(sys.UsrShareLicensesDir, "visual-studio-code*"))
             return InstallMethod.Aur;
 
@@ -625,6 +680,9 @@ public static class HostDetector
         if (binary is null)
             return InstallMethod.Unknown;
 
+        if (host.IsWindows)
+            return InstallMethod.Official;
+
         var resolved = ResolveSymlink(binary);
         if (HasMatchingEntry(sys.UsrShareLicensesDir, licensePattern))
             return InstallMethod.Aur;
@@ -658,19 +716,11 @@ public static class HostDetector
         return host.FullPath(value, configDir);
     }
 
-    private static string? FindCommand(string name, IEnumerable<string> dirs)
-    {
-        foreach (var dir in dirs)
-        {
-            if (string.IsNullOrWhiteSpace(dir))
-                continue;
-            var candidate = Path.Combine(dir, name);
-            if (File.Exists(candidate))
-                return Path.GetFullPath(candidate);
-        }
+    private static string? FindCommand(string name, IEnumerable<string> dirs, HostEnvironment host) =>
+        PlatformPaths.FindCommand(name, dirs, host);
 
-        return null;
-    }
+    private static string WindowsProgramFiles(HostEnvironment host) =>
+        host.Variable("ProgramFiles") ?? @"C:\Program Files";
 
     private static string? FindDesktopEntry(IEnumerable<string> appDirs, Func<string, bool> matchFileName)
     {
@@ -722,6 +772,19 @@ public static class HostDetector
 
     private static string? FindAntigravityAppDirBinary(HostEnvironment host, SystemPaths sys)
     {
+        if (host.IsWindows)
+        {
+            string[] winDirs =
+            [
+                Path.Combine(host.LocalAppData, "Programs", "Antigravity"),
+                Path.Combine(host.LocalAppData, "Programs", "Antigravity", "bin"),
+                Path.Combine(host.LocalAppData, "Antigravity"),
+                Path.Combine(WindowsProgramFiles(host), "Antigravity"),
+                Path.Combine(WindowsProgramFiles(host), "Antigravity", "bin"),
+            ];
+            return FindCommand("antigravity", winDirs, host);
+        }
+
         List<string> dirs =
         [
             Path.Combine(sys.OptDir, "antigravity"),
@@ -784,7 +847,7 @@ public static class HostDetector
 
     private static bool HasMatchingEntry(string dir, string pattern)
     {
-        if (!Directory.Exists(dir))
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
             return false;
         return Directory.EnumerateFileSystemEntries(dir, pattern).Any();
     }
@@ -807,17 +870,23 @@ public static class HostDetector
 
     private static bool IsUnderDir(string path, string dir)
     {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(dir))
+            return false;
         var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
-        return fullPath.StartsWith(fullDir + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-            string.Equals(fullPath, fullDir, StringComparison.Ordinal);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return fullPath.StartsWith(fullDir + Path.DirectorySeparatorChar, comparison) ||
+            string.Equals(fullPath, fullDir, comparison);
     }
 
     private static bool IsUnderOrStartsWith(string path, string prefix)
     {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(prefix))
+            return false;
         var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var fullPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(prefix));
-        return fullPath.StartsWith(fullPrefix, StringComparison.Ordinal);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return fullPath.StartsWith(fullPrefix, comparison);
     }
 
     private static bool ContainsAny(string path, params string[] tokens)

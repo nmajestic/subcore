@@ -35,3 +35,15 @@ public sealed record ModLintReport(
     int WarningCount,
     IReadOnlyList<LintIssue> Issues,
     IReadOnlyDictionary<string, int> CountsByArea);
+
+public sealed record AppliedLintFix(
+    string Area,
+    string Code,
+    string File,
+    string Description);
+
+public sealed record ModLintFixReport(
+    IReadOnlyList<AppliedLintFix> AppliedFixes,
+    ModLintReport RemainingReport,
+    int InitialErrorCount,
+    int InitialWarningCount);

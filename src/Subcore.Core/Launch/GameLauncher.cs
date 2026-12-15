@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Subcore.Core.Build;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.HotReload;
@@ -15,7 +16,13 @@ namespace Subcore.Core.Launch;
 /// open when Subcore exits. The recipe is in docs/findings/v0.1.0.md, under "Test runs".
 /// </summary>
 /// <param name="warn">Gets each problem that does not stop the launch, as soon as it is found.</param>
-public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, PathResolver paths, Action<string> warn)
+/// <param name="findTool">Optional PATH lookup override for testing external tool detection (e.g. <c>xvfb-run</c> / <c>Xvfb</c>).</param>
+public sealed class GameLauncher(
+    HostEnvironment host,
+    SubcoreConfig config,
+    PathResolver paths,
+    Action<string> warn,
+    Func<string, string?>? findTool = null)
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
     private readonly RuntimeSessionStore _session = new(host);
@@ -48,10 +55,10 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         }
 
         var before = DateTimeOffset.UtcNow;
-        var (pid, socketPath) = Start(profile, game, order, run, mod, options, stop, onStarted);
+        var (pid, socketPath, usesVirtualDisplay) = Start(profile, game, order, run, mod, options, stop, onStarted);
         try
         {
-            return WaitUntilReady(profile, pid, socketPath, before, order, run, options, stop);
+            return WaitUntilReady(profile, pid, socketPath, usesVirtualDisplay, before, order, run, options, stop);
         }
         catch (Exception e)
         {
@@ -94,7 +101,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         var log = new LogReader(game.Profile.PlayerLog, new ModIndex([]));
         var crash = log.Read(flush: true).LastOrDefault(entry => entry.Category == "Crash");
         var crashReport = GameStopper.FindReport(game.Profile);
-        if (log.Pid != game.Pid)
+        if (!game.UsesVirtualDisplay && log.Pid != game.Pid)
             return; // Another launch has replaced this game.
         if (crash is not null || crashReport is not null)
             throw new LaunchException(
@@ -119,6 +126,101 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         return modsDir;
     }
 
+    /// <summary>
+    /// Resolves the command line and environment for launching RimWorld, wrapping in <c>xvfb-run</c>
+    /// when a virtual display is requested (or <see cref="LaunchOptions.HeadlessCapture"/> is enabled)
+    /// and both <c>xvfb-run</c> and <c>Xvfb</c> are available on <c>PATH</c> on Linux.
+    /// </summary>
+    public static LaunchCommandSpec ResolveLaunchCommand(
+        string executablePath,
+        LaunchOptions options,
+        Func<string, string?>? findTool = null,
+        bool? isLinux = null,
+        Action<string>? warn = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
+        ArgumentNullException.ThrowIfNull(options);
+
+        // A crash dialog would keep a game that nobody looks at open.
+        List<string> gameArgs = ["-NoCrashDialog"];
+        if (options.Map)
+            gameArgs.Add("-quicktest");
+
+        var mode = options.EffectiveWindowMode;
+        var wantsVirtual = mode == WindowMode.Virtual || (mode == WindowMode.Hidden && options.HeadlessCapture);
+        if (wantsVirtual)
+        {
+            var linux = isLinux ?? OperatingSystem.IsLinux();
+            if (linux)
+            {
+                var locator = findTool ?? ToolRunner.Find;
+                var xvfbRunPath = locator("xvfb-run");
+                var xvfbPath = locator("Xvfb");
+                if (!string.IsNullOrWhiteSpace(xvfbRunPath) && !string.IsNullOrWhiteSpace(xvfbPath))
+                {
+                    var screenSpec = string.IsNullOrWhiteSpace(options.VirtualScreenSpec)
+                        ? "1280x720x24"
+                        : options.VirtualScreenSpec.Trim();
+                    List<string> wrappedArgs =
+                    [
+                        "--auto-servernum",
+                        "--server-args",
+                        $"-screen 0 {screenSpec}",
+                        executablePath,
+                        .. gameArgs,
+                    ];
+
+                    // Clear WAYLAND_DISPLAY so Waylith/SDL uses the virtual X11 DISPLAY created by xvfb-run.
+                    var env = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["WAYLAND_DISPLAY"] = string.Empty,
+                    };
+
+                    return new LaunchCommandSpec(xvfbRunPath, wrappedArgs, env, UsesVirtualDisplay: true);
+                }
+
+                var missing = (string.IsNullOrWhiteSpace(xvfbRunPath), string.IsNullOrWhiteSpace(xvfbPath)) switch
+                {
+                    (true, true) => "'xvfb-run' and 'Xvfb'",
+                    (true, false) => "'xvfb-run'",
+                    _ => "'Xvfb'",
+                };
+                var requestLabel = mode == WindowMode.Virtual
+                    ? "Virtual display requested (--window virtual)"
+                    : "Headless capture requested";
+                warn?.Invoke(
+                    $"{requestLabel}, but {missing} was not found on PATH; falling back to -NoWindow (offscreen capture fallback).");
+            }
+            else
+            {
+                warn?.Invoke("Virtual Xvfb display is only supported on Linux; falling back to -NoWindow.");
+            }
+
+            gameArgs.Add("-NoWindow");
+            return new LaunchCommandSpec(executablePath, gameArgs, new Dictionary<string, string>(StringComparer.Ordinal), UsesVirtualDisplay: false);
+        }
+
+        if (mode == WindowMode.Hidden)
+            gameArgs.Add("-NoWindow");
+
+        return new LaunchCommandSpec(executablePath, gameArgs, new Dictionary<string, string>(StringComparer.Ordinal), UsesVirtualDisplay: false);
+    }
+
+    private Func<string, string?> ResolveToolLocator()
+    {
+        if (findTool is not null)
+            return findTool;
+
+        var hostPath = host.Variable("PATH");
+        if (string.IsNullOrEmpty(hostPath))
+            return ToolRunner.Find;
+
+        return tool => hostPath
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(dir => Path.Combine(dir, tool))
+            .FirstOrDefault(File.Exists);
+    }
+
     private ResolvedOrder Resolve(ModRepo mod, string gameDir, IReadOnlyList<string> extraMods, bool strict)
     {
         LinkMod.Install(GameModsDir(paths));
@@ -133,7 +235,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         return order;
     }
 
-    private (int Pid, string SocketPath) Start(
+    private (int Pid, string SocketPath, bool UsesVirtualDisplay) Start(
         TestProfile profile, GameInstall game, ResolvedOrder order, TestRun run, ModRepo mod, LaunchOptions options,
         CancellationToken stop, Action<int>? onStarted)
     {
@@ -147,28 +249,28 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
         run.Save(profile);
         ThrowIfInterrupted(stop);
 
-        // A crash dialog would keep a game that nobody looks at open.
-        List<string> args = ["-NoCrashDialog"];
-        if (options.Map)
-            args.Add("-quicktest");
-        if (!options.ShowWindow)
-            args.Add("-NoWindow");
+        var command = ResolveLaunchCommand(
+            GameInstall.ExecutablePath(game.Dir, host),
+            options,
+            ResolveToolLocator(),
+            warn: warn);
 
         var socketPath = LinkSocketPaths.CreateSocketPath(host, profile.Name);
+        var env = new Dictionary<string, string>(command.Environment, StringComparer.Ordinal)
+        {
+            [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled,
+            [LinkMarkers.SocketEnvironmentVariable] = socketPath,
+        };
+
         try
         {
-            var pid = held.Start(Path.Combine(game.Dir, "RimWorld"), args, game.Dir,
-                new Dictionary<string, string>
-                {
-                    [LinkMarkers.EnvironmentVariable] = LinkMarkers.Enabled,
-                    [LinkMarkers.SocketEnvironmentVariable] = socketPath,
-                });
+            var pid = held.Start(command.FileName, command.Arguments, game.Dir, env);
             _session.RecordGameStarted(profile, pid, mod.PackageId, mod.Root, socketPath);
             var deployedModDir = Path.Combine(paths.ModsDir().Path, mod.FolderName);
             CSharpHotReloadCoordinator.TryCaptureSessionBaselines(host, mod, profile.Name, pid, socketPath, deployedModDir);
             SmartSyncService.TrySaveSyncMarker(host, mod, profile.Name, pid, socketPath);
             onStarted?.Invoke(pid);
-            return (pid, socketPath);
+            return (pid, socketPath, command.UsesVirtualDisplay);
         }
         catch (SubcoreException e)
         {
@@ -178,11 +280,12 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
     }
 
     private LaunchedGame WaitUntilReady(
-        TestProfile profile, int pid, string socketPath, DateTimeOffset before, ResolvedOrder order, TestRun run, LaunchOptions options,
+        TestProfile profile, int pid, string socketPath, bool usesVirtualDisplay, DateTimeOffset before, ResolvedOrder order, TestRun run, LaunchOptions options,
         CancellationToken stop)
     {
-        var window = options.ShowWindow && GameWindow.CanShow ? new GameWindow(pid) : null;
-        if (options.ShowWindow && window is null)
+        var showDesktopWindow = options.EffectiveWindowMode == WindowMode.Visible;
+        var window = showDesktopWindow && GameWindow.CanShow ? new GameWindow(pid) : null;
+        if (showDesktopWindow && window is null)
             warn("Keep the game's window visible until it is ready, because the game stands still while it is hidden. Subcore can only do that for you on niri.");
 
         var log = new LogReader(profile.PlayerLog, new ModIndex(run.Mods));
@@ -211,7 +314,9 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
 
                 // Until the game has started its own log, this is the one of an earlier run, which can even
                 // have the same process id. When that is replaced, the reader still hands out its last entry.
-                if (log.Pid == pid && log.Started >= before)
+                var logMatchesRun = log.Pid is { } logPid
+                    && (logPid == pid || (usesVirtualDisplay && GameProcesses.IsInProcessGroup(logPid, pid)));
+                if (logMatchesRun && log.Started >= before)
                     entries.Where(entry => entry.Time >= log.Started).ToList().ForEach(progress.Add);
 
                 if (linkClient is null && connectTask is null && File.Exists(socketPath))
@@ -246,7 +351,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
                 if (!running)
                     throw new SubcoreException("The game closed before it was ready.");
                 if (progress.ReadyAt is { } ready)
-                    return new LaunchedGame(profile, pid, Math.Round((ready - log.Started!.Value).TotalSeconds, 1), progress.ActiveMods, socketPath);
+                    return new LaunchedGame(profile, pid, Math.Round((ready - log.Started!.Value).TotalSeconds, 1), progress.ActiveMods, socketPath, usesVirtualDisplay);
 
                 if (Volatile.Read(ref linkReady) && linkClient is not null)
                 {
@@ -261,7 +366,7 @@ public sealed class GameLauncher(HostEnvironment host, SubcoreConfig config, Pat
                             ? Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds, 1)
                             : Math.Round(time.Elapsed.TotalSeconds, 1);
                         var activeMods = logActiveModsOk ? progress.ActiveMods : linkActiveMods!;
-                        return new LaunchedGame(profile, pid, loadSeconds, activeMods, socketPath);
+                        return new LaunchedGame(profile, pid, loadSeconds, activeMods, socketPath, usesVirtualDisplay);
                     }
                 }
 

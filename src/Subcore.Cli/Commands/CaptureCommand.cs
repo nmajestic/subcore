@@ -291,6 +291,7 @@ public static class CaptureCommand
             {
                 result.Kind,
                 result.Summary,
+                result.CaptureMode,
                 Images = result.Images.Select(img => new
                 {
                     img.Path,

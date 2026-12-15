@@ -12,14 +12,46 @@ public static class SteamLocator
 
     private const string Help = "Pass --game-dir, set SUBCORE_GAME_DIR, or set game_dir in the config file.";
 
+    public static IReadOnlyList<string> SteamRootCandidates(HostEnvironment host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        if (!host.IsWindows)
+        {
+            return
+            [
+                Path.Combine(host.Home, ".local", "share", "Steam"),
+                Path.Combine(host.Home, ".steam", "steam"),
+                Path.Combine(host.Home, ".steam", "root"),
+            ];
+        }
+
+        var pf86 = host.Variable("ProgramFiles(x86)");
+        var pf = host.Variable("ProgramFiles");
+        List<string> candidates =
+        [
+            pf86 is not null ? Path.Combine(pf86, "Steam") : @"C:\Program Files (x86)\Steam",
+            pf is not null ? Path.Combine(pf, "Steam") : @"C:\Program Files\Steam",
+        ];
+
+        return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Parses a <c>libraryfolders.vdf</c> payload and returns every library path that lists RimWorld.</summary>
+    public static IReadOnlyList<string> ParseLibrariesWithRimWorld(string vdfText) =>
+        (KeyValues.Parse(vdfText).Block("libraryfolders")?.Blocks ?? [])
+            .Where(library => library.Block("apps")?.Value(RimWorldAppId) is not null)
+            .Select(library => library.Value("path"))
+            .OfType<string>()
+            .ToList();
+
     public static string FindGame(HostEnvironment host)
     {
-        string[] candidates = [".local/share/Steam", ".steam/steam", ".steam/root"];
-        var roots = candidates
-            .Select(path => Path.Combine(host.Home, path))
+        var comparer = host.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var roots = SteamRootCandidates(host)
             .Where(Directory.Exists)
             .Select(RealPath)
-            .Distinct()
+            .Distinct(comparer)
             .ToList();
 
         // Steam can leave a stale entry behind when a library moves, so an entry only counts
@@ -33,11 +65,17 @@ public static class SteamLocator
 
         if (manifest is null)
         {
-            var flatpak = Path.Combine(host.Home, ".var/app/com.valvesoftware.Steam/.local/share/Steam");
-            if (Directory.Exists(flatpak))
-                throw new SubcoreException($"RimWorld not found in a native Steam install. Flatpak Steam is not supported. {Help}");
+            if (!host.IsWindows)
+            {
+                var flatpak = Path.Combine(host.Home, ".var/app/com.valvesoftware.Steam/.local/share/Steam");
+                if (Directory.Exists(flatpak))
+                    throw new SubcoreException($"RimWorld not found in a native Steam install. Flatpak Steam is not supported. {Help}");
+            }
+
             throw new SubcoreException(roots.Count == 0
-                ? $"RimWorld not found: no Steam install under {host.Home}. {Help}"
+                ? host.IsWindows
+                    ? $"RimWorld not found: no Steam install under {string.Join(" or ", SteamRootCandidates(host))}. {Help}"
+                    : $"RimWorld not found: no Steam install under {host.Home}. {Help}"
                 : $"RimWorld not found in any Steam library (looked in {string.Join(", ", roots)}). {Help}");
         }
 
@@ -51,12 +89,14 @@ public static class SteamLocator
     /// <summary>Steam's app manifest for a game folder, or null when the game is not in a Steam library.</summary>
     public static KeyValues? ManifestFor(string gameDir)
     {
-        var path = ManifestPath(LibraryOf(gameDir));
+        var trimmed = Path.TrimEndingDirectorySeparator(gameDir);
+        var path = ManifestPath(LibraryOf(trimmed));
         if (!File.Exists(path))
             return null;
 
         var app = Read(path).Block("AppState");
-        return app?.Value("installdir") == Path.GetFileName(gameDir) ? app : null;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(app?.Value("installdir"), Path.GetFileName(trimmed), comparison) ? app : null;
     }
 
     /// <summary>

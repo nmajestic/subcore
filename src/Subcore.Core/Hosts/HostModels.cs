@@ -69,8 +69,21 @@ public sealed record SystemPaths(
 {
     public static SystemPaths For(HostEnvironment host)
     {
-        var pathEnv = host.Variable("PATH") ?? string.Empty;
-        var pathDirs = pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var pathDirs = PlatformPaths.SplitPathList(host.Variable("PATH"), host.IsWindows);
+        if (host.IsWindows)
+        {
+            return new SystemPaths(
+                pathDirs,
+                ApplicationDirs: [],
+                OptDir: string.Empty,
+                UsrBinDir: string.Empty,
+                UsrLocalBinDir: string.Empty,
+                UsrLibDir: string.Empty,
+                UsrShareDocDir: string.Empty,
+                UsrShareLicensesDir: string.Empty,
+                EtcDir: string.Empty);
+        }
+
         string[] appDirs =
         [
             "/usr/share/applications",

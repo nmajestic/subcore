@@ -31,22 +31,33 @@ public static class McpServerLocator
 
         foreach (var dir in sys.PathDirs)
         {
-            var candidate = Path.Combine(dir, "subcore-mcp");
-            if (IsExecutableFile(candidate))
-                return new McpServerCommand(Path.GetFullPath(candidate), []);
+            var candidate = PlatformPaths.FindCommand("subcore-mcp", [dir], host, path => IsExecutableFile(path, host));
+            if (candidate is not null)
+                return new McpServerCommand(candidate, []);
         }
 
         throw new SubcoreException(
-            "Could not find the Subcore MCP server (subcore-mcp). Build src/Subcore.Mcp, place subcore-mcp next to subcore or on PATH, or set mcp_command in ~/.config/subcore/config.json.");
+            $"Could not find the Subcore MCP server (subcore-mcp). Build src/Subcore.Mcp, place {PlatformPaths.ExecutableName("subcore-mcp", host.IsWindows)} next to subcore or on PATH, or set mcp_command in {SubcoreConfig.FilePath(host)}.");
     }
 
     private static bool TryFromDirectory(string dir, HostEnvironment host, SystemPaths sys, out McpServerCommand command)
     {
-        var exe = Path.Combine(dir, "subcore-mcp");
-        if (IsExecutableFile(exe))
+        var exeName = PlatformPaths.ExecutableName("subcore-mcp", host.IsWindows);
+        var exe = Path.Combine(dir, exeName);
+        if (IsExecutableFile(exe, host))
         {
             command = new McpServerCommand(Path.GetFullPath(exe), []);
             return true;
+        }
+
+        if (host.IsWindows)
+        {
+            var bareExe = Path.Combine(dir, "subcore-mcp");
+            if (IsExecutableFile(bareExe, host))
+            {
+                command = new McpServerCommand(Path.GetFullPath(bareExe), []);
+                return true;
+            }
         }
 
         var dll = Path.Combine(dir, "subcore-mcp.dll");
@@ -106,25 +117,29 @@ public static class McpServerLocator
 
     private static string ResolveDotnet(HostEnvironment host, SystemPaths sys)
     {
-        IEnumerable<string> searchDirs =
-        [
-            .. sys.PathDirs,
-            sys.UsrBinDir,
-            sys.UsrLocalBinDir,
-            Path.Combine(host.Home, ".dotnet"),
-        ];
-
-        foreach (var dir in searchDirs)
+        List<string> searchDirs = [.. sys.PathDirs];
+        if (host.IsWindows)
         {
-            if (string.IsNullOrWhiteSpace(dir))
-                continue;
-            var candidate = Path.Combine(dir, "dotnet");
-            if (IsExecutableFile(candidate))
-                return Path.GetFullPath(candidate);
+            if (host.Variable("ProgramFiles") is { } pf)
+                searchDirs.Add(Path.Combine(pf, "dotnet"));
+            else
+                searchDirs.Add(@"C:\Program Files\dotnet");
+        }
+        else
+        {
+            searchDirs.Add(sys.UsrBinDir);
+            searchDirs.Add(sys.UsrLocalBinDir);
         }
 
+        searchDirs.Add(Path.Combine(host.Home, ".dotnet"));
+
+        var found = PlatformPaths.FindCommand("dotnet", searchDirs, host, path => IsExecutableFile(path, host));
+        if (found is not null)
+            return found;
+
         if (Environment.ProcessPath is { } proc &&
-            string.Equals(Path.GetFileName(proc), "dotnet", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(Path.GetFileName(proc), "dotnet", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(Path.GetFileName(proc), "dotnet.exe", StringComparison.OrdinalIgnoreCase)) &&
             File.Exists(proc))
         {
             return Path.GetFullPath(proc);
@@ -133,11 +148,11 @@ public static class McpServerLocator
         throw new SubcoreException("Could not find the 'dotnet' executable on PATH to run subcore-mcp.dll.");
     }
 
-    private static bool IsExecutableFile(string path)
+    private static bool IsExecutableFile(string path, HostEnvironment host)
     {
         if (!File.Exists(path))
             return false;
-        if (OperatingSystem.IsWindows())
+        if (host.IsWindows || OperatingSystem.IsWindows())
             return true;
 
         try

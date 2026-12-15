@@ -15,12 +15,13 @@ public sealed class LinkReadTool(HostEnvironment host)
     {
         "ping", "status", "overview", "pawns", "things", "def",
         "storyteller", "messages", "perf", "patches", "capabilities",
+        "inspect", "eval", "trace", "ui_tree",
     };
 
     [McpServerTool(Name = "subcore_link_read", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Live RimWorld state, TPS, or Harmony patches.")]
+    [Description("Live RimWorld state, inspect/eval/trace, ui_tree, TPS, or patches.")]
     public async Task<string> LinkRead(
-        [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities")] string action,
+        [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities|inspect|eval|trace|ui_tree")] string action,
         string? profile = null,
         string? socket = null,
         string? filter = null,
@@ -31,6 +32,10 @@ public sealed class LinkReadTool(HostEnvironment host)
         string? mod = null,
         int? limit = null,
         int? ticks = null,
+        bool? profile_methods = null,
+        int? depth = null,
+        int? max_bytes = null,
+        int? timeout_ms = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -38,18 +43,23 @@ public sealed class LinkReadTool(HostEnvironment host)
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "link_read" : normalized,
-                $"Unknown action '{action}'. Expected: ping, status, overview, pawns, things, def, storyteller, messages, perf, patches, capabilities.",
+                $"Unknown action '{action}'. Expected: ping, status, overview, pawns, things, def, storyteller, messages, perf, patches, capabilities, inspect, eval, trace, ui_tree.",
                 "live");
         }
 
         try
         {
-            var (method, rpcParams, error) = BuildRequest(normalized, filter, def, def_type, field, id, mod, limit, ticks);
+            var (method, rpcParams, error) = BuildRequest(
+                normalized, filter, def, def_type, field, id, mod, limit, ticks, profile_methods, depth, max_bytes, timeout_ms);
             if (error is not null)
                 return McpErrors.Fail(normalized, error, "live");
 
-            await using var client = await ConnectAsync(host, profile, socket, ct: cancellationToken);
-            var result = await client.CallAsync(method!, rpcParams, ct: cancellationToken);
+            TimeSpan? rpcTimeout = normalized == "trace"
+                ? TimeSpan.FromMilliseconds(Math.Clamp(timeout_ms ?? LiveTraceEngine.DefaultTimeoutMs, 100, LiveTraceEngine.HardMaxTimeoutMs) + 5000)
+                : null;
+
+            await using var client = await ConnectAsync(host, profile, socket, timeout: rpcTimeout, ct: cancellationToken);
+            var result = await client.CallAsync(method!, rpcParams, timeout: rpcTimeout, ct: cancellationToken);
             return McpJson.Serialize(new
             {
                 Ok = true,
@@ -89,7 +99,11 @@ public sealed class LinkReadTool(HostEnvironment host)
         string? id,
         string? mod,
         int? limit,
-        int? ticks)
+        int? ticks,
+        bool? profileMethods,
+        int? depth,
+        int? maxBytes,
+        int? timeoutMs)
     {
         switch (action)
         {
@@ -147,10 +161,17 @@ public sealed class LinkReadTool(HostEnvironment host)
                     return (LinkMethods.StateMessages, p.Count > 0 ? p : null, null);
                 }
             case "perf":
-                return (LinkMethods.StatePerf, new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
-                    ["sample_ticks"] = ticks ?? 60,
-                }, null);
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["sample_ticks"] = ticks ?? 60,
+                    };
+                    if (profileMethods == true)
+                        p["profile_methods"] = true;
+                    if (limit.HasValue)
+                        p["top"] = MethodProfileAggregator.ClampTopN(limit.Value);
+                    return (LinkMethods.StatePerf, p, null);
+                }
             case "patches":
                 {
                     var p = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -159,6 +180,63 @@ public sealed class LinkReadTool(HostEnvironment host)
                     if (limit.HasValue)
                         p["limit"] = limit.Value;
                     return (LinkMethods.HarmonyPatches, p.Count > 0 ? p : null, null);
+                }
+            case "inspect":
+                {
+                    var path = !string.IsNullOrWhiteSpace(field) ? field.Trim() : filter?.Trim();
+                    if (string.IsNullOrWhiteSpace(path))
+                        return (null, null, "field (or filter) path is required for action 'inspect'.");
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["path"] = path,
+                    };
+                    if (depth.HasValue)
+                        p["max_depth"] = depth.Value;
+                    if (limit.HasValue)
+                        p["max_items"] = limit.Value;
+                    if (maxBytes.HasValue)
+                        p["max_bytes"] = maxBytes.Value;
+                    return (LinkMethods.StateInspect, p, null);
+                }
+            case "eval":
+                {
+                    var expr = !string.IsNullOrWhiteSpace(field) ? field.Trim() : filter?.Trim();
+                    if (string.IsNullOrWhiteSpace(expr))
+                        return (null, null, "field (or filter) expr is required for action 'eval'.");
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["expr"] = expr,
+                    };
+                    if (maxBytes.HasValue)
+                        p["max_bytes"] = maxBytes.Value;
+                    if (timeoutMs.HasValue)
+                        p["timeout_ms"] = timeoutMs.Value;
+                    return (LinkMethods.StateEval, p, null);
+                }
+            case "trace":
+                {
+                    var target = !string.IsNullOrWhiteSpace(filter) ? filter.Trim() : field?.Trim();
+                    if (string.IsNullOrWhiteSpace(target))
+                        return (null, null, "filter (or field) target method is required for action 'trace'.");
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["target"] = target,
+                    };
+                    if (limit.HasValue)
+                        p["limit"] = limit.Value;
+                    if (timeoutMs.HasValue)
+                        p["timeout_ms"] = timeoutMs.Value;
+                    if (maxBytes.HasValue)
+                        p["max_bytes"] = maxBytes.Value;
+                    return (LinkMethods.StateTrace, p, null);
+                }
+            case "ui_tree":
+                {
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    AddIfNotNull(p, "window", filter);
+                    if (limit.HasValue)
+                        p["max_windows"] = limit.Value;
+                    return (LinkMethods.StateUiTree, p.Count > 0 ? p : null, null);
                 }
             default:
                 return (null, null, $"Unknown action '{action}'.");

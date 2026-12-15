@@ -52,6 +52,7 @@ public static class LinkCommand
         command.Subcommands.Add(CreateSimple("storyteller", "Inspect storyteller, difficulty, queued, and recent incidents.", LinkMethods.StateStoryteller));
         command.Subcommands.Add(CreateMessages());
         command.Subcommands.Add(CreatePerf());
+        command.Subcommands.Add(CreateUiTree());
         command.Subcommands.Add(CreateSpawn());
         command.Subcommands.Add(CreateIncident());
         command.Subcommands.Add(CreateTime());
@@ -62,6 +63,9 @@ public static class LinkCommand
         command.Subcommands.Add(CreateReloadXml());
         command.Subcommands.Add(CreateReloadCSharp());
         command.Subcommands.Add(CreateSimple("capabilities", "Query runtime C# hot-reload capabilities and loaded assemblies.", LinkMethods.ReloadCapabilities));
+        command.Subcommands.Add(CreateInspect());
+        command.Subcommands.Add(CreateEval());
+        command.Subcommands.Add(CreateTrace());
 
         return command;
     }
@@ -188,16 +192,65 @@ public static class LinkCommand
             HelpName = "n",
             DefaultValueFactory = _ => 60,
         };
-
-        var sub = new Command("perf", "Sample live TPS, tick-list counts, and memory usage.")
+        var profileMethodsOpt = new Option<bool>("--profile-methods")
         {
-            ticksOpt,
+            Description = "Profile active mod tick and Harmony patch methods during the sample window.",
+        };
+        var topOpt = new Option<int?>("--top")
+        {
+            Description = "Maximum ranked methods to return (1-25, default 10).",
+            HelpName = "n",
         };
 
-        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePerf, a => new Dictionary<string, object?>(StringComparer.Ordinal)
+        var sub = new Command("perf", "Sample live TPS, tick-list counts, memory usage, and optional per-method timings.")
         {
-            ["sample_ticks"] = a.GetValue(ticksOpt),
+            ticksOpt,
+            profileMethodsOpt,
+            topOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePerf, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["sample_ticks"] = a.GetValue(ticksOpt),
+            };
+            if (a.GetValue(profileMethodsOpt))
+                p["profile_methods"] = true;
+            if (a.GetValue(topOpt) is { } top)
+                p["top"] = MethodProfileAggregator.ClampTopN(top);
+            return p;
         }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateUiTree()
+    {
+        var windowOpt = new Option<string?>("--window")
+        {
+            Description = "Filter open windows by type name, class name, or title substring.",
+            HelpName = "name",
+        };
+        var limitOpt = new Option<int?>("--limit")
+        {
+            Description = "Maximum number of windows to return (default 20).",
+            HelpName = "n",
+        };
+
+        var sub = new Command("ui-tree", "Inspect live IMGUI windows, widget bounds, and layout warnings.")
+        {
+            windowOpt,
+            limitOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateUiTree, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+            AddIfNotNull(p, "window", a.GetValue(windowOpt));
+            AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+            return p.Count > 0 ? p : null;
+        }, ct, formatHuman: FormatUiTreeHuman));
 
         return sub;
     }
@@ -579,12 +632,99 @@ public static class LinkCommand
         }
     }
 
+    private static Command CreateInspect()
+    {
+        var pathArg = new Argument<string>("path") { Description = "Reflection path (game, map, pawn:<id>, thing:<id>, def:<name>, static:<Type>, comp:<Type>)." };
+        var depthOpt = new Option<int?>("--depth") { Description = "Maximum traversal depth (default 2, max 5).", HelpName = "n" };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum items/members per container (default 20, max 50).", HelpName = "n" };
+        var maxBytesOpt = new Option<int?>("--max-bytes") { Description = "Maximum response payload size in UTF-8 bytes (default 4096).", HelpName = "n" };
+
+        var sub = new Command("inspect", "Inspect a live C# object graph path with strict depth, item, cycle, and byte caps.")
+        {
+            pathArg,
+            depthOpt,
+            limitOpt,
+            maxBytesOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateInspect, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["path"] = a.GetValue(pathArg),
+            };
+            AddIfHasValue(p, "max_depth", a.GetValue(depthOpt));
+            AddIfHasValue(p, "max_items", a.GetValue(limitOpt));
+            AddIfHasValue(p, "max_bytes", a.GetValue(maxBytesOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateEval()
+    {
+        var exprArg = new Argument<string>("expr") { Description = "Read-only expression (member chains, Count/Where/First/Select, parameterless getters)." };
+        var maxBytesOpt = new Option<int?>("--max-bytes") { Description = "Maximum response payload size in UTF-8 bytes (default 4096).", HelpName = "n" };
+
+        var sub = new Command("eval", "Evaluate a safe read-only C# expression on the RimWorld main thread.")
+        {
+            exprArg,
+            maxBytesOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StateEval, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["expr"] = a.GetValue(exprArg),
+            };
+            AddIfHasValue(p, "max_bytes", a.GetValue(maxBytesOpt));
+            return p;
+        }, ct));
+
+        return sub;
+    }
+
+    private static Command CreateTrace()
+    {
+        var targetArg = new Argument<string>("target") { Description = "Target method to trace (Namespace.Type.Method or Namespace.Type.Method(Args))." };
+        var limitOpt = new Option<int?>("--limit") { Description = "Maximum call records to capture before auto-unpatching (default 20, max 50).", HelpName = "n" };
+        var timeoutMsOpt = new Option<int?>("--timeout-ms") { Description = "Trace capture duration cap in milliseconds before auto-unpatching (default 5000).", HelpName = "n" };
+
+        var sub = new Command("trace", "Attach a temporary auto-unpatching Harmony tracepoint to a target method.")
+        {
+            targetArg,
+            limitOpt,
+            timeoutMsOpt,
+        };
+
+        sub.SetAction((args, ct) =>
+        {
+            var timeoutMs = args.GetValue(timeoutMsOpt) ?? LiveTraceEngine.DefaultTimeoutMs;
+            var rpcTimeoutSec = Math.Max(30, (Math.Clamp(timeoutMs, 100, LiveTraceEngine.HardMaxTimeoutMs) / 1000) + 10);
+            return ExecuteAsync(args, LinkMethods.StateTrace, a =>
+            {
+                var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["target"] = a.GetValue(targetArg),
+                };
+                AddIfHasValue(p, "limit", a.GetValue(limitOpt));
+                AddIfHasValue(p, "timeout_ms", a.GetValue(timeoutMsOpt));
+                return p;
+            }, ct, defaultTimeoutSeconds: rpcTimeoutSec);
+        });
+
+        return sub;
+    }
+
     private static async Task<int> ExecuteAsync(
         ParseResult args,
         string method,
         Func<ParseResult, object?> buildParams,
         CancellationToken ct,
-        int defaultTimeoutSeconds = 30)
+        int defaultTimeoutSeconds = 30,
+        Func<JsonElement, string>? formatHuman = null)
     {
         var wantsJson = WantsJson(args);
         try
@@ -610,7 +750,10 @@ public static class LinkCommand
             }
             else
             {
-                Console.WriteLine(FormatHumanReadable(result));
+                var text = formatHuman is not null
+                    ? formatHuman(result)
+                    : FormatHumanReadable(result);
+                Console.WriteLine(text);
             }
 
             return ExitCodes.Success;
@@ -652,6 +795,14 @@ public static class LinkCommand
         }
     }
 
+    private static string FormatUiTreeHuman(JsonElement result)
+    {
+        if (UiLayoutAnalyzer.TryDeserializeReport(result) is { } report)
+            return UiLayoutAnalyzer.FormatHumanSummary(report);
+
+        return FormatHumanReadable(result);
+    }
+
     private static string FormatHumanReadable(JsonElement result)
     {
         if (result.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
@@ -667,6 +818,9 @@ public static class LinkCommand
             if (!string.IsNullOrWhiteSpace(summary))
                 return summary;
         }
+
+        if (MethodProfileFormatter.TryParseFromPerfJson(result) is { } methodProfile)
+            return FormatPerfWithMethodProfile(result, methodProfile);
 
         var sb = new StringBuilder();
         foreach (var prop in result.EnumerateObject())
@@ -691,6 +845,54 @@ public static class LinkCommand
 
         return sb.Length > 0 ? sb.ToString() : "ok";
     }
+
+    private static string FormatPerfWithMethodProfile(JsonElement result, MethodProfileResult methodProfile)
+    {
+        var sb = new StringBuilder();
+
+        var currentTps = ReadDoubleOrDefault(result, "current_tps");
+        var meanTps = ReadDoubleOrDefault(result, "mean_tps");
+        var minTps = ReadDoubleOrDefault(result, "min_tps");
+        var targetTps = ReadDoubleOrDefault(result, "target_tps");
+        var ticksSampled = ReadIntOrDefault(result, "ticks_sampled", methodProfile.TicksSampled);
+        var elapsedMs = ReadDoubleOrDefault(result, "elapsed_ms", methodProfile.SampledElapsedMs);
+        var timeSpeed = result.TryGetProperty("time_speed", out var speedProp) && speedProp.ValueKind == JsonValueKind.String
+            ? speedProp.GetString()
+            : null;
+
+        sb.Append(CultureInfo.InvariantCulture,
+            $"TPS: current={currentTps:F1} mean={meanTps:F1} min={minTps:F1} target={targetTps:F1} ({ticksSampled} ticks in {elapsedMs:F1} ms");
+        if (!string.IsNullOrWhiteSpace(timeSpeed))
+            sb.Append(", speed=").Append(timeSpeed);
+        sb.Append(')');
+
+        if (result.TryGetProperty("memory", out var memProp) && memProp.ValueKind == JsonValueKind.Object)
+        {
+            var managedMb = ReadDoubleOrDefault(memProp, "managed_mb");
+            var workingSetMb = ReadDoubleOrDefault(memProp, "working_set_mb");
+            var gen0 = ReadIntOrDefault(memProp, "gc_gen0");
+            var gen1 = ReadIntOrDefault(memProp, "gc_gen1");
+            var gen2 = ReadIntOrDefault(memProp, "gc_gen2");
+            sb.AppendLine();
+            sb.Append(CultureInfo.InvariantCulture,
+                $"Memory: managed={managedMb:F1} MB, working_set={workingSetMb:F1} MB, GC={gen0}/{gen1}/{gen2}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine();
+        sb.Append(MethodProfileFormatter.FormatCompactTable(methodProfile));
+        return sb.ToString();
+    }
+
+    private static double ReadDoubleOrDefault(JsonElement obj, string name, double fallback = 0) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var v)
+            ? v
+            : fallback;
+
+    private static int ReadIntOrDefault(JsonElement obj, string name, int fallback = 0) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var v)
+            ? v
+            : fallback;
 
     private static void AddIfNotNull(Dictionary<string, object?> dict, string key, string? value)
     {

@@ -12,6 +12,7 @@ using Subcore.Link;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class DeployWatchHotReloadTests
 {
     private string _temp = null!;

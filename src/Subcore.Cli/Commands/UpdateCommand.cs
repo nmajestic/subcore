@@ -17,7 +17,7 @@ internal static class UpdateCommand
 
     private static readonly Option<string?> FromTarballOption = new("--from-tarball")
     {
-        Description = "Apply update from a local .tar.gz tarball.",
+        Description = "Apply update from a local .tar.gz or .zip release archive.",
         HelpName = "path",
     };
 
@@ -142,19 +142,20 @@ internal static class UpdateCommand
             using HttpClient http = new();
             http.DefaultRequestHeaders.UserAgent.ParseAdd("subcore");
 
+            string assetName = ReleaseUpdater.CurrentAssetName();
             string checksumsText = await http.GetStringAsync(latest.Release.ChecksumsUrl, ct);
-            string? expectedSha = ReleaseUpdater.ParseChecksumForAsset(checksumsText, ReleaseUpdater.LinuxTarballAssetName);
+            string? expectedSha = ReleaseUpdater.ParseChecksumForAsset(checksumsText, assetName);
             if (string.IsNullOrEmpty(expectedSha))
             {
                 return reporter.Error(
-                    $"Checksum for '{ReleaseUpdater.LinuxTarballAssetName}' not found in '{ReleaseUpdater.ChecksumsAssetName}'.");
+                    $"Checksum for '{assetName}' not found in '{ReleaseUpdater.ChecksumsAssetName}'.");
             }
 
-            string tarballTempPath = Path.Combine(tempDir, ReleaseUpdater.LinuxTarballAssetName);
-            await DownloadFileAsync(http, latest.Release.TarballUrl, tarballTempPath, ct);
+            string archiveTempPath = Path.Combine(tempDir, assetName);
+            await DownloadFileAsync(http, latest.Release.TarballUrl, archiveTempPath, ct);
 
             var apply = await ReleaseUpdater.ApplyFromTarballAsync(
-                tarballTempPath,
+                archiveTempPath,
                 expectedSha,
                 installDir,
                 binDir,
@@ -192,11 +193,11 @@ internal static class UpdateCommand
         if (!string.IsNullOrWhiteSpace(installDirOverride))
         {
             string full = Path.GetFullPath(installDirOverride);
-            return (full, Path.Combine(full, "bin"));
+            return host.IsWindows ? (full, full) : (full, Path.Combine(full, "bin"));
         }
 
         string installDir = ResolveInstallDir(host);
-        string binDir = Path.Combine(host.Home, ".local", "bin");
+        string binDir = host.IsWindows ? installDir : Path.Combine(host.Home, ".local", "bin");
         return (installDir, binDir);
     }
 
@@ -225,15 +226,20 @@ internal static class UpdateCommand
                 string normalized = Path.TrimEndingDirectorySeparator(fullProcessDir).Replace('\\', '/');
                 bool isDevBuildOutput = normalized.Contains("/bin/Debug/", StringComparison.OrdinalIgnoreCase)
                     || normalized.Contains("/bin/Release/", StringComparison.OrdinalIgnoreCase);
-                bool hasMcpSibling = File.Exists(Path.Combine(fullProcessDir, "subcore-mcp"));
+                string mcpBinaryName = PlatformPaths.ExecutableName("subcore-mcp", host.IsWindows);
+                bool hasMcpSibling = File.Exists(Path.Combine(fullProcessDir, mcpBinaryName));
                 bool isKnownInstallLayout = normalized.EndsWith("/.local/share/subcore", StringComparison.Ordinal)
                     || normalized.EndsWith("/.local/lib/subcore", StringComparison.Ordinal)
+                    || (host.IsWindows && normalized.EndsWith("/subcore/bin", StringComparison.OrdinalIgnoreCase))
                     || Directory.Exists(Path.Combine(fullProcessDir, "link"));
 
                 if (!isDevBuildOutput && hasMcpSibling && isKnownInstallLayout)
                     return fullProcessDir;
             }
         }
+
+        if (host.IsWindows)
+            return Path.Combine(host.LocalAppData, "subcore", "bin");
 
         string dataHome = host.Variable("XDG_DATA_HOME") is { } dir && Path.IsPathRooted(dir)
             ? dir
