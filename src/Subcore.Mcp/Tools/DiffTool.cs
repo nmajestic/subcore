@@ -28,7 +28,7 @@ public sealed class DiffTool(
 
     [McpServerTool(Name = "subcore_diff", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Diff two indexed RimWorld builds.")]
-    public string Diff(
+    public async Task<string> Diff(
         [Description("builds|code|defs|impact")] string action,
         string? from_build = null,
         string? to_build = null,
@@ -39,6 +39,7 @@ public sealed class DiffTool(
         string? def_type = null,
         bool include_source = false,
         int limit = 50,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -64,6 +65,22 @@ public sealed class DiffTool(
                 }, CompactJson);
             }
 
+            SubcoreConfig? impactConfig = null;
+            string? impactModRoot = null;
+            if (normalized == "impact" && !all)
+            {
+                impactConfig = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                (_, _, impactModRoot) = await ModPathResolver.ResolveTargetModAsync(
+                    host,
+                    impactConfig,
+                    new PathOverrides(),
+                    server,
+                    mod,
+                    cancellationToken).ConfigureAwait(false);
+                if (impactModRoot is null)
+                    return McpErrors.Fail("impact", $"Mod not found: {mod}", "migrate");
+            }
+
             if (!TryResolveBuildPair(manager, from_build, to_build, out var fromKey, out var toKey, out var pairError))
                 return McpErrors.Fail(normalized, pairError!, "migrate");
 
@@ -71,7 +88,7 @@ public sealed class DiffTool(
             {
                 "code" => RunCodeDiff(fromKey!, toKey!, ns, type, include_source, limit, cancellationToken),
                 "defs" => RunDefDiff(fromKey!, toKey!, def_type, limit, cancellationToken),
-                "impact" => RunImpact(fromKey!, toKey!, mod, all, cancellationToken),
+                "impact" => RunImpact(fromKey!, toKey!, all, impactConfig, impactModRoot, cancellationToken),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", "migrate"),
             };
         }
@@ -152,15 +169,16 @@ public sealed class DiffTool(
     private string RunImpact(
         string fromKey,
         string toKey,
-        string? mod,
         bool all,
+        SubcoreConfig? preloadedConfig,
+        string? resolvedModRoot,
         CancellationToken ct)
     {
         var oldCode = indexProvider.EnsureReady(fromKey, includeMods: false, ct);
         var newCode = indexProvider.EnsureReady(toKey, includeMods: false, ct);
         var oldDefs = TryEnsureDefs(fromKey, ct);
         var newDefs = TryEnsureDefs(toKey, ct);
-        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+        var config = preloadedConfig ?? SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
         var gameDir = TryGameDir(paths);
         var redirects = gameDir is not null ? AssemblyRedirects.LoadFromGameDir(gameDir) : AssemblyRedirects.Empty;
@@ -193,11 +211,7 @@ public sealed class DiffTool(
             }, CompactJson);
         }
 
-        var (_, _, modRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-        if (modRoot is null)
-            return McpErrors.Fail("impact", $"Mod not found: {mod ?? "(current directory)"}", "migrate");
-
-        var report = ModImpactAnalyzer.AnalyzeMod(modRoot, oldCode, newCode, oldDefs, newDefs, redirects, gameDir);
+        var report = ModImpactAnalyzer.AnalyzeMod(resolvedModRoot!, oldCode, newCode, oldDefs, newDefs, redirects, gameDir);
         return JsonSerializer.Serialize(new
         {
             report.Ok,

@@ -23,6 +23,7 @@ public sealed class ScenarioTool(HostEnvironment host)
         string[]? seeds = null,
         int? repeat = null,
         bool headless = true,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -65,7 +66,7 @@ public sealed class ScenarioTool(HostEnvironment host)
 
             ModRepo? modRepo = null;
             if (!string.IsNullOrWhiteSpace(mod))
-                modRepo = ModRepo.Find(host.FullPath(mod.Trim(), Environment.CurrentDirectory));
+                modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
 
             var runOptions = new ScenarioRunOptions(
                 Profile: string.IsNullOrWhiteSpace(profile) ? null : profile.Trim(),

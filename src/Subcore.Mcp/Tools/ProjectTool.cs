@@ -6,7 +6,6 @@ using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Docs;
-using Subcore.Core.Mods;
 using Subcore.Core.Publish;
 using Subcore.Core.Scaffold;
 
@@ -27,7 +26,7 @@ public sealed class ProjectTool(HostEnvironment host)
 
     [McpServerTool(Name = "subcore_project", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Scaffold, adopt, sync docs/AGENTS.md, or publish a mod.")]
-    public string Project(
+    public async Task<string> Project(
         [Description("new|adopt|docs_sync|publish|agents_sync|agents_check")] string action,
         string? mod = null,
         string? name = null,
@@ -44,7 +43,9 @@ public sealed class ProjectTool(HostEnvironment host)
         bool workspace = false,
         bool dry_run = false,
         bool all = false,
-        bool overwrite = false)
+        bool overwrite = false,
+        McpServer? server = null,
+        CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
         if (!ValidActions.Contains(normalized))
@@ -64,11 +65,11 @@ public sealed class ProjectTool(HostEnvironment host)
             return normalized switch
             {
                 "new" => RunNew(paths, name, template, author, package_id, dir, overwrite),
-                "adopt" => RunAdopt(paths, mod, dry_run),
-                "docs_sync" => RunDocsSync(config, paths, mod, site, slug, dry_run, all),
-                "publish" => RunPublish(paths, mod, bump, version, dry_run),
-                "agents_sync" => RunAgents(config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite),
-                "agents_check" => RunAgents(config, paths, normalized, mod, dir, mode, shims, workspace, dryRun: true, all, overwrite: false),
+                "adopt" => await RunAdoptAsync(server, paths, mod, dry_run, cancellationToken).ConfigureAwait(false),
+                "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run, all, cancellationToken).ConfigureAwait(false),
+                "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run, cancellationToken).ConfigureAwait(false),
+                "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite, cancellationToken).ConfigureAwait(false),
+                "agents_check" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dryRun: true, all, overwrite: false, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
         }
@@ -136,9 +137,9 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
-    private string RunAdopt(PathResolver paths, string? mod, bool dryRun)
+    private async Task<string> RunAdoptAsync(McpServer? server, PathResolver paths, string? mod, bool dryRun, CancellationToken cancellationToken)
     {
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         ProjectsBoundary.RequireInsideProjectsRoot(modRoot, paths, "adopt");
 
         var result = ModAdoptService.Adopt(new ModAdoptRequest(
@@ -165,14 +166,16 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
-    private string RunDocsSync(
+    private async Task<string> RunDocsSyncAsync(
+        McpServer? server,
         SubcoreConfig config,
         PathResolver paths,
         string? mod,
         string? site,
         string? slug,
         bool dryRun,
-        bool all)
+        bool all,
+        CancellationToken cancellationToken)
     {
         var options = new ModDocsOptions(
             CheckOnly: dryRun,
@@ -194,7 +197,7 @@ public sealed class ProjectTool(HostEnvironment host)
             }, CompactJson);
         }
 
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         ProjectsBoundary.RequireInsideProjectsRoot(modRoot, paths, "docs_sync");
 
         var result = ModDocsService.ProcessMod(modRoot, options);
@@ -215,14 +218,16 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
-    private string RunPublish(
+    private async Task<string> RunPublishAsync(
+        McpServer? server,
         PathResolver paths,
         string? mod,
         string? bump,
         string? version,
-        bool dryRun)
+        bool dryRun,
+        CancellationToken cancellationToken)
     {
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         ProjectsBoundary.RequireInsideProjectsRoot(modRoot, paths, "publish");
 
         if (!TryParseBump(bump, out var bumpKind, out var bumpErr))
@@ -253,7 +258,8 @@ public sealed class ProjectTool(HostEnvironment host)
         }, CompactJson);
     }
 
-    private string RunAgents(
+    private async Task<string> RunAgentsAsync(
+        McpServer? server,
         SubcoreConfig config,
         PathResolver paths,
         string actionName,
@@ -264,7 +270,8 @@ public sealed class ProjectTool(HostEnvironment host)
         bool workspace,
         bool dryRun,
         bool all,
-        bool overwrite)
+        bool overwrite,
+        CancellationToken cancellationToken)
     {
         if (!AgentsFileGenerator.TryParseMode(mode, out var parsedMode, out var modeErr))
             return McpErrors.Fail(actionName, modeErr!, "new");
@@ -307,7 +314,7 @@ public sealed class ProjectTool(HostEnvironment host)
         }
         else
         {
-            targetDir = ResolveModRoot(string.IsNullOrWhiteSpace(mod) ? dir : mod);
+            targetDir = await ResolveModRootAsync(server, string.IsNullOrWhiteSpace(mod) ? dir : mod, cancellationToken).ConfigureAwait(false);
             ProjectsBoundary.RequireInsideProjectsRoot(targetDir, paths, actionName);
         }
 
@@ -381,10 +388,10 @@ public sealed class ProjectTool(HostEnvironment host)
         _ => status.ToString().ToLowerInvariant(),
     };
 
-    private string ResolveModRoot(string? mod)
+    private async Task<string> ResolveModRootAsync(McpServer? server, string? mod, CancellationToken cancellationToken)
     {
-        var raw = string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod.Trim(), Environment.CurrentDirectory);
-        return ModRepo.Find(Path.GetFullPath(raw)).Root;
+        var repo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+        return repo.Root;
     }
 
     private static string? TryProjectsDir(PathResolver paths)

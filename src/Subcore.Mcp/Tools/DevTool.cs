@@ -37,6 +37,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         int timeout_seconds = 180,
         string? socket = null,
         bool no_restart = false,
+        McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
         var act = action.Trim().ToLowerInvariant();
@@ -44,15 +45,15 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         {
             return act switch
             {
-                "build" => RunSteps("build", mod, game_refs, tasks => [tasks.Build(code_style)]),
-                "test" => RunSteps("test", mod, game_refs, tasks => tasks.BuildAndTest()),
-                "format" => RunSteps("format", mod, game_refs, tasks => [tasks.Format(check_only)]),
-                "check" => RunSteps("check", mod, game_refs, tasks => tasks.Check(require_shaders)),
-                "deploy" => Deploy(mod, profile, launch, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds),
-                "launch" => Launch(mod, profile, no_map, strict, restart, show_window, timeout_seconds),
+                "build" => await RunStepsAsync("build", server, mod, game_refs, tasks => [tasks.Build(code_style)], cancellationToken).ConfigureAwait(false),
+                "test" => await RunStepsAsync("test", server, mod, game_refs, tasks => tasks.BuildAndTest(), cancellationToken).ConfigureAwait(false),
+                "format" => await RunStepsAsync("format", server, mod, game_refs, tasks => [tasks.Format(check_only)], cancellationToken).ConfigureAwait(false),
+                "check" => await RunStepsAsync("check", server, mod, game_refs, tasks => tasks.Check(require_shaders), cancellationToken).ConfigureAwait(false),
+                "deploy" => await DeployAsync(server, mod, profile, launch, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds, cancellationToken).ConfigureAwait(false),
+                "launch" => await LaunchAsync(server, mod, profile, no_map, strict, restart, show_window, timeout_seconds, cancellationToken).ConfigureAwait(false),
                 "stop" => Stop(),
-                "modlist" => Modlist(mod, profile, strict),
-                "sync" => await SyncAsync(mod, profile, socket, no_restart, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds, cancellationToken).ConfigureAwait(false),
+                "modlist" => await ModlistAsync(server, mod, profile, strict, cancellationToken).ConfigureAwait(false),
+                "sync" => await SyncAsync(server, mod, profile, socket, no_restart, no_build, no_test, takeover, game_refs, no_map, strict, show_window, timeout_seconds, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(act, $"Unknown action '{action}'. Use one of: build, test, format, check, deploy, launch, stop, modlist, sync.", "loop"),
             };
         }
@@ -62,15 +63,17 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }
     }
 
-    private string RunSteps(
+    private async Task<string> RunStepsAsync(
         string actionName,
+        McpServer? server,
         string? mod,
         bool gameRefs,
-        Func<ModTasks, IEnumerable<StepResult>> execute)
+        Func<ModTasks, IEnumerable<StepResult>> execute,
+        CancellationToken cancellationToken)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
-        var modRepo = OpenMod(mod, paths, actionName);
+        var modRepo = await OpenModAsync(server, mod, paths, actionName, cancellationToken).ConfigureAwait(false);
         var tasks = CreateTasks(modRepo, paths, gameRefs);
         var steps = CollectSteps(tasks, execute(tasks));
         var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result.Name).ToList();
@@ -87,7 +90,8 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         });
     }
 
-    private string Deploy(
+    private async Task<string> DeployAsync(
+        McpServer? server,
         string? mod,
         string? profile,
         bool launch,
@@ -98,11 +102,12 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         bool noMap,
         bool strict,
         bool showWindow,
-        int timeoutSeconds)
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
-        var modRepo = OpenMod(mod, paths, "deploy");
+        var modRepo = await OpenModAsync(server, mod, paths, "deploy", cancellationToken).ConfigureAwait(false);
         var profileName = ResolveProfile(profile);
 
         if (launch || (!noBuild && modRepo.BuildTargets().Count > 0))
@@ -145,6 +150,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     }
 
     private async Task<string> SyncAsync(
+        McpServer? server,
         string? mod,
         string? profile,
         string? socket,
@@ -161,7 +167,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
-        var modRepo = OpenMod(mod, paths, "sync");
+        var modRepo = await OpenModAsync(server, mod, paths, "sync", cancellationToken).ConfigureAwait(false);
         var profileName = ResolveProfile(profile);
         var service = new SmartSyncService(host, CSharpHotReloadCoordinator.Shared, config, paths);
         var options = new SmartSyncOptions(
@@ -201,17 +207,19 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         });
     }
 
-    private string Launch(
+    private async Task<string> LaunchAsync(
+        McpServer? server,
         string? mod,
         string? profile,
         bool noMap,
         bool strict,
         bool restart,
         bool showWindow,
-        int timeoutSeconds)
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
     {
         var profileName = ResolveProfile(profile);
-        var modRepo = OpenMod(mod);
+        var modRepo = await OpenModAsync(server, mod, cancellationToken: cancellationToken).ConfigureAwait(false);
         var op = ops.StartLaunch(modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds);
         return McpJson.Serialize(new
         {
@@ -253,12 +261,17 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         });
     }
 
-    private string Modlist(string? mod, string? profile, bool strict)
+    private async Task<string> ModlistAsync(
+        McpServer? server,
+        string? mod,
+        string? profile,
+        bool strict,
+        CancellationToken cancellationToken)
     {
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
         var profileName = ResolveProfile(profile);
-        var modRepo = OpenMod(mod);
+        var modRepo = await OpenModAsync(server, mod, cancellationToken: cancellationToken).ConfigureAwait(false);
         var extraMods = config.Profile(profileName).Mods;
         var game = GameInstall.Read(paths.GameDir().Path);
         LinkMod.Install(GameLauncher.GameModsDir(paths));
@@ -287,9 +300,14 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         });
     }
 
-    private ModRepo OpenMod(string? mod, PathResolver? paths = null, string? boundaryOperation = null)
+    private async Task<ModRepo> OpenModAsync(
+        McpServer? server,
+        string? mod,
+        PathResolver? paths = null,
+        string? boundaryOperation = null,
+        CancellationToken cancellationToken = default)
     {
-        var modRepo = ModRepo.Find(Path.GetFullPath(string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod, Environment.CurrentDirectory)));
+        var modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
         if (paths is not null && boundaryOperation is not null)
             ProjectsBoundary.RequireInsideProjectsRoot(modRepo.Root, paths, boundaryOperation);
         return modRepo;

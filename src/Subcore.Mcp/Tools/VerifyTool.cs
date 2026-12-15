@@ -8,7 +8,6 @@ using Subcore.Core.Defs;
 using Subcore.Core.Docs;
 using Subcore.Core.Index;
 using Subcore.Core.Lint;
-using Subcore.Core.Mods;
 
 namespace Subcore.Mcp.Tools;
 
@@ -28,7 +27,7 @@ public sealed class VerifyTool(
 
     [McpServerTool(Name = "subcore_verify", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Verify preflight, XML patches, lint, compat, or docs.")]
-    public string Verify(
+    public async Task<string> Verify(
         [Description("preflight|patch_test|lint|compat|docs_check")] string action,
         string? mod = null,
         string? patch_file = null,
@@ -38,7 +37,9 @@ public sealed class VerifyTool(
         string? skip = null,
         string? site = null,
         string? slug = null,
-        bool strict = false)
+        bool strict = false,
+        McpServer? server = null,
+        CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
         if (normalized is "patch")
@@ -64,11 +65,11 @@ public sealed class VerifyTool(
             var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
             return normalized switch
             {
-                "preflight" => RunPreflight(config, mod, include_mods, include_conflicts, strict),
-                "patch_test" => RunPatchTest(config, mod, patch_file, include_mods),
-                "lint" => RunLint(config, mod, include_mods, only, skip, strict),
-                "compat" => RunCompat(config, mod, include_mods, include_conflicts, only, strict),
-                "docs_check" => RunDocsCheck(mod, site, slug, strict),
+                "preflight" => await RunPreflightAsync(server, config, mod, include_mods, include_conflicts, strict, cancellationToken).ConfigureAwait(false),
+                "patch_test" => await RunPatchTestAsync(server, config, mod, patch_file, include_mods, cancellationToken).ConfigureAwait(false),
+                "lint" => await RunLintAsync(server, config, mod, include_mods, only, skip, strict, cancellationToken).ConfigureAwait(false),
+                "compat" => await RunCompatAsync(server, config, mod, include_mods, include_conflicts, only, strict, cancellationToken).ConfigureAwait(false),
+                "docs_check" => await RunDocsCheckAsync(server, mod, site, slug, strict, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
         }
@@ -78,22 +79,31 @@ public sealed class VerifyTool(
         }
     }
 
-    private string RunPreflight(
+    private async Task<string> RunPreflightAsync(
+        McpServer? server,
         SubcoreConfig config,
         string? mod,
         bool includeMods,
         bool includeConflicts,
-        bool strict)
+        bool strict,
+        CancellationToken cancellationToken)
     {
         string modRoot;
-        try
+        if (ModPathResolver.IsDefaultCurrentDirectory(mod))
         {
-            var (_, _, resolvedRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
-            modRoot = resolvedRoot ?? ResolveModRoot(mod);
+            modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         }
-        catch (SubcoreException)
+        else
         {
-            modRoot = ResolveModRoot(mod);
+            try
+            {
+                var (_, _, resolvedRoot) = DefQueryService.ResolveTargetMod(host, config, new PathOverrides(), mod);
+                modRoot = resolvedRoot ?? await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SubcoreException)
+            {
+                modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         var gameDir = TryGameDir(config);
@@ -152,13 +162,35 @@ public sealed class VerifyTool(
         }, CompactJson);
     }
 
-    private string RunPatchTest(SubcoreConfig config, string? mod, string? patchFile, bool includeMods)
+    private async Task<string> RunPatchTestAsync(
+        McpServer? server,
+        SubcoreConfig config,
+        string? mod,
+        string? patchFile,
+        bool includeMods,
+        CancellationToken cancellationToken)
     {
-        var (targetPkg, targetName, targetRoot) = DefQueryService.ResolveTargetMod(
-            host,
-            config,
-            new PathOverrides(),
-            mod);
+        string? targetPkg;
+        string? targetName;
+        string? targetRoot;
+
+        if (!string.IsNullOrWhiteSpace(patchFile) && ModPathResolver.IsDefaultCurrentDirectory(mod))
+        {
+            var resolved = await ModPathResolver.TryResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+            targetPkg = resolved?.PackageId;
+            targetName = resolved?.Name;
+            targetRoot = resolved?.Root;
+        }
+        else
+        {
+            (targetPkg, targetName, targetRoot) = await ModPathResolver.ResolveTargetModAsync(
+                host,
+                config,
+                new PathOverrides(),
+                server,
+                mod,
+                cancellationToken).ConfigureAwait(false);
+        }
 
         IReadOnlyList<string>? extraPaths = targetRoot is not null ? [targetRoot] : null;
         var defHandle = defProvider.EnsureReady(includeMods: includeMods, extraModPaths: extraPaths);
@@ -208,15 +240,17 @@ public sealed class VerifyTool(
         }, CompactJson);
     }
 
-    private string RunLint(
+    private async Task<string> RunLintAsync(
+        McpServer? server,
         SubcoreConfig config,
         string? mod,
         bool includeMods,
         string? only,
         string? skip,
-        bool strict)
+        bool strict,
+        CancellationToken cancellationToken)
     {
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         var gameDir = TryGameDir(config);
         var report = ModLinter.Lint(modRoot, new ModLintOptions(
             GameDir: gameDir,
@@ -253,15 +287,17 @@ public sealed class VerifyTool(
         }, CompactJson);
     }
 
-    private string RunCompat(
+    private async Task<string> RunCompatAsync(
+        McpServer? server,
         SubcoreConfig config,
         string? mod,
         bool includeMods,
         bool includeConflicts,
         string? profilesCsv,
-        bool strict)
+        bool strict,
+        CancellationToken cancellationToken)
     {
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         var profiles = ParseCsvSet(profilesCsv)?.ToList();
         var gameDir = TryGameDir(config);
 
@@ -313,9 +349,15 @@ public sealed class VerifyTool(
         }, CompactJson);
     }
 
-    private string RunDocsCheck(string? mod, string? site, string? slug, bool strict)
+    private async Task<string> RunDocsCheckAsync(
+        McpServer? server,
+        string? mod,
+        string? site,
+        string? slug,
+        bool strict,
+        CancellationToken cancellationToken)
     {
-        var modRoot = ResolveModRoot(mod);
+        var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         var result = ModDocsService.ProcessMod(
             modRoot,
             new ModDocsOptions(
@@ -339,10 +381,10 @@ public sealed class VerifyTool(
         }, CompactJson);
     }
 
-    private string ResolveModRoot(string? mod)
+    private async Task<string> ResolveModRootAsync(McpServer? server, string? mod, CancellationToken cancellationToken)
     {
-        var raw = string.IsNullOrWhiteSpace(mod) ? "." : host.FullPath(mod.Trim(), Environment.CurrentDirectory);
-        return ModRepo.Find(Path.GetFullPath(raw)).Root;
+        var repo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+        return repo.Root;
     }
 
     private string? TryGameDir(SubcoreConfig config)
