@@ -777,7 +777,10 @@ internal static class ConfigCommand
         var full = Path.GetFullPath(modPath);
         string modConfigPath;
         string modDir;
-        if (string.Equals(Path.GetFileName(full), ModConfig.FileName, StringComparison.OrdinalIgnoreCase))
+        var fileNameComparison = HostEnvironment.Current.IsWindows
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (string.Equals(Path.GetFileName(full), ModConfig.FileName, fileNameComparison))
         {
             modConfigPath = full;
             modDir = Path.GetDirectoryName(modConfigPath)
@@ -869,7 +872,13 @@ internal static class ConfigCommand
             if (!result.Ok)
                 throw new SubcoreException(result.Error ?? $"Failed to sync AGENTS.md in {modTarget.ModDir}.");
 
-            var statusText = result.Status.ToString().ToLowerInvariant();
+            var statusText = result.Status switch
+            {
+                AgentsCheckStatus.UpToDate => "up_to_date",
+                AgentsCheckStatus.Drifted => "drifted",
+                AgentsCheckStatus.Missing => "missing",
+                _ => "unknown",
+            };
             return new SyncResult(
                 $"sync: AGENTS.md {statusText} ({result.AgentsPath})",
                 new

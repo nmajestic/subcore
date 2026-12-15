@@ -486,7 +486,7 @@ public static class AgentsFileGenerator
 
         sb.AppendLine("5. **Specialist Subagents**: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
 
-        AppendWorkspaceModelRoutingSection(sb, globalModels);
+        AppendWorkspaceModelRoutingSection(sb, globalModels, mode);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -871,8 +871,10 @@ public static class AgentsFileGenerator
             {
                 modConfig = ConfigFile.Load<ModConfig>(subcoreJsonPath);
             }
-            catch (SubcoreException)
+            catch (SubcoreException ex)
             {
+                error = ex.Message;
+                return false;
             }
         }
 
@@ -1186,10 +1188,10 @@ public static class AgentsFileGenerator
         var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
         var modOnly = modModels?.Enabled == true && globalModels?.Enabled != true;
         var notice = modOnly
-            ? (mode == AgentsToolMode.Cli
-                ? "\nModel routing: enabled in `subcore.json` (inspect with `subcore config roles show`; `architect` is strictly read-only)."
-                : "\nModel routing: enabled in `subcore.json` (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).")
-            : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
+            ? "\nModel routing: enabled in `subcore.json` (inspect with `subcore config roles show --mod .`; `architect` is strictly read-only)."
+            : mode == AgentsToolMode.Cli
+                ? "\nModel routing: enabled via global config (inspect with `subcore config roles show`; `architect` is strictly read-only)."
+                : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
 
         if (modOverrides.Count == 0)
         {
@@ -1210,13 +1212,14 @@ public static class AgentsFileGenerator
         var formatted = modOverrides.Select(FormatRoleOverride).ToList();
         var included = new List<string>(formatted.Count);
         var usedBytes = headerBytes;
+        var overflowTarget = mode == AgentsToolMode.Cli ? "subcore config roles show --mod ." : "subcore_config";
 
         for (var i = 0; i < formatted.Count; i++)
         {
             var item = formatted[i];
             var separator = included.Count == 0 ? string.Empty : ", ";
             var remainingCount = formatted.Count - (i + 1);
-            var overflowSuffix = remainingCount > 0 ? $" (+{remainingCount} more; see subcore_config)" : string.Empty;
+            var overflowSuffix = remainingCount > 0 ? $" (+{remainingCount} more; see {overflowTarget})" : string.Empty;
             var candidateBytes = Utf8NoBom.GetByteCount(separator + item);
             var overflowBytes = Utf8NoBom.GetByteCount(overflowSuffix);
 
@@ -1239,11 +1242,11 @@ public static class AgentsFileGenerator
         }
 
         var omitted = formatted.Count - included.Count;
-        var line = header + string.Join(", ", included) + (omitted > 0 ? $" (+{omitted} more; see subcore_config)" : string.Empty);
+        var line = header + string.Join(", ", included) + (omitted > 0 ? $" (+{omitted} more; see {overflowTarget})" : string.Empty);
         sb.AppendLine(line);
     }
 
-    private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels)
+    private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels, AgentsToolMode mode)
     {
         if (globalModels is null)
             return;
@@ -1252,7 +1255,10 @@ public static class AgentsFileGenerator
         if (!resolved.Enabled)
             return;
 
-        const string notice = "\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `subcore_config(action=\"get\")`).";
+        var inspectCmd = mode == AgentsToolMode.Cli
+            ? "subcore config roles show"
+            : "subcore_config(action=\"get\")";
+        var notice = $"\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `{inspectCmd}`).";
         if (Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
             sb.AppendLine(notice);
     }

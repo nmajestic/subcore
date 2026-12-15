@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using NUnit.Framework;
@@ -11,7 +10,6 @@ using Subcore.Core.Scaffold;
 namespace Subcore.Tests;
 
 [NonParallelizable]
-[SupportedOSPlatform("linux")]
 public class ModelRoutingAgentsFileTests
 {
     private static readonly string[] AllElevenRoles =
@@ -32,6 +30,8 @@ public class ModelRoutingAgentsFileTests
     private string _temp = null!;
     private string? _origConfigHome;
     private string? _origCacheHome;
+    private string? _origAppData;
+    private string? _origLocalAppData;
 
     [SetUp]
     public void SetUp()
@@ -39,11 +39,15 @@ public class ModelRoutingAgentsFileTests
         _temp = Directory.CreateTempSubdirectory("subcore-model-routing-agents-").FullName;
         _origConfigHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
         _origCacheHome = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+        _origAppData = Environment.GetEnvironmentVariable("APPDATA");
+        _origLocalAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
 
-        var home = Path.Combine(_temp, "home");
-        Directory.CreateDirectory(home);
-        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", home);
-        Environment.SetEnvironmentVariable("XDG_CACHE_HOME", home);
+        var configHome = Path.Combine(_temp, "home");
+        Directory.CreateDirectory(configHome);
+        Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", configHome);
+        Environment.SetEnvironmentVariable("XDG_CACHE_HOME", configHome);
+        Environment.SetEnvironmentVariable("APPDATA", configHome);
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", configHome);
     }
 
     [TearDown]
@@ -51,6 +55,8 @@ public class ModelRoutingAgentsFileTests
     {
         Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _origConfigHome);
         Environment.SetEnvironmentVariable("XDG_CACHE_HOME", _origCacheHome);
+        Environment.SetEnvironmentVariable("APPDATA", _origAppData);
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", _origLocalAppData);
         if (Directory.Exists(_temp))
             Directory.Delete(_temp, recursive: true);
     }
@@ -140,7 +146,7 @@ public class ModelRoutingAgentsFileTests
         var modDir = CreateMod("RoutingMod", "author.routingmod", "Routing Mod", ModTemplateKind.Harmony);
         var subcoreJsonPath = Path.Combine(modDir, "subcore.json");
 
-        var globalConfigPath = Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")!, "subcore", "config.json");
+        var globalConfigPath = SubcoreConfig.FilePath(HostEnvironment.Current);
         Directory.CreateDirectory(Path.GetDirectoryName(globalConfigPath)!);
         File.WriteAllText(globalConfigPath, """
             {
@@ -235,12 +241,15 @@ public class ModelRoutingAgentsFileTests
         Assert.That(result.Ok, Is.True, result.Error);
 
         var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        var expectedOverflowInspect = mode == AgentsToolMode.Cli
+            ? "more; see subcore config roles show --mod ."
+            : "more; see subcore_config";
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
             Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
             Assert.That(content, Does.Contain("## Model Routing"));
-            Assert.That(content, Does.Contain("more; see subcore_config"));
+            Assert.That(content, Does.Contain(expectedOverflowInspect));
         }
     }
 
@@ -307,7 +316,8 @@ public class ModelRoutingAgentsFileTests
         {
             Assert.That(mcpContent, Does.Not.Contain("via global config"));
             Assert.That(mcpContent, Does.Contain("enabled in `subcore.json`"));
-            Assert.That(mcpContent, Does.Contain("subcore_config(action=\"get\")"));
+            Assert.That(mcpContent, Does.Contain("subcore config roles show --mod ."));
+            Assert.That(mcpContent, Does.Not.Contain("subcore_config(action=\"get\")"));
         }
 
         var cliInit = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: AgentsToolMode.Cli, Overwrite: true));
@@ -317,7 +327,75 @@ public class ModelRoutingAgentsFileTests
         {
             Assert.That(cliContent, Does.Not.Contain("via global config"));
             Assert.That(cliContent, Does.Contain("enabled in `subcore.json`"));
-            Assert.That(cliContent, Does.Contain("subcore config roles show"));
+            Assert.That(cliContent, Does.Contain("subcore config roles show --mod ."));
+            Assert.That(cliContent, Does.Not.Contain("subcore_config"));
+        }
+    }
+
+    [Test]
+    public void Invalid_subcore_json_fails_Sync_and_Check_and_isolates_broken_mod_in_SyncAll()
+    {
+        var projectsDir = Path.Combine(_temp, "InvalidSubcoreJsonProjects");
+        var brokenMod = CreateModIn(projectsDir, "BrokenMod", "author.broken", "Broken Mod", ModTemplateKind.Xml);
+        var healthyMod = CreateModIn(projectsDir, "HealthyMod", "author.healthy", "Healthy Mod", ModTemplateKind.Xml);
+
+        File.WriteAllText(Path.Combine(brokenMod, "subcore.json"), """
+            {
+              "docs_slug": "broken-mod",
+              "models": {
+                "enabled": true,
+                "roles": {
+                  "architect": { "provider": "claude", "tier": "deep", "read_only": false }
+                }
+              }
+            }
+            """);
+
+        var syncSingle = AgentsFileGenerator.Sync(new AgentsRequest(brokenMod));
+        var checkSingle = AgentsFileGenerator.Check(new AgentsRequest(brokenMod));
+        var syncAll = AgentsFileGenerator.SyncAll(projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(syncSingle.Ok, Is.False);
+            Assert.That(syncSingle.Error, Does.Contain("architect"));
+            Assert.That(checkSingle.Ok, Is.False);
+            Assert.That(checkSingle.Error, Does.Contain("architect"));
+
+            Assert.That(syncAll.Ok, Is.False);
+            Assert.That(syncAll.Mods, Has.Count.EqualTo(2));
+            var syncBroken = syncAll.Mods.Single(m => m.TargetDir == brokenMod);
+            var syncHealthy = syncAll.Mods.Single(m => m.TargetDir == healthyMod);
+            Assert.That(syncBroken.Ok, Is.False);
+            Assert.That(syncBroken.Error, Does.Contain("architect"));
+            Assert.That(syncHealthy.Ok, Is.True, syncHealthy.Error);
+            Assert.That(File.Exists(Path.Combine(healthyMod, "AGENTS.md")), Is.True);
+        }
+    }
+
+    [Test]
+    public void Cli_mode_global_routing_references_subcore_config_roles_show_in_mod_and_workspace()
+    {
+        var wsDir = Path.Combine(_temp, "CliRoutingWs");
+        Directory.CreateDirectory(wsDir);
+        var modDir = CreateModIn(wsDir, "CliRoutingMod", "author.clirouting", "CLI Routing Mod", ModTemplateKind.Xml);
+
+        var globalModels = new ModelsConfig { Enabled = true };
+
+        var modInit = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: AgentsToolMode.Cli, GlobalModels: globalModels));
+        Assert.That(modInit.Ok, Is.True, modInit.Error);
+        var modContent = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+
+        var wsInit = AgentsFileGenerator.Init(new AgentsRequest(wsDir, Mode: AgentsToolMode.Cli, Workspace: true, GlobalModels: globalModels));
+        Assert.That(wsInit.Ok, Is.True, wsInit.Error);
+        var wsContent = File.ReadAllText(Path.Combine(wsDir, "AGENTS.md"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(modContent, Does.Contain("subcore config roles show"));
+            Assert.That(modContent, Does.Not.Contain("subcore_config"));
+            Assert.That(wsContent, Does.Contain("subcore config roles show"));
+            Assert.That(wsContent, Does.Not.Contain("subcore_config"));
         }
     }
 

@@ -250,7 +250,8 @@ public class ConfigRolesCliTests
     }
 
     [Test]
-    public void Sync_updates_fake_global_host_and_mod_agents_md()
+    [Platform("Linux")]
+    public void Global_sync_updates_fake_global_host()
     {
         // Global --sync: create fake Claude Code state in temp HOME.
         File.WriteAllText(Path.Combine(_temp, ".claude.json"), "{}");
@@ -266,8 +267,13 @@ public class ConfigRolesCliTests
             Assert.That(syncObj.GetProperty("installed").GetInt32(), Is.GreaterThanOrEqualTo(1));
             Assert.That(Directory.Exists(Path.Combine(_temp, ".claude", "skills", "subcore")), Is.True);
         }
+    }
 
+    [Test]
+    public void Mod_sync_updates_mod_agents_md()
+    {
         // Mod --sync: creates/updates AGENTS.md in mod directory with About/About.xml and resolves global models.
+        Assert.That(Run("config", "roles", "enable").ExitCode, Is.Zero);
         Assert.That(Run("config", "roles", "alias", "neon", "--provider", "antigravity", "--model", "gemini-4-neon", "--thinking", "medium").ExitCode, Is.Zero);
         Assert.That(Run("config", "roles", "set", "architect", "--use", "neon", "--thinking", "xhigh").ExitCode, Is.Zero);
 
@@ -281,6 +287,7 @@ public class ConfigRolesCliTests
             Assert.That(modSyncObj.GetProperty("performed").GetBoolean(), Is.True);
             Assert.That(modSyncObj.GetProperty("scope").GetString(), Is.EqualTo("mod"));
             Assert.That(modSyncObj.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(modSyncObj.GetProperty("status").GetString(), Is.EqualTo("up_to_date"));
             Assert.That(File.Exists(agentsPath), Is.True);
             Assert.That(File.ReadAllText(agentsPath), Does.Contain("Model routing: enabled via global config"));
         }
@@ -344,6 +351,18 @@ public class ConfigRolesCliTests
         {
             Assert.That(res.ExitCode, Is.Not.Zero);
             Assert.That(File.ReadAllText(unrelatedPath), Is.EqualTo(originalContent));
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var upperCasePath = Path.Combine(_temp, "SUBCORE.JSON");
+            File.WriteAllText(upperCasePath, originalContent);
+            var upperRes = Run("config", "roles", "set", "artist", "--provider", "claude", "--tier", "deep", "--mod", upperCasePath);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(upperRes.ExitCode, Is.Not.Zero);
+                Assert.That(File.ReadAllText(upperCasePath), Is.EqualTo(originalContent));
+            }
         }
     }
 
