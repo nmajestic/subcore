@@ -49,7 +49,7 @@ public sealed class VisualCaptureService(HostEnvironment host)
     private long _sequence;
 
     /// <summary>Directory where host-allocated capture PNGs are stored.</summary>
-    public string CacheDirectory => Path.Combine(_host.CacheHome, "subcore", "captures");
+    public string CacheDirectory => Path.Combine(_host.SubcoreCacheDir, "captures");
 
     /// <summary>Lists all open windows in the running RimWorld instance.</summary>
     public async Task<IReadOnlyList<OpenWindowInfo>> ListWindowsAsync(

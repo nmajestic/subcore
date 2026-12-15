@@ -20,7 +20,7 @@ internal sealed class FakeGame : IDisposable
 
     public FakeGame()
     {
-        Host = new HostEnvironment(Temp, name => name is "XDG_CACHE_HOME" or "XDG_RUNTIME_DIR" ? Temp : null);
+        Host = new HostEnvironment(Temp, name => name is "XDG_CACHE_HOME" or "XDG_RUNTIME_DIR" or "APPDATA" or "LOCALAPPDATA" ? Temp : null);
         Write("game/Version.txt", "1.7.5028 rev893");
         Write("game/Assembly-CSharp.dll", "");
         Write("game/Data/Core/About/About.xml", "<ModMetaData><packageId>Ludeon.RimWorld</packageId></ModMetaData>");

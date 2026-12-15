@@ -8,6 +8,7 @@ using Subcore.Core.Configuration;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class SecuritySafetyTests
 {
     private FakeGame _game = null!;

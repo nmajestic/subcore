@@ -7,6 +7,7 @@ using Subcore.Core.Launch;
 namespace Subcore.Tests;
 
 // Uses shell scripts in place of the game. They show up as ready once they can be stopped.
+[Platform("Linux")]
 public class GameStopperTests
 {
     private static readonly TimeSpan Short = TimeSpan.FromSeconds(0.5), Long = TimeSpan.FromSeconds(20);

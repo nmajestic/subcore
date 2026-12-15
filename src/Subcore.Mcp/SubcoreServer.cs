@@ -39,7 +39,7 @@ public static class SubcoreServer
 
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Information);
-        builder.Logging.AddProvider(new FileLoggerProvider(Path.Combine(env.CacheHome, "subcore", "mcp.log")));
+        builder.Logging.AddProvider(new FileLoggerProvider(Path.Combine(env.SubcoreCacheDir, "mcp.log")));
 
         builder.Services.AddSingleton(env);
         builder.Services.AddSingleton<RuntimeSessionStore>();

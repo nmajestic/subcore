@@ -72,7 +72,8 @@ public static partial class PlayerFiles
         void AddExtra(string extra)
         {
             var full = Path.GetFullPath(extra, mod.Root);
-            if (!full.StartsWith(mod.Root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!full.StartsWith(mod.Root + Path.DirectorySeparatorChar, comparison))
                 throw new SubcoreException($"{ModConfig.FileName} lists the extra file {extra}, which is outside {mod.Root}.");
             if (Directory.Exists(full))
                 AddFolder(full);

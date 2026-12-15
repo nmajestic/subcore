@@ -109,7 +109,14 @@ public sealed partial class TestProfile
         {
             var file = FileLock.OpenFile(LockFile, out var locked);
             if (locked)
-                return new ProfileLock(this, file);
+            {
+                if (!OperatingSystem.IsWindows() ||
+                    ProfileLock.ReadPid(file) is not { } pid ||
+                    !GameProcesses.IsAliveForProfile(pid, LockFile))
+                {
+                    return new ProfileLock(this, file);
+                }
+            }
 
             file.Dispose();
             if (attempt == 3)
@@ -132,10 +139,20 @@ public sealed partial class TestProfile
         if (!File.Exists(LockFile))
             return (false, null);
         using var file = FileLock.OpenFile(LockFile, out var locked);
-        return locked ? (false, null) : (true, ProfileLock.ReadPid(file));
+        if (!locked)
+            return (true, ProfileLock.ReadPid(file));
+
+        if (OperatingSystem.IsWindows() &&
+            ProfileLock.ReadPid(file) is { } pid &&
+            GameProcesses.IsAliveForProfile(pid, LockFile))
+        {
+            return (true, pid);
+        }
+
+        return (false, null);
     }
 
-    private static string Folder(HostEnvironment host) => Path.Combine(host.CacheHome, "subcore", "profiles");
+    private static string Folder(HostEnvironment host) => Path.Combine(host.SubcoreCacheDir, "profiles");
 
     /// <summary>Null when there are none yet, or a game that was killed left half a file.</summary>
     private static XElement? ReadPrefs(string file)

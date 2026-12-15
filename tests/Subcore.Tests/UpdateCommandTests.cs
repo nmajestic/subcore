@@ -46,6 +46,7 @@ public class UpdateCommandTests
     }
 
     [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_WithValidChecksum_ReplacesBinariesAtomically_AndReturnsJson()
     {
         string installDir = Path.Combine(_tempDir, "install");
@@ -95,6 +96,7 @@ public class UpdateCommandTests
     }
 
     [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_WithWrongChecksum_FailsWithoutCorruptingExistingBinaries()
     {
         string installDir = Path.Combine(_tempDir, "install");
@@ -140,6 +142,7 @@ public class UpdateCommandTests
     }
 
     [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_WithoutChecksum_SucceedsInTextMode()
     {
         string installDir = Path.Combine(_tempDir, "install");
@@ -171,6 +174,7 @@ public class UpdateCommandTests
     }
 
     [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_WithoutInstallDir_DefaultsToDataHomeSubcore()
     {
         string tarballPath = Path.Combine(_tempDir, "subcore-linux-x64.tar.gz");
@@ -213,6 +217,7 @@ public class UpdateCommandTests
     }
 
     [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_RespectsXdgDataHome_AndSubcoreInstallDirEnv()
     {
         string tarballPath = Path.Combine(_tempDir, "subcore-linux-x64.tar.gz");

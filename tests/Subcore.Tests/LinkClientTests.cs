@@ -13,6 +13,7 @@ using Subcore.Link;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class LinkClientTests
 {
     private string _temp = null!;

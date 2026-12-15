@@ -140,12 +140,12 @@ public static class DefCachePaths
     public static string ModsDefsDbPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return Path.Combine(host.CacheHome, "subcore", "mods-defs.db");
+        return Path.Combine(host.SubcoreCacheDir, "mods-defs.db");
     }
 
     public static string ModsDefsLockPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return Path.Combine(host.CacheHome, "subcore", "mods-defs.lock");
+        return Path.Combine(host.SubcoreCacheDir, "mods-defs.lock");
     }
 }

@@ -36,12 +36,13 @@ public static class DoctorChecker
         var probeMcp = probes?.ProbeMcp ?? (cmd => McpStartupProbe.Probe(cmd));
         var runCommand = probes?.RunCommand ?? DefaultRunCommand;
         var hasVulkanLoader = probes?.HasVulkanLoader ?? DefaultHasVulkanLoader;
-        var vulkanIcdDirs = probes?.VulkanIcdDirs ??
-        [
-            "/usr/share/vulkan/icd.d",
-            "/etc/vulkan/icd.d",
-            Path.Combine(host.Home, ".local", "share", "vulkan", "icd.d"),
-        ];
+        var vulkanIcdDirs = probes?.VulkanIcdDirs ?? (host.IsWindows
+            ? []
+            : [
+                "/usr/share/vulkan/icd.d",
+                "/etc/vulkan/icd.d",
+                Path.Combine(host.Home, ".local", "share", "vulkan", "icd.d"),
+            ]);
 
         var hosts = CheckHosts(host, config, sys, probeMcp);
         var paths = CheckPaths(host, config, overrides);
@@ -442,14 +443,7 @@ public static class DoctorChecker
         if (profileLog is not null)
             return profileLog;
 
-        var playerLog = Path.Combine(
-            host.ConfigHome,
-            "unity3d",
-            "Ludeon Studios",
-            "RimWorld by Ludeon Studios",
-            "Logs",
-            "Player.log");
-        return File.Exists(playerLog) ? playerLog : null;
+        return PlatformPaths.FindRimWorldPlayerLog(host);
     }
 
     private static IReadOnlyList<DoctorItem> CheckPrerequisites(
@@ -534,12 +528,18 @@ public static class DoctorChecker
 
         if (!hasVulkanLoader())
         {
+            var loaderName = host.IsWindows ? "vulkan-1.dll" : "libvulkan.so.1";
             return new DoctorItem(
                 "vulkan",
                 CheckStatus.Fail,
-                "libvulkan.so.1 not found",
-                "Install vulkan-icd-loader and a Vulkan GPU driver.");
+                $"{loaderName} not found",
+                host.IsWindows
+                    ? "Install updated GPU drivers with Vulkan runtime support."
+                    : "Install vulkan-icd-loader and a Vulkan GPU driver.");
         }
+
+        if (host.IsWindows)
+            return new DoctorItem("vulkan", CheckStatus.Ok, "vulkan-1.dll available");
 
         var icds = CollectVulkanIcds(host, vulkanIcdDirs);
         if (icds.Count == 0)
@@ -646,6 +646,18 @@ public static class DoctorChecker
 
     private static bool DefaultHasVulkanLoader()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            if (NativeLibrary.TryLoad("vulkan-1.dll", out var winHandle))
+            {
+                NativeLibrary.Free(winHandle);
+                return true;
+            }
+
+            var systemRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows";
+            return File.Exists(Path.Combine(systemRoot, "System32", "vulkan-1.dll"));
+        }
+
         if (NativeLibrary.TryLoad("libvulkan.so.1", out var handle))
         {
             NativeLibrary.Free(handle);

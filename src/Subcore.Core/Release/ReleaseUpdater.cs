@@ -8,8 +8,27 @@ namespace Subcore.Core.Release;
 public static class ReleaseUpdater
 {
     public const string DefaultRepo = "nmajestic/subcore";
+    public const string LinuxRid = "linux-x64";
+    public const string WindowsRid = "win-x64";
     public const string LinuxTarballAssetName = "subcore-linux-x64.tar.gz";
+    public const string WindowsZipAssetName = "subcore-win-x64.zip";
     public const string ChecksumsAssetName = "SHA256SUMS.txt";
+
+    /// <summary>Returns the Subcore release RID (<c>win-x64</c> or <c>linux-x64</c>).</summary>
+    public static string CurrentRid(bool? isWindows = null) =>
+        (isWindows ?? OperatingSystem.IsWindows()) ? WindowsRid : LinuxRid;
+
+    /// <summary>Returns the release archive filename for the given RID.</summary>
+    public static string AssetNameForRid(string rid) => rid switch
+    {
+        WindowsRid => WindowsZipAssetName,
+        LinuxRid => LinuxTarballAssetName,
+        _ => throw new SubcoreException($"Unsupported release platform '{rid}'."),
+    };
+
+    /// <summary>Returns the release archive filename for the current platform.</summary>
+    public static string CurrentAssetName(bool? isWindows = null) =>
+        AssetNameForRid(CurrentRid(isWindows));
 
     /// <summary>
     /// Compares two SemVer strings (stripping leading 'v' and ordering prereleases lower than matching stable releases).
@@ -142,10 +161,12 @@ public static class ReleaseUpdater
         string currentVersion,
         string repo = DefaultRepo,
         HttpClient? httpClient = null,
+        string? rid = null,
         CancellationToken ct = default)
     {
         using HttpClient? ownedClient = httpClient is null ? new HttpClient() : null;
         HttpClient client = httpClient ?? ownedClient!;
+        string targetAssetName = AssetNameForRid(rid ?? CurrentRid());
 
         string url = $"https://api.github.com/repos/{repo}/releases/latest";
         using HttpRequestMessage request = new(HttpMethod.Get, url);
@@ -206,7 +227,7 @@ public static class ReleaseUpdater
                     if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(downloadUrl))
                         continue;
 
-                    if (string.Equals(name, LinuxTarballAssetName, StringComparison.Ordinal))
+                    if (string.Equals(name, targetAssetName, StringComparison.Ordinal))
                         tarballUrl = downloadUrl;
                     else if (string.Equals(name, ChecksumsAssetName, StringComparison.Ordinal))
                         checksumsUrl = downloadUrl;
@@ -221,7 +242,7 @@ public static class ReleaseUpdater
                     LatestVersion: version,
                     UpdateAvailable: false,
                     Release: null,
-                    Error: $"Release '{tagName}' is missing required assets ({LinuxTarballAssetName} or {ChecksumsAssetName}).");
+                    Error: $"Release '{tagName}' is missing required assets ({targetAssetName} or {ChecksumsAssetName}).");
             }
 
             ReleaseAssetInfo releaseInfo = new(tagName, version, tarballUrl, checksumsUrl, notes, publishedAt);
@@ -246,10 +267,11 @@ public static class ReleaseUpdater
     }
 
     /// <summary>
-    /// Verifies SHA-256 of <paramref name="tarballPath"/>, extracts safely to a sibling staging directory,
-    /// and atomically swaps binaries, link/, and binDir symlinks via POSIX rename().
+    /// Verifies SHA-256 of <paramref name="tarballPath"/> (either <c>.tar.gz</c> or <c>.zip</c>), extracts safely
+    /// to a sibling staging directory, and swaps binaries and <c>link/</c> (POSIX rename + symlinks on Linux;
+    /// <c>.exe.old</c> rename-before-replace on Windows).
     /// </summary>
-    public static async Task<UpdateApplyResult> ApplyFromTarballAsync(
+    public static Task<UpdateApplyResult> ApplyFromTarballAsync(
         string tarballPath,
         string expectedSha256,
         string installDir,
@@ -258,17 +280,49 @@ public static class ReleaseUpdater
         string newVersion,
         string? releaseNotes = null,
         Func<string, bool>? refreshHosts = null,
+        CancellationToken ct = default) =>
+        ApplyFromArchiveAsync(
+            tarballPath,
+            expectedSha256,
+            installDir,
+            binDir,
+            currentVersion,
+            newVersion,
+            releaseNotes,
+            refreshHosts,
+            isWindows: null,
+            ct);
+
+    /// <summary>
+    /// Verifies SHA-256 of <paramref name="archivePath"/> (<c>.tar.gz</c> or <c>.zip</c>), extracts safely
+    /// to a sibling staging directory, and updates installed binaries and <c>link/</c>.
+    /// </summary>
+    public static async Task<UpdateApplyResult> ApplyFromArchiveAsync(
+        string archivePath,
+        string expectedSha256,
+        string installDir,
+        string binDir,
+        string currentVersion,
+        string newVersion,
+        string? releaseNotes = null,
+        Func<string, bool>? refreshHosts = null,
+        bool? isWindows = null,
         CancellationToken ct = default)
     {
-        if (!File.Exists(tarballPath))
+        if (!File.Exists(archivePath))
         {
-            return new UpdateApplyResult(false, currentVersion, newVersion, false, installDir, releaseNotes, false, false, [], $"Tarball not found: {tarballPath}");
+            return new UpdateApplyResult(false, currentVersion, newVersion, false, installDir, releaseNotes, false, false, [], $"Archive not found: {archivePath}");
         }
 
-        if (!VerifySha256(tarballPath, expectedSha256))
+        if (!VerifySha256(archivePath, expectedSha256))
         {
             return new UpdateApplyResult(false, currentVersion, newVersion, false, installDir, releaseNotes, false, false, [], "SHA-256 checksum verification failed.");
         }
+
+        bool isZip = archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        bool windowsMode = isWindows ?? (OperatingSystem.IsWindows() || isZip);
+        string subcoreName = windowsMode ? "subcore.exe" : "subcore";
+        string mcpName = windowsMode ? "subcore-mcp.exe" : "subcore-mcp";
 
         Directory.CreateDirectory(installDir);
         Directory.CreateDirectory(binDir);
@@ -280,16 +334,19 @@ public static class ReleaseUpdater
 
         try
         {
-            await ExtractTarGzSafelyAsync(tarballPath, stagingDir, ct);
+            if (isZip)
+                ExtractZipSafely(archivePath, stagingDir);
+            else
+                await ExtractTarGzSafelyAsync(archivePath, stagingDir, ct);
 
-            string stagedSubcore = Path.Combine(stagingDir, "subcore");
-            string stagedMcp = Path.Combine(stagingDir, "subcore-mcp");
+            string stagedSubcore = Path.Combine(stagingDir, subcoreName);
+            string stagedMcp = Path.Combine(stagingDir, mcpName);
             if (!File.Exists(stagedSubcore) || !File.Exists(stagedMcp))
             {
-                return new UpdateApplyResult(false, currentVersion, newVersion, false, installDir, releaseNotes, false, false, [], "Archive is missing 'subcore' or 'subcore-mcp' binary.");
+                return new UpdateApplyResult(false, currentVersion, newVersion, false, installDir, releaseNotes, false, false, [], $"Archive is missing '{subcoreName}' or '{mcpName}' binary.");
             }
 
-            if (!OperatingSystem.IsWindows())
+            if (!OperatingSystem.IsWindows() && !windowsMode)
             {
                 UnixFileMode execMode =
                     UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
@@ -300,11 +357,19 @@ public static class ReleaseUpdater
                 File.SetUnixFileMode(stagedMcp, execMode);
             }
 
-            // Same-filesystem File.Move performs POSIX rename(2), avoiding ETXTBSY if subcore-mcp is running.
-            string targetSubcore = Path.Combine(installDir, "subcore");
-            string targetMcp = Path.Combine(installDir, "subcore-mcp");
-            File.Move(stagedSubcore, targetSubcore, overwrite: true);
-            File.Move(stagedMcp, targetMcp, overwrite: true);
+            string targetSubcore = Path.Combine(installDir, subcoreName);
+            string targetMcp = Path.Combine(installDir, mcpName);
+            if (windowsMode)
+            {
+                ReplaceBinaryOnWindows(stagedSubcore, targetSubcore);
+                ReplaceBinaryOnWindows(stagedMcp, targetMcp);
+            }
+            else
+            {
+                // Same-filesystem File.Move performs POSIX rename(2), avoiding ETXTBSY if subcore-mcp is running.
+                File.Move(stagedSubcore, targetSubcore, overwrite: true);
+                File.Move(stagedMcp, targetMcp, overwrite: true);
+            }
 
             string stagedLink = Path.Combine(stagingDir, "link");
             if (Directory.Exists(stagedLink))
@@ -319,15 +384,32 @@ public static class ReleaseUpdater
                 Directory.Move(stagedLink, targetLink);
             }
 
-            ReplaceSymlinkAtomically(Path.Combine(binDir, "subcore"), targetSubcore);
-            ReplaceSymlinkAtomically(Path.Combine(binDir, "subcore-mcp"), targetMcp);
+            string normalizedInstall = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
+            string normalizedBin = Path.TrimEndingDirectorySeparator(Path.GetFullPath(binDir));
+            var pathComparison = windowsMode || OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            if (windowsMode)
+            {
+                if (!string.Equals(normalizedInstall, normalizedBin, pathComparison))
+                {
+                    CopyReplaceBinaryOnWindows(targetSubcore, Path.Combine(binDir, subcoreName));
+                    CopyReplaceBinaryOnWindows(targetMcp, Path.Combine(binDir, mcpName));
+                }
+            }
+            else
+            {
+                ReplaceSymlinkAtomically(Path.Combine(binDir, subcoreName), targetSubcore);
+                ReplaceSymlinkAtomically(Path.Combine(binDir, mcpName), targetMcp);
+            }
 
             bool hostsRefreshed = false;
             if (refreshHosts is not null)
             {
                 try
                 {
-                    hostsRefreshed = refreshHosts(Path.Combine(binDir, "subcore"));
+                    hostsRefreshed = refreshHosts(Path.Combine(binDir, subcoreName));
                 }
                 catch (Exception ex)
                 {
@@ -415,6 +497,66 @@ public static class ReleaseUpdater
                 await entry.ExtractToFileAsync(destinationPath, overwrite: true, ct);
             }
         }
+    }
+
+    private static void ExtractZipSafely(string zipPath, string stagingDir)
+    {
+        string stagingFull = Path.GetFullPath(stagingDir);
+        string stagingWithSep = stagingFull.EndsWith(Path.DirectorySeparatorChar)
+            ? stagingFull
+            : stagingFull + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+        {
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string entryName = entry.FullName.Replace('\\', '/');
+                if (string.IsNullOrEmpty(entryName) || entryName == "." || entryName == "./")
+                    continue;
+
+                if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
+                    throw new InvalidDataException($"Archive entry '{entry.FullName}' uses an absolute path.");
+
+                string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (segments.Any(static s => s == ".."))
+                    throw new InvalidDataException($"Archive entry '{entry.FullName}' contains path traversal ('..').");
+
+                string destinationPath = Path.GetFullPath(Path.Combine(stagingFull, Path.Combine(segments)));
+                if (!destinationPath.StartsWith(stagingWithSep, comparison))
+                    throw new InvalidDataException($"Archive entry '{entry.FullName}' escapes staging directory.");
+            }
+        }
+
+        ZipFile.ExtractToDirectory(zipPath, stagingFull, overwriteFiles: true);
+    }
+
+    private static void ReplaceBinaryOnWindows(string stagedPath, string targetPath)
+    {
+        string oldPath = targetPath + ".old";
+        if (File.Exists(oldPath))
+        {
+            try
+            {
+                File.Delete(oldPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                oldPath = $"{targetPath}.old.{Guid.NewGuid():N}";
+            }
+        }
+
+        if (File.Exists(targetPath))
+            File.Move(targetPath, oldPath, overwrite: true);
+
+        File.Move(stagedPath, targetPath, overwrite: true);
+    }
+
+    private static void CopyReplaceBinaryOnWindows(string sourcePath, string targetPath)
+    {
+        string tempCopy = $"{targetPath}.tmp.{Guid.NewGuid():N}";
+        File.Copy(sourcePath, tempCopy, overwrite: true);
+        ReplaceBinaryOnWindows(tempCopy, targetPath);
     }
 
     private static void ReplaceSymlinkAtomically(string linkPath, string targetPath)

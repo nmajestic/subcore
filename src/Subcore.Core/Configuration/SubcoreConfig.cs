@@ -43,7 +43,7 @@ public sealed record SubcoreConfig
                 $"There is no profile '{name}' in the config file. Add it under \"profiles\", or use one of: {string.Join(", ", Profiles.Keys.Append(TestProfile.DefaultName).Distinct())}.");
     }
 
-    public static string FilePath(HostEnvironment host) => Path.Combine(host.ConfigHome, "subcore", "config.json");
+    public static string FilePath(HostEnvironment host) => Path.Combine(host.SubcoreConfigDir, "config.json");
 
     public static SubcoreConfig Load(string path) => ConfigFile.Load<SubcoreConfig>(path);
 

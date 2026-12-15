@@ -15,6 +15,8 @@ internal static class Cli
         start.Environment["XDG_CONFIG_HOME"] = home;
         start.Environment["XDG_CACHE_HOME"] = home;
         start.Environment["XDG_RUNTIME_DIR"] = home;
+        start.Environment["APPDATA"] = home;
+        start.Environment["LOCALAPPDATA"] = home;
         return Process.Start(start)!;
     }
 

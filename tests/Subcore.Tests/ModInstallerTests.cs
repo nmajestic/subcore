@@ -155,7 +155,7 @@ public class ModInstallerTests
     private IEnumerable<string> InMods() =>
         Directory.GetFileSystemEntries(_mods, "*", SearchOption.AllDirectories)
             .Where(path => !Directory.Exists(path) || Directory.GetFileSystemEntries(path).Length == 0)
-            .Select(path => Path.GetRelativePath(_mods, path));
+            .Select(path => Path.GetRelativePath(_mods, path).Replace(Path.DirectorySeparatorChar, '/'));
 
     private static ModRepo AddMod(string root, string packageId = "test.mod")
     {

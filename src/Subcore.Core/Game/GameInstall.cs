@@ -1,4 +1,5 @@
 using System.Reflection;
+using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Game;
 
@@ -7,7 +8,14 @@ namespace Subcore.Core.Game;
 /// <param name="Warnings">Problems that do not stop Subcore from using the install.</param>
 public sealed record GameInstall(string Dir, string Version, string? SteamBuild, IReadOnlyList<string> Warnings)
 {
+    public const string LinuxExecutableName = PlatformPaths.LinuxGameExecutable;
+    public const string WindowsExecutableName = PlatformPaths.WindowsGameExecutable;
+
     private static readonly string[] RequiredFiles = ["Version.txt", "Assembly-CSharp.dll", "Data/Core/About/About.xml"];
+
+    /// <summary>Resolves the RimWorld executable path (<c>RimWorldWin64.exe</c> on Windows, <c>RimWorld</c> on Linux).</summary>
+    public static string ExecutablePath(string gameDir, HostEnvironment? host = null) =>
+        PlatformPaths.FindGameExecutable(gameDir, host);
 
     /// <summary>Throws unless the folder is a RimWorld 1.7 install.</summary>
     public static void Validate(string dir, string source)

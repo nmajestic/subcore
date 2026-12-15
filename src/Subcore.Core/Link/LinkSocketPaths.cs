@@ -15,29 +15,51 @@ public static class LinkSocketPaths
     public const int MaxUnixSocketPathBytes = 100;
 
     /// <summary>
-    /// Allocates a unique, user-only (<c>0700</c> directory) Unix socket path for a test launch.
-    /// Falls back to <c>/tmp/subcore-&lt;uid&gt;</c> if <paramref name="host"/>.<see cref="HostEnvironment.RuntimeDir"/>
-    /// would produce a path exceeding <see cref="MaxUnixSocketPathBytes"/>.
+    /// Computes a unique, short Unix domain socket path for a test launch, keeping the UTF-8 byte length
+    /// under <see cref="MaxUnixSocketPathBytes"/> on both Linux and Windows.
     /// </summary>
-    public static string CreateSocketPath(HostEnvironment host, string profileName)
+    public static string ComputeSocketPath(HostEnvironment host, string profileName, string? fallbackTempDir = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
 
         var fileName = $"link-{Guid.NewGuid().ToString("N")[..8]}.sock";
-        var dir = Path.Combine(host.RuntimeDir, "subcore");
+        var dir = host.SubcoreRuntimeDir;
         var candidate = Path.Combine(dir, fileName);
 
         if (Encoding.UTF8.GetByteCount(candidate) > MaxUnixSocketPathBytes)
         {
-            dir = Path.Combine("/tmp", $"subcore-{GetUidSuffix()}");
+            var tempRoot = fallbackTempDir ?? (host.IsWindows ? Path.GetTempPath() : "/tmp");
+            dir = host.IsWindows
+                ? Path.Combine(tempRoot, "subcore")
+                : Path.Combine(tempRoot, $"subcore-{GetUidSuffix()}");
             candidate = Path.Combine(dir, fileName);
+
+            if (Encoding.UTF8.GetByteCount(candidate) > MaxUnixSocketPathBytes)
+            {
+                var shortFile = $"l-{Guid.NewGuid().ToString("N")[..6]}.sock";
+                dir = Path.Combine(tempRoot, "sc");
+                candidate = Path.Combine(dir, shortFile);
+            }
         }
+
+        return candidate;
+    }
+
+    /// <summary>
+    /// Allocates a unique, user-only (<c>0700</c> directory on Unix) Unix socket path for a test launch.
+    /// Falls back to a shorter temp directory if <paramref name="host"/>.<see cref="HostEnvironment.SubcoreRuntimeDir"/>
+    /// would produce a path exceeding <see cref="MaxUnixSocketPathBytes"/>.
+    /// </summary>
+    public static string CreateSocketPath(HostEnvironment host, string profileName)
+    {
+        var candidate = ComputeSocketPath(host, profileName);
+        var dir = Path.GetDirectoryName(candidate)!;
 
         if (!Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        if (OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(
                 dir,

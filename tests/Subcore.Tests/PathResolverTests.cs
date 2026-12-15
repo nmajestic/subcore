@@ -93,7 +93,7 @@ public class PathResolverTests
 
     private PathResolver Resolver(PathOverrides? overrides = null, SubcoreConfig? config = null)
     {
-        var host = new HostEnvironment(_home, _variables.GetValueOrDefault);
+        var host = new HostEnvironment(_home, _variables.GetValueOrDefault) { IsWindows = false };
         return new PathResolver(host, config ?? new SubcoreConfig(), overrides ?? new PathOverrides());
     }
 

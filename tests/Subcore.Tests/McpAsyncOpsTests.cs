@@ -9,6 +9,7 @@ using Subcore.Core.LoadOrder;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[Platform("Linux")]
 public class McpAsyncOpsTests
 {
     private FakeGame _game = null!;

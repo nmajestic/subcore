@@ -87,8 +87,8 @@ public class ReleaseUpdaterTests
         });
         using HttpClient client = new(handler);
 
-        UpdateCheckResult available = await ReleaseUpdater.CheckForUpdateAsync("0.7.0-dev", httpClient: client);
-        UpdateCheckResult upToDate = await ReleaseUpdater.CheckForUpdateAsync("0.8.0", httpClient: client);
+        UpdateCheckResult available = await ReleaseUpdater.CheckForUpdateAsync("0.7.0-dev", httpClient: client, rid: ReleaseUpdater.LinuxRid);
+        UpdateCheckResult upToDate = await ReleaseUpdater.CheckForUpdateAsync("0.8.0", httpClient: client, rid: ReleaseUpdater.LinuxRid);
 
         using (Assert.EnterMultipleScope())
         {
@@ -177,6 +177,9 @@ public class ReleaseUpdaterTests
     [Test]
     public async Task ApplyFromTarballAsync_AtomicallyReplacesExistingBinariesLinkAndSymlinks()
     {
+        if (OperatingSystem.IsWindows())
+            Assert.Ignore("POSIX symlink replacement test targets Linux.");
+
         string installDir = Path.Combine(_tempDir, "install");
         string binDir = Path.Combine(_tempDir, "bin");
         Directory.CreateDirectory(installDir);

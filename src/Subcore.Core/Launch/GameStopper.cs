@@ -76,8 +76,11 @@ public static class GameStopper
         {
             GameProcesses.Find(profile).Signal(GameProcesses.Kill);
             if (!WaitUntil(HasEnded, KillTimeout))
+            {
+                var inspectCmd = OperatingSystem.IsWindows() ? $"tasklist /FI \"PID eq {pid}\"" : $"ps -s {pid}";
                 throw new SubcoreException(
-                    $"The game in profile '{profile.Name}' (process {pid}) is still there after it was killed. Check what it is doing with: ps -s {pid}");
+                    $"The game in profile '{profile.Name}' (process {pid}) is still there after it was killed. Check what it is doing with: {inspectCmd}");
+            }
         }
 
         new RuntimeSessionStore(profile.Host).ClearGame(profile.Name, pid);

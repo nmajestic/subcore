@@ -722,7 +722,7 @@ public class HostExpansionTests
     {
         vars ??= [];
         vars.TryAdd("XDG_CONFIG_HOME", _configHome);
-        return new HostEnvironment(_home, name => vars.GetValueOrDefault(name));
+        return new HostEnvironment(_home, name => vars.GetValueOrDefault(name)) { IsWindows = false };
     }
 
     private SystemPaths FakeSystem() => new(

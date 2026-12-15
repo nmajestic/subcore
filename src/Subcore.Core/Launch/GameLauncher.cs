@@ -250,7 +250,7 @@ public sealed class GameLauncher(
         ThrowIfInterrupted(stop);
 
         var command = ResolveLaunchCommand(
-            Path.Combine(game.Dir, "RimWorld"),
+            GameInstall.ExecutablePath(game.Dir, host),
             options,
             ResolveToolLocator(),
             warn: warn);
