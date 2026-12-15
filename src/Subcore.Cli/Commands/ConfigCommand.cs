@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Subcore.Cli.Tui;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
@@ -10,6 +11,12 @@ namespace Subcore.Cli.Commands;
 
 internal static class ConfigCommand
 {
+    internal static Func<bool> IsInteractiveTty { get; set; } = DefaultIsInteractiveTty;
+
+    internal static Func<ConfigTuiState, int>? RunTuiOverride { get; set; }
+
+    private static bool DefaultIsInteractiveTty() => !Console.IsInputRedirected && !Console.IsOutputRedirected;
+
     private static Option<string?> CreateModOption() => new("--mod")
     {
         Description = "Path to a mod directory or subcore.json file.",
@@ -24,10 +31,14 @@ internal static class ConfigCommand
 
     public static Command Create()
     {
-        var command = new Command("config", "Show the folders Subcore uses and where each one comes from.");
-        command.SetAction(RunShow);
+        var modOpt = CreateModOption();
+        var command = new Command(
+            "config",
+            "Open the interactive config TUI on a TTY, or show configuration summary when piped or with --json.");
+        command.Options.Add(modOpt);
+        command.SetAction(args => RunConfigRoot(args, modOpt));
         command.Subcommands.Add(CreateShow());
-        command.Subcommands.Add(CreateRoles());
+        command.Subcommands.Add(CreateRoles(modOpt));
         return command;
     }
 
@@ -38,11 +49,9 @@ internal static class ConfigCommand
         return command;
     }
 
-    private static Command CreateRoles()
+    private static Command CreateRoles(Option<string?> modOpt)
     {
-        var modOpt = CreateModOption();
         var roles = new Command("roles", "Inspect and configure role-based model routing.");
-        roles.Options.Add(modOpt);
         roles.SetAction(args => RunRolesShow(args, modOpt));
         roles.Subcommands.Add(CreateRolesShow(modOpt));
         roles.Subcommands.Add(CreateRolesEnable(modOpt));
@@ -202,6 +211,77 @@ internal static class ConfigCommand
 
         command.SetAction(args => RunRolesReset(args, modOpt, syncOpt, roleArg, allOpt));
         return command;
+    }
+
+    private static int RunConfigRoot(ParseResult args, Option<string?> modOpt)
+    {
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
+
+        if (!GlobalOptions.WantsJson(args) && IsInteractiveTty())
+        {
+            var host = HostEnvironment.Current;
+            var globalPath = SubcoreConfig.FilePath(host);
+            var global = SubcoreConfig.Load(globalPath);
+            var state = modTarget is null
+                ? ConfigTuiState.CreateGlobal(host, globalPath, global)
+                : ConfigTuiState.CreateMod(
+                    host,
+                    globalPath,
+                    global,
+                    modTarget.ModDir,
+                    modTarget.ConfigPath,
+                    ModConfig.Load(modTarget.ConfigPath));
+
+            return RunTuiOverride?.Invoke(state) ?? ConfigTuiApp.RunInteractive(state);
+        }
+
+        return modTarget is not null
+            ? RunModShow(args, modTarget)
+            : RunShow(args);
+    }
+
+    private static int RunModShow(ParseResult args, ModTarget modTarget)
+    {
+        var host = HostEnvironment.Current;
+        var globalPath = SubcoreConfig.FilePath(host);
+        var global = SubcoreConfig.Load(globalPath);
+        var mod = ModConfig.Load(modTarget.ConfigPath);
+        var exists = File.Exists(modTarget.ConfigPath);
+        var resolved = ModelRoutingResolver.Resolve(global, mod);
+
+        var configuredRoles = mod.Models?.Roles.Count ?? 0;
+        var modelsStatus = resolved.Enabled
+            ? $"enabled ({configuredRoles} {(configuredRoles == 1 ? "role" : "roles")} overridden)"
+            : "disabled (opt-in)";
+
+        List<string> lines =
+        [
+            Line("mod", modTarget.ModDir),
+            Line("config", exists ? modTarget.ConfigPath : $"{modTarget.ConfigPath} (not created, using defaults)"),
+            Line("folder", mod.Folder ?? "(auto)"),
+            Line("solution", mod.Solution ?? "(auto)"),
+            Line("profile", mod.TestProfile ?? "(default)"),
+            Line("models", modelsStatus),
+        ];
+
+        return Reporter.For(args).Finish(
+            string.Join('\n', lines),
+            new
+            {
+                Mod = new { Path = modTarget.ModDir },
+                Config = new { Path = modTarget.ConfigPath, Exists = exists },
+                mod.Folder,
+                mod.Solution,
+                mod.DocsSlug,
+                mod.TestProfile,
+                mod.ExtraFiles,
+                Models = new
+                {
+                    Enabled = resolved.Enabled,
+                    ConfiguredAliases = mod.Models?.Aliases.Count ?? 0,
+                    ConfiguredRoles = configuredRoles,
+                },
+            });
     }
 
     private static int RunShow(ParseResult args)
