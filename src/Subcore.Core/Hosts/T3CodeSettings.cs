@@ -5,6 +5,8 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
+public sealed record T3ProviderInstance(string Id, string Driver, bool Enabled);
+
 public static class T3CodeSettings
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -250,6 +252,97 @@ public static class T3CodeSettings
         }
 
         return conflicts;
+    }
+
+    public static IReadOnlyList<T3ProviderInstance> ReadProviderInstances(string settingsPath)
+    {
+        if (string.IsNullOrWhiteSpace(settingsPath) || !File.Exists(settingsPath))
+            return [];
+
+        JsonObject root;
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(settingsPath, Utf8NoBom)) is not JsonObject parsed)
+                return [];
+
+            root = parsed;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+        catch (InvalidOperationException)
+        {
+            return [];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
+
+        if (root["providerInstances"] is not JsonObject providerInstances)
+            return [];
+
+        var instances = new List<T3ProviderInstance>();
+        foreach (var (id, node) in providerInstances)
+        {
+            if (string.IsNullOrWhiteSpace(id) || node is not JsonObject inst)
+                continue;
+
+            if (inst["driver"] is not JsonValue driverVal ||
+                !driverVal.TryGetValue<string>(out var driver) ||
+                string.IsNullOrWhiteSpace(driver))
+            {
+                continue;
+            }
+
+            bool enabled;
+            if (inst["enabled"] is JsonValue enabledVal &&
+                enabledVal.TryGetValue<bool>(out var explicitEnabled))
+            {
+                enabled = explicitEnabled;
+            }
+            else if (inst["enabled"] is null &&
+                     inst["disabled"] is JsonValue disabledVal &&
+                     disabledVal.TryGetValue<bool>(out var explicitDisabled) &&
+                     explicitDisabled)
+            {
+                enabled = false;
+            }
+            else
+            {
+                enabled = true;
+            }
+
+            instances.Add(new T3ProviderInstance(id, driver, enabled));
+        }
+
+        instances.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
+        return instances;
+    }
+
+    public static string CanonicalProviderKey(string providerOrDriver)
+    {
+        if (string.IsNullOrWhiteSpace(providerOrDriver))
+            return string.Empty;
+
+        var normalized = providerOrDriver.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "claude" or "claudeagent" or "claude-agent" or "claude-code" or "claude_code" or "claude-desktop" or "claude_desktop" or "anthropic" => "claude",
+            "antigravity" or "antigravity-app" or "antigravity_app" or "antigravity-cli" or "antigravity_cli" or "agy" or "gemini" or "google" => "antigravity",
+            "codex" or "codex-cli" or "codex_cli" or "openai" => "codex",
+            "cursor" => "cursor",
+            "opencode" or "open-code" or "open_code" => "opencode",
+            "vscode" or "vs-code" or "vs_code" or "copilot" => "vscode",
+            "t3-code" or "t3_code" or "t3code" => "t3-code",
+            "inherit" => "inherit",
+            _ => normalized,
+        };
     }
 
     private static List<string>? ReadArgs(JsonNode? argsNode)
