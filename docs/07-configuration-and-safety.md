@@ -17,6 +17,30 @@ Subcore reads its optional global configuration from:
 
 Every field is optional. If `config.json` does not exist, Subcore behaves the same as with an empty file. All keys use `snake_case`, JSON comments and trailing commas are accepted, and unknown keys raise an error so typos fail loudly instead of being silently ignored.
 
+### Interactive configuration TUI (`subcore config`)
+
+Subcore includes a full-screen `Hex1b` terminal UI for inspecting and editing configuration without hand-editing JSON:
+
+- **Smart TTY dispatch:**
+  - On an interactive terminal (TTY with stdin and stdout not redirected, and without `--json`), `subcore config` launches the interactive TUI.
+  - In non-interactive or piped contexts, or when `--json` is passed, `subcore config` automatically falls back to `subcore config show` output so scripts, CI, and AI agents never hang.
+  - `subcore config show` **always** prints the non-interactive summary, even on a TTY.
+  - `subcore config --mod <path>` launches the focused per-mod `subcore.json` TUI on a TTY (or prints a non-interactive mod summary when piped or with `--json`).
+- **4 Global Tabs (strictly scoped to configuration):**
+  1. **Model Roles:** Opt-in master `models.enabled` toggle (default `false`), user-triggered AI plan-combo starter templates annotated against detected providers (never auto-applied), Aliases editor with referential-integrity warnings, Roles table for all 11 built-in + custom roles (`architect` enforced read-only), per-role thinking level (`effort`) picker (`none|low|medium|high|xhigh|max|ultrathink` + alias default, even on shared aliases), fallback editor, and live provider/fallback diagnostics.
+  2. **Paths:** Edit `game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, and `ignore_projects`; view resolved sources (`auto-detected`, `env`, `config.json`), reset any path to auto-detect in one key, and check live directory + RimWorld 1.7 `GameInstall.Read` validation badges (version + Steam build).
+  3. **Test Profiles:** Create, rename, and delete named `profiles` (enforcing lowercase/digit/`-`/`_` naming inline), and edit `mods` package ID lists via an interactive picker scanned from `mods_dir` or manual entry.
+  4. **AI Hosts:** Inspect all 9 supported AI hosts with detection and bundle sync/drift status, edit `mcp_command` and per-host overrides (`binary`, `plugin_dir`, `config_file`) with reset-to-default, and run one-key **Save & Sync Hosts** (`S`) directly inside the TUI alongside plain **Save** (`s` / `Ctrl+S`).
+- **Per-mod `subcore.json` mode (`subcore config --mod <path>`):** Edit `folder`, `solution`, `extra_files`, `docs_slug`, `test_profile` (picked from configured global `profiles`), and per-mod `models` overrides (showing inherited global targets, thinking levels, and fallbacks alongside mod overrides), with **Save & Sync** (`S`) updating `AGENTS.md`.
+- **Keybindings & safety:**
+  - `Tab` — Move focus
+  - Arrow keys — Navigate items and lists
+  - `1`–`4` — Switch between the 4 global tabs
+  - `s` / `Ctrl+S` — Save changes atomically
+  - `S` (`Shift+S`) — Save & Sync Hosts (global mode) or update `AGENTS.md` (`--mod` mode)
+  - `q` / `Ctrl+Q` — Quit (prompts to save or discard if unsaved changes exist)
+  - `Ctrl+C` — Exit with clean terminal restoration
+
 ### Global settings reference
 
 | Key | Type | What it controls |
@@ -97,7 +121,7 @@ For `game_dir`, `mods_dir`, and `projects_dir`, Subcore checks four sources in o
 
 ### Checking and editing configuration
 
-- **From your terminal:** Run `subcore config` to see the exact resolved path for each folder and which source provided it (add `--json` for structured output).
+- **From your terminal:** Run `subcore config` on a TTY to open the interactive configuration TUI (or `subcore config --mod <path>` for a specific mod), or run `subcore config show` to print the resolved path for each folder and which source provided it (add `--json` for structured output).
 - **From an AI assistant:** Call the `subcore_config` MCP tool with `action="get"` to inspect resolved paths and profiles, or `action="set"` to update `game_dir`, `mods_dir`, `projects_dir`, or add and remove entries in `profiles`. Passing an empty string (`""`) for a path clears its saved override so auto-detection takes over again.
 
 See the [Command cheat sheet](08-command-cheat-sheet.md) for the full list of CLI flags and MCP tools.

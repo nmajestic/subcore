@@ -5,6 +5,18 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-15
+
+Interactive `Hex1b` configuration TUI (`subcore config` and `subcore config --mod <path>`) with smart non-interactive fallback for scripts/CI/AI agents, 4 global configuration tabs (`Model Roles`, `Paths`, `Test Profiles`, `AI Hosts`), per-mod `subcore.json` editing, and one-key host/`AGENTS.md` sync.
+
+### Added
+
+- **Interactive `Hex1b` Config TUI Shell & Smart TTY Dispatch (`ENG-1039`):** Added `subcore config` full-screen `Hex1b` TUI on interactive TTYs with automatic fallback to `subcore config show` when piped or passed `--json`, while keeping `subcore config show` always non-interactive. Added `Tab`, arrow, `1`–`4` tab switching, `s`/`Ctrl+S` atomic save, `S` Save & Sync, `q`/`Ctrl+Q` unsaved-changes quit prompt, and `Ctrl+C` clean terminal restoration.
+- **Paths & Test Profiles TUI Tabs (`ENG-1040`):** Added the `Paths` tab (`game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, `ignore_projects`) with resolved source badges (`auto-detected`, `env`, `config.json`), one-key reset-to-auto-detect, and live RimWorld 1.7 `GameInstall.Read` validation (version + Steam build); plus the `Test Profiles` tab for creating, renaming, and deleting `profiles` with inline naming validation and editing `mods` package IDs via a `mods_dir` picker or manual entry.
+- **Model Roles TUI Tab (`ENG-1041`):** Added the `Model Roles` tab with opt-in `models.enabled` toggle (default `false`), user-triggered AI plan-combo starter templates annotated against detected providers, Aliases editor with referential-integrity warnings, Roles table for all 11 built-in + custom roles (`architect` enforced read-only), per-role thinking level (`effort`) picker (`none|low|medium|high|xhigh|max|ultrathink` + alias default), fallback editor, and live provider/fallback diagnostics.
+- **AI Hosts Tab & Per-Mod `subcore.json` TUI Mode (`ENG-1042`):** Added the `AI Hosts` tab inspecting all 9 supported AI hosts with detection and bundle sync/drift status, `mcp_command` and per-host `binary`/`plugin_dir`/`config_file` overrides with reset-to-default, and one-key **Save & Sync Hosts** (`S`); plus `subcore config --mod <path>` for editing `folder`, `solution`, `extra_files`, `docs_slug`, `test_profile`, and per-mod `models` overrides (with inherited global defaults) and `AGENTS.md` sync.
+- **Documentation & Changelog Updates (`ENG-1043`):** Updated `docs/01-getting-started.md`, `docs/07-configuration-and-safety.md`, `docs/08-command-cheat-sheet.md`, `README.md`, and `CHANGELOG.md` for `v1.7.0`.
+
 ## [1.6.0] - 2026-12-15
 
 Opt-in role-based model routing with per-role thinking levels, 4 new specialist roles (`architect`, `implementer`, `designer`, `artist`) + broadened `reviewer`, lazy-loaded RimWorld 1.7 `textures` skill, `subcore config roles` CLI, read-only `subcore_config` MCP inspection, and `subcore doctor` provider/fallback/sync-drift diagnostics.
