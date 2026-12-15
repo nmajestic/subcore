@@ -81,15 +81,17 @@ public static class ConfigPathDiagnostics
 
         if (host.Variable("SUBCORE_GAME_DIR") is { } envValue)
         {
-            resolvedPath = host.FullPath(envValue, Environment.CurrentDirectory);
             sourceKind = PathSourceKind.Environment;
             sourceLabel = "env (SUBCORE_GAME_DIR)";
+            if (!TryResolveFullPath(host, envValue, Environment.CurrentDirectory, out resolvedPath, out var pathError))
+                return InvalidPath("game_dir", "Game Dir", config.GameDir, sourceKind, sourceLabel, pathError);
         }
         else if (!string.IsNullOrWhiteSpace(config.GameDir))
         {
-            resolvedPath = host.FullPath(config.GameDir, configDir);
             sourceKind = PathSourceKind.ConfigFile;
             sourceLabel = "config.json";
+            if (!TryResolveFullPath(host, config.GameDir, configDir, out resolvedPath, out var pathError))
+                return InvalidPath("game_dir", "Game Dir", config.GameDir, sourceKind, sourceLabel, pathError);
         }
         else
         {
@@ -176,19 +178,24 @@ public static class ConfigPathDiagnostics
     {
         if (host.Variable("SUBCORE_MODS_DIR") is { } envValue)
         {
-            var resolved = host.FullPath(envValue, Environment.CurrentDirectory);
+            const string sourceLabel = "env (SUBCORE_MODS_DIR)";
+            if (!TryResolveFullPath(host, envValue, Environment.CurrentDirectory, out var resolved, out var pathError))
+                return InvalidPath("mods_dir", "Mods Dir", config.ModsDir, PathSourceKind.Environment, sourceLabel, pathError);
+
             return ExistingOrMissing(
                 key: "mods_dir",
                 label: "Mods Dir",
                 configuredValue: config.ModsDir,
                 resolvedPath: resolved,
                 sourceKind: PathSourceKind.Environment,
-                sourceLabel: "env (SUBCORE_MODS_DIR)");
+                sourceLabel: sourceLabel);
         }
 
         if (!string.IsNullOrWhiteSpace(config.ModsDir))
         {
-            var resolved = host.FullPath(config.ModsDir, configDir);
+            if (!TryResolveFullPath(host, config.ModsDir, configDir, out var resolved, out var pathError))
+                return InvalidPath("mods_dir", "Mods Dir", config.ModsDir, PathSourceKind.ConfigFile, "config.json", pathError);
+
             return ExistingOrMissing(
                 key: "mods_dir",
                 label: "Mods Dir",
@@ -234,15 +241,17 @@ public static class ConfigPathDiagnostics
 
         if (host.Variable("SUBCORE_PROJECTS_DIR") is { } envValue)
         {
-            resolved = host.FullPath(envValue, Environment.CurrentDirectory);
             sourceKind = PathSourceKind.Environment;
             sourceLabel = "env (SUBCORE_PROJECTS_DIR)";
+            if (!TryResolveFullPath(host, envValue, Environment.CurrentDirectory, out resolved, out var pathError))
+                return InvalidPath("projects_dir", "Projects Dir", config.ProjectsDir, sourceKind, sourceLabel, pathError);
         }
         else if (!string.IsNullOrWhiteSpace(config.ProjectsDir))
         {
-            resolved = host.FullPath(config.ProjectsDir, configDir);
             sourceKind = PathSourceKind.ConfigFile;
             sourceLabel = "config.json";
+            if (!TryResolveFullPath(host, config.ProjectsDir, configDir, out resolved, out var pathError))
+                return InvalidPath("projects_dir", "Projects Dir", config.ProjectsDir, sourceKind, sourceLabel, pathError);
         }
         else
         {
@@ -276,7 +285,9 @@ public static class ConfigPathDiagnostics
                 Detail: null);
         }
 
-        var resolved = host.FullPath(config.DocsSitePath, configDir);
+        if (!TryResolveFullPath(host, config.DocsSitePath, configDir, out var resolved, out var pathError))
+            return InvalidPath("docs_site_path", "Docs Site Path", config.DocsSitePath, PathSourceKind.ConfigFile, "config.json", pathError);
+
         return ExistingOrMissing(
             key: "docs_site_path",
             label: "Docs Site Path",
@@ -285,6 +296,45 @@ public static class ConfigPathDiagnostics
             sourceKind: PathSourceKind.ConfigFile,
             sourceLabel: "config.json");
     }
+
+    private static bool TryResolveFullPath(
+        HostEnvironment host,
+        string rawPath,
+        string baseDir,
+        out string resolved,
+        out string? error)
+    {
+        try
+        {
+            resolved = host.FullPath(rawPath, baseDir);
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            resolved = string.Empty;
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static PathFieldDiagnostic InvalidPath(
+        string key,
+        string label,
+        string? configuredValue,
+        PathSourceKind sourceKind,
+        string sourceLabel,
+        string? detail) =>
+        new(
+            Key: key,
+            Label: label,
+            ConfiguredValue: configuredValue,
+            ResolvedPath: null,
+            SourceKind: sourceKind,
+            SourceLabel: sourceLabel,
+            IsValid: false,
+            Badge: "invalid",
+            Detail: detail);
 
     private static PathFieldDiagnostic ExistingOrMissing(
         string key,

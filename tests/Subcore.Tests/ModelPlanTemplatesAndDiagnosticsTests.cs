@@ -234,13 +234,14 @@ public class ModelPlanTemplatesAndDiagnosticsTests
     [Test]
     public void InspectHostsWithoutMcpProbe_returns_all_9_hosts_with_null_mcp_ok_on_linux_and_windows()
     {
-        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+        var fakeLinuxMcp = Path.Combine(_root, "bin", "subcore-mcp");
+        TouchFile(fakeLinuxMcp);
 
         // Linux fake host with Codex CLI installed + registered
         TouchFile(Path.Combine(_home, ".local", "bin", "codex"));
         var linuxHost = LinuxHost();
         var linuxSys = FakeSystem();
-        var linuxConfig = new SubcoreConfig { McpCommand = mcpDll };
+        var linuxConfig = new SubcoreConfig { McpCommand = fakeLinuxMcp };
         var linuxMcp = McpServerLocator.Resolve(linuxHost, linuxConfig, system: linuxSys);
         HostInstaller.InstallAll(linuxHost, linuxConfig, linuxMcp, linuxSys);
 
@@ -272,16 +273,22 @@ public class ModelPlanTemplatesAndDiagnosticsTests
         var codexToml = Path.Combine(winHome, ".codex", "config.toml");
         WriteFile(codexToml, "# existing codex config\n");
 
+        var fakeWinMcp = Path.Combine(winRoot, "bin", "subcore-mcp.exe");
+        TouchFile(fakeWinMcp);
+
         var winVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            ["USERPROFILE"] = winHome,
             ["APPDATA"] = appData,
             ["LOCALAPPDATA"] = localAppData,
             ["XDG_CONFIG_HOME"] = winXdgConfig,
+            ["ProgramFiles"] = Path.Combine(winRoot, "ProgramFiles"),
+            ["ProgramFiles(x86)"] = Path.Combine(winRoot, "ProgramFilesX86"),
         };
         var winHost = new HostEnvironment(winHome, k => winVars.GetValueOrDefault(k)) { IsWindows = true };
         var winConfig = new SubcoreConfig
         {
-            McpCommand = mcpDll,
+            McpCommand = fakeWinMcp,
             Hosts = new HostOverridesConfig
             {
                 CodexCli = new HostOverride { ConfigFile = codexToml },
@@ -315,6 +322,43 @@ public class ModelPlanTemplatesAndDiagnosticsTests
             Assert.That(winCodexAfter.McpOk, Is.Null);
             Assert.That(winCodexAfter.Status, Is.EqualTo(CheckStatus.Ok));
             Assert.That(winCodexAfter.Detail, Is.EqualTo("unknown, registered & up to date"));
+        }
+    }
+
+    [Test]
+    public void CheckHosts_with_skipMcpProbe_true_never_invokes_probeMcp_even_when_registered()
+    {
+        var fakeMcp = Path.Combine(_root, "bin", "subcore-mcp");
+        TouchFile(fakeMcp);
+        TouchFile(Path.Combine(_home, ".local", "bin", "codex"));
+
+        var host = LinuxHost();
+        var sys = FakeSystem();
+        var config = new SubcoreConfig { McpCommand = fakeMcp };
+        var expectedMcp = McpServerLocator.Resolve(host, config, system: sys);
+        HostInstaller.InstallAll(host, config, expectedMcp, sys);
+
+        var detected = HostDetector.DetectAll(host, config, sys);
+        var probeCalls = 0;
+        var items = DoctorChecker.CheckHosts(
+            host,
+            config,
+            detected,
+            expectedMcp,
+            _ =>
+            {
+                probeCalls++;
+                return new McpProbeResult(true, 1, "should not be called");
+            },
+            skipMcpProbe: true);
+
+        Assert.That(probeCalls, Is.EqualTo(0));
+        var codex = items.Single(i => i.Id == "codex-cli");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(codex.Registered, Is.True);
+            Assert.That(codex.McpOk, Is.Null);
+            Assert.That(codex.Status, Is.EqualTo(CheckStatus.Ok));
         }
     }
 

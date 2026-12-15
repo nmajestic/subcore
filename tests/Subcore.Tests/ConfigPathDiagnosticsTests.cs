@@ -213,6 +213,32 @@ public class ConfigPathDiagnosticsTests
     }
 
     [Test]
+    public void InspectPaths_malformed_paths_do_not_throw_and_mark_invalid()
+    {
+        var host = CreateHost();
+        var badPath = "/tmp/bad\0path";
+        var config = new SubcoreConfig
+        {
+            GameDir = badPath,
+            ModsDir = badPath,
+            ProjectsDir = badPath,
+            DocsSitePath = badPath,
+        };
+
+        var results = ConfigPathDiagnostics.InspectPaths(host, config);
+        Assert.That(results, Has.Count.EqualTo(4));
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var item in results)
+            {
+                Assert.That(item.IsValid, Is.False, $"Expected {item.Key} to be invalid");
+                Assert.That(item.Badge, Is.EqualTo("invalid"), $"Expected {item.Key} badge to be 'invalid'");
+                Assert.That(item.Detail, Is.Not.Null.And.Not.Empty, $"Expected {item.Key} detail to be non-empty");
+            }
+        }
+    }
+
+    [Test]
     public void ScanInstalledMods_returns_empty_for_null_whitespace_or_missing_directory()
     {
         using (Assert.EnterMultipleScope())

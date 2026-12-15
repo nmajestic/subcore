@@ -75,7 +75,7 @@ public static class DoctorChecker
         return new DoctorReport(hosts, paths, prerequisites, link, modelRouting);
     }
 
-    internal static IReadOnlyList<HostDoctorItem> CheckHosts(
+    public static IReadOnlyList<HostDoctorItem> CheckHosts(
         HostEnvironment host,
         SubcoreConfig config,
         IReadOnlyList<DetectedHost> detected,
@@ -173,8 +173,6 @@ public static class DoctorChecker
             {
                 if (skipMcpProbe)
                 {
-                    if (registeredCmd is not null)
-                        _ = probeMcp(registeredCmd);
                     mcpOk = null;
                 }
                 else if (registeredCmd is not null)
