@@ -17,6 +17,8 @@ public static class HostInstaller
         SystemPaths? system = null)
     {
         var detected = HostDetector.DetectAll(host, config, system);
+        var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
+        var t3ManagesMcp = t3Detected is not null && T3CodeSettings.CanManageSettings(t3Detected.TargetPath);
         var synced = new Dictionary<string, InstallStatus>(StringComparer.Ordinal);
         var results = new List<HostInstallResult>(detected.Count);
 
@@ -41,7 +43,7 @@ public static class HostInstaller
             {
                 case HostKind.ClaudeCode:
                     {
-                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp));
+                        var status = SyncCached(synced, item.TargetPath, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
                         results.Add(new HostInstallResult(
                             item.Kind,
                             item.Id,
@@ -51,7 +53,9 @@ public static class HostInstaller
                             status,
                             item.TargetPath,
                             BackupPath: null,
-                            Detail: null));
+                            Detail: t3ManagesMcp
+                                ? "MCP delegated to T3 Code (settings.json) to prevent duplicate subcore tool schemas."
+                                : null));
                         break;
                     }
 
@@ -74,7 +78,7 @@ public static class HostInstaller
 
                 case HostKind.ClaudeDesktop:
                     {
-                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp));
+                        var codeTabStatus = SyncCached(synced, item.SecondaryTargetPath!, PluginBundle.ClaudeCode(mcp, includeMcpConfig: !t3ManagesMcp));
                         results.Add(InstallJsonConfigHost(
                             item,
                             mcp,
@@ -127,13 +131,35 @@ public static class HostInstaller
 
                 case HostKind.T3Code:
                     {
+                        var t3BaseDir = T3CodeSettings.ResolveBaseDir(host);
+                        var (agProvider, claudeProvider, codexProvider) =
+                            T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, item.TargetPath);
+                        agProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
+                        claudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
+                        codexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+
+                        var bundleStatus = InstallStatus.UpToDate;
+                        if (!string.IsNullOrWhiteSpace(item.SecondaryTargetPath))
+                        {
+                            var bundleResult = T3CodeBundleSync.Sync(
+                                host,
+                                item.SecondaryTargetPath,
+                                t3BaseDir,
+                                agProvider,
+                                claudeProvider,
+                                codexProvider);
+                            if (bundleResult.Changed)
+                                bundleStatus = InstallStatus.Installed;
+                        }
+
                         results.Add(InstallJsonConfigHost(
                             item,
                             mcp,
                             containerKey: "mcpServers",
                             T3CodeSettings.HasCanonicalServer,
                             T3CodeSettings.CreateServerNode,
-                            detail: "T3 Code watches settings.json and hot-reloads MCP changes for new threads (existing running threads may need a new thread or restart)."));
+                            detail: "T3 Code watches settings.json and hot-reloads MCP changes for new threads (existing running threads may need a new thread or restart).",
+                            secondaryStatus: bundleStatus));
                         break;
                     }
             }

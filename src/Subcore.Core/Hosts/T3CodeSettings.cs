@@ -10,6 +10,37 @@ public static class T3CodeSettings
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    public static string ResolveBaseDir(HostEnvironment host)
+    {
+        var envHome = host.Variable("T3CODE_HOME");
+        if (!string.IsNullOrWhiteSpace(envHome))
+            return host.FullPath(envHome, host.Home);
+
+        return Path.Combine(host.Home, ".t3");
+    }
+
+    public static bool CanManageSettings(string settingsPath)
+    {
+        if (!File.Exists(settingsPath))
+            return true;
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(settingsPath, Utf8NoBom)) is not JsonObject root)
+                return false;
+
+            return root["mcpServers"] is null or JsonObject;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
     public static JsonObject CreateServerNode(McpServerCommand mcp)
     {
         var args = new JsonArray();

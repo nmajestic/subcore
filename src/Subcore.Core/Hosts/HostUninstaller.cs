@@ -57,7 +57,21 @@ public static class HostUninstaller
 
         var t3Code = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code);
         if (t3Code is not null)
+        {
             entries.Add(RemoveJsonServerEntry("t3-code-mcp", t3Code.TargetPath, "mcpServers"));
+            if (!string.IsNullOrWhiteSpace(t3Code.SecondaryTargetPath))
+            {
+                var bundleResult = T3CodeBundleSync.Remove(host, t3Code.SecondaryTargetPath);
+                entries.Add(new UninstallEntry(
+                    "t3-code-bundle",
+                    t3Code.SecondaryTargetPath,
+                    bundleResult.RemovedAny ? UninstallStatus.Removed : UninstallStatus.NotInstalled,
+                    BackupPath: null,
+                    Detail: bundleResult.RemovedAny
+                        ? $"Removed {bundleResult.RemovedPaths.Count} Subcore skill/agent target(s)."
+                        : null));
+            }
+        }
 
         if (purge)
             entries.Add(RemoveSubcoreConfig(SubcoreConfig.FilePath(host)));

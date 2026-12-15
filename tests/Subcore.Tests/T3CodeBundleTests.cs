@@ -256,4 +256,102 @@ public class T3CodeBundleTests
             Assert.That(codex, Is.True);
         }
     }
+
+    [Test]
+    public void End_to_end_install_doctor_and_uninstall_deconflicts_claude_and_syncs_all_t3_providers()
+    {
+        var sysRoot = Directory.CreateDirectory(Path.Combine(_root, "sys")).FullName;
+        var sys = new SystemPaths(
+            PathDirs: [Path.Combine(sysRoot, "usr", "bin")],
+            ApplicationDirs: [Path.Combine(sysRoot, "usr", "share", "applications")],
+            OptDir: Path.Combine(sysRoot, "opt"),
+            UsrBinDir: Path.Combine(sysRoot, "usr", "bin"),
+            UsrLocalBinDir: Path.Combine(sysRoot, "usr", "local", "bin"),
+            UsrLibDir: Path.Combine(sysRoot, "usr", "lib"),
+            UsrShareDocDir: Path.Combine(sysRoot, "usr", "share", "doc"),
+            UsrShareLicensesDir: Path.Combine(sysRoot, "usr", "share", "licenses"),
+            EtcDir: Path.Combine(sysRoot, "etc"));
+
+        Directory.CreateDirectory(Path.Combine(_home, ".t3", "userdata"));
+        Directory.CreateDirectory(Path.Combine(_home, ".claude"));
+        Directory.CreateDirectory(Path.Combine(_home, ".gemini", "antigravity-cli"));
+        Directory.CreateDirectory(Path.Combine(_home, ".codex"));
+        var userRules = "# User Gemini Rules\nKeep me.\n";
+        File.WriteAllText(Path.Combine(_home, ".gemini", "AGENTS.md"), userRules);
+
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var config = new SubcoreConfig { McpCommand = mcp.Command };
+
+        var firstInstall = HostInstaller.InstallAll(_host, config, mcp, sys);
+        var t3Install = firstInstall.Single(h => h.Kind == HostKind.T3Code);
+        var claudeInstall = firstInstall.Single(h => h.Kind == HostKind.ClaudeCode);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(t3Install.Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(claudeInstall.Status, Is.EqualTo(InstallStatus.Installed));
+            Assert.That(claudeInstall.Detail, Does.Contain("delegated to T3 Code"));
+            // No duplicate .mcp.json in Claude plugin when T3 Code manages MCP
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json")), Is.False);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json")), Is.True);
+            // Cross-provider skills, rules, and subagents synced
+            Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore", "manifest.json")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop", "SKILL.md")), Is.True);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.True);
+            Assert.That(File.ReadAllText(Path.Combine(_home, ".gemini", "AGENTS.md")), Does.Contain(userRules.Trim()));
+            Assert.That(File.ReadAllText(Path.Combine(_home, ".gemini", "AGENTS.md")), Does.Contain(T3CodeBundleSync.BeginMarker));
+        }
+
+        // Second install is idempotent across all hosts
+        var secondInstall = HostInstaller.InstallAll(_host, config, mcp, sys);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(secondInstall.Single(h => h.Kind == HostKind.T3Code).Status, Is.EqualTo(InstallStatus.UpToDate));
+            Assert.That(secondInstall.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.UpToDate));
+        }
+
+        // Doctor reports Ok for T3 Code, Claude Code, Antigravity CLI, and Codex CLI
+        var probes = new DoctorProbes(
+            ProbeMcp: _ => new McpProbeResult(true, 14, "MCP server started (14 tools)"),
+            RunCommand: (cmd, _) => cmd switch
+            {
+                "dotnet" => (true, 0, "10.0.100 [/usr/share/dotnet/sdk]\n"),
+                "git" => (true, 0, "git version 2.47.0\n"),
+                _ => (false, -1, string.Empty),
+            },
+            HasVulkanLoader: () => true,
+            VulkanIcdDirs: []);
+
+        var report = DoctorChecker.Run(_host, config, new PathOverrides(), sys, probes);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.Hosts.Single(h => h.Id == "t3-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "claude-code").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "antigravity-cli").Status, Is.EqualTo(CheckStatus.Ok));
+            Assert.That(report.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.Ok));
+        }
+
+        // Drift in a synced skill triggers a Doctor warning
+        File.WriteAllText(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md"), "drifted");
+        var driftReport = DoctorChecker.Run(_host, config, new PathOverrides(), sys, probes);
+        using (Assert.EnterMultipleScope())
+        {
+            var t3Drift = driftReport.Hosts.Single(h => h.Id == "t3-code");
+            Assert.That(t3Drift.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(t3Drift.Detail, Does.Contain("skills/bundle drift"));
+        }
+
+        // Uninstall cleanly removes MCP entry and cross-provider bundle while preserving user rules
+        var uninstall = HostUninstaller.UninstallAll(_host, config, purge: false, sys);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(uninstall.Single(e => e.Target == "t3-code-mcp").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(uninstall.Single(e => e.Target == "t3-code-bundle").Status, Is.EqualTo(UninstallStatus.Removed));
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop")), Is.False);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.False);
+            Assert.That(File.ReadAllText(Path.Combine(_home, ".gemini", "AGENTS.md")).Trim(), Is.EqualTo(userRules.Trim()));
+        }
+    }
 }

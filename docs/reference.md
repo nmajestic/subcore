@@ -1311,6 +1311,7 @@ Scaffold a new RimWorld 1.7 mod repository.
 | `--description <text>` | Short mod description. |
 | `--dir <folder>` | Parent directory for the new mod folder (defaults to projects-dir or '.'). |
 | `--force, --overwrite` | Overwrite files if the target directory is not empty. |
+| `--t3` | Generate an opt-in t3.json preset for T3 Code. |
 
 #### `subcore adopt`
 
@@ -1331,6 +1332,7 @@ Adopt an existing RimWorld mod repository into Subcore.
 | `--no-branch` | Skip creating a new git branch when adopting. |
 | `--allow-unrecognized` | Allow unrecognized top-level items instead of failing. |
 | `--docs-slug <slug>` | Override docs_slug in subcore.json. |
+| `--t3` | Generate or merge an opt-in t3.json preset for T3 Code. |
 
 #### `subcore lint`
 
@@ -1433,6 +1435,7 @@ Generate or initialize AGENTS.md and host shims for a mod or workspace.
 | `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
 | `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
 | `--overwrite` | Overwrite entire AGENTS.md and custom host shim files instead of merging. |
+| `--t3` | Generate or non-destructively merge an opt-in t3.json preset for T3 Code. |
 
 ##### `subcore agents sync`
 
@@ -1453,6 +1456,7 @@ Sync managed AGENTS.md blocks and host shims without overwriting custom notes.
 | `--shims <csv>` | Comma-separated host shims to manage: claude, gemini, cursor, or none (default: claude). |
 | `--workspace` | Generate/sync/check a multi-mod workspace AGENTS.md instead of a single mod. |
 | `--overwrite` | Overwrite entire AGENTS.md and custom host shim files instead of merging. |
+| `--t3` | Generate or non-destructively merge an opt-in t3.json preset for T3 Code. |
 
 ##### `subcore agents check`
 
