@@ -207,9 +207,18 @@ public static class ModelRoutingCompiler
     {
         if (!string.IsNullOrWhiteSpace(target.Model))
         {
-            return string.Equals(target.Model, "inherit", StringComparison.OrdinalIgnoreCase)
+            var model = target.Model.Trim();
+            const string anthropicPrefix = "anthropic/";
+            if (model.StartsWith(anthropicPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var stripped = model[anthropicPrefix.Length..].Trim();
+                if (stripped.Length > 0)
+                    model = stripped;
+            }
+
+            return string.Equals(model, "inherit", StringComparison.OrdinalIgnoreCase)
                 ? null
-                : target.Model;
+                : model;
         }
 
         if (string.IsNullOrWhiteSpace(target.Tier))
@@ -228,7 +237,18 @@ public static class ModelRoutingCompiler
     private static string? MapAntigravityTarget(ResolvedModelTarget target)
     {
         if (!string.IsNullOrWhiteSpace(target.Model))
-            return target.Model;
+        {
+            var model = target.Model.Trim();
+            const string googlePrefix = "google/";
+            if (model.StartsWith(googlePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var stripped = model[googlePrefix.Length..].Trim();
+                if (stripped.Length > 0)
+                    model = stripped;
+            }
+
+            return model;
+        }
 
         if (string.IsNullOrWhiteSpace(target.Tier))
             return null;

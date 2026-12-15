@@ -523,6 +523,54 @@ public class ModelRoutingBundleTests
         }
     }
 
+    [Test]
+    public void Prefixed_anthropic_and_google_models_strip_provider_prefix_for_matching_host_and_degrade_on_other()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["architect"] = new() { Model = "anthropic/claude-opus-4-6" },
+                ["reviewer"] = new() { Provider = "claude", Model = "anthropic/claude-opus-4-6" },
+                ["runner"] = new() { Model = "google/gemini-2.5-pro" },
+                ["artist"] = new() { Provider = "antigravity", Model = "google/gemini-2.5-pro" },
+            },
+        };
+
+        var cc = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true, models);
+        var ag = PluginBundle.Antigravity(mcp, models);
+        var t3Cc = PluginBundle.T3CodeClaudeAgentFiles(models);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cc.Files["agents/architect.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
+            Assert.That(cc.Files["agents/architect.md"], Does.Not.Contain("anthropic/claude-opus-4-6"));
+            Assert.That(t3Cc["subcore-architect.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
+            Assert.That(t3Cc["subcore-architect.md"], Does.Not.Contain("anthropic/claude-opus-4-6"));
+
+            Assert.That(cc.Files["agents/reviewer.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
+            Assert.That(cc.Files["agents/reviewer.md"], Does.Not.Contain("anthropic/claude-opus-4-6"));
+            Assert.That(t3Cc["subcore-reviewer.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
+            Assert.That(t3Cc["subcore-reviewer.md"], Does.Not.Contain("anthropic/claude-opus-4-6"));
+
+            Assert.That(ag.Files["agents/architect.md"], Does.Not.Contain("\nmodel:"));
+            Assert.That(ag.Files["agents/reviewer.md"], Does.Not.Contain("\nmodel:"));
+
+            Assert.That(ag.Files["agents/runner.md"], Does.Contain("\nmodel: gemini-2.5-pro\n"));
+            Assert.That(ag.Files["agents/runner.md"], Does.Not.Contain("google/gemini-2.5-pro"));
+
+            Assert.That(ag.Files["agents/artist.md"], Does.Contain("\nmodel: gemini-2.5-pro\n"));
+            Assert.That(ag.Files["agents/artist.md"], Does.Not.Contain("google/gemini-2.5-pro"));
+
+            Assert.That(cc.Files["agents/runner.md"], Does.Not.Contain("\nmodel:"));
+            Assert.That(cc.Files["agents/artist.md"], Does.Not.Contain("\nmodel:"));
+            Assert.That(t3Cc["subcore-runner.md"], Does.Not.Contain("\nmodel:"));
+            Assert.That(t3Cc["subcore-artist.md"], Does.Not.Contain("\nmodel:"));
+        }
+    }
+
     private HostEnvironment CreateHost() => new(
         _home,
         name => name switch

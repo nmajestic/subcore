@@ -19,7 +19,7 @@ public static class PluginBundle
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private static readonly HashSet<string> MutatingMcpTools = new(
-        ["subcore_dev", "subcore_link_act", "subcore_project", "subcore_scenario"],
+        ["subcore_config", "subcore_dev", "subcore_link_act", "subcore_project", "subcore_scenario"],
         StringComparer.Ordinal);
 
     private static readonly HashSet<string> MutatingClaudeFileTools = new(
@@ -857,8 +857,6 @@ public static class PluginBundle
         var mcpTools = effectiveReadOnly
             ? agent.McpTools.Where(t => !MutatingMcpTools.Contains(t)).ToArray()
             : agent.McpTools;
-        if (mcpTools.Length == 0)
-            mcpTools = agent.McpTools;
 
         var claudeTools = mcpTools.Select(t => $"mcp__subcore__{t}");
         if (agent.ClaudeFileTools is { Length: > 0 })
@@ -869,7 +867,8 @@ public static class PluginBundle
             claudeTools = claudeTools.Concat(fileTools);
         }
 
-        sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
+        var claudeToolList = claudeTools.ToArray();
+        sb.Append("tools: ").AppendLine(claudeToolList.Length > 0 ? string.Join(", ", claudeToolList) : "Read");
         if (effectiveReadOnly)
         {
             sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
@@ -892,8 +891,6 @@ public static class PluginBundle
         var mcpTools = effectiveReadOnly
             ? agent.McpTools.Where(t => !MutatingMcpTools.Contains(t)).ToArray()
             : agent.McpTools;
-        if (mcpTools.Length == 0)
-            mcpTools = agent.McpTools;
 
         if (isAntigravity)
         {
@@ -903,9 +900,16 @@ public static class PluginBundle
             if (agModel is not null)
                 sb.Append("model: ").AppendLine(agModel);
 
-            sb.AppendLine("tools:");
-            foreach (var tool in mcpTools)
-                sb.Append("  - ").AppendLine(tool);
+            if (mcpTools.Length == 0)
+            {
+                sb.AppendLine("tools: []");
+            }
+            else
+            {
+                sb.AppendLine("tools:");
+                foreach (var tool in mcpTools)
+                    sb.Append("  - ").AppendLine(tool);
+            }
         }
         else
         {
@@ -926,7 +930,8 @@ public static class PluginBundle
                 claudeTools = claudeTools.Concat(fileTools);
             }
 
-            sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
+            var claudeToolList = claudeTools.ToArray();
+            sb.Append("tools: ").AppendLine(claudeToolList.Length > 0 ? string.Join(", ", claudeToolList) : "Read");
             if (effectiveReadOnly)
             {
                 sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
