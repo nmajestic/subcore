@@ -874,7 +874,7 @@ public static class EvalRunner
                 task.Id,
                 task.Category,
                 task.Title,
-                host,
+                normalizedHost,
                 mode,
                 passed,
                 wallSeconds,
