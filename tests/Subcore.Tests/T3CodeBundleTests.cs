@@ -1,0 +1,259 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using NUnit.Framework;
+using Subcore.Core;
+using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
+
+namespace Subcore.Tests;
+
+public class T3CodeBundleTests
+{
+    private string _root = null!;
+    private string _home = null!;
+    private string _t3BaseDir = null!;
+    private string _bundleRoot = null!;
+    private HostEnvironment _host = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _root = Directory.CreateTempSubdirectory("subcore-t3-bundle-").FullName;
+        _home = Path.Combine(_root, "home");
+        _t3BaseDir = Path.Combine(_home, ".t3");
+        _bundleRoot = Path.Combine(_home, ".agents", "skills", "subcore");
+        Directory.CreateDirectory(_home);
+        _host = new HostEnvironment(_home, _ => null);
+    }
+
+    [TearDown]
+    public void TearDown() => Directory.Delete(_root, recursive: true);
+
+    [Test]
+    public void ClaudeCode_without_mcp_config_omits_mcp_json_while_preserving_plugin_skills_rules_and_agents()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var withMcp = PluginBundle.ClaudeCode(mcp);
+        var withMcpExplicit = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true);
+        var withoutMcp = PluginBundle.ClaudeCode(mcp, includeMcpConfig: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(withMcp.Files.Keys, Is.EquivalentTo(withMcpExplicit.Files.Keys));
+            Assert.That(withMcp.Files.ContainsKey(".mcp.json"), Is.True);
+            Assert.That(withoutMcp.Files.ContainsKey(".mcp.json"), Is.False);
+            Assert.That(withoutMcp.Files.ContainsKey(".claude-plugin/plugin.json"), Is.True);
+            Assert.That(withoutMcp.Files.ContainsKey("rules/AGENTS.md"), Is.True);
+            Assert.That(
+                withoutMcp.Files.Keys.Count(k => k.StartsWith("skills/", StringComparison.Ordinal) && k.EndsWith("/SKILL.md", StringComparison.Ordinal)),
+                Is.EqualTo(24));
+            Assert.That(
+                withoutMcp.Files.Keys.Count(k => k.StartsWith("agents/", StringComparison.Ordinal) && k.EndsWith(".md", StringComparison.Ordinal)),
+                Is.EqualTo(7));
+            Assert.That(
+                withoutMcp.Files.Keys,
+                Is.EquivalentTo(withMcp.Files.Keys.Where(k => k != ".mcp.json")));
+        }
+    }
+
+    [Test]
+    public void Named_skills_and_claude_agents_are_namespaced_and_preserve_lazy_references()
+    {
+        var agSkills = PluginBundle.T3CodeNamedSkillLayouts(isAntigravity: true);
+        var ccSkills = PluginBundle.T3CodeNamedSkillLayouts(isAntigravity: false);
+        var claudeAgents = PluginBundle.T3CodeClaudeAgentFiles();
+        var portable = PluginBundle.T3CodePortableBundle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(agSkills.Count, Is.EqualTo(24));
+            Assert.That(ccSkills.Count, Is.EqualTo(24));
+            Assert.That(claudeAgents.Count, Is.EqualTo(7));
+
+            Assert.That(agSkills.ContainsKey("subcore-test"), Is.True);
+            Assert.That(agSkills["subcore-test"].Files["SKILL.md"], Does.StartWith("---\nname: subcore-test\n"));
+            Assert.That(ccSkills["subcore-test"].Files["SKILL.md"], Does.StartWith("---\nname: subcore-test\n"));
+
+            Assert.That(agSkills["subcore-loop"].Files["SKILL.md"], Does.Contain("disable-slash-command: true"));
+            Assert.That(ccSkills["subcore-loop"].Files["SKILL.md"], Does.Contain("user-invocable: false"));
+
+            // Lazy-loading references are preserved in named layouts and portable bundle.
+            Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/harmony3-patterns.md"), Is.True);
+            Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/transpilers-and-perf.md"), Is.True);
+            Assert.That(
+                portable.Files.Keys.Count(k => k.Contains("/references/", StringComparison.Ordinal)),
+                Is.EqualTo(12));
+
+            // T3 Claude agents use mcp__subcore__* without duplicate plugin-prefixed tools.
+            foreach (var (fileName, content) in claudeAgents)
+            {
+                Assert.That(fileName, Does.StartWith("subcore-").And.EndWith(".md"));
+                Assert.That(content, Does.Contain("tools: mcp__subcore__"));
+                Assert.That(content, Does.Not.Contain("mcp__plugin_subcore_subcore__"));
+            }
+
+            // Token-budget discipline: managed AGENTS.md block stays well under 3,200 bytes.
+            var block = $"{T3CodeBundleSync.BeginMarker}\n{PluginBundle.RulesAgentsMarkdown().TrimEnd('\n')}\n{T3CodeBundleSync.EndMarker}\n";
+            Assert.That(Encoding.UTF8.GetByteCount(block), Is.LessThan(3200));
+        }
+    }
+
+    [Test]
+    public void Sync_delivers_all_providers_is_idempotent_and_detects_drift()
+    {
+        var first = T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+
+        Assert.That(first.Changed, Is.True);
+        Assert.That(first.BundlePath, Is.EqualTo(_bundleRoot));
+        Assert.That(File.Exists(Path.Combine(_bundleRoot, "manifest.json")), Is.True);
+
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(_bundleRoot, "manifest.json")))!.AsObject();
+        Assert.That(manifest["name"]?.GetValue<string>(), Is.EqualTo("subcore"));
+        Assert.That(manifest["version"]?.GetValue<string>(), Is.EqualTo(SubcoreVersion.Current));
+        Assert.That(manifest["skills"]!.AsArray().Count, Is.EqualTo(24));
+        Assert.That(manifest["agents"]!.AsArray().Count, Is.EqualTo(7));
+        Assert.That(manifest["managed_targets"]!.AsArray().Count, Is.GreaterThan(0));
+
+        // Portable ~/.agents/skills/subcore-<skill>
+        Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore-loop", "SKILL.md")), Is.True);
+        Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore-harmony", "references", "harmony3-patterns.md")), Is.True);
+
+        // T3 Antigravity ~/.gemini/config/skills/subcore-<skill> + ~/.gemini/AGENTS.md
+        Assert.That(File.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-test", "SKILL.md")), Is.True);
+        Assert.That(File.Exists(Path.Combine(_home, ".gemini", "AGENTS.md")), Is.True);
+
+        // T3 Claude ~/.claude/skills/subcore-<skill> + ~/.claude/agents/subcore-<agent>.md
+        Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-source", "SKILL.md")), Is.True);
+        Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.True);
+
+        // Codex ~/.codex/AGENTS.md
+        Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
+
+        // Second sync is 100% idempotent.
+        var second = T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+        Assert.That(second.Changed, Is.False);
+
+        var okCheck = T3CodeBundleSync.Check(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+        Assert.That(okCheck.Installed, Is.True);
+        Assert.That(okCheck.UpToDate, Is.True);
+        Assert.That(okCheck.Version, Is.EqualTo(SubcoreVersion.Current));
+        Assert.That(okCheck.Issues, Is.Empty);
+
+        // Drift detection: modify a skill file and bump manifest version.
+        var driftedSkill = Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md");
+        File.WriteAllText(driftedSkill, "drifted");
+        manifest["version"] = "0.0.1";
+        File.WriteAllText(Path.Combine(_bundleRoot, "manifest.json"), manifest.ToJsonString());
+
+        var driftCheck = T3CodeBundleSync.Check(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+        Assert.That(driftCheck.Installed, Is.True);
+        Assert.That(driftCheck.UpToDate, Is.False);
+        Assert.That(driftCheck.Version, Is.EqualTo("0.0.1"));
+        Assert.That(driftCheck.Issues, Has.Some.Contains("version mismatch"));
+        Assert.That(driftCheck.Issues, Has.Some.Contains("subcore-loop"));
+    }
+
+    [Test]
+    public void Remove_preserves_user_skills_agents_and_user_authored_agents_md_sections()
+    {
+        var userPortableSkill = Path.Combine(_home, ".agents", "skills", "my-skill", "SKILL.md");
+        var userGeminiSkill = Path.Combine(_home, ".gemini", "config", "skills", "custom-skill", "SKILL.md");
+        var userClaudeAgent = Path.Combine(_home, ".claude", "agents", "custom.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(userPortableSkill)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(userGeminiSkill)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(userClaudeAgent)!);
+        File.WriteAllText(userPortableSkill, "user portable skill");
+        File.WriteAllText(userGeminiSkill, "user gemini skill");
+        File.WriteAllText(userClaudeAgent, "user claude agent");
+
+        var geminiAgentsMd = Path.Combine(_home, ".gemini", "AGENTS.md");
+        var codexAgentsMd = Path.Combine(_home, ".codex", "AGENTS.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(codexAgentsMd)!);
+        File.WriteAllText(geminiAgentsMd, "# My Gemini Rules\n\nKeep tabs as spaces.\n");
+        // Leave codex AGENTS.md absent before sync so it is created with only managed block.
+
+        T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: true,
+            includeClaude: true,
+            includeCodex: true);
+
+        Assert.That(File.ReadAllText(geminiAgentsMd), Does.Contain("# My Gemini Rules"));
+        Assert.That(File.ReadAllText(geminiAgentsMd), Does.Contain(T3CodeBundleSync.BeginMarker));
+
+        var removed = T3CodeBundleSync.Remove(_host, _bundleRoot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(removed.RemovedAny, Is.True);
+            Assert.That(Directory.Exists(_bundleRoot), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore-loop")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop")), Is.False);
+            Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.False);
+
+            // User-authored siblings remain untouched.
+            Assert.That(File.ReadAllText(userPortableSkill), Is.EqualTo("user portable skill"));
+            Assert.That(File.ReadAllText(userGeminiSkill), Is.EqualTo("user gemini skill"));
+            Assert.That(File.ReadAllText(userClaudeAgent), Is.EqualTo("user claude agent"));
+
+            // User-authored AGENTS.md content is preserved without managed block; empty Codex AGENTS.md is deleted.
+            Assert.That(File.Exists(geminiAgentsMd), Is.True);
+            Assert.That(File.ReadAllText(geminiAgentsMd), Is.EqualTo("# My Gemini Rules\n\nKeep tabs as spaces.\n"));
+            Assert.That(File.Exists(codexAgentsMd), Is.False);
+        }
+    }
+
+    [Test]
+    public void DetectActiveT3Providers_reads_settings_provider_dirs_and_native_dirs()
+    {
+        var settingsPath = Path.Combine(_t3BaseDir, "userdata", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        File.WriteAllText(
+            settingsPath,
+            """
+            {
+              "providerInstances": {
+                "ag-1": { "driver": "antigravity" }
+              }
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(_t3BaseDir, "userdata", "providers", "claudeAgent"));
+        Directory.CreateDirectory(Path.Combine(_home, ".codex"));
+
+        var (ag, claude, codex) = T3CodeBundleSync.DetectActiveT3Providers(_host, _t3BaseDir, settingsPath);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ag, Is.True);
+            Assert.That(claude, Is.True);
+            Assert.That(codex, Is.True);
+        }
+    }
+}

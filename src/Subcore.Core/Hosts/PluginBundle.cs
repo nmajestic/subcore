@@ -232,7 +232,7 @@ public static class PluginBundle
         return new PluginLayout(files, []);
     }
 
-    public static PluginLayout ClaudeCode(McpServerCommand mcp)
+    public static PluginLayout ClaudeCode(McpServerCommand mcp, bool includeMcpConfig = true)
     {
         var manifest = Serialize(new JsonObject
         {
@@ -246,24 +246,86 @@ public static class PluginBundle
             },
         });
 
-        var mcpJson = Serialize(new JsonObject
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["mcpServers"] = new JsonObject
+            [".claude-plugin/plugin.json"] = manifest,
+            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+        };
+
+        if (includeMcpConfig)
+        {
+            files[".mcp.json"] = Serialize(new JsonObject
             {
-                ["subcore"] = CreateServerNode(mcp),
-            },
+                ["mcpServers"] = new JsonObject
+                {
+                    ["subcore"] = CreateServerNode(mcp),
+                },
+            });
+        }
+
+        AddSkillsAndAgents(files, isAntigravity: false);
+
+        return new PluginLayout(files, []);
+    }
+
+    public static string RulesAgentsMarkdown() => ReadResource("Subcore.Plugin.rules.AGENTS.md");
+
+    public static PluginLayout T3CodePortableBundle()
+    {
+        var manifest = Serialize(new JsonObject
+        {
+            ["name"] = "subcore",
+            ["version"] = SubcoreVersion.Current,
+            ["skills"] = new JsonArray(Skills.Select(s => JsonValue.Create(s.Name)).ToArray<JsonNode?>()),
+            ["agents"] = new JsonArray(Agents.Select(a => JsonValue.Create(a.Name)).ToArray<JsonNode?>()),
         });
 
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            [".claude-plugin/plugin.json"] = manifest,
-            [".mcp.json"] = mcpJson,
-            ["rules/AGENTS.md"] = ReadResource("Subcore.Plugin.rules.AGENTS.md"),
+            ["manifest.json"] = manifest,
+            ["rules/AGENTS.md"] = RulesAgentsMarkdown(),
         };
 
         AddSkillsAndAgents(files, isAntigravity: false);
 
         return new PluginLayout(files, []);
+    }
+
+    public static IReadOnlyDictionary<string, PluginLayout> T3CodeNamedSkillLayouts(bool isAntigravity)
+    {
+        var layouts = new Dictionary<string, PluginLayout>(StringComparer.Ordinal);
+        foreach (var skill in Skills)
+        {
+            var named = $"subcore-{skill.Name}";
+            var files = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SKILL.md"] = BuildNamedSkillContent(skill, named, isAntigravity),
+            };
+
+            foreach (var reference in skill.References)
+            {
+                files[$"references/{reference}"] =
+                    ReadResource($"Subcore.Plugin.skills.{skill.Name}.references.{reference}");
+            }
+
+            layouts[named] = new PluginLayout(files, []);
+        }
+
+        return layouts;
+    }
+
+    public static IReadOnlyDictionary<string, string> T3CodeClaudeAgentFiles()
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var agent in Agents)
+        {
+            var named = $"subcore-{agent.Name}";
+            var frontmatter = BuildT3ClaudeAgentFrontmatter(agent, named);
+            var body = ReadResource($"Subcore.Plugin.agents.{agent.Name}.body.md");
+            files[$"{named}.md"] = BuildSkill(frontmatter, body);
+        }
+
+        return files;
     }
 
     public static string GenericMcpJson(McpServerCommand mcp) => Serialize(new JsonObject
@@ -596,11 +658,28 @@ public static class PluginBundle
         }
     }
 
-    private static string BuildSkillFrontmatter(SkillSpec skill, bool isAntigravity)
+    private static string BuildNamedSkillContent(SkillSpec skill, string named, bool isAntigravity)
+    {
+        if (skill.StandaloneSkillFile)
+        {
+            var raw = ReadResource($"Subcore.Plugin.skills.{skill.Name}.SKILL.md");
+            var oldNameLine = $"name: {skill.Name}\n";
+            var idx = raw.IndexOf(oldNameLine, StringComparison.Ordinal);
+            if (idx < 0)
+                throw new InvalidOperationException($"Standalone skill '{skill.Name}' is missing '{oldNameLine.TrimEnd()}'.");
+            return string.Concat(raw.AsSpan(0, idx), $"name: {named}\n", raw.AsSpan(idx + oldNameLine.Length));
+        }
+
+        var frontmatter = BuildSkillFrontmatter(skill, isAntigravity, named);
+        var body = ReadResource($"Subcore.Plugin.skills.{skill.Name}.body.md");
+        return BuildSkill(frontmatter, body);
+    }
+
+    private static string BuildSkillFrontmatter(SkillSpec skill, bool isAntigravity, string? nameOverride = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("---");
-        sb.Append("name: ").AppendLine(skill.Name);
+        sb.Append("name: ").AppendLine(nameOverride ?? skill.Name);
         sb.AppendLine("description: >-");
         sb.Append("  ").AppendLine(skill.Description);
 
@@ -614,6 +693,29 @@ public static class PluginBundle
                 break;
             case SkillMode.Unified:
                 break;
+        }
+
+        sb.Append("---");
+        return sb.ToString();
+    }
+
+    private static string BuildT3ClaudeAgentFrontmatter(AgentSpec agent, string named)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("---");
+        sb.Append("name: ").AppendLine(named);
+        sb.AppendLine("description: >-");
+        sb.Append("  ").AppendLine(agent.Description);
+
+        var claudeTools = agent.McpTools.Select(t => $"mcp__subcore__{t}");
+        if (agent.ClaudeFileTools is { Length: > 0 })
+            claudeTools = claudeTools.Concat(agent.ClaudeFileTools);
+
+        sb.Append("tools: ").AppendLine(string.Join(", ", claudeTools));
+        if (agent.ReadOnly)
+        {
+            sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
+            sb.AppendLine("permissionMode: plan");
         }
 
         sb.Append("---");
