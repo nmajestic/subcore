@@ -320,90 +320,187 @@ public static class ProjectsBoundary
 
     private static string Canonicalize(string path)
     {
-        var currentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (string.IsNullOrWhiteSpace(path))
+            return path;
 
-        for (var hops = 0; hops <= MaxSymlinkHops; hops++)
+        var queue = new LinkedList<string>();
+        string currentRoot;
+
+        if (Path.IsPathFullyQualified(path))
         {
-            var root = Path.GetPathRoot(currentPath);
-            if (string.IsNullOrEmpty(root))
-                return currentPath;
-
-            var relative = currentPath[root.Length..];
-            var parts = relative.Split(
-                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                StringSplitOptions.RemoveEmptyEntries);
-
-            var accumulated = root;
-            var redirected = false;
-
-            for (var i = 0; i < parts.Length; i++)
-            {
-                var parentDir = accumulated;
-                accumulated = Path.Combine(accumulated, parts[i]);
-
-                if (TryResolveSingleSymlink(accumulated, parentDir, out var resolvedTarget))
-                {
-                    if (hops == MaxSymlinkHops)
-                    {
-                        throw new SubcoreException(
-                            $"Too many levels of symbolic links while resolving path '{path}'.");
-                    }
-
-                    var combined = resolvedTarget;
-                    for (var j = i + 1; j < parts.Length; j++)
-                        combined = Path.Combine(combined, parts[j]);
-
-                    currentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(combined));
-                    redirected = true;
-                    break;
-                }
-            }
-
-            if (!redirected)
-                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(accumulated));
+            currentRoot = Path.GetPathRoot(path)!;
+            EnqueueSegmentsBack(queue, path[currentRoot.Length..]);
+        }
+        else if (Path.IsPathRooted(path))
+        {
+            var rawRoot = Path.GetPathRoot(path)!;
+            var cwdRoot = Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty;
+            currentRoot = rawRoot is "\\" or "/" && cwdRoot.Length >= 2 && cwdRoot[1] == ':'
+                ? string.Concat(cwdRoot.AsSpan(0, 2), "\\")
+                : rawRoot;
+            EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
+        }
+        else
+        {
+            var cwd = Environment.CurrentDirectory;
+            currentRoot = Path.GetPathRoot(cwd) ?? string.Empty;
+            EnqueueSegmentsBack(queue, cwd[currentRoot.Length..]);
+            EnqueueSegmentsBack(queue, path);
         }
 
-        throw new SubcoreException($"Too many levels of symbolic links while resolving path '{path}'.");
+        var resolved = new List<string>();
+        var hops = 0;
+
+        while (queue.Count > 0)
+        {
+            var segment = queue.First!.Value;
+            queue.RemoveFirst();
+
+            if (string.IsNullOrEmpty(segment) || segment == ".")
+                continue;
+
+            if (segment == "..")
+            {
+                if (resolved.Count > 0)
+                    resolved.RemoveAt(resolved.Count - 1);
+                continue;
+            }
+
+            var candidate = BuildPath(currentRoot, resolved, segment);
+            if (TryGetSymlinkTarget(candidate, out var rawTarget))
+            {
+                hops++;
+                if (hops > MaxSymlinkHops)
+                {
+                    throw new SubcoreException(
+                        $"Too many levels of symbolic links while resolving path '{path}'.");
+                }
+
+                if (Path.IsPathRooted(rawTarget))
+                {
+                    var targetRoot = Path.GetPathRoot(rawTarget)!;
+                    if (targetRoot is "\\" or "/" && currentRoot.Length >= 2 && currentRoot[1] == ':')
+                        currentRoot = string.Concat(currentRoot.AsSpan(0, 2), "\\");
+                    else
+                        currentRoot = targetRoot;
+
+                    resolved.Clear();
+                    EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
+                }
+                else
+                {
+                    EnqueueSegmentsFront(queue, rawTarget);
+                }
+
+                continue;
+            }
+
+            resolved.Add(segment);
+        }
+
+        return BuildPath(currentRoot, resolved);
     }
 
-    private static bool TryResolveSingleSymlink(string candidatePath, string parentDir, out string resolvedTarget)
+    private static void EnqueueSegmentsBack(LinkedList<string> queue, string remainder)
     {
-        resolvedTarget = string.Empty;
+        if (string.IsNullOrEmpty(remainder))
+            return;
+
+        var parts = remainder.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        foreach (var part in parts)
+            queue.AddLast(part);
+    }
+
+    private static void EnqueueSegmentsFront(LinkedList<string> queue, string remainder)
+    {
+        if (string.IsNullOrEmpty(remainder))
+            return;
+
+        var parts = remainder.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        for (var i = parts.Length - 1; i >= 0; i--)
+            queue.AddFirst(parts[i]);
+    }
+
+    private static string BuildPath(string root, List<string> resolved, string? extraSegment = null)
+    {
+        var sb = new System.Text.StringBuilder(root.Length + resolved.Count * 16 + (extraSegment?.Length ?? 0) + 1);
+        sb.Append(root);
+
+        foreach (var segment in resolved)
+        {
+            if (sb.Length > 0 &&
+                sb[^1] != Path.DirectorySeparatorChar &&
+                sb[^1] != Path.AltDirectorySeparatorChar)
+            {
+                sb.Append(Path.DirectorySeparatorChar);
+            }
+
+            sb.Append(segment);
+        }
+
+        if (extraSegment is not null)
+        {
+            if (sb.Length > 0 &&
+                sb[^1] != Path.DirectorySeparatorChar &&
+                sb[^1] != Path.AltDirectorySeparatorChar)
+            {
+                sb.Append(Path.DirectorySeparatorChar);
+            }
+
+            sb.Append(extraSegment);
+        }
+
+        return sb.Length > root.Length
+            ? Path.TrimEndingDirectorySeparator(sb.ToString())
+            : root;
+    }
+
+    private static bool TryGetSymlinkTarget(string candidatePath, out string rawTarget)
+    {
+        rawTarget = string.Empty;
 
         try
         {
             var fileInfo = new FileInfo(candidatePath);
-            if (fileInfo.LinkTarget is { Length: > 0 } rawTarget)
+            if (fileInfo.LinkTarget is { Length: > 0 } fileLinkTarget)
             {
-                resolvedTarget = Path.GetFullPath(rawTarget, parentDir);
+                rawTarget = fileLinkTarget;
                 return true;
             }
 
             var dirInfo = new DirectoryInfo(candidatePath);
-            if (dirInfo.LinkTarget is { Length: > 0 } dirRawTarget)
+            if (dirInfo.LinkTarget is { Length: > 0 } dirLinkTarget)
             {
-                resolvedTarget = Path.GetFullPath(dirRawTarget, parentDir);
+                rawTarget = dirLinkTarget;
                 return true;
             }
 
             // Fallback for reparse points (e.g. Windows junctions) where LinkTarget might be null
             // but ResolveLinkTarget(returnFinalTarget: false) still resolves one hop.
-            if (File.Exists(candidatePath))
+            var attributes = fileInfo.Attributes;
+            if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0)
             {
-                var target = fileInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
-                if (!string.IsNullOrEmpty(target))
+                if (File.Exists(candidatePath))
                 {
-                    resolvedTarget = Path.GetFullPath(target, parentDir);
-                    return true;
+                    var target = fileInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                    if (!string.IsNullOrEmpty(target))
+                    {
+                        rawTarget = target;
+                        return true;
+                    }
                 }
-            }
-            else if (Directory.Exists(candidatePath))
-            {
-                var target = dirInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
-                if (!string.IsNullOrEmpty(target))
+                else if (Directory.Exists(candidatePath))
                 {
-                    resolvedTarget = Path.GetFullPath(target, parentDir);
-                    return true;
+                    var target = dirInfo.ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                    if (!string.IsNullOrEmpty(target))
+                    {
+                        rawTarget = target;
+                        return true;
+                    }
                 }
             }
         }

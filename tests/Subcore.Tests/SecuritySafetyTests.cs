@@ -428,6 +428,105 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    public void RequireInsideProjectsRoot_rejects_symlink_target_dotdot_lexical_collapse_under_projects_dir()
+    {
+        var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "rogue-mod")).FullName;
+        var outsideSub = Directory.CreateDirectory(Path.Combine(outsideRoot, "About")).FullName;
+        File.WriteAllText(Path.Combine(outsideRoot, "Secret.cs"), "// secret");
+
+        var trapDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "trap")).FullName;
+        var linkA = Path.Combine(trapDir, "a");
+        var linkMod = Path.Combine(trapDir, "mod");
+        Directory.CreateSymbolicLink(linkA, outsideSub);
+        Directory.CreateSymbolicLink(linkMod, Path.Combine("a", ".."));
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(linkMod, _projectsDir), Is.False);
+            Assert.That(ProjectsBoundary.IsInsideRoot(Path.Combine(linkMod, "Secret.cs"), _projectsDir), Is.False);
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(linkMod, paths, "build"));
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(linkMod, "Secret.cs"), paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_symlink_target_dotdot_lexical_collapse_inside_linked_worktree()
+    {
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "wt-dotdot-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "wt-dotdot")).FullName;
+        CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "wt-dotdot");
+
+        var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-wt-dotdot")).FullName;
+        var outsideSub = Directory.CreateDirectory(Path.Combine(outsideRoot, "sub")).FullName;
+        File.WriteAllText(Path.Combine(outsideRoot, "Secret.cs"), "// secret");
+
+        var linkA = Path.Combine(worktreeDir, "a");
+        var linkEscape = Path.Combine(worktreeDir, "escape");
+        Directory.CreateSymbolicLink(linkA, outsideSub);
+        Directory.CreateSymbolicLink(linkEscape, Path.Combine("a", ".."));
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(linkEscape, paths, "build"));
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(linkEscape, "Secret.cs"), paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_rejects_unnormalized_symlink_dotdot_input()
+    {
+        var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-unnorm")).FullName;
+        var outsideSub = Directory.CreateDirectory(Path.Combine(outsideRoot, "sub")).FullName;
+        File.WriteAllText(Path.Combine(outsideRoot, "Secret.cs"), "// secret");
+
+        var trapDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "trap-unnorm")).FullName;
+        var linkA = Path.Combine(trapDir, "a");
+        Directory.CreateSymbolicLink(linkA, outsideSub);
+
+        var unnormalizedPath = Path.Combine(trapDir, "a", "..", "Secret.cs");
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(unnormalizedPath, _projectsDir), Is.False);
+            Assert.Throws<SubcoreException>(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(unnormalizedPath, paths, "build"));
+        }
+    }
+
+    [Test]
+    public void RequireInsideProjectsRoot_allows_legitimate_relative_symlink_with_dotdot_staying_inside_projects_dir()
+    {
+        var modASub = Directory.CreateDirectory(Path.Combine(_projectsDir, "modA", "sub")).FullName;
+        var modB = Directory.CreateDirectory(Path.Combine(_projectsDir, "modB")).FullName;
+        File.WriteAllText(Path.Combine(modB, "Mod.cs"), "// modB");
+
+        var internalLink = Path.Combine(modASub, "link");
+        Directory.CreateSymbolicLink(internalLink, Path.Combine("..", "..", "modB"));
+
+        var paths = CreatePathResolver(_projectsDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ProjectsBoundary.IsInsideRoot(internalLink, _projectsDir), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(internalLink, modB), Is.True);
+            Assert.That(ProjectsBoundary.IsInsideRoot(modB, internalLink), Is.True);
+            Assert.DoesNotThrow(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(internalLink, paths, "build"));
+            Assert.DoesNotThrow(() =>
+                ProjectsBoundary.RequireInsideProjectsRoot(Path.Combine(internalLink, "Mod.cs"), paths, "build"));
+        }
+    }
+
+    [Test]
     public void RequireInsideProjectsRoot_ignore_projects_supports_nested_forward_slash_and_ancestor_exclusions()
     {
         var teamIgnoredRepo = Directory.CreateDirectory(Path.Combine(_projectsDir, "team", "ignored-mod")).FullName;
