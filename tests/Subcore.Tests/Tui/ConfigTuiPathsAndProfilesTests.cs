@@ -400,6 +400,127 @@ public class ConfigTuiPathsAndProfilesTests
         Assert.That(harness.State.DraftConfig.Profiles.Keys, Is.EquivalentTo(new[] { "beta" }));
     }
 
+    [Test]
+    [SupportedOSPlatform("linux")]
+    public async Task Paths_tab_sequential_add_ignore_submits_do_not_concatenate_stale_text()
+    {
+        using var game = new FakeGame();
+        var initialConfig = new SubcoreConfig
+        {
+            GameDir = game.Folder,
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths (4) — r: Reset");
+
+        // Tab to Paths list -> Path Editor -> Reset -> ignore_projects list -> Remove -> Add Ignore TextBox.
+        for (var i = 0; i < 6; i++)
+            await harness.Automator.TabAsync();
+
+        await harness.Automator.TypeAsync("ScratchMod");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added 'ScratchMod' to ignore_projects");
+
+        await harness.Automator.TypeAsync("SecondMod");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added 'SecondMod' to ignore_projects");
+
+        Assert.That(harness.State.DraftConfig.IgnoreProjects, Is.EqualTo(new[] { "ScratchMod", "SecondMod" }));
+    }
+
+    [Test]
+    [SupportedOSPlatform("linux")]
+    public async Task Paths_tab_switching_from_empty_to_populated_path_places_cursor_at_end()
+    {
+        var initialConfig = new SubcoreConfig
+        {
+            ProjectsDir = "/tmp/projects",
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Editing Game Dir (game_dir)");
+
+        // Tab into Paths list (0: game_dir, empty) -> move down twice to projects_dir (2: "/tmp/projects").
+        await harness.Automator.TabAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Editing Projects Dir (projects_dir)");
+
+        // Tab into configured value TextBox and type "/sub"; cursor should be at end so it appends.
+        await harness.Automator.TabAsync();
+        await harness.Automator.TypeAsync("/sub");
+        await harness.Automator.WaitUntilTextAsync("[unsaved]");
+
+        Assert.That(harness.State.DraftConfig.ProjectsDir, Is.EqualTo("/tmp/projects/sub"));
+    }
+
+    [Test]
+    public async Task Test_profiles_tab_sequential_new_profile_and_manual_mod_submits_do_not_concatenate()
+    {
+        var initialConfig = new SubcoreConfig
+        {
+            Profiles = new Dictionary<string, ProfileConfig>(StringComparer.Ordinal)
+            {
+                ["alpha"] = new ProfileConfig(),
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Profiles (1)");
+
+        // Initial focus is on Profile Mods list; Shift+Tab x5 to New profile TextBox
+        // (Delete Profile -> Rename btn -> Rename TextBox -> Add Profile btn -> New profile TextBox).
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.Shift().TabAsync();
+        await harness.Automator.TypeAsync("beta");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added profile 'beta'");
+
+        await harness.Automator.TypeAsync("gamma");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added profile 'gamma'");
+
+        Assert.That(harness.State.DraftConfig.Profiles.Keys, Is.EquivalentTo(new[] { "alpha", "beta", "gamma" }));
+
+        // Tab from New profile TextBox to Manual Mod ID TextBox:
+        // Add Profile -> Rename -> Rename btn -> Delete Profile -> Profile Mods -> Remove Mod -> Move Up -> Move Down -> Manual Mod ID.
+        for (var i = 0; i < 9; i++)
+            await harness.Automator.TabAsync();
+
+        await harness.Automator.TypeAsync("mod.one");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added 'mod.one' to 'gamma'");
+
+        await harness.Automator.TypeAsync("mod.two");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Added 'mod.two' to 'gamma'");
+
+        Assert.That(harness.State.DraftConfig.Profiles["gamma"].Mods, Is.EqualTo(new[] { "mod.one", "mod.two" }));
+    }
+
+    [Test]
+    public async Task Test_profiles_tab_malformed_mods_dir_renders_cleanly_without_throwing()
+    {
+        var initialConfig = new SubcoreConfig
+        {
+            ModsDir = "/tmp/bad\0path",
+            Profiles = new Dictionary<string, ProfileConfig>(StringComparer.Ordinal)
+            {
+                ["dev"] = new ProfileConfig(),
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(initialConfig, tabs: CreateTabs());
+        await harness.Automator.WaitUntilTextAsync("Paths");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Profiles (1)");
+        await harness.Automator.WaitUntilTextAsync("No mods discovered in mods_dir");
+    }
+
     private static void WriteModWithAbout(string modsDir, string folderName, string packageId, string name)
     {
         var aboutDir = Path.Combine(modsDir, folderName, "About");

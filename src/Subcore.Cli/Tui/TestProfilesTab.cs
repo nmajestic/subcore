@@ -8,12 +8,12 @@ namespace Subcore.Cli.Tui;
 internal sealed class TestProfilesTab : IConfigTuiTab
 {
     private string? _selectedProfileName;
-    private string _newProfileName = string.Empty;
-    private string _renameProfileName = string.Empty;
+    private readonly TextBoxState _newProfileState = new();
+    private readonly TextBoxState _renameProfileState = new();
     private string? _profileError;
 
     private int _selectedModIndex;
-    private string _newModId = string.Empty;
+    private readonly TextBoxState _newModIdState = new();
     private string? _modError;
 
     private int _selectedInstalledIndex;
@@ -49,7 +49,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             if (_selectedProfileName is not null)
             {
                 _selectedProfileName = null;
-                _renameProfileName = string.Empty;
+                SetTextBoxState(_renameProfileState, string.Empty);
                 _selectedModIndex = 0;
             }
             return;
@@ -59,7 +59,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             Array.IndexOf(profileNames, _selectedProfileName) < 0)
         {
             _selectedProfileName = profileNames[0];
-            _renameProfileName = _selectedProfileName;
+            SetTextBoxState(_renameProfileState, _selectedProfileName);
             _selectedModIndex = 0;
         }
     }
@@ -93,7 +93,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
                     if (!string.Equals(_selectedProfileName, nextName, StringComparison.Ordinal))
                     {
                         _selectedProfileName = nextName;
-                        _renameProfileName = nextName;
+                        SetTextBoxState(_renameProfileState, nextName);
                         _selectedModIndex = 0;
                         _profileError = null;
                         _modError = null;
@@ -104,10 +104,10 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             h.Text("New profile:"),
             h.HStack(row =>
             [
-                row.TextBox(_newProfileName)
+                row.TextBox()
+                    .State(_newProfileState)
                     .OnTextChanged(e =>
                     {
-                        _newProfileName = e.NewText;
                         _profileError = ValidateCandidateNewName(e.NewText, state.DraftConfig.Profiles);
                         invalidate();
                     })
@@ -123,10 +123,10 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             widgets.Add(h.Text($"Rename '{_selectedProfileName}':"));
             widgets.Add(h.HStack(row =>
             [
-                row.TextBox(_renameProfileName)
+                row.TextBox()
+                    .State(_renameProfileState)
                     .OnTextChanged(e =>
                     {
-                        _renameProfileName = e.NewText;
                         _profileError = ValidateCandidateRename(_selectedProfileName, e.NewText, state.DraftConfig.Profiles);
                         invalidate();
                     })
@@ -186,10 +186,10 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             ]).ContentHeight(),
             h.HStack(addRow =>
             [
-                addRow.TextBox(_newModId)
-                    .OnTextChanged(e =>
+                addRow.TextBox()
+                    .State(_newModIdState)
+                    .OnTextChanged(_ =>
                     {
-                        _newModId = e.NewText;
                         _modError = null;
                         invalidate();
                     })
@@ -320,13 +320,20 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         ConfigTuiState state,
         (string? GameDirCfg, string? ModsDirCfg, string? EnvGame, string? EnvMods) key)
     {
-        if (key.EnvMods is { } envMods)
-            return state.Host.FullPath(envMods, Environment.CurrentDirectory);
-
-        if (!string.IsNullOrWhiteSpace(key.ModsDirCfg))
+        try
         {
-            var configDir = Path.GetDirectoryName(SubcoreConfig.FilePath(state.Host))!;
-            return state.Host.FullPath(key.ModsDirCfg, configDir);
+            if (key.EnvMods is { } envMods)
+                return state.Host.FullPath(envMods, Environment.CurrentDirectory);
+
+            if (!string.IsNullOrWhiteSpace(key.ModsDirCfg))
+            {
+                var configDir = Path.GetDirectoryName(SubcoreConfig.FilePath(state.Host))!;
+                return state.Host.FullPath(key.ModsDirCfg, configDir);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
 
         return ConfigPathDiagnostics.InspectPaths(state.Host, state.DraftConfig)
@@ -335,7 +342,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
 
     private void AddProfile(ConfigTuiState state, Action invalidate)
     {
-        var candidate = _newProfileName.Trim();
+        var candidate = _newProfileState.Text.Trim();
         var error = ValidateProfileNameForAdd(candidate, state.DraftConfig.Profiles);
         if (error is not null)
         {
@@ -355,8 +362,8 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Added profile '{candidate}'");
 
         _selectedProfileName = candidate;
-        _renameProfileName = candidate;
-        _newProfileName = string.Empty;
+        SetTextBoxState(_renameProfileState, candidate);
+        SetTextBoxState(_newProfileState, string.Empty);
         _selectedModIndex = 0;
         _profileError = null;
         _modError = null;
@@ -369,7 +376,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             return;
 
         var oldName = _selectedProfileName;
-        var newName = _renameProfileName.Trim();
+        var newName = _renameProfileState.Text.Trim();
         var error = ValidateProfileNameForRename(oldName, newName, state.DraftConfig.Profiles);
         if (error is not null)
         {
@@ -396,7 +403,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Renamed profile '{oldName}' to '{newName}'");
 
         _selectedProfileName = newName;
-        _renameProfileName = newName;
+        SetTextBoxState(_renameProfileState, newName);
         _profileError = null;
         invalidate();
     }
@@ -415,7 +422,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Deleted profile '{toDelete}'");
 
         _selectedProfileName = null;
-        _renameProfileName = string.Empty;
+        SetTextBoxState(_renameProfileState, string.Empty);
         _selectedModIndex = 0;
         _profileError = null;
         _modError = null;
@@ -427,7 +434,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         if (_selectedProfileName is null)
             return;
 
-        var packageId = _newModId.Trim().ToLowerInvariant();
+        var packageId = _newModIdState.Text.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(packageId))
         {
             _modError = "Package ID cannot be blank.";
@@ -447,7 +454,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             currentMods.Append(packageId).ToArray(),
             $"Added '{packageId}' to '{_selectedProfileName}'");
 
-        _newModId = string.Empty;
+        SetTextBoxState(_newModIdState, string.Empty);
         _modError = null;
         _selectedModIndex = currentMods.Count;
         invalidate();
@@ -593,5 +600,12 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }
 
         return null;
+    }
+
+    private static void SetTextBoxState(TextBoxState state, string value)
+    {
+        state.Text = value;
+        state.ClearSelection();
+        state.CursorPosition = value.Length;
     }
 }

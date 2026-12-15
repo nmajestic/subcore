@@ -13,7 +13,7 @@ internal sealed class PathsTab : IConfigTuiTab
     private string? _lastSyncedConfiguredValue;
     private int _selectedPathIndex;
     private int _selectedIgnoreIndex;
-    private string _newIgnoreProject = string.Empty;
+    private readonly TextBoxState _newIgnoreState = new();
 
     public string Id => "paths";
 
@@ -192,12 +192,9 @@ internal sealed class PathsTab : IConfigTuiTab
             ]).ContentHeight(),
             b.HStack(addRow =>
             [
-                addRow.TextBox(_newIgnoreProject)
-                    .OnTextChanged(e =>
-                    {
-                        _newIgnoreProject = e.NewText;
-                        invalidate();
-                    })
+                addRow.TextBox()
+                    .State(_newIgnoreState)
+                    .OnTextChanged(_ => invalidate())
                     .OnSubmit(_ => AddIgnoreProject(state, invalidate))
                     .FillWidth(),
                 addRow.Text(" "),
@@ -208,7 +205,7 @@ internal sealed class PathsTab : IConfigTuiTab
 
     private void AddIgnoreProject(ConfigTuiState state, Action invalidate)
     {
-        var trimmed = _newIgnoreProject.Trim();
+        var trimmed = _newIgnoreState.Text.Trim();
         if (string.IsNullOrEmpty(trimmed))
             return;
 
@@ -217,7 +214,7 @@ internal sealed class PathsTab : IConfigTuiTab
 
         if (exists)
         {
-            _newIgnoreProject = string.Empty;
+            SetTextBoxState(_newIgnoreState, string.Empty);
             state.SetStatus($"'{trimmed}' is already in ignore_projects");
             invalidate();
             return;
@@ -228,7 +225,7 @@ internal sealed class PathsTab : IConfigTuiTab
             var next = c.IgnoreProjects.Append(trimmed).ToArray();
             return c with { IgnoreProjects = next };
         }, $"Added '{trimmed}' to ignore_projects");
-        _newIgnoreProject = string.Empty;
+        SetTextBoxState(_newIgnoreState, string.Empty);
         invalidate();
     }
 
@@ -238,7 +235,7 @@ internal sealed class PathsTab : IConfigTuiTab
             !string.Equals(_lastSyncedPathKey, key, StringComparison.Ordinal) ||
             !string.Equals(_lastSyncedConfiguredValue, configuredValue, StringComparison.Ordinal))
         {
-            _pathInputState.Text = configuredValue ?? string.Empty;
+            SetTextBoxState(_pathInputState, configuredValue ?? string.Empty);
             _lastSyncedPathKey = key;
             _lastSyncedConfiguredValue = configuredValue;
             _pathInputInitialized = true;
@@ -249,7 +246,7 @@ internal sealed class PathsTab : IConfigTuiTab
     {
         if (string.Equals(_lastSyncedPathKey, selected.Key, StringComparison.Ordinal))
         {
-            _pathInputState.Text = string.Empty;
+            SetTextBoxState(_pathInputState, string.Empty);
             _lastSyncedConfiguredValue = null;
         }
 
@@ -257,6 +254,13 @@ internal sealed class PathsTab : IConfigTuiTab
             c => SetPathValue(c, selected.Key, null),
             $"Reset {selected.Key} to auto-detect");
         invalidate();
+    }
+
+    private static void SetTextBoxState(TextBoxState state, string value)
+    {
+        state.Text = value;
+        state.ClearSelection();
+        state.CursorPosition = value.Length;
     }
 
     private static string? NormalizeNullablePath(string? value)
