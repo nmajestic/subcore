@@ -67,10 +67,10 @@ When a GUI host **does not** expose raw token counters, record all of the follow
 Run the automated verifier against the modified temp workspace copy:
 
 ```bash
-python3 evals/verifiers/verify_task.py --task "$TASK_ID" --workdir "$WORKDIR" --json
+dotnet run --project evals/Subcore.Evals -- verify --task "$TASK_ID" --workdir "$WORKDIR"
 ```
 
-(Add `--subcore-bin /path/to/subcore` if testing a specific binary.)
+(Add `--subcore /path/to/subcore` if testing a specific binary.)
 
 Record `"pass": true/false` and the individual `checks` from the verifier output.
 

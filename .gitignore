@@ -4,7 +4,7 @@ obj/
 TestResults/
 artifacts/
 
-# Compiled mod assemblies (fixtures and research mods)
+# Compiled mod assemblies (fixtures and Subcore.Link)
 **/1.7/Assemblies/
 
 # Never commit anything that comes from the game: assemblies, decompiled source,

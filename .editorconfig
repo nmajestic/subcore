@@ -11,10 +11,8 @@ trim_trailing_whitespace = true
 [*.md]
 trim_trailing_whitespace = false
 
-[*.{cs,py}]
-indent_size = 4
-
 [*.cs]
+indent_size = 4
 csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace:warning
 csharp_prefer_braces = when_multiline:suggestion
