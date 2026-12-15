@@ -1,0 +1,297 @@
+using Hex1b.Input;
+using NUnit.Framework;
+using Subcore.Cli.Tui;
+using Subcore.Core.Configuration;
+
+namespace Subcore.Tests.Tui;
+
+public class ConfigTuiModelRolesTests
+{
+    [Test]
+    public async Task Default_disabled_state_toggles_enabled_via_keyboard_and_saves()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Model Routing Disabled (opt-in)");
+
+        // Focus starts on the TabBar; Tab moves into the first focusable control (the enable Checkbox).
+        await harness.Automator.TabAsync();
+        await harness.Automator.KeyAsync(Hex1bKey.Spacebar);
+        await harness.Automator.WaitUntilTextAsync("Model Routing Enabled");
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Models, Is.Not.Null);
+        Assert.That(saved.Models!.Enabled, Is.True);
+    }
+
+    [Test]
+    public async Task Starter_template_picker_annotates_providers_and_applies_user_selected_template()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Starter Template:");
+
+        // Simulate detected Claude host in isolated HostEnvironment.
+        File.WriteAllText(Path.Combine(harness.Host.Home, ".claude.json"), "{}");
+        harness.State.Invalidate?.Invoke();
+
+        await harness.Automator.WaitUntilTextAsync("Detected providers: claude");
+        await harness.Automator.WaitUntilTextAsync("Claude Only (Pro) [recommended");
+
+        // Tab order: TabBar -> Checkbox -> Roles View btn -> Aliases View btn -> Template Picker -> Apply Template btn.
+        await harness.Automator.TabAsync(); // Checkbox
+        await harness.Automator.TabAsync(); // Roles View
+        await harness.Automator.TabAsync(); // Aliases View
+        await harness.Automator.TabAsync(); // Template Picker
+
+        // Open Picker popup and verify Claude + Codex shows [missing: codex].
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Claude + Codex [missing: codex]");
+
+        // Select "Antigravity Only" (index 2: Down twice from index 0) and apply.
+        await harness.Automator.DownAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilNoTextAsync("Claude + Codex [missing: codex]");
+
+        await harness.Automator.TabAsync(); // Apply Template button
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Applied template 'Antigravity Only'");
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Models, Is.Not.Null);
+        Assert.That(saved.Models!.Enabled, Is.True);
+        Assert.That(saved.Models.Aliases.ContainsKey("neon"), Is.True);
+        Assert.That(saved.Models.Aliases.ContainsKey("hydrogen"), Is.True);
+        Assert.That(saved.Models.Roles["architect"].Use, Is.EqualTo("neon"));
+        Assert.That(saved.Models.Roles["architect"].ReadOnly, Is.Not.False);
+    }
+
+    [Test]
+    public async Task Per_role_thinking_level_override_on_shared_alias_preserves_use_and_persists()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon" },
+                    ["triager"] = new() { Use = "neon" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Tab from TabBar -> Checkbox -> Roles View -> Aliases View -> Template Picker -> Apply Template -> Roles List
+        // -> Custom Role TextBox -> Add Custom Role -> Target btn -> Thinking btn.
+        await TabTimesAsync(harness, 10);
+        // Cycle Thinking from "(inherit / alias default)" -> none -> low -> medium -> high -> xhigh (5 presses).
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("[ xhigh ]");
+
+        // Tab to Apply Role (Fallback btn -> FB Effort? no, Fallback is (none), so next is Apply Role).
+        await TabTimesAsync(harness, 2);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Updated role 'architect'");
+
+        // Shift+Tab back to Roles List and move down 7 times to 'triager' (index 7).
+        await ShiftTabTimesAsync(harness, 6);
+        for (var i = 0; i < 7; i++)
+            await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Role Editor: triager");
+
+        // Tab to Thinking btn (Custom Role TextBox -> Add Custom Role -> Boundary -> Target -> Thinking = 5 tabs).
+        await TabTimesAsync(harness, 5);
+        // Cycle Thinking from "(inherit / alias default)" -> none -> low -> medium (3 presses).
+        for (var i = 0; i < 3; i++)
+            await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("[ medium ]");
+
+        await TabTimesAsync(harness, 2); // Fallback -> Apply Role
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Updated role 'triager'");
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Models!.Roles["architect"].Use, Is.EqualTo("neon"));
+        Assert.That(saved.Models.Roles["architect"].Effort, Is.EqualTo("xhigh"));
+        Assert.That(saved.Models.Roles["triager"].Use, Is.EqualTo("neon"));
+        Assert.That(saved.Models.Roles["triager"].Effort, Is.EqualTo("medium"));
+    }
+
+    [Test]
+    public async Task Aliases_editor_crud_and_referential_integrity_warning()
+    {
+        var initial = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon", Effort = "xhigh" },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            initial,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+
+        // Switch to Aliases View.
+        await TabTimesAsync(harness, 3); // Checkbox -> Roles View -> Aliases View
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
+
+        // Tab to New Alias (Template Picker -> Apply Template -> Aliases List -> New Alias = 4 tabs).
+        await TabTimesAsync(harness, 4);
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: (new)");
+
+        await harness.Automator.TabAsync(); // Name TextBox
+        await harness.Automator.TypeAsync("fast_claude");
+        await harness.Automator.TabAsync(); // Target button
+        await harness.Automator.TabAsync(); // Provider TextBox
+        await harness.Automator.TypeAsync("claude");
+        await harness.Automator.TabAsync(); // Model TextBox
+        await harness.Automator.TypeAsync("haiku");
+        await harness.Automator.TabAsync(); // Tier button -> cycle to 'fast' (1 press)
+        await harness.Automator.EnterAsync();
+        await harness.Automator.TabAsync(); // Thinking button -> cycle to 'low' (2 presses: (none) -> none -> low)
+        await harness.Automator.EnterAsync();
+        await harness.Automator.EnterAsync();
+        await harness.Automator.TabAsync(); // Save Alias button
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Saved alias 'fast_claude'");
+
+        // Edit 'fast_claude' (change thinking level to 'medium') and save.
+        await TabTimesAsync(harness, 13); // Wrap around to Thinking button
+        await harness.Automator.EnterAsync(); // medium
+        await harness.Automator.WaitUntilTextAsync("[ medium ]");
+        await harness.Automator.TabAsync(); // Save Alias button
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("think:medium");
+        Assert.That(harness.State.DraftConfig.Models!.Aliases["fast_claude"].Effort, Is.EqualTo("medium"));
+
+        // Delete unreferenced 'fast_claude'.
+        await harness.Automator.TabAsync(); // Delete Alias button
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Deleted alias 'fast_claude'");
+
+        // Now 'neon' is selected; attempt to delete 'neon' which is referenced by 'architect'.
+        await harness.Automator.WaitUntilTextAsync("Alias Editor: neon");
+        await harness.Automator.EnterAsync();
+        await harness.Automator.WaitUntilTextAsync("Cannot delete 'neon'");
+        await harness.Automator.WaitUntilTextAsync("roles: architect");
+        Assert.That(harness.State.DraftConfig.Models!.Aliases.ContainsKey("neon"), Is.True);
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Models!.Aliases.ContainsKey("fast_claude"), Is.False);
+        Assert.That(saved.Models.Aliases.ContainsKey("neon"), Is.True);
+    }
+
+    [Test]
+    public async Task Live_provider_and_fallback_diagnostics_display_unavailable_provider_and_active_fallback()
+    {
+        var config = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new()
+                    {
+                        Provider = "codex",
+                        Model = "gpt-5.4",
+                        Fallback = new RoleFallbackConfig { Provider = "claude", Model = "sonnet" },
+                    },
+                },
+            },
+        };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            config,
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        File.WriteAllText(Path.Combine(harness.Host.Home, ".claude.json"), "{}");
+        harness.State.Invalidate?.Invoke();
+
+        await harness.Automator.WaitUntilTextAsync("Detected providers: claude");
+        await harness.Automator.WaitUntilTextAsync("[warn: provider unavailable -> fallback]");
+        await harness.Automator.WaitUntilTextAsync("WARN [models-role:architect]:");
+        await harness.Automator.WaitUntilTextAsync("unavailable provider 'codex'");
+    }
+
+    [Test]
+    public async Task Architect_role_enforces_read_only_boundary_and_cannot_be_flipped_to_read_write()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            new SubcoreConfig(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Role Editor: architect");
+        await harness.Automator.WaitUntilTextAsync("Boundary: [read-only] (enforced — never writes code)");
+
+        var screen = harness.GetScreenText();
+        Assert.That(screen, Does.Contain("architect [RO]"));
+        Assert.That(screen, Does.Not.Contain("[read-write]"));
+    }
+
+    private static async Task TabTimesAsync(ConfigTuiTestHarness harness, int count)
+    {
+        for (var i = 0; i < count; i++)
+            await harness.Automator.TabAsync();
+    }
+
+    private static async Task ShiftTabTimesAsync(ConfigTuiTestHarness harness, int count)
+    {
+        for (var i = 0; i < count; i++)
+            await harness.Automator.Shift().KeyAsync(Hex1bKey.Tab);
+    }
+}
