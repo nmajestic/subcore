@@ -553,10 +553,13 @@ public static class EvalRunner
         return string.Join('\n', lines);
     }
 
-    public static string NormalizeHostName(string host) =>
-        string.Equals(host.Trim(), "t3code", StringComparison.OrdinalIgnoreCase)
+    public static string NormalizeHostName(string host)
+    {
+        var trimmed = host.Trim();
+        return string.Equals(trimmed, "t3code", StringComparison.OrdinalIgnoreCase)
             ? "t3-code"
-            : host.Trim();
+            : trimmed.ToLowerInvariant();
+    }
 
     public static string BuildT3SettingsJson(
         string mode,

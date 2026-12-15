@@ -322,6 +322,20 @@ public static class ProjectsBoundary
     public static string NormalizeRoot(string root) =>
         NormalizeRoot(root, Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
+    private static string ResolveRootRelative(string rawRoot, string baseRoot)
+    {
+        if (rawRoot is "\\" or "/" && !string.IsNullOrEmpty(baseRoot))
+        {
+            var normalizedBase = NormalizeRoot(baseRoot);
+            if (normalizedBase.Length >= 2 && normalizedBase[1] == ':')
+                return NormalizeRoot(string.Concat(normalizedBase.AsSpan(0, 2), "\\"));
+            if (normalizedBase.StartsWith(@"\\", StringComparison.Ordinal))
+                return normalizedBase;
+        }
+
+        return NormalizeRoot(rawRoot);
+    }
+
     /// <summary>
     /// Normalizes <paramref name="altDirSep"/> to <paramref name="dirSep"/> in <paramref name="root"/>
     /// when the two separator characters differ.
@@ -365,9 +379,7 @@ public static class ProjectsBoundary
             else
             {
                 var cwdRoot = Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty;
-                currentRoot = rawRoot is "\\" or "/" && cwdRoot.Length >= 2 && cwdRoot[1] == ':'
-                    ? NormalizeRoot(string.Concat(cwdRoot.AsSpan(0, 2), "\\"))
-                    : NormalizeRoot(rawRoot);
+                currentRoot = ResolveRootRelative(rawRoot, cwdRoot);
                 EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
             }
         }
@@ -422,11 +434,7 @@ public static class ProjectsBoundary
                     }
                     else
                     {
-                        if (targetRoot is "\\" or "/" && currentRoot.Length >= 2 && currentRoot[1] == ':')
-                            currentRoot = NormalizeRoot(string.Concat(currentRoot.AsSpan(0, 2), "\\"));
-                        else
-                            currentRoot = NormalizeRoot(targetRoot);
-
+                        currentRoot = ResolveRootRelative(targetRoot, currentRoot);
                         resolved.Clear();
                         EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
                     }

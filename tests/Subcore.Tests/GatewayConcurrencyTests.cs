@@ -860,6 +860,70 @@ public class GatewayConcurrencyTests
         }
     }
 
+    [Test]
+    [Platform("Linux")]
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public void ReserveSyncDeploy_launch_records_deploy_launch_and_blocks_concurrent_launch_and_sync_fallback()
+    {
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_temp, "projects-sync-launch")).FullName;
+        var modARoot = WriteMod(Path.Combine(projectsDir, "mod-a"), "test.sync.a");
+        var modBRoot = WriteMod(Path.Combine(projectsDir, "mod-b"), "test.sync.b");
+        WriteMod(Path.Combine(modsDir, "test.sync.a"), "test.sync.a");
+        WriteMod(Path.Combine(modsDir, "test.sync.b"), "test.sync.b");
+
+        new SubcoreConfig
+        {
+            ProjectsDir = projectsDir,
+            GameDir = game.Folder,
+            ModsDir = modsDir,
+        }.Save(SubcoreConfig.FilePath(_host));
+
+        var store = new RuntimeSessionStore(_host);
+        using var gate = new ManualResetEventSlim(true);
+        using var ops = new BackgroundOperations(_host, store, new BlockingIndexProvider(_temp, gate));
+
+        var modA = ModRepo.Open(modARoot);
+        var modB = ModRepo.Open(modBRoot);
+
+        using (var lease = ops.ReserveSyncDeploy(modA, modsDir, launch: true, profileName: TestProfile.DefaultName))
+        {
+            var activeOp = store.ActiveLaunchOperation();
+            Assert.That(activeOp, Is.Not.Null);
+            Assert.That(activeOp!.Kind, Is.EqualTo("deploy_launch"));
+            Assert.That(activeOp.State, Is.EqualTo(OperationStates.Deploying));
+            Assert.That(activeOp.Profile, Is.EqualTo(TestProfile.DefaultName));
+
+            // Second sync fallback (even for a different mod) is rejected atomically.
+            var exSync = Assert.Throws<SubcoreException>(() =>
+                ops.ReserveSyncDeploy(modB, modsDir, launch: true, profileName: TestProfile.DefaultName));
+            Assert.That(exSync!.Message, Does.Contain(activeOp.Id));
+
+            // StartLaunch(restart: false) is rejected.
+            var exLaunch = Assert.Throws<SubcoreException>(() =>
+                ops.StartLaunch(modB, TestProfile.DefaultName, noMap: true, strict: false, restart: false, showWindow: false, timeoutSeconds: 5));
+            Assert.That(exLaunch!.Message, Does.Contain(activeOp.Id));
+
+            // StartLaunch(restart: true) refuses to cancel while in Deploying state.
+            var exRestart = Assert.Throws<SubcoreException>(() =>
+                ops.StartLaunch(modB, TestProfile.DefaultName, noMap: true, strict: false, restart: true, showWindow: false, timeoutSeconds: 5));
+            Assert.That(exRestart!.Message, Does.Contain("building/deploying"));
+
+            // StartDeploy(launch: true) is rejected.
+            var exDeployLaunch = Assert.Throws<SubcoreException>(() =>
+                ops.StartDeploy(modB, TestProfile.DefaultName, launch: true, noBuild: true, noTest: true, takeover: false, gameRefs: false, noMap: true, strict: false, showWindow: false, timeoutSeconds: 5));
+            Assert.That(exDeployLaunch!.Message, Does.Contain(activeOp.Id));
+
+            lease.Complete(ok: true);
+        }
+
+        // After Dispose, no active launch operation remains and a new reservation succeeds.
+        Assert.That(store.ActiveLaunchOperation(), Is.Null);
+        using var nextLease = ops.ReserveSyncDeploy(modB, modsDir, launch: true, profileName: TestProfile.DefaultName);
+        Assert.That(store.ActiveLaunchOperation(), Is.Not.Null);
+    }
+
     private static string WriteMod(string root, string packageId)
     {
         var aboutDir = Directory.CreateDirectory(Path.Combine(root, "About")).FullName;

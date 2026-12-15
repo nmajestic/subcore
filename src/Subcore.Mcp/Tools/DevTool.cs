@@ -225,9 +225,8 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     {
         try
         {
-            ops.EnsureNoLiveLaunch();
             var modsDir = paths.ModsDir().Path;
-            using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir);
+            using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir, launch: true, profileName: profileName);
             var outcomeOk = false;
             string? outcomeError = null;
             try
