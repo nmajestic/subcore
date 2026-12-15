@@ -48,6 +48,7 @@ Subcore targets **Linux `x86_64`** (verified on Ubuntu/Debian and Arch Linux). R
 | **Claude Desktop (Chat tab)** | `.deb`, AUR / AppImage | `claude_desktop_config.json` (`mcpServers.subcore` + MCP Prompts) | **Inspect & launch-only** unless paired with a filesystem MCP |
 | **Antigravity App** | Official `.tar.gz` or AUR | `~/.gemini/config/plugins/subcore/` (`mcp_config.json`, `AGENTS.md`, skills, subagents) | **Full modding mode** |
 | **Antigravity CLI (`agy`)** | Native CLI | Shares `~/.gemini/config/plugins/subcore/` with Antigravity App | **Full modding mode** |
+| **T3 Code (`t3-code`)** | Official CLI/App, AUR, AppImage (plus Windows) | `userdata/settings.json` (`mcpServers.subcore`) + synced skills/rules/subagents across `antigravity`, `claudeAgent`, and `codex` (optional `--t3` `t3.json` preset) | **Full modding mode** |
 
 > **Note:** Claude Desktop's **Cowork** mode is unsupported because it runs inside a QEMU/KVM VM boundary without access to your host RimWorld install or GPU.
 
@@ -63,7 +64,7 @@ Measured across `claude-s1`, `claude-s2`, and `claude-s3` compare runs (`with-su
 - **Skill trigger precision:** **100%** across all shards (zero false-positive skill triggers).
 - **Harmony token savings:** **11–14% fewer total tokens** on Harmony tasks (`06-harmony-postfix`: 313,095 vs. 362,438; `07-harmony-transpiler`: 322,769 vs. 362,611) with faster wall times.
 - **Tasks unlocked:** `01-beginner-food-item`, `08-debug-broken-mod`, and `15-perf-audit` passed with Subcore where the baseline timed out or failed.
-- **Scope caveat:** 5 of the 15 suite tasks (`03`, `04`, `05`, `09`, `10`) hit Anthropic's 7-day quota limit during the run and are excluded from the 10 completed tasks above; Antigravity CLI and GUI evaluation runs remain tracked in [evals/README.md](evals/README.md).
+- **Scope caveat:** 5 of the 15 suite tasks (`03`, `04`, `05`, `09`, `10`) hit Anthropic's 7-day quota limit during the run and are excluded from the 10 completed tasks above; Antigravity CLI, T3 Code (`--host t3-code`), and GUI evaluation runs remain tracked in [evals/README.md](evals/README.md).
 
 ### MCP Session Footprint & Symbol Graph Efficiency
 
@@ -82,7 +83,7 @@ Measured against `subcore-mcp` v1.0.0 ([docs/research/eng-996-token-budget.md](d
 Out of the box, `subcore-mcp` can autonomously run `dotnet build` / `test` / `format`, edit mod files, deploy mods to isolated test profiles, launch RimWorld 1.7, and execute live `Subcore.Link` actions. You can tighten permissions or rely on Subcore's built-in boundaries at any time:
 
 - **MCP Tool Annotations:** Every tool declares `readOnlyHint` and `destructiveHint` (`subcore_status`, `subcore_log`, `subcore_src`, `subcore_def`, `subcore_verify`, and `subcore_harmony` are read-only; mutating tools like `subcore_dev` and `subcore_config` can be gated behind host approval prompts).
-- **`ProjectsDir` Boundary Enforcement:** Autonomous mod operations validate target paths against your configured `projectsDir` (with `ignoreProjects` exclusions in `~/.config/subcore/config.json`).
+- **`ProjectsDir` Boundary Enforcement:** Autonomous mod operations validate target paths against your configured `projectsDir` (with `ignoreProjects` exclusions in `~/.config/subcore/config.json`) and permit linked git worktrees (such as `~/.t3/worktrees/<repo>/<branch>/`) only when verified bidirectional `.git` pointers resolve back to an allowed repo inside `projectsDir`.
 - **User-Only Slash Commands:** High-impact workflows (`/adopt`, `/publish`) require explicit user invocation and cannot be triggered autonomously by the agent.
 - **User-Only Link Sockets:** `Subcore.Link` is inert unless `SUBCORE_LINK=1` and `SUBCORE_LINK_SOCKET` are set by `subcore launch`, and binds Unix domain sockets under `0700` directories with `0600` socket permissions.
 - **Backup-Before-Edit & Isolated Profiles:** `subcore install` and `uninstall` create timestamped `.bak.<timestamp>` backups of host config files (such as `claude_desktop_config.json`), while test launches use isolated `ModsConfig.xml` and `Prefs.xml` profile directories.
