@@ -31,6 +31,8 @@ public sealed partial class TestProfile
     // Next to the folder, so deleting the folder does not free a profile that is in use.
     internal string LockFile => Root + LockExtension;
 
+    public static bool IsValidName(string? name) => !string.IsNullOrEmpty(name) && ValidName().IsMatch(name);
+
     /// <param name="headless">
     /// Headless runs get a folder of their own, because they empty the texture cache that runs with
     /// graphics need.
@@ -38,7 +40,7 @@ public sealed partial class TestProfile
     public static TestProfile Open(HostEnvironment host, string name = DefaultName, bool headless = false)
     {
         // No dots, so a name cannot leave the folder or clash with the two suffixes.
-        if (!ValidName().IsMatch(name))
+        if (!IsValidName(name))
             throw new SubcoreException(
                 $"'{name}' is not a valid profile name. Use only lowercase letters, digits, '-' and '_', and start with a letter or digit.");
         return new TestProfile(host, Path.Combine(Folder(host), headless ? $"{name}.headless" : name));

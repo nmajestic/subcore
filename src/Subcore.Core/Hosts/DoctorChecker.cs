@@ -75,12 +75,13 @@ public static class DoctorChecker
         return new DoctorReport(hosts, paths, prerequisites, link, modelRouting);
     }
 
-    private static IReadOnlyList<HostDoctorItem> CheckHosts(
+    public static IReadOnlyList<HostDoctorItem> CheckHosts(
         HostEnvironment host,
         SubcoreConfig config,
         IReadOnlyList<DetectedHost> detected,
         McpServerCommand? expectedMcp,
-        Func<McpServerCommand, McpProbeResult> probeMcp)
+        Func<McpServerCommand, McpProbeResult> probeMcp,
+        bool skipMcpProbe = false)
     {
         var t3Detected = detected.FirstOrDefault(h => h.Kind == HostKind.T3Code && h.Found);
         var t3Server = t3Detected is not null
@@ -170,7 +171,11 @@ public static class DoctorChecker
             bool? mcpOk = null;
             if (registered)
             {
-                if (registeredCmd is not null)
+                if (skipMcpProbe)
+                {
+                    mcpOk = null;
+                }
+                else if (registeredCmd is not null)
                 {
                     var key = $"{registeredCmd.Command}\0{string.Join('\0', registeredCmd.Args)}";
                     if (!probeCache.TryGetValue(key, out mcpProbe))
@@ -239,15 +244,17 @@ public static class DoctorChecker
             else if (!upToDate)
             {
                 status = CheckStatus.Warn;
+                var mcpSuffix = mcpProbe is { Detail.Length: > 0 } ? $", {mcpProbe.Detail}" : "";
                 detail = t3BundleCheck is { UpToDate: false, Issues.Count: > 0 }
-                    ? $"{method}, registered (skills/bundle drift: {string.Join("; ", t3BundleCheck.Issues.Take(2))}), {mcpProbe!.Detail}"
-                    : $"{method}, registered (outdated), {mcpProbe!.Detail}";
+                    ? $"{method}, registered (skills/bundle drift: {string.Join("; ", t3BundleCheck.Issues.Take(2))}){mcpSuffix}"
+                    : $"{method}, registered (outdated){mcpSuffix}";
                 fix = "Run: subcore install to update";
             }
             else
             {
                 status = CheckStatus.Ok;
-                detail = $"{method}, registered & up to date, {mcpProbe!.Detail}";
+                var mcpSuffix = mcpProbe is { Detail.Length: > 0 } ? $", {mcpProbe.Detail}" : "";
+                detail = $"{method}, registered & up to date{mcpSuffix}";
             }
 
             items.Add(new HostDoctorItem(
@@ -558,7 +565,7 @@ public static class DoctorChecker
         }
     }
 
-    private static IReadOnlyList<DoctorItem> CheckModelRouting(
+    internal static IReadOnlyList<DoctorItem> CheckModelRouting(
         HostEnvironment host,
         SubcoreConfig config,
         PathOverrides overrides,
@@ -681,7 +688,7 @@ public static class DoctorChecker
         return items;
     }
 
-    private static (
+    internal static (
         HashSet<string> Available,
         HashSet<string> DisabledInT3,
         Dictionary<string, (string Reason, string FixPrefix)> DisabledInHost,

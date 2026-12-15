@@ -38,7 +38,9 @@ See [Build your first mod](04-your-first-mod.md) for a hands-on walkthrough of s
 | `subcore agents init <mod>` | Generate a compact, repo-aware `AGENTS.md` and AI host shims for a mod or workspace. |
 | `subcore agents sync <mod>` | Refresh managed `AGENTS.md` blocks and host shims while keeping your custom notes intact. |
 | `subcore agents check <mod>` | Verify `AGENTS.md` and host shims are up to date (exits non-zero on drift). |
-| `subcore config` / `subcore config show` | Display resolved paths, active profiles, and model-routing summary (add `--json` for structured output). |
+| `subcore config` | Open the interactive `Hex1b` configuration TUI on a TTY (falls back to `subcore config show` when piped or with `--json`). |
+| `subcore config --mod <path>` | Open the focused per-mod `subcore.json` TUI on a TTY, or print a non-interactive mod summary when piped or with `--json`. |
+| `subcore config show` | Always print non-interactive resolved paths, active profiles, and model-routing summary (even on a TTY; add `--json` for structured output). |
 | `subcore config roles show` | Show effective role-to-model routing, aliases, thinking levels, and per-mod overrides (`--mod <mod>`). |
 | `subcore config roles enable` / `disable` | Turn opt-in role-based model routing on or off (`--mod <mod>`, `--sync`). |
 | `subcore config roles alias [<name>]` | List, define, or `--remove` reusable model aliases (`--provider`, `--model`, `--tier`, `--effort`/`--thinking`). |

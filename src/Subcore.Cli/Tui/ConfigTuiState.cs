@@ -1,0 +1,308 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Subcore.Core;
+using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
+using Subcore.Core.Launch;
+using Subcore.Core.Mods;
+
+namespace Subcore.Cli.Tui;
+
+internal sealed class ConfigTuiState
+{
+    private static readonly JsonSerializerOptions CanonicalJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private ConfigTuiState(
+        HostEnvironment host,
+        SystemPaths system,
+        string globalConfigPath,
+        SubcoreConfig globalConfig,
+        bool isModMode,
+        string? modDir,
+        string? modName,
+        string? modConfigPath,
+        ModConfig? modConfig)
+    {
+        Host = host;
+        System = system;
+        GlobalConfigPath = globalConfigPath;
+        OriginalConfig = globalConfig;
+        DraftConfig = globalConfig;
+        IsModMode = isModMode;
+        ModDir = modDir;
+        ModName = modName;
+        ModConfigPath = modConfigPath;
+        OriginalModConfig = modConfig;
+        DraftModConfig = modConfig;
+    }
+
+    public HostEnvironment Host { get; }
+
+    public SystemPaths System { get; }
+
+    public string GlobalConfigPath { get; }
+
+    public SubcoreConfig OriginalConfig { get; private set; }
+
+    public SubcoreConfig DraftConfig { get; private set; }
+
+    public bool IsModMode { get; }
+
+    public string? ModDir { get; }
+
+    public string? ModName { get; }
+
+    public string? ModConfigPath { get; }
+
+    public ModConfig? OriginalModConfig { get; private set; }
+
+    public ModConfig? DraftModConfig { get; private set; }
+
+    public int ActiveTabIndex { get; set; }
+
+    public string? StatusMessage { get; private set; }
+
+    public bool StatusIsError { get; private set; }
+
+    public bool ConfirmingDiscard { get; set; }
+
+    public bool ShowSyncModal { get; set; }
+
+    public TuiSyncOutcome? LastSyncOutcome { get; private set; }
+
+    public Func<ConfigTuiState, TuiSyncOutcome>? SaveAndSyncHandler { get; set; }
+
+    internal Action? Invalidate { get; set; }
+
+    public bool IsDirty => IsModMode
+        ? !string.Equals(
+            JsonSerializer.Serialize(DraftModConfig ?? new ModConfig(), CanonicalJson),
+            JsonSerializer.Serialize(OriginalModConfig ?? new ModConfig(), CanonicalJson),
+            StringComparison.Ordinal)
+        : !string.Equals(
+            JsonSerializer.Serialize(DraftConfig, CanonicalJson),
+            JsonSerializer.Serialize(OriginalConfig, CanonicalJson),
+            StringComparison.Ordinal);
+
+    public bool ModelsOrHostsChanged => IsModMode
+        ? !string.Equals(
+            JsonSerializer.Serialize(DraftModConfig?.Models, CanonicalJson),
+            JsonSerializer.Serialize(OriginalModConfig?.Models, CanonicalJson),
+            StringComparison.Ordinal)
+        : !string.Equals(
+            JsonSerializer.Serialize(
+                new { DraftConfig.Models, DraftConfig.Hosts, DraftConfig.McpCommand },
+                CanonicalJson),
+            JsonSerializer.Serialize(
+                new { OriginalConfig.Models, OriginalConfig.Hosts, OriginalConfig.McpCommand },
+                CanonicalJson),
+            StringComparison.Ordinal);
+
+    public string ActiveConfigPath => IsModMode ? ModConfigPath ?? string.Empty : GlobalConfigPath;
+
+    public static ConfigTuiState CreateGlobal(
+        HostEnvironment host,
+        string configPath,
+        SubcoreConfig config,
+        SystemPaths? system = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
+        ArgumentNullException.ThrowIfNull(config);
+
+        return new ConfigTuiState(
+            host,
+            system ?? SystemPaths.For(host),
+            configPath,
+            config,
+            isModMode: false,
+            modDir: null,
+            modName: null,
+            modConfigPath: null,
+            modConfig: null)
+        {
+            SaveAndSyncHandler = SaveAndSyncFlow.Execute,
+        };
+    }
+
+    public static ConfigTuiState CreateMod(
+        HostEnvironment host,
+        string globalConfigPath,
+        SubcoreConfig globalConfig,
+        string modDir,
+        string modConfigPath,
+        ModConfig modConfig,
+        SystemPaths? system = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(globalConfigPath);
+        ArgumentNullException.ThrowIfNull(globalConfig);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modDir);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modConfigPath);
+        ArgumentNullException.ThrowIfNull(modConfig);
+
+        var trimmed = Path.TrimEndingDirectorySeparator(modDir);
+        var modName = Path.GetFileName(trimmed);
+        if (string.IsNullOrWhiteSpace(modName))
+            modName = trimmed;
+
+        return new ConfigTuiState(
+            host,
+            system ?? SystemPaths.For(host),
+            globalConfigPath,
+            globalConfig,
+            isModMode: true,
+            modDir: modDir,
+            modName: modName,
+            modConfigPath: modConfigPath,
+            modConfig: modConfig)
+        {
+            SaveAndSyncHandler = SaveAndSyncFlow.Execute,
+        };
+    }
+
+    public void UpdateGlobal(Func<SubcoreConfig, SubcoreConfig> mutator, string? status = null)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+        DraftConfig = mutator(DraftConfig);
+        if (status is not null)
+            SetStatus(status);
+    }
+
+    public void UpdateMod(Func<ModConfig, ModConfig> mutator, string? status = null)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+        DraftModConfig = mutator(DraftModConfig ?? new ModConfig());
+        if (status is not null)
+            SetStatus(status);
+    }
+
+    public void SetStatus(string message, bool isError = false)
+    {
+        StatusMessage = message;
+        StatusIsError = isError;
+    }
+
+    public IReadOnlyList<string> ValidateDraft()
+    {
+        var errors = new List<string>();
+
+        if (IsModMode)
+        {
+            var mod = DraftModConfig ?? new ModConfig();
+            try
+            {
+                mod.Validate(ModConfigPath);
+                ModelRoutingResolver.Resolve(DraftConfig, mod);
+            }
+            catch (SubcoreException ex)
+            {
+                errors.Add(ex.Message);
+            }
+
+            if (mod.Folder is not null)
+            {
+                if (string.IsNullOrWhiteSpace(mod.Folder))
+                {
+                    errors.Add("Mod folder name cannot be empty or whitespace.");
+                }
+                else if (mod.Folder.StartsWith('.'))
+                {
+                    errors.Add($"Mod folder '{mod.Folder}' cannot start with '.'.");
+                }
+                else if (mod.Folder.Contains('/') || mod.Folder.Contains('\\'))
+                {
+                    errors.Add($"Mod folder '{mod.Folder}' cannot contain '/' or '\\'.");
+                }
+            }
+        }
+        else
+        {
+            try
+            {
+                DraftConfig.Validate(GlobalConfigPath);
+                ModelRoutingResolver.Resolve(DraftConfig);
+            }
+            catch (SubcoreException ex)
+            {
+                errors.Add(ex.Message);
+            }
+
+            foreach (var profileName in DraftConfig.Profiles.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            {
+                if (!TestProfile.IsValidName(profileName))
+                {
+                    errors.Add(
+                        $"'{profileName}' is not a valid profile name. Use only lowercase letters, digits, '-' and '_', and start with a letter or digit.");
+                }
+            }
+        }
+
+        return errors;
+    }
+
+    public bool TrySave(out string? error)
+    {
+        var errors = ValidateDraft();
+        if (errors.Count > 0)
+        {
+            error = errors[0];
+            SetStatus(error, isError: true);
+            return false;
+        }
+
+        var targetPath = ActiveConfigPath;
+        try
+        {
+            if (IsModMode)
+            {
+                var toSave = DraftModConfig ?? new ModConfig();
+                toSave.Save(targetPath);
+                OriginalModConfig = toSave;
+                DraftModConfig = toSave;
+            }
+            else
+            {
+                DraftConfig.Save(targetPath);
+                OriginalConfig = DraftConfig;
+            }
+        }
+        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+            SetStatus(error, isError: true);
+            return false;
+        }
+
+        ConfirmingDiscard = false;
+        error = null;
+        SetStatus($"Saved {Path.GetFileName(targetPath)}", isError: false);
+        return true;
+    }
+
+    public bool TrySaveAndSync(out string? error)
+    {
+        if (!TrySave(out error))
+            return false;
+
+        if (SaveAndSyncHandler is not null)
+        {
+            var outcome = SaveAndSyncHandler(this);
+            LastSyncOutcome = outcome;
+            ShowSyncModal = true;
+            SetStatus(outcome.Summary, isError: !outcome.Ok);
+        }
+        else
+        {
+            SetStatus("Saved (no host sync handler configured)", isError: false);
+        }
+
+        return true;
+    }
+}

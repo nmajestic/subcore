@@ -84,7 +84,7 @@ subcore doctor
 - **`Subcore.Link`:** the bundled in-game bridge mod that powers live inspection, hot reload, and scenarios.
 - **Detected AI hosts:** every supported assistant on your machine, including a quick startup check to confirm its Subcore MCP connection responds cleanly.
 
-If `subcore doctor` flags a missing RimWorld folder or host issue, follow the suggested fix right in the output. You can also check [Configuration and safety](07-configuration-and-safety.md) for custom paths or [Troubleshooting](09-troubleshooting.md) for common fixes.
+If `subcore doctor` flags a missing RimWorld folder or host issue, follow the suggested fix right in the output. You can also run `subcore config` to open the interactive terminal UI (TUI) for editing paths, test profiles, AI hosts, and optional role-based model routing (while `subcore config show` and `--json` stay non-interactive), or check [Configuration and safety](07-configuration-and-safety.md) and [Troubleshooting](09-troubleshooting.md) for common fixes.
 
 ## Connect your AI assistant
 
