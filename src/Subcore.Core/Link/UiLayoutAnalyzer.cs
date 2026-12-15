@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 
 namespace Subcore.Core.Link;
 
-/// <summary>Rectangle in RimWorld IMGUI logical coordinates.</summary>
 public sealed record UiRect(double X, double Y, double Width, double Height)
 {
     [JsonIgnore]
@@ -28,7 +27,6 @@ public sealed record UiRect(double X, double Y, double Width, double Height)
         || Height <= 0;
 }
 
-/// <summary>Compact representation of a reflected IMGUI widget or scroll/label field inside a window.</summary>
 public sealed record UiWidgetNode(
     string Kind,
     string Name,
@@ -37,7 +35,6 @@ public sealed record UiWidgetNode(
     double? ScrollX = null,
     double? ScrollY = null);
 
-/// <summary>Compact representation of an open RimWorld <c>Verse.Window</c>.</summary>
 public sealed record UiWindowNode(
     int Index,
     string Type,
@@ -51,7 +48,6 @@ public sealed record UiWindowNode(
     string? Title = null,
     IReadOnlyList<UiWidgetNode>? Widgets = null);
 
-/// <summary>Geometric layout diagnostic emitted by <see cref="UiLayoutAnalyzer"/>.</summary>
 public sealed record UiLayoutWarning(
     string Code,
     string Severity,
@@ -59,21 +55,18 @@ public sealed record UiLayoutWarning(
     string Message,
     string? RelatedTarget = null);
 
-/// <summary>Raw UI layout snapshot collected from <c>Find.WindowStack</c> (or test fixtures).</summary>
 public sealed record UiLayoutSnapshot(
     double ScreenWidth,
     double ScreenHeight,
     double UiScale,
     IReadOnlyList<UiWindowNode> Windows);
 
-/// <summary>Filtering and bounding options for <see cref="UiLayoutAnalyzer.Analyze"/>.</summary>
 public sealed record UiLayoutOptions(
     string? WindowFilter = null,
     int MaxWindows = UiLayoutAnalyzer.DefaultMaxWindows,
     int MaxWidgets = UiLayoutAnalyzer.DefaultMaxWidgets,
     int MaxWarnings = UiLayoutAnalyzer.DefaultMaxWarnings);
 
-/// <summary>Bounded IMGUI layout tree and geometric diagnostic report.</summary>
 public sealed record UiLayoutReport(
     bool Ok,
     double ScreenWidth,
@@ -90,11 +83,6 @@ public sealed record UiLayoutReport(
     int WarningsLeftOut,
     string Summary);
 
-/// <summary>
-/// Pure-BCL geometric layout analyzer for RimWorld IMGUI windows and widgets.
-/// Detects out-of-viewport clipping, off-screen windows, overlapping sibling rects, and
-/// zero/negative size rects while keeping output strictly bounded for low token usage.
-/// </summary>
 public static class UiLayoutAnalyzer
 {
     public const int DefaultMaxWindows = 20;
@@ -116,7 +104,6 @@ public static class UiLayoutAnalyzer
         WriteIndented = false,
     };
 
-    /// <summary>Analyzes <paramref name="snapshot"/> and returns a bounded <see cref="UiLayoutReport"/>.</summary>
     public static UiLayoutReport Analyze(UiLayoutSnapshot snapshot, UiLayoutOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -212,7 +199,6 @@ public static class UiLayoutAnalyzer
             Summary: summary);
     }
 
-    /// <summary>Formats a crisp multi-line human-readable layout tree summary for CLI output.</summary>
     public static string FormatHumanSummary(UiLayoutReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -288,7 +274,6 @@ public static class UiLayoutAnalyzer
         return sb.ToString();
     }
 
-    /// <summary>Attempts to deserialize a <see cref="UiLayoutReport"/> from a Link JSON response payload.</summary>
     public static UiLayoutReport? TryDeserializeReport(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object)

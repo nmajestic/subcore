@@ -2,15 +2,8 @@ using System.Xml.Linq;
 
 namespace Subcore.Core.LoadOrder;
 
-/// <param name="PackageId">In the form <see cref="ModRules.NormalizeId"/> gives.</param>
-/// <param name="Alternatives">Other mods that satisfy the dependency just as well.</param>
-/// <param name="Url">Where to get the mod, or null when About.xml does not say.</param>
 public sealed record ModDependency(string PackageId, IReadOnlyList<string> Alternatives, string? Name, string? Url);
 
-/// <summary>
-/// What a mod's About.xml says about the mods around it, as it applies to RimWorld 1.7.
-/// <c>forceLoadBefore</c> and <c>forceLoadAfter</c> are part of the plain lists.
-/// </summary>
 public sealed record ModRules(
     bool SupportsGame,
     IReadOnlyList<ModDependency> Dependencies,
@@ -23,7 +16,6 @@ public sealed record ModRules(
 
     private static readonly Version Game = new(1, 7);
 
-    /// <summary>A packageId as it is compared: lowercase, and without the suffix for a second Workshop copy.</summary>
     public static string NormalizeId(string id)
     {
         id = id.Trim().ToLowerInvariant();

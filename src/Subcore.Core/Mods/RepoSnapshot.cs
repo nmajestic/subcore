@@ -2,10 +2,6 @@ using System.Security.Cryptography;
 
 namespace Subcore.Core.Mods;
 
-/// <summary>
-/// The state of every file in a mod repo that affects what gets deployed. Comparing two of them
-/// finds edits, deletes and renames alike, without relying on file events to be complete.
-/// </summary>
 internal sealed class RepoSnapshot
 {
     private static readonly string[] SkippedFolders = ["bin", "obj", "artifacts", "node_modules", "TestResults"];
@@ -25,10 +21,8 @@ internal sealed class RepoSnapshot
         return snapshot;
     }
 
-    /// <summary>Build output and tool folders, which never hold anything to build from.</summary>
     public static bool IsSkipped(string folder) => folder.StartsWith('.') || SkippedFolders.Contains(folder);
 
-    /// <summary>The paths that differ in <paramref name="later"/>, and the most that any of them asks for.</summary>
     public (ChangeKind Kind, IReadOnlyList<string> Paths) ChangesTo(RepoSnapshot later)
     {
         var paths = _files.Keys.Union(later._files.Keys)
@@ -42,7 +36,6 @@ internal sealed class RepoSnapshot
         return (kind, paths);
     }
 
-    /// <summary>This snapshot, but with the <c>Assemblies</c> folders as they are in <paramref name="other"/>.</summary>
     public RepoSnapshot WithAssembliesOf(RepoSnapshot other)
     {
         var merged = new RepoSnapshot();
@@ -57,7 +50,6 @@ internal sealed class RepoSnapshot
     {
         try
         {
-            // Opened again each time, because the config and the load folders can change too.
             return PlayerFiles.List(ModRepo.Open(root));
         }
         catch (Exception e) when (e is SubcoreException or IOException or UnauthorizedAccessException)
@@ -76,7 +68,7 @@ internal sealed class RepoSnapshot
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return; // Deleted in the meantime, or not readable for a build either.
+            return;
         }
 
         // A project in the root would make the whole mod count as its sources.
@@ -103,7 +95,7 @@ internal sealed class RepoSnapshot
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _files.Remove(path); // Deleted in the meantime.
+            _files.Remove(path);
         }
     }
 

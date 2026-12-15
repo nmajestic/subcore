@@ -1,9 +1,7 @@
 namespace Subcore.Core.Patching;
 
-/// <summary>Decoded local variable slot for a method IL body.</summary>
 public sealed record IlLocalInfo(int Index, string TypeName, string FullTypeName);
 
-/// <summary>Single decoded IL instruction with human-readable operands and optional C# mapping.</summary>
 public sealed record IlInstructionLine(
     int Index,
     int ByteOffset,
@@ -19,7 +17,6 @@ public sealed record IlInstructionLine(
     string? CSharpSourceText,
     string Formatted);
 
-/// <summary>Matched IL instruction span with surrounding context lines.</summary>
 public sealed record IlMatchWindow(
     int MatchIndex,
     int StartInstructionIndex,
@@ -29,7 +26,6 @@ public sealed record IlMatchWindow(
     int? CSharpLine,
     IReadOnlyList<IlInstructionLine> Instructions);
 
-/// <summary>Query options for <see cref="CompactIlReader.Read"/>.</summary>
 public sealed record IlViewRequest(
     string Target,
     int? StartOffset = null,
@@ -43,7 +39,6 @@ public sealed record IlViewRequest(
     bool IncludeMods = false,
     bool FollowStateMachine = false);
 
-/// <summary>Compact IL view result returned by <see cref="CompactIlReader.Read"/>.</summary>
 public sealed record IlViewResult(
     bool Ok,
     string BuildKey,

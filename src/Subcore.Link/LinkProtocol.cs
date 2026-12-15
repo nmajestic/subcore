@@ -7,7 +7,6 @@ using System.Text.Json.Serialization;
 
 namespace Subcore.Link;
 
-/// <summary>Canonical JSON-RPC error codes for Subcore Link.</summary>
 public static class LinkErrorCodes
 {
     public const int ParseError = -32700;
@@ -25,7 +24,6 @@ public static class LinkErrorCodes
     public const int NotAvailable = -32007;
 }
 
-/// <summary>Canonical JSON-RPC method names shared between Subcore Link and the host.</summary>
 public static class LinkMethods
 {
     public const string Handshake = "handshake";
@@ -67,7 +65,6 @@ public static class LinkMethods
     public const string ReloadCapabilities = "reload.capabilities";
 }
 
-/// <summary>Canonical pushed event names emitted by Subcore Link.</summary>
 public static class LinkEvents
 {
     public const string DefsLoaded = "defs_loaded";
@@ -118,7 +115,6 @@ public sealed record LinkPingResult(
     int? TicksGame,
     double UptimeSeconds);
 
-/// <summary>Shared JSON serialization and NDJSON framing helpers for Subcore Link.</summary>
 public static class LinkProtocol
 {
     public static JsonSerializerOptions JsonOptions { get; } = new()
@@ -226,15 +222,11 @@ public static class LinkProtocol
     }
 }
 
-/// <summary>Exception thrown by Link command handlers to return a specific JSON-RPC error code.</summary>
 public sealed class LinkTransportException(int code, string message) : Exception(message)
 {
     public int Code { get; } = code;
 }
 
-/// <summary>
-/// Pure-BCL Unix domain socket NDJSON JSON-RPC server transport with heartbeat-based paused-loop detection.
-/// </summary>
 public sealed class LinkSocketTransport : IDisposable
 {
     private sealed class ClientConnection(Socket socket, StreamWriter writer) : IDisposable

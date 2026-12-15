@@ -5,11 +5,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>
-/// Roslyn-based static analyzer for RimWorld 1.7 C# mod sources under <c>Source/</c>.
-/// Checks per-tick allocations, un-scribed <c>IExposable</c>/<c>ModSettings</c> fields,
-/// <c>[DefOf]</c> hygiene, Harmony 3.0 footguns, and hardcoded untranslated UI strings.
-/// </summary>
 public static class RoslynModAnalyzer
 {
     private static readonly CSharpParseOptions ParseOptions =
@@ -194,7 +189,6 @@ public static class RoslynModAnalyzer
     internal static bool ShouldExcludeSourceFile(string relFromSource)
     {
         var segments = relFromSource.Split('/');
-        // Exclude intermediate directories (everything before the file name itself).
         for (var i = 0; i < segments.Length - 1; i++)
         {
             var segment = segments[i];
@@ -274,10 +268,6 @@ public static class RoslynModAnalyzer
             typeSimpleNamesWithParameterlessPatchAll);
     }
 
-    // -------------------------------------------------------------------------
-    // Rule 1: Per-tick allocations (per_tick_allocation)
-    // -------------------------------------------------------------------------
-
     private static void AnalyzePerTickAllocations(ParsedFile file, List<LintIssue> issues)
     {
         foreach (var method in file.Root.DescendantNodes().OfType<MethodDeclarationSyntax>())
@@ -292,7 +282,6 @@ public static class RoslynModAnalyzer
 
             var stringIdentifiers = CollectStringIdentifiersInScope(method);
 
-            // 1a. LINQ allocations (.Where, .Select, .ToList, .ToArray, .OrderBy, .OrderByDescending)
             foreach (var invocation in body.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
                 if (!TryGetLinqMethodName(invocation, out _))
@@ -317,7 +306,6 @@ public static class RoslynModAnalyzer
                     "Guard with IsHashIntervalTick or replace LINQ with a reusable loop/buffer."));
             }
 
-            // 1b. Collection allocations (new List<...>, new HashSet<...>, new Dictionary<...>, target-typed new())
             foreach (var creation in body.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
             {
                 var collectionType = TryGetAllocatedCollectionType(creation);
@@ -337,7 +325,6 @@ public static class RoslynModAnalyzer
                     $"Reuse a cached {collectionType} field (Clear before reuse) or guard with IsHashIntervalTick."));
             }
 
-            // 1c. Runtime string concatenation (+ / +=) inside tick methods
             foreach (var addExpr in body.DescendantNodes().OfType<BinaryExpressionSyntax>())
             {
                 if (!addExpr.IsKind(SyntaxKind.AddExpression))
@@ -387,7 +374,6 @@ public static class RoslynModAnalyzer
                     "Use a reusable StringBuilder or guard with IsHashIntervalTick."));
             }
 
-            // 1d. Standalone interpolated strings ($"...{expr}...") inside tick methods
             foreach (var interpolated in body.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>())
             {
                 if (!interpolated.Contents.OfType<InterpolationSyntax>().Any())
@@ -780,7 +766,6 @@ public static class RoslynModAnalyzer
             }
             catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException)
             {
-                // Ignore non-integer literals.
             }
         }
 
@@ -805,10 +790,6 @@ public static class RoslynModAnalyzer
             _ => false,
         };
     }
-
-    // -------------------------------------------------------------------------
-    // Rule 2: Un-scribed fields (missing_expose_data_field)
-    // -------------------------------------------------------------------------
 
     private static void AnalyzeExposableFields(ClassGroup group, ModAnalysisContext context, List<LintIssue> issues)
     {
@@ -942,10 +923,6 @@ public static class RoslynModAnalyzer
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Rule 3: [DefOf] hygiene (defof_missing_init, defof_non_static_field)
-    // -------------------------------------------------------------------------
-
     private static void AnalyzeDefOfHygiene(ClassGroup group, List<LintIssue> issues)
     {
         if (!group.Declarations.Any(d => HasAttribute(d.Decl.AttributeLists, "DefOf")))
@@ -1043,10 +1020,6 @@ public static class RoslynModAnalyzer
 
         return ExtractSimpleTypeName(typeOfExpr.Type).Equals(className, StringComparison.Ordinal);
     }
-
-    // -------------------------------------------------------------------------
-    // Rule 4: Harmony 3.0 footguns
-    // -------------------------------------------------------------------------
 
     private static void AnalyzeHarmonyPatchClass(ClassGroup group, ModAnalysisContext context, List<LintIssue> issues)
     {
@@ -1287,10 +1260,6 @@ public static class RoslynModAnalyzer
         return null;
     }
 
-    // -------------------------------------------------------------------------
-    // Rule 5: Hardcoded untranslated UI strings (hardcoded_ui_string)
-    // -------------------------------------------------------------------------
-
     private static void AnalyzeHardcodedUiStrings(ParsedFile file, List<LintIssue> issues)
     {
         foreach (var invocation in file.Root.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -1429,10 +1398,6 @@ public static class RoslynModAnalyzer
     private static bool IsNamedArgument(ArgumentSyntax arg, string name) =>
         arg.NameColon is not null
         && arg.NameColon.Name.Identifier.ValueText.Equals(name, StringComparison.Ordinal);
-
-    // -------------------------------------------------------------------------
-    // Shared Syntax Helpers
-    // -------------------------------------------------------------------------
 
     private static bool HasAttribute(SyntaxList<AttributeListSyntax> attributeLists, string simpleAttributeName)
     {

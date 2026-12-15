@@ -2,7 +2,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Resolves an absolute command and arguments for launching <c>subcore-mcp</c>.</summary>
 public static class McpServerLocator
 {
     public static McpServerCommand Resolve(

@@ -45,11 +45,6 @@ public static class IlBodyHasher
         int TokenOperand,
         int[]? SwitchTargets);
 
-    /// <summary>
-    /// Computes a 64-character lowercase hex SHA-256 hash of a method's canonicalized IL body,
-    /// stripping volatile metadata tokens and user-string heap offsets.
-    /// Returns null when the method has no IL body (abstract, extern, RVA == 0).
-    /// </summary>
     public static string? ComputeHash(
         PEFile peFile,
         MetadataModule metadataModule,
@@ -72,7 +67,6 @@ public static class IlBodyHasher
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
 
-        // 1. Locals
         if (!body.LocalSignature.IsNil)
         {
             try
@@ -95,7 +89,6 @@ public static class IlBodyHasher
             writer.Write(0);
         }
 
-        // 2. Exception regions
         var regions = body.ExceptionRegions;
         writer.Write((byte)2);
         writer.Write(regions.Length);
@@ -116,7 +109,6 @@ public static class IlBodyHasher
             }
         }
 
-        // 3. Canonicalized instructions
         writer.Write((byte)3);
         writer.Write(instructions.Count);
         for (var i = 0; i < instructions.Count; i++)
@@ -428,7 +420,6 @@ public static class IlBodyHasher
         }
         catch
         {
-            // Fall through to metadata symbolic fallback.
         }
 
         WriteString(writer, FallbackHandleName(metadata, handle));
@@ -454,7 +445,6 @@ public static class IlBodyHasher
         }
         catch
         {
-            // Fallback below.
         }
 
         WriteString(writer, "<standalone-sig>");

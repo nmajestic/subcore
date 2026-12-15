@@ -1,6 +1,5 @@
 namespace Subcore.Core.Index;
 
-/// <summary>Canonical string constants for <see cref="TypeRow.Kind"/>.</summary>
 public static class TypeKinds
 {
     public const string Class = "class";
@@ -10,7 +9,6 @@ public static class TypeKinds
     public const string Delegate = "delegate";
 }
 
-/// <summary>Canonical string constants for <see cref="MemberRow.Kind"/>.</summary>
 public static class MemberKinds
 {
     public const string Method = "method";
@@ -20,7 +18,6 @@ public static class MemberKinds
     public const string Event = "event";
 }
 
-/// <summary>Canonical string constants for <see cref="EdgeRow.Kind"/>.</summary>
 public static class EdgeKinds
 {
     public const string Call = "call";
@@ -33,7 +30,6 @@ public static class EdgeKinds
     public const string TypeRef = "type_ref";
 }
 
-/// <summary>Row in the <c>assemblies</c> table.</summary>
 public sealed record AssemblyRow(
     string Name,
     string Version,
@@ -43,7 +39,6 @@ public sealed record AssemblyRow(
     string? ModPackageId,
     DateTimeOffset IndexedAt);
 
-/// <summary>Row in the <c>types</c> table.</summary>
 public sealed record TypeRow(
     string Id,
     string Assembly,
@@ -63,7 +58,6 @@ public sealed record TypeRow(
     int? StartLine,
     int? EndLine);
 
-/// <summary>Row in the <c>members</c> table.</summary>
 public sealed record MemberRow(
     string Id,
     string TypeId,
@@ -84,21 +78,18 @@ public sealed record MemberRow(
     int? StartLine,
     int? EndLine);
 
-/// <summary>Row in the <c>edges</c> table.</summary>
 public sealed record EdgeRow(
     string SourceId,
     string TargetId,
     string Kind,
     string? ViaCompilerGenerated);
 
-/// <summary>Row in the <c>attributes</c> table.</summary>
 public sealed record AttributeRow(
     string TargetId,
     string TargetKind,
     string AttributeTypeId,
     string ArgumentsJson);
 
-/// <summary>Row in the <c>sequence_points</c> table.</summary>
 public sealed record SequencePointRow(
     string MemberId,
     int IlOffset,
@@ -108,9 +99,6 @@ public sealed record SequencePointRow(
     int StartCol,
     int EndCol);
 
-/// <summary>
-/// Handle to an indexed symbol graph and decompiled source cache for a game build.
-/// </summary>
 public sealed record SourceIndexHandle(
     string BuildKey,
     string SymbolsDbPath,
@@ -118,9 +106,6 @@ public sealed record SourceIndexHandle(
     string? ModsSymbolsDbPath,
     Func<string, string?>? EnsureTypeDecompiled);
 
-/// <summary>
-/// Contract implemented by the indexer (ENG-954) and consumed by query services (ENG-955).
-/// </summary>
 public interface ISourceIndexProvider
 {
     SourceIndexHandle EnsureReady(

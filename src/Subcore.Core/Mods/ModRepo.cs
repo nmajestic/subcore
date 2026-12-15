@@ -4,10 +4,8 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Mods;
 
-/// <summary>A mod's source folder: the one that holds <c>About/About.xml</c>.</summary>
 public sealed class ModRepo
 {
-    // Never searched for projects: build output and tool folders.
     private static readonly string[] SkippedFolders = ["bin", "obj", "artifacts", "node_modules"];
 
     private ModRepo(string root, XElement about, ModConfig config)
@@ -34,20 +32,14 @@ public sealed class ModRepo
 
     public string Name { get; }
 
-    /// <summary><c>modVersion</c> from About.xml, or null.</summary>
     public string? Version { get; }
 
     public ModConfig Config { get; }
 
-    /// <summary>
-    /// The folder name the mod is installed under. It comes from the packageId, not from the
-    /// repo folder, so every checkout of a mod deploys to the same place.
-    /// </summary>
     public string FolderName { get; }
 
     public static bool IsRepo(string folder) => File.Exists(AboutFile(folder));
 
-    /// <summary>Opens the mod that <paramref name="folder"/> is in, looking up from there.</summary>
     public static ModRepo Find(string folder)
     {
         for (DirectoryInfo? dir = new(folder); dir is not null; dir = dir.Parent)
@@ -65,10 +57,6 @@ public sealed class ModRepo
         return new ModRepo(root, ReadXml(AboutFile(root)), ConfigFile.Load<ModConfig>(Path.Combine(root, ModConfig.FileName)));
     }
 
-    /// <summary>
-    /// What to pass to <c>dotnet</c>: the repo's solution, or every project when it has none.
-    /// Empty for a mod with no C#.
-    /// </summary>
     public IReadOnlyList<string> BuildTargets()
     {
         if (Config.Solution is { } chosen)

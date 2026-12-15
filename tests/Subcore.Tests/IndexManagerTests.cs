@@ -163,7 +163,6 @@ public class IndexManagerTests
             var oldDefsFile = Path.Combine(build1.Paths.DefsSnapshotDir, "Core", "Defs", "Sample.xml");
             Assert.That(File.ReadAllText(oldDefsFile), Does.Contain("OldDef"));
 
-            // Simulate game update: bump Version.txt, Assembly-CSharp.dll, and Core Defs
             File.WriteAllText(Path.Combine(gameDir, "Version.txt"), "1.7.5035 rev900");
             File.Copy(_gameAsmV2, Path.Combine(gameDir, "Assembly-CSharp.dll"), overwrite: true);
             File.WriteAllText(Path.Combine(gameDir, "Data", "Core", "Defs", "Sample.xml"), "<Defs><ThingDef><defName>NewDef</defName></ThingDef></Defs>");
@@ -176,7 +175,6 @@ public class IndexManagerTests
             Assert.That(File.ReadAllText(oldDefsFile), Does.Contain("OldDef"));
             Assert.That(File.ReadAllText(Path.Combine(build2.Paths.DefsSnapshotDir, "Core", "Defs", "Sample.xml")), Does.Contain("NewDef"));
 
-            // Both builds remain queryable via EnsureReady(buildKey)
             var oldHandle = manager.EnsureReady(build1.Manifest.BuildKey);
             var newHandle = manager.EnsureReady(build2.Manifest.BuildKey);
             Assert.That(oldHandle.SymbolsDbPath, Is.EqualTo(build1.Paths.SymbolsDb));
@@ -232,7 +230,6 @@ public class IndexManagerTests
 
             var build1 = manager.BuildIndex(fullDecompile: false);
 
-            // Simulate two subsequent updates
             File.WriteAllText(Path.Combine(gameDir, "Version.txt"), "1.7.5035 rev900");
             File.Copy(_gameAsmV2, Path.Combine(gameDir, "Assembly-CSharp.dll"), overwrite: true);
             var build2 = manager.BuildIndex(fullDecompile: true);
@@ -270,7 +267,6 @@ public class IndexManagerTests
             var projectsDir = Path.Combine(temp, "Projects");
             Directory.CreateDirectory(projectsDir);
 
-            // Project mod with LoadFolders.xml (only 1.7 should be scanned, 1.6 must be skipped)
             var projModDir = Path.Combine(projectsDir, "SampleMod");
             WriteModAbout(projModDir, "author.samplemod", "Sample Mod");
             File.WriteAllText(
@@ -292,7 +288,6 @@ public class IndexManagerTests
             Directory.CreateDirectory(Path.GetDirectoryName(activeDllPath)!);
             File.Copy(_modAsmV1, activeDllPath);
 
-            // Deployed duplicate in gameDir/Mods with same packageId should be deduplicated in favor of Projects
             var deployedDupDir = Path.Combine(gameDir, "Mods", "SampleMod");
             WriteModAbout(deployedDupDir, "author.samplemod", "Sample Mod");
             Directory.CreateDirectory(Path.Combine(deployedDupDir, "1.7", "Assemblies"));
@@ -300,7 +295,6 @@ public class IndexManagerTests
 
             var host = CreateHost(temp);
 
-            // 1. Initial index
             var first = ModAssemblyIndexer.IndexMods(host, gameDir, projectsDir);
             Assert.That(first.ModsScanned, Is.EqualTo(1));
             Assert.That(first.AssembliesTotal, Is.EqualTo(1));
@@ -313,20 +307,17 @@ public class IndexManagerTests
             Assert.That(TypeExists(modsDb, "LegacyClass"), Is.False);
             Assert.That(MemberExists(modsDb, "Extra"), Is.False);
 
-            // 2. Unchanged re-index -> skipped
             var second = ModAssemblyIndexer.IndexMods(host, gameDir, projectsDir);
             Assert.That(second.AssembliesIndexed, Is.EqualTo(0));
             Assert.That(second.AssembliesSkipped, Is.EqualTo(1));
             Assert.That(second.AssembliesRemoved, Is.EqualTo(0));
 
-            // 3. Updated DLL -> re-indexed with new member
             File.Copy(_modAsmV2, activeDllPath, overwrite: true);
             var third = ModAssemblyIndexer.IndexMods(host, gameDir, projectsDir);
             Assert.That(third.AssembliesIndexed, Is.EqualTo(1));
             Assert.That(third.AssembliesSkipped, Is.EqualTo(0));
             Assert.That(MemberExists(modsDb, "Extra"), Is.True);
 
-            // 4. Removed DLL -> deleted from mods-symbols.db
             File.Delete(activeDllPath);
             var fourth = ModAssemblyIndexer.IndexMods(host, gameDir, projectsDir);
             Assert.That(fourth.AssembliesTotal, Is.EqualTo(0));
@@ -359,7 +350,6 @@ public class IndexManagerTests
                 Assert.That(root.GetProperty("manifest").GetProperty("full_decompile_complete").GetBoolean(), Is.False);
             }
 
-            // Simulate update so there are 2 builds to test --status and --prune
             File.WriteAllText(Path.Combine(gameDir, "Version.txt"), "1.7.5035 rev900");
             File.Copy(_gameAsmV2, Path.Combine(gameDir, "Assembly-CSharp.dll"), overwrite: true);
             var (build2Code, build2Output) = Cli.Run(temp, "index", "--lazy", "--game-dir", gameDir, "--json");

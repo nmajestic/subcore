@@ -2,10 +2,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Game;
 
-/// <summary>
-/// Finds RimWorld through a native Steam install. The rules are in docs/findings/v0.1.0.md,
-/// under "Game install".
-/// </summary>
 public static class SteamLocator
 {
     public const string RimWorldAppId = "294100";
@@ -37,7 +33,6 @@ public static class SteamLocator
         return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    /// <summary>Parses a <c>libraryfolders.vdf</c> payload and returns every library path that lists RimWorld.</summary>
     public static IReadOnlyList<string> ParseLibrariesWithRimWorld(string vdfText) =>
         (KeyValues.Parse(vdfText).Block("libraryfolders")?.Blocks ?? [])
             .Where(library => library.Block("apps")?.Value(RimWorldAppId) is not null)
@@ -86,7 +81,6 @@ public static class SteamLocator
         return game;
     }
 
-    /// <summary>Steam's app manifest for a game folder, or null when the game is not in a Steam library.</summary>
     public static KeyValues? ManifestFor(string gameDir)
     {
         var trimmed = Path.TrimEndingDirectorySeparator(gameDir);

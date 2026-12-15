@@ -6,7 +6,6 @@ using Subcore.Core.Logs;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary><c>subcore log</c>: what went wrong in the last test game.</summary>
 internal static class LogCommand
 {
     private static readonly Option<string?> Mod =
@@ -58,7 +57,6 @@ internal static class LogCommand
 
     public static int ExitCode(LogSummary summary) => summary.Failed ? ExitCodes.LogErrors : ExitCodes.Success;
 
-    /// <summary>The summary for JSON output, with the same items as its text.</summary>
     public static object Details(LogSummary summary, string? mod = null, bool all = false)
     {
         var (shown, leftOut) = summary.Select(mod, all);

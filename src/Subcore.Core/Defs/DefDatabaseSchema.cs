@@ -3,9 +3,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// SQLite connection, DDL initialization, and batched persistence helpers for the RimWorld def database.
-/// </summary>
 public static class DefDatabaseSchema
 {
     public const int CurrentSchemaVersion = 1;
@@ -88,10 +85,6 @@ public static class DefDatabaseSchema
         CREATE INDEX IF NOT EXISTS idx_lang_mod_key ON language_keys(mod_package_id COLLATE NOCASE, key_name COLLATE NOCASE);
         """;
 
-    /// <summary>
-    /// Opens a SQLite connection to <paramref name="dbPath"/> with pooling disabled.
-    /// In read-write mode, ensures the parent directory exists and configures WAL/NORMAL pragmas.
-    /// </summary>
     public static SqliteConnection Open(string dbPath, bool readOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
@@ -123,7 +116,6 @@ public static class DefDatabaseSchema
         return conn;
     }
 
-    /// <summary>Creates all tables and indexes if absent and sets <c>meta.schema_version</c>.</summary>
     public static void Initialize(SqliteConnection conn)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -137,7 +129,6 @@ public static class DefDatabaseSchema
         SetMeta(conn, "schema_version", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Upserts a metadata key-value pair in the <c>meta</c> table.</summary>
     public static void SetMeta(SqliteConnection conn, string key, string value)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -151,7 +142,6 @@ public static class DefDatabaseSchema
         cmd.ExecuteNonQuery();
     }
 
-    /// <summary>Reads a metadata value from the <c>meta</c> table, or null when absent.</summary>
     public static string? GetMeta(SqliteConnection conn, string key)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -163,10 +153,6 @@ public static class DefDatabaseSchema
         return cmd.ExecuteScalar() as string;
     }
 
-    /// <summary>
-    /// Deletes all rows belonging to <paramref name="modPackageId"/> across all def database tables
-    /// inside a single transaction, enabling clean incremental re-indexing.
-    /// </summary>
     public static void DeleteSourceData(SqliteConnection conn, string modPackageId)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -192,9 +178,6 @@ public static class DefDatabaseSchema
         tx.Commit();
     }
 
-    /// <summary>
-    /// Writes a source and its defs, patches, refs, and language keys in a single transaction.
-    /// </summary>
     public static void InsertSourceBatch(
         SqliteConnection conn,
         DefSourceRow source,
@@ -221,9 +204,6 @@ public static class DefDatabaseSchema
         tx.Commit();
     }
 
-    /// <summary>
-    /// Replaces all <c>def_of</c> cross-references in a single transaction.
-    /// </summary>
     public static void ReplaceDefOfRefs(SqliteConnection conn, IEnumerable<DefRefRow> defOfRefs)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -244,7 +224,6 @@ public static class DefDatabaseSchema
         tx.Commit();
     }
 
-    /// <summary>Reads all indexed sources ordered by <c>load_order</c>.</summary>
     public static IReadOnlyList<DefSourceRow> ReadSources(SqliteConnection conn)
     {
         ArgumentNullException.ThrowIfNull(conn);

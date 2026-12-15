@@ -4,17 +4,10 @@ using Subcore.Core.Defs;
 
 namespace Subcore.Core.HotReload;
 
-/// <summary>
-/// Host-side XML pre-validator and change classifier for RimWorld hot reload.
-/// </summary>
 public static class XmlHotReloader
 {
     private static readonly HashSet<string> ActivePackageIdsPlaceholder = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Parses all <c>.xml</c> files under active <c>Defs/</c> folders and collects
-    /// <c>(DefType, defName)</c> pairs for all non-abstract defs.
-    /// </summary>
     public static IReadOnlySet<DefKey> SnapshotModDefs(string modRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modRoot);
@@ -61,10 +54,6 @@ public static class XmlHotReloader
         return defs;
     }
 
-    /// <summary>
-    /// Validates all mod XML files, diffs current defs against <paramref name="previousDefs"/>,
-    /// classifies changed XML and texture files, and determines whether a restart is required.
-    /// </summary>
     public static XmlChangePlan PlanReload(
         string modRoot,
         IReadOnlySet<DefKey>? previousDefs,

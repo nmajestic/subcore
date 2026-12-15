@@ -3,7 +3,6 @@ using System.Reflection.PortableExecutable;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>The assemblies, types and namespaces of mods, read from their DLLs without loading them.</summary>
 internal sealed class CodeNames
 {
     public const string GameAssembly = "Assembly-CSharp";
@@ -22,7 +21,6 @@ internal sealed class CodeNames
 
     public NameMap Namespaces { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Assemblies that mods need, to find who asked for a missing one.</summary>
     public NameMap References { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public CodeNames(IEnumerable<LogMod> mods)
@@ -34,7 +32,6 @@ internal sealed class CodeNames
         }
     }
 
-    /// <summary>What a full type name or an assembly name belongs to, going by its first part.</summary>
     public static LogFrameKind KindOf(string name)
     {
         var dot = name.IndexOf('.');
@@ -44,7 +41,6 @@ internal sealed class CodeNames
         return dot < 0 ? LogFrameKind.Game : LogFrameKind.Mod;
     }
 
-    /// <summary>Whether a name belongs to Harmony, the engine or .NET, whoever ships it.</summary>
     public static bool IsShared(string name) => KindOf(name) is LogFrameKind.Harmony or LogFrameKind.Engine;
 
     private void Read(string file, string mod)

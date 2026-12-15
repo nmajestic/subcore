@@ -8,10 +8,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// Maps RimWorld XML def tags and C# class names to their C# field schemas
-/// using the indexed symbol graph and optional on-disk assemblies for .ctor defaults.
-/// </summary>
 public sealed class DefFieldMapper : IDisposable
 {
     private static readonly string[] BuiltInCustomXmlTypes =
@@ -167,10 +163,6 @@ public sealed class DefFieldMapper : IDisposable
         LoadCustomXmlTypes();
     }
 
-    /// <summary>
-    /// Resolves a RimWorld XML tag or Class attribute (e.g. "ThingDef", "RimWorld.CompProperties_Power",
-    /// "Verse.ThingDef", "T:Verse.ThingDef") to its C# type schema.
-    /// </summary>
     public DefTypeSchema? ResolveType(string xmlTypeName)
     {
         var typeRecord = FindTypeRecord(xmlTypeName);
@@ -184,17 +176,14 @@ public sealed class DefFieldMapper : IDisposable
 
         var trimmed = xmlTypeName.Trim();
 
-        // 1. Exact types.id match
         var exactId = trimmed.StartsWith("T:", StringComparison.Ordinal) ? trimmed : "T:" + trimmed;
         var typeRecord = FindTypeById(exactId);
 
-        // 2. Exact types.full_name match (COLLATE NOCASE)
         if (typeRecord is null)
         {
             var plainName = SymbolId.StripPrefix(trimmed);
             typeRecord = FindTypeByFullName(plainName);
 
-            // 3. Default RimWorld/Verse namespaces
             if (typeRecord is null && !plainName.Contains('.', StringComparison.Ordinal))
             {
                 foreach (var prefix in DefaultXmlNamespaces)
@@ -205,14 +194,12 @@ public sealed class DefFieldMapper : IDisposable
                 }
             }
 
-            // 4. Fallback: exact types.name match (COLLATE NOCASE), preferring Verse/RimWorld
             typeRecord ??= FindTypeByShortName(plainName);
         }
 
         return typeRecord;
     }
 
-    /// <summary>Resolves a canonical type ID (e.g. "T:Verse.ThingDef") to its C# type schema.</summary>
     public DefTypeSchema? ResolveByTypeId(string typeId)
     {
         if (string.IsNullOrWhiteSpace(typeId))
@@ -222,7 +209,6 @@ public sealed class DefFieldMapper : IDisposable
         return record is null ? null : BuildSchema(record);
     }
 
-    /// <summary>Returns true if the type (or any base) derives from Verse.Def (or a type named Def).</summary>
     public bool IsDefType(string typeId)
     {
         if (string.IsNullOrWhiteSpace(typeId))
@@ -251,10 +237,6 @@ public sealed class DefFieldMapper : IDisposable
         return false;
     }
 
-    /// <summary>
-    /// Returns the canonical root Def subtype under Verse.Def (the highest concrete Def subclass under
-    /// Verse.Def, or T:Verse.Def if directly Def). Returns null when the type does not derive from Def.
-    /// </summary>
     public string? GetRootDefTypeId(string typeId)
     {
         if (string.IsNullOrWhiteSpace(typeId))
@@ -288,18 +270,15 @@ public sealed class DefFieldMapper : IDisposable
         if (foundDefIndex == 0)
             return chain[0].Id;
 
-        // Walk from direct child of Def downward to find highest concrete Def subclass.
         for (var i = foundDefIndex - 1; i >= 0; i--)
         {
             if (!chain[i].IsAbstract)
                 return chain[i].Id;
         }
 
-        // Fallback to direct child of Def if all subtypes in chain are abstract.
         return chain[foundDefIndex - 1].Id;
     }
 
-    /// <summary>Returns true when the type defines LoadDataFromXmlCustom(XmlNode) or is a built-in RimWorld custom-parsed type.</summary>
     public bool HasCustomXmlLoader(string typeId)
     {
         if (string.IsNullOrWhiteSpace(typeId))
@@ -322,7 +301,6 @@ public sealed class DefFieldMapper : IDisposable
         return false;
     }
 
-    /// <summary>Resolves an XML element name (exact field name or [LoadAlias], case-insensitive) for a type.</summary>
     public DefFieldInfo? LookupField(string typeId, string xmlFieldName)
     {
         if (string.IsNullOrWhiteSpace(typeId) || string.IsNullOrWhiteSpace(xmlFieldName))
@@ -366,7 +344,6 @@ public sealed class DefFieldMapper : IDisposable
         if (_schemaCache.TryGetValue(rootType.Id, out var cached) && cached is not null)
             return cached;
 
-        // Collect inheritance chain base-to-derived (excluding System.Object / System.ValueType).
         var chain = new List<TypeRecord>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var current = rootType;
@@ -487,7 +464,6 @@ public sealed class DefFieldMapper : IDisposable
 
     private FieldClassification ClassifyFieldType(string fieldTypeId, string fieldTypeName, TypeRecord? declaringType = null)
     {
-        // Unwrap Nullable<T>
         if (fieldTypeId == "T:System.Nullable`1")
         {
             var innerName = fieldTypeName.EndsWith('?')
@@ -520,7 +496,6 @@ public sealed class DefFieldMapper : IDisposable
             return new FieldClassification(XmlFieldKind.Enum, typeId, null, null, null, null, false, enumValues);
         }
 
-        // Array or generic collection
         if (typeName.EndsWith("[]", StringComparison.Ordinal) || typeId.EndsWith("[]", StringComparison.Ordinal))
         {
             var elemName = typeName.EndsWith("[]", StringComparison.Ordinal) ? typeName[..^2] : typeName;
@@ -959,7 +934,6 @@ public sealed class DefFieldMapper : IDisposable
                 }
                 catch
                 {
-                    // Ignore malformed constant metadata.
                 }
             }
 
@@ -1214,7 +1188,6 @@ public sealed class DefFieldMapper : IDisposable
         }
         catch
         {
-            // Ignore malformed attribute JSON.
         }
     }
 
@@ -1244,7 +1217,6 @@ public sealed class DefFieldMapper : IDisposable
         }
         catch
         {
-            // Ignore malformed attribute JSON.
         }
 
         return null;

@@ -255,7 +255,6 @@ public class CodeDiffTests
                     m.TypeFullName == "Alpha.Core.Processor" &&
                     m.OldSignature!.Contains("RemovedMethod")));
 
-            // Unchanged methods (including on the renamed type) must not be reported
             Assert.That(
                 detailed.MemberChanges,
                 Has.None.Matches<MemberDiffItem>(m =>

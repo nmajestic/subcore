@@ -6,21 +6,16 @@ namespace Subcore.Core.Build;
 /// The work Subcore does on one mod. Each step reports its result instead of throwing, and the
 /// methods that run several steps yield them one by one, stopping when the rest cannot work.
 /// </summary>
-/// <param name="references">Set to build against the installed game.</param>
-/// <param name="gameShaders">Finds Core's shader folder, or null without a game install.</param>
 public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? references = null, Func<string?>? gameShaders = null)
 {
-    /// <summary>The name of the step that builds the mod.</summary>
     public const string BuildStep = "build";
 
     private readonly IReadOnlyList<string> _targets = mod.BuildTargets();
 
-    /// <summary>Raised with the step's name before each step runs.</summary>
     public event Action<string>? Starting;
 
     public ModRepo Mod => mod;
 
-    /// <summary>The one gate for local use and CI. New kinds of checks are added here.</summary>
     public IEnumerable<StepResult> Check(bool requireShaders)
     {
         // Formatting and shader problems do not stop the build, so one run finds everything.
@@ -43,7 +38,6 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
             yield return Test();
     }
 
-    /// <summary>What has to pass before a mod is deployed or packaged.</summary>
     public IEnumerable<StepResult> Prepare(bool build, bool test)
     {
         if (build)
@@ -68,8 +62,6 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
     public IEnumerable<StepResult> Package(bool build, bool test) =>
         WhenReady(build, test, "package", () => ModPackage.Create(mod, PlayerFiles.List(mod)));
 
-    /// <summary>Installs the mod in the game's mods folder.</summary>
-    /// <param name="takeover">Whether to replace copies of the mod that Subcore did not make.</param>
     public IEnumerable<StepResult> Deploy(string modsDir, bool build, bool test, bool takeover) =>
         WhenReady(build, test, "deploy", () => ModInstaller.Install(mod, PlayerFiles.List(mod), modsDir, takeover));
 
@@ -87,7 +79,6 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
             .. codeStyle ? ["-p:EnforceCodeStyleInBuild=true"] : Array.Empty<string>(),
         ]);
 
-    /// <summary>Runs the tests as they were last built.</summary>
     public StepResult Test() =>
         Dotnet("test", target =>
             ["test", target, "-c", "Release", .. Quiet("minimal"), .. Properties, "--no-build"]);
@@ -124,7 +115,6 @@ public sealed class ModTasks(ModRepo mod, ToolRunner tools, GameReferences? refe
         yield return WriteFiles(name, write);
     }
 
-    /// <summary>A step that only writes files. It returns what it wrote, and fails on a file error.</summary>
     private StepResult WriteFiles(string name, Func<string> write)
     {
         Starting?.Invoke(name);

@@ -1,14 +1,9 @@
 namespace Subcore.Core.Mods;
 
-/// <param name="Mod">Null when there is a problem.</param>
-/// <param name="Problem">Why this folder cannot be deployed along with the others, or null.</param>
 public sealed record ProjectMod(string Folder, ModRepo? Mod, string? Problem);
 
-/// <summary>The mod repos directly inside the projects folder.</summary>
-/// <param name="Ignored">The names of the mod repos that were left out on request.</param>
 public sealed record ProjectMods(IReadOnlyList<ProjectMod> Mods, IReadOnlyList<string> Ignored)
 {
-    /// <param name="ignore">Names of folders to leave out.</param>
     public static ProjectMods Find(string projectsDir, IReadOnlyList<string> ignore)
     {
         var repos = Directory.GetDirectories(projectsDir).Where(ModRepo.IsRepo).Order(StringComparer.Ordinal)
@@ -31,10 +26,6 @@ public sealed record ProjectMods(IReadOnlyList<ProjectMod> Mods, IReadOnlyList<s
         }
     }
 
-    /// <summary>
-    /// Two checkouts of one mod, or two mods with the same folder name, would replace each other.
-    /// Neither is deployed, because nothing says which one is meant.
-    /// </summary>
     private static string? Clash(ProjectMod mod, List<ProjectMod> all)
     {
         foreach (var other in all)

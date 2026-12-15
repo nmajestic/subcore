@@ -9,9 +9,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Validates discovered Harmony 3.0 patches offline against an indexed game build's symbol graph and PE metadata.
-/// </summary>
 public static class HarmonyPatchChecker
 {
     private const int InlineInstructionThreshold = 12;

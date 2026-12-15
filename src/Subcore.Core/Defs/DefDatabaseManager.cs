@@ -8,10 +8,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// Manages the per-build game def database (<c>defs.db</c>) and incrementally updated mod def
-/// database (<c>mods-defs.db</c>), serialized via <c>flock</c>.
-/// </summary>
 public sealed class DefDatabaseManager(
     HostEnvironment host,
     SubcoreConfig? config = null,
@@ -296,7 +292,6 @@ public sealed class DefDatabaseManager(
             }
         }
 
-        // Seed known def names from remaining unchanged mods as well as official defs.
         CollectKnownDefNames(conn, knownDefNames);
 
         var allActiveIds = new HashSet<string>(officialActiveIds, StringComparer.OrdinalIgnoreCase);

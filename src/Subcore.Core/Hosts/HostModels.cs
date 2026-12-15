@@ -56,7 +56,6 @@ public sealed record HostInstallResult(
     string? BackupPath,
     string? Detail);
 
-/// <summary>System-wide directories queried during host detection, injectable for tests.</summary>
 public sealed record SystemPaths(
     IReadOnlyList<string> PathDirs,
     IReadOnlyList<string> ApplicationDirs,

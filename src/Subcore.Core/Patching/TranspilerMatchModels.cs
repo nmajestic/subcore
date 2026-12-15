@@ -1,6 +1,5 @@
 namespace Subcore.Core.Patching;
 
-/// <summary>Outcome of matching an IL pattern against a target method.</summary>
 public enum TranspileMatchStatus
 {
     UniqueMatch,
@@ -9,7 +8,6 @@ public enum TranspileMatchStatus
     Error
 }
 
-/// <summary>Input parameters for <see cref="TranspilerMatchService.MatchPattern"/>.</summary>
 public sealed record TranspileMatchRequest(
     string Target,
     string Pattern,
@@ -17,7 +15,6 @@ public sealed record TranspileMatchRequest(
     bool IncludeMods = false,
     bool FollowStateMachine = false);
 
-/// <summary>Result of matching an IL pattern against a target method.</summary>
 public sealed record TranspileMatchResult(
     bool Ok,
     string BuildKey,
@@ -33,7 +30,6 @@ public sealed record TranspileMatchResult(
     string? Error,
     IReadOnlyList<string>? AmbiguousMatches = null);
 
-/// <summary>Request sent to the isolated child-process transpiler dry-runner.</summary>
 public sealed record TranspilerDryRunRequest(
     string TargetAssemblyPath,
     int TargetMetadataToken,
@@ -44,7 +40,6 @@ public sealed record TranspilerDryRunRequest(
     IReadOnlyList<string>? AdditionalSearchDirs = null,
     int TimeoutSeconds = 15);
 
-/// <summary>Result returned by the isolated child-process transpiler dry-runner.</summary>
 public sealed record TranspilerDryRunResult(
     bool Ok,
     string TargetSignature,

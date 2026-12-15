@@ -207,7 +207,7 @@ public class GameDecompilerTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(summary.AssembliesProcessed, Is.EqualTo(1));
-            Assert.That(summary.TotalTypes, Is.EqualTo(3)); // Widget, Box`1, WidgetMode
+            Assert.That(summary.TotalTypes, Is.EqualTo(3));
             Assert.That(summary.DecompiledTypes, Is.EqualTo(3));
             Assert.That(summary.FailedTypes, Is.EqualTo(0));
             Assert.That(summary.MemberLocations, Is.GreaterThan(0));

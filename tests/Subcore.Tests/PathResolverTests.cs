@@ -5,7 +5,6 @@ using Subcore.Core.Game;
 
 namespace Subcore.Tests;
 
-// Runs against a made-up home folder with a Steam library in it, never the real one.
 public class PathResolverTests
 {
     private string _home = null!;
@@ -109,7 +108,6 @@ public class PathResolverTests
             }
             """);
 
-        // The first entry is stale: it lists the game, but there is no manifest in it.
         var steam = Directory.CreateDirectory(Path.Combine(_home, ".local", "share", "Steam", "steamapps")).FullName;
         var escapedMoved = Path.Combine(_home, "moved").Replace("\\", "\\\\");
         var escapedLibrary = library.Replace("\\", "\\\\");

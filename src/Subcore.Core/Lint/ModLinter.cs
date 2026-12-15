@@ -12,10 +12,6 @@ using Subcore.Core.Patching;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>
-/// Comprehensive static linter for RimWorld 1.7 mods covering metadata, layout, assemblies,
-/// defs, patches, Harmony, textures, shaders, translations, and optional docs.
-/// </summary>
 public static partial class ModLinter
 {
     private static readonly string[] PlaceholderTokens = ["TODO", "YourName", "your.mod.id", "REPLACE_ME"];
@@ -45,7 +41,6 @@ public static partial class ModLinter
         }
         catch (SubcoreException)
         {
-            // Reported by CheckAbout / CheckLayout.
         }
 
         var loadFolders = ReadLoadFoldersSafe(root, issues);
@@ -536,7 +531,6 @@ public static partial class ModLinter
             }
             catch (SubcoreException)
             {
-                // Already reported by ReadLoadFoldersSafe.
             }
         }
         else
@@ -609,7 +603,6 @@ public static partial class ModLinter
             }
             catch (SubcoreException)
             {
-                // Already reported by ReadLoadFoldersSafe.
             }
         }
 
@@ -996,7 +989,6 @@ public static partial class ModLinter
             }
             catch (SubcoreException)
             {
-                // Already reported by ReadLoadFoldersSafe.
             }
         }
 
@@ -1441,7 +1433,6 @@ public static partial class ModLinter
         Span<byte> header = stackalloc byte[24];
         fs.ReadExactly(header);
 
-        // PNG signature: 89 50 4E 47 0D 0A 1A 0A, followed by IHDR length and "IHDR".
         if (header[0] != 0x89 || header[1] != 0x50 || header[2] != 0x4E || header[3] != 0x47
             || header[12] != (byte)'I' || header[13] != (byte)'H' || header[14] != (byte)'D' || header[15] != (byte)'R')
         {

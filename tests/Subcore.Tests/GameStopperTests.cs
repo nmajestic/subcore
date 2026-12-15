@@ -6,7 +6,6 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-// Uses shell scripts in place of the game. They show up as ready once they can be stopped.
 [Platform("Linux")]
 public class GameStopperTests
 {
@@ -96,7 +95,6 @@ public class GameStopperTests
     {
         Assert.That(GameStopper.Stop(_profile).Outcome, Is.EqualTo(StopOutcome.NotRunning));
 
-        // As if the game had ended and something unrelated got its process id.
         using var other = Process.Start("/bin/sh", ["-c", "exec sleep 60"]);
         using (_profile.TryLock())
         {

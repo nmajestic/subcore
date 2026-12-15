@@ -211,7 +211,6 @@ public class RuntimeHarmonyConflictsTests
             Assert.That(report.AllMode, Is.False);
             Assert.That(report.TargetMod, Is.EqualTo("author.target"));
             Assert.That(report.TargetModPatchCount, Is.EqualTo(4));
-            // Verse.Pawn.Tick() + Verse.Pawn.Kill() + infix:FieldRead:Verse.Pawn.health (SelfOnlyMethod excluded)
             Assert.That(report.ConflictingMethodCount, Is.EqualTo(3));
             Assert.That(report.HighRiskCount, Is.EqualTo(1));
         }

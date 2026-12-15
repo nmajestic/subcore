@@ -15,7 +15,6 @@ internal static class FileLock
     private const int Exclusive = 2, NonBlocking = 4;
     private const int WouldBlock = 11;
 
-    /// <summary>Locks a folder, after waiting for whoever has it.</summary>
     public static SafeFileHandle WaitForFolder(string folder)
     {
         if (OperatingSystem.IsWindows())
@@ -27,7 +26,6 @@ internal static class FileLock
         throw Failure(handle, "lock", folder);
     }
 
-    /// <summary>Creates the file if needed and waits for an exclusive lock on it.</summary>
     public static SafeFileHandle WaitForFile(string file)
     {
         if (OperatingSystem.IsWindows())
@@ -39,7 +37,6 @@ internal static class FileLock
         throw Failure(handle, "lock", file);
     }
 
-    /// <summary>Creates the file if needed. <paramref name="locked"/> is false when someone else has the lock.</summary>
     public static SafeFileHandle OpenFile(string file, out bool locked)
     {
         if (OperatingSystem.IsWindows())

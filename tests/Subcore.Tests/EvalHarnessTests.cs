@@ -383,7 +383,6 @@ public class EvalHarnessTests
             var resolved = EvalRunner.ResolveCommand("t3", winHost);
             Assert.That(resolved, Is.EqualTo(Path.GetFullPath(t3Cmd)));
 
-            // Already-rooted or extension-qualified commands are returned unchanged.
             Assert.That(EvalRunner.ResolveCommand(t3Cmd, winHost), Is.EqualTo(t3Cmd));
             Assert.That(EvalRunner.ResolveCommand("git.exe", winHost), Is.EqualTo("git.exe"));
         }

@@ -35,10 +35,6 @@ public sealed record DecompileSummary(
     int SequencePoints,
     double Seconds);
 
-/// <summary>
-/// Decompiles game assemblies on demand (single type) or in parallel (full assembly/game)
-/// into deterministic <c>.cs</c> files, recording type/member line spans and IL sequence points in SQLite.
-/// </summary>
 public static class GameDecompiler
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -52,10 +48,6 @@ public static class GameDecompiler
         ShowXmlDocumentation = false
     };
 
-    /// <summary>
-    /// Computes the deterministic POSIX-relative source path for a top-level type:
-    /// <c>&lt;SanitizedAssembly&gt;/&lt;NamespacePath&gt;/&lt;SanitizedTypeName&gt;.cs</c>.
-    /// </summary>
     public static string RelativeSourcePath(string assemblyName, string? ns, string topLevelTypeName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyName);
@@ -77,11 +69,6 @@ public static class GameDecompiler
         return $"{sanitizedAssembly}/{namespacePath}/{sanitizedType}.cs";
     }
 
-    /// <summary>
-    /// Decompiles a single top-level type (or the enclosing top-level type of a nested type ID) on demand,
-    /// writes its <c>.cs</c> file under <paramref name="sourceDir"/>, and updates SQLite locations when <paramref name="db"/> is provided.
-    /// Returns <c>null</c> if <paramref name="topLevelTypeId"/> is not found in <paramref name="assemblyPath"/>.
-    /// </summary>
     public static TypeDecompileResult? DecompileType(
         string assemblyPath,
         string topLevelTypeId,
@@ -126,10 +113,6 @@ public static class GameDecompiler
         return result;
     }
 
-    /// <summary>
-    /// Decompiles all eligible top-level types in <paramref name="assemblyPath"/> in parallel using thread-local
-    /// <see cref="CSharpDecompiler"/> instances and flushes source locations + sequence points to <paramref name="db"/>.
-    /// </summary>
     public static DecompileSummary DecompileAssembly(
         string assemblyPath,
         string sourceDir,
@@ -270,10 +253,6 @@ public static class GameDecompiler
             Seconds: sw.Elapsed.TotalSeconds);
     }
 
-    /// <summary>
-    /// Decompiles all target game assemblies present in <paramref name="gameDir"/> in parallel
-    /// and updates <see cref="BuildCachePaths.SymbolsDb"/>.
-    /// </summary>
     public static DecompileSummary DecompileAll(
         string gameDir,
         BuildCachePaths cache,

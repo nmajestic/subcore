@@ -4,7 +4,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-// Runs against a made-up mod in a temp folder. The "deploy" only records what it was asked to do.
 public class ModWatcherTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
@@ -37,7 +36,6 @@ public class ModWatcherTests
     public void TearDown()
     {
         _cancel.Cancel();
-        // Rethrows what went wrong in the watcher.
         Assert.That(_watch?.Wait(Timeout), Is.Not.False, "The watcher did not stop.");
         _cancel.Dispose();
         Directory.Delete(_temp, recursive: true);
@@ -158,7 +156,6 @@ public class ModWatcherTests
     {
         Start(_ => true);
 
-        // A new top-level folder, with a file that is already in it.
         Directory.CreateDirectory(Path.Combine(_temp, "Common/Patches"));
         File.WriteAllText(Path.Combine(_temp, "Common/Patches/A.xml"), "");
         Directory.Move(Path.Combine(_temp, "Common"), Path.Combine(_mod, "Common"));
@@ -206,7 +203,6 @@ public class ModWatcherTests
         }
     }
 
-    /// <summary>Saves like most editors: writes a file elsewhere and renames it over the original.</summary>
     private void Save(string path, string? content = null)
     {
         var target = Path.Combine(_mod, path);

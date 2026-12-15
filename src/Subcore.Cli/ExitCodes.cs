@@ -1,6 +1,5 @@
 namespace Subcore.Cli;
 
-/// <summary>What a command's exit code means. The README lists them too.</summary>
 internal static class ExitCodes
 {
     public const int Success = 0;
@@ -11,12 +10,7 @@ internal static class ExitCodes
     /// </summary>
     public const int Failure = 1;
 
-    /// <summary>The mod does not build.</summary>
     public const int BuildFailed = 2;
-
-    /// <summary>The game did not start, did not finish loading, or crashed while <c>launch --wait</c> watched it.</summary>
     public const int LaunchFailed = 3;
-
-    /// <summary>The log of a test game has errors of the mod under test, or the game crashed or failed to load the mods.</summary>
     public const int LogErrors = 4;
 }

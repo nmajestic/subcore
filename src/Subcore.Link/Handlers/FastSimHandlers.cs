@@ -6,7 +6,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>Auto-discovered Link command module for deterministic scenario setup and fast simulation.</summary>
 internal sealed class FastSimCommandModule : ILinkCommandModule
 {
     public void Register(LinkCommandRegistry registry)

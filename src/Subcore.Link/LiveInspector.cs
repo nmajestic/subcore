@@ -8,7 +8,6 @@ using System.Text.Json.Nodes;
 
 namespace Subcore.Link;
 
-/// <summary>Hard-capped bounds for live C# object graph inspection.</summary>
 public sealed record InspectOptions(
     int MaxDepth = LiveObjectInspector.DefaultMaxDepth,
     int MaxItems = LiveObjectInspector.DefaultMaxItems,
@@ -26,7 +25,6 @@ public sealed record InspectOptions(
             : Math.Clamp(MaxBytes, LiveObjectInspector.MinMaxBytes, LiveObjectInspector.HardMaxBytes));
 }
 
-/// <summary>Hard-capped bounds for read-only live C# expression evaluation.</summary>
 public sealed record EvalOptions(
     int MaxDepth = LiveObjectInspector.DefaultMaxDepth,
     int MaxItems = LiveObjectInspector.DefaultMaxItems,
@@ -48,7 +46,6 @@ public sealed record EvalOptions(
             : Math.Clamp(TimeoutMs, LiveExpressionEvaluator.MinTimeoutMs, LiveExpressionEvaluator.HardMaxTimeoutMs));
 }
 
-/// <summary>Root and selector hooks supplied by RimWorld handlers or unit-test harnesses.</summary>
 public sealed class LiveInspectRootResolver
 {
     public Func<object?>? ResolveGame { get; init; }
@@ -68,7 +65,6 @@ internal sealed class StaticTypeTarget(Type type)
     public Type Type { get; } = type;
 }
 
-/// <summary>Reflection helpers for resolving runtime types across loaded assemblies.</summary>
 public static class LiveTypeResolver
 {
     private static readonly Dictionary<string, Type> TypeAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -101,7 +97,6 @@ public static class LiveTypeResolver
 
         var assemblies = AppDomain.CurrentDomain.GetAssemblies();
 
-        // 1. Exact FullName match (including nested '+' syntax).
         foreach (var asm in assemblies)
         {
             var t = asm.GetType(trimmed, throwOnError: false, ignoreCase: false);
@@ -109,7 +104,6 @@ public static class LiveTypeResolver
                 return t;
         }
 
-        // 2. Try nested-type '+' replacements from right to left (e.g. Ns.Outer.Inner -> Ns.Outer+Inner).
         if (trimmed.Contains('.'))
         {
             var candidate = trimmed;
@@ -125,7 +119,6 @@ public static class LiveTypeResolver
             }
         }
 
-        // 3. Case-insensitive FullName or unique simple Name match.
         Type? uniqueSimpleMatch = null;
         var multipleSimpleMatches = false;
 
@@ -190,10 +183,7 @@ public static class LiveTypeResolver
     }
 }
 
-/// <summary>
-/// Bounded, cycle-safe live C# object graph inspector and path resolver.
-/// Pure BCL so unit tests can exercise all caps and traversal rules without launching RimWorld.
-/// </summary>
+// Pure BCL so unit tests can exercise all caps and traversal rules without launching RimWorld.
 public static class LiveObjectInspector
 {
     public const int DefaultMaxDepth = 2;
@@ -218,7 +208,6 @@ public static class LiveObjectInspector
         public int EstimatedBytes { get; set; }
     }
 
-    /// <summary>Resolves a reflection path and returns a strictly bounded JSON inspection payload.</summary>
     public static JsonElement Inspect(
         string path,
         LiveInspectRootResolver roots,
@@ -256,7 +245,6 @@ public static class LiveObjectInspector
         return EnforceMaxBytes(envelope, "value", normalized.MaxBytes);
     }
 
-    /// <summary>Serializes an already-resolved value into a strictly bounded JSON envelope.</summary>
     public static JsonElement BuildBoundedResult(
         JsonObject envelope,
         string valuePropertyName,
@@ -276,7 +264,6 @@ public static class LiveObjectInspector
         return EnforceMaxBytes(envelope, valuePropertyName, normalized.MaxBytes);
     }
 
-    /// <summary>Resolves a root + member/comp/indexer path into a live object or static type target.</summary>
     public static object? ResolvePath(string path, LiveInspectRootResolver roots)
     {
         var segments = SplitPathSegments(path);
@@ -297,7 +284,6 @@ public static class LiveObjectInspector
         return current;
     }
 
-    /// <summary>Resolves a single component selector (<c>comp:&lt;TypeName&gt;</c>) on a target object.</summary>
     public static object ResolveComponent(object target, string typeName, LiveInspectRootResolver roots)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -341,7 +327,6 @@ public static class LiveObjectInspector
             $"Component '{trimmed}' not found on object of type '{LiveTypeResolver.FormatTypeName(targetType)}'.");
     }
 
-    /// <summary>Trims a JSON response envelope in-place so its UTF-8 byte size is strictly within <paramref name="maxBytes"/>.</summary>
     public static JsonElement EnforceMaxBytes(JsonObject envelope, string payloadKey, int maxBytes)
     {
         var clampedMax = Math.Clamp(maxBytes, MinMaxBytes, HardMaxBytes);
@@ -352,7 +337,6 @@ public static class LiveObjectInspector
         envelope["truncated"] = true;
         var extraLeftOut = 0;
 
-        // Pass 1: iteratively trim largest array or object entries inside the payload.
         for (var attempt = 0; attempt < 256 && MeasureUtf8Bytes(envelope) > clampedMax; attempt++)
         {
             var payload = envelope[payloadKey];
@@ -373,7 +357,6 @@ public static class LiveObjectInspector
         if (MeasureUtf8Bytes(envelope) <= clampedMax)
             return ParseElement(envelope);
 
-        // Pass 2: keep empty array for array payloads (e.g. trace "calls") or replace with compact truncated preview.
         var existingPayload = envelope[payloadKey];
         var isArrayPayload = existingPayload is JsonArray;
         var removedCount = CountPayloadItems(existingPayload);
@@ -410,7 +393,6 @@ public static class LiveObjectInspector
         if (MeasureUtf8Bytes(envelope) <= clampedMax)
             return ParseElement(envelope);
 
-        // Pass 3: absolute minimal valid JSON guarantee.
         var minimal = new JsonObject
         {
             ["truncated"] = true,
@@ -510,7 +492,6 @@ public static class LiveObjectInspector
 
         var resolveType = roots.ResolveType ?? LiveTypeResolver.ResolveType;
 
-        // Explicit :: delimiter (e.g. static:MyType::StaticField or static:MyNs.MyType::StaticField).
         var doubleColonSeg = -1;
         for (var i = 0; i < segments.Count; i++)
         {
@@ -555,7 +536,6 @@ public static class LiveObjectInspector
             return (target, doubleColonSeg + 1);
         }
 
-        // Collect contiguous plain member segments to find the longest valid Type name.
         var maxTypeEnd = 1;
         while (maxTypeEnd < segments.Count
             && segments[maxTypeEnd].Kind == PathSegmentKind.Member
@@ -625,7 +605,6 @@ public static class LiveObjectInspector
                 $"Static member '{memberName}' not found on type '{LiveTypeResolver.FormatTypeName(staticTarget.Type)}'.");
         }
 
-        // Allow dot-indexed access (e.g. list.0 or statBases.MaxHitPoints).
         if (current is IList list && int.TryParse(memberName, NumberStyles.Integer, CultureInfo.InvariantCulture, out var idx))
         {
             if (idx < 0 || idx >= list.Count)
@@ -825,7 +804,6 @@ public static class LiveObjectInspector
         const BindingFlags pubFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
         const BindingFlags nonPubFlags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-        // Exact match: public then non-public walking inheritance chain.
         for (var t = type; t is not null; t = t.BaseType)
         {
             if (TryGetMemberOnType(instance, t, name, pubFlags, out value))
@@ -838,7 +816,6 @@ public static class LiveObjectInspector
                 return true;
         }
 
-        // Case-insensitive fallback.
         for (var t = type; t is not null; t = t.BaseType)
         {
             if (TryGetMemberOnType(instance, t, name, pubFlags | BindingFlags.IgnoreCase, out value))
@@ -1677,7 +1654,6 @@ public static class LiveObjectInspector
             if (arr.Count == 0)
                 return false;
 
-            // Trim from largest child first if the array only has 1 element; otherwise drop trailing elements.
             if (arr.Count > 1)
             {
                 arr.RemoveAt(arr.Count - 1);
@@ -1696,7 +1672,6 @@ public static class LiveObjectInspector
 
         if (node is JsonObject obj)
         {
-            // Prefer trimming $items array inside wrapped collections first.
             if (obj["$items"] is JsonArray wrappedItems && wrappedItems.Count > 0)
             {
                 wrappedItems.RemoveAt(wrappedItems.Count - 1);
@@ -1706,7 +1681,6 @@ public static class LiveObjectInspector
                 return true;
             }
 
-            // Pick the largest non-metadata property to either recurse into or drop.
             string? largestKey = null;
             var largestSize = -1;
             var nonMetaCount = 0;
@@ -1784,11 +1758,6 @@ public static class LiveObjectInspector
     }
 }
 
-/// <summary>
-/// Safe read-only expression evaluator supporting root selectors, chained member/index access,
-/// LINQ-like collection queries (<c>Count</c>/<c>Where</c>/<c>First</c>/<c>Select</c>/<c>Any</c>/<c>All</c>/<c>Sum</c>),
-/// and strictly allowlisted read-only parameterless getters with timeout and byte caps.
-/// </summary>
 public static class LiveExpressionEvaluator
 {
     public const int DefaultTimeoutMs = 1000;
@@ -2538,10 +2507,9 @@ public static class LiveExpressionEvaluator
                 if (lower == "false")
                     return new LiteralNode(false);
 
-                // Root selectors with ':' (pawn:<arg>, thing:<id>, def:<name>, static:<TypeName>)
                 if (Current.Kind == TokenKind.Colon && lower is "pawn" or "thing" or "def" or "static")
                 {
-                    Advance(); // consume ':'
+                    Advance();
                     if (lower == "static")
                         return ParseStaticRoot();
 
@@ -2581,7 +2549,7 @@ public static class LiveExpressionEvaluator
                 && Peek(2).Kind != TokenKind.LParen
                 && !(string.Equals(Peek(1).Text, "comp", StringComparison.OrdinalIgnoreCase) && Peek(2).Kind == TokenKind.Colon))
             {
-                Advance(); // '.'
+                Advance();
                 parts.Add(ParseTypeSegmentToken());
             }
 
@@ -2605,7 +2573,7 @@ public static class LiveExpressionEvaluator
             var sb = new StringBuilder(part);
             while (Current.Kind == TokenKind.Plus && Peek(1).Kind == TokenKind.Identifier)
             {
-                Advance(); // '+'
+                Advance();
                 sb.Append('+').Append(Advance().Text);
             }
 
@@ -2617,9 +2585,7 @@ public static class LiveExpressionEvaluator
             var sb = new StringBuilder(ParseTypeSegmentToken());
             while (Current.Kind == TokenKind.Dot && Peek(1).Kind == TokenKind.Identifier)
             {
-                // Stop if this looks like a member access after a simple component name?
-                // Allow Ns.CompName only when followed by another dot or end? Wait: comp:CompPowerTrader.Props
-                // has ".Props" after it! So comp:<TypeName> consumes a single identifier (or '+' nested).
+                // Stop before '.' so member access like comp:CompPowerTrader.Props isn't consumed as part of the type name.
                 break;
             }
 
@@ -2657,25 +2623,23 @@ public static class LiveExpressionEvaluator
 
         private ExprNode ParseArgument()
         {
-            // Lambda: x => expr
             if (Current.Kind == TokenKind.Identifier && Peek(1).Kind == TokenKind.Arrow)
             {
                 var paramName = Advance().Text;
-                Advance(); // =>
+                Advance();
                 var body = ParseExpression();
                 return new LambdaNode(paramName, body);
             }
 
-            // Lambda: (x) => expr
             if (Current.Kind == TokenKind.LParen
                 && Peek(1).Kind == TokenKind.Identifier
                 && Peek(2).Kind == TokenKind.RParen
                 && Peek(3).Kind == TokenKind.Arrow)
             {
-                Advance(); // (
+                Advance();
                 var paramName = Advance().Text;
-                Advance(); // )
-                Advance(); // =>
+                Advance();
+                Advance();
                 var body = ParseExpression();
                 return new LambdaNode(paramName, body);
             }
@@ -2866,7 +2830,6 @@ public static class LiveExpressionEvaluator
 
         CheckNotBlocked(target);
 
-        // Built-in safe LINQ-like operators on collections (excluding string).
         if (target is IEnumerable enumerable and not string
             && TryEvaluateCollectionOperator(enumerable, call.MethodName, call.Args, ctx, scope, out var opResult))
         {
@@ -2874,7 +2837,6 @@ public static class LiveExpressionEvaluator
             return opResult;
         }
 
-        // Reject lambdas on arbitrary reflected methods.
         var evaluatedArgs = new object?[call.Args.Count];
         for (var i = 0; i < call.Args.Count; i++)
         {
@@ -3195,7 +3157,6 @@ public static class LiveExpressionEvaluator
         if (node is LambdaNode lambda)
             return lambda;
 
-        // Allow shorthand predicate/selector without explicit `x =>` by binding implicit `_`.
         return new LambdaNode("_", node);
     }
 

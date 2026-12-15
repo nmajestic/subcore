@@ -4,13 +4,11 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>A named modlist profile evaluated during cross-mod compatibility checks.</summary>
 public sealed record CompatProfileSpec(
     string Name,
     IReadOnlyList<string> PackageIds,
     bool IsBuiltIn = false);
 
-/// <summary>A deduplicated compatibility finding shared across one or more profiles.</summary>
 public sealed record CompatIssue(
     LintSeverity Severity,
     string Area,
@@ -21,7 +19,6 @@ public sealed record CompatIssue(
     int? Line = null,
     string? FixHint = null);
 
-/// <summary>Per-profile summary row in the compatibility matrix.</summary>
 public sealed record CompatProfileSummary(
     string Profile,
     bool Ok,
@@ -41,7 +38,6 @@ public sealed record CompatProfileSummary(
     int ErrorCount,
     int WarningCount);
 
-/// <summary>Options controlling cross-mod compatibility matrix analysis.</summary>
 public sealed record ModCompatOptions(
     IReadOnlyList<string>? Profiles = null,
     SubcoreConfig? Config = null,
@@ -56,7 +52,6 @@ public sealed record ModCompatOptions(
     IReadOnlyList<DefPatchFileRow>? ExtraBasePatches = null,
     IReadOnlyList<(string ModPackageId, string AssemblyPath)>? OtherModAssemblies = null);
 
-/// <summary>Complete deduplicated compatibility matrix report across requested profiles.</summary>
 public sealed record ModCompatReport(
     bool Ok,
     string ModRoot,

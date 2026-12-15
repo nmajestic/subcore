@@ -5,9 +5,7 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Reflection-only RPC handler for <c>harmony.patches</c> so Subcore.Link never takes a hard dependency on 0Harmony.dll.
-/// </summary>
+// Reflection-only so Subcore.Link never takes a hard dependency on 0Harmony.dll.
 internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 {
     private const int DefaultLimit = 100;

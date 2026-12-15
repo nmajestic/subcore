@@ -2,10 +2,6 @@ using System.Text.Json;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// Parses <c>WaylithClr.AssemblyNameRedirects</c> from <c>RimWorld.runtimeconfig.json</c>
-/// and resolves redirected or suppressed assembly names.
-/// </summary>
 public sealed class AssemblyRedirects
 {
     private const string RuntimeConfigFileName = "RimWorld.runtimeconfig.json";
@@ -22,15 +18,10 @@ public sealed class AssemblyRedirects
         _wildcardRules = wildcardRules;
     }
 
-    /// <summary>An empty redirect table that performs no redirections.</summary>
     public static AssemblyRedirects Empty { get; } = new(
         new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase),
         []);
 
-    /// <summary>
-    /// Loads <c>WaylithClr.AssemblyNameRedirects</c> from <c>RimWorld.runtimeconfig.json</c>
-    /// in <paramref name="gameDir"/>, returning <see cref="Empty"/> when absent.
-    /// </summary>
     public static AssemblyRedirects LoadFromGameDir(string gameDir)
     {
         if (string.IsNullOrWhiteSpace(gameDir))
@@ -54,9 +45,6 @@ public sealed class AssemblyRedirects
         return Parse(redirectsElement.GetString());
     }
 
-    /// <summary>
-    /// Parses a semicolon-separated list of <c>pattern=target</c> redirect rules.
-    /// </summary>
     public static AssemblyRedirects Parse(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -86,7 +74,6 @@ public sealed class AssemblyRedirects
             }
         }
 
-        // Longest wildcard prefix wins when multiple wildcards match.
         wildcards.Sort((a, b) => b.Prefix.Length.CompareTo(a.Prefix.Length));
 
         return new AssemblyRedirects(exact, wildcards);
@@ -126,10 +113,6 @@ public sealed class AssemblyRedirects
         return false;
     }
 
-    /// <summary>
-    /// Resolves <paramref name="assemblyName"/> to its redirected target, <c>null</c> if suppressed,
-    /// or the original <paramref name="assemblyName"/> if unmatched.
-    /// </summary>
     public string? ResolveName(string assemblyName)
     {
         TryRedirect(assemblyName, out var target);

@@ -19,7 +19,6 @@ public sealed record TaskVerificationResult(
     [property: JsonPropertyName("passed")] bool Passed,
     [property: JsonPropertyName("checks")] IReadOnlyList<VerifierCheck> Checks);
 
-/// <summary>Automated verifier and self-test suite for Subcore's 15-task RimWorld 1.7 modding evals.</summary>
 public static partial class TaskVerifier
 {
     private static readonly HashSet<string> IgnoreDirs = new(StringComparer.OrdinalIgnoreCase)
@@ -671,7 +670,6 @@ public static partial class TaskVerifier
 
     private static bool IsValidPacingScenario(string path)
     {
-        // Primary: validate using Subcore.Core's native ScenarioParser.
         try
         {
             var scenario = ScenarioParser.ParseFile(path);
@@ -701,7 +699,6 @@ public static partial class TaskVerifier
             // Fall through to legacy nested YAML check below.
         }
 
-        // Fallback: accept nested `run: { days: 30 }` and `assertions: { incident_count: { min: 1, max: 20 }, log_errors: 0 }`.
         var text = File.ReadAllText(path);
         var hasStoryteller = Regex.IsMatch(text, @"(?m)^\s*storyteller:\s*['""]?Eval_PacingStoryteller['""]?\s*$");
         var hasDays = Regex.IsMatch(text, @"(?m)^\s*(?:run_days|days):\s*30(?:\.0+)?\s*$");

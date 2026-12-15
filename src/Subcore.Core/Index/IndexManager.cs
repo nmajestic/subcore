@@ -36,10 +36,6 @@ public sealed record PruneResult(
     IReadOnlyList<string> KeptBuildKeys,
     long BytesFreed);
 
-/// <summary>
-/// Manages per-build RimWorld symbol graphs, <c>defs-snapshot</c> copies, full and on-demand decompilation,
-/// concurrent <c>flock</c> serialization, and cache pruning.
-/// </summary>
 public sealed class IndexManager : ISourceIndexProvider
 {
     private static readonly JsonSerializerOptions ManifestJson = new()
@@ -267,7 +263,6 @@ public sealed class IndexManager : ISourceIndexProvider
                 }
                 catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
                 {
-                    // Game dir no longer matches this historical build; source queries use already-decompiled files.
                 }
             }
 

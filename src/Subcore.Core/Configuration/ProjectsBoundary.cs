@@ -35,12 +35,6 @@ public static class ProjectsBoundary
         return candidate.StartsWith(rootWithSep, comparison);
     }
 
-    /// <summary>
-    /// Throws <see cref="SubcoreException"/> when a projects root is configured and
-    /// <paramref name="targetModPath"/> is outside it (unless <c>SUBCORE_ALLOW_OUTSIDE_PROJECTS=1</c>,
-    /// or <paramref name="targetModPath"/> is inside a verified linked git worktree whose parent
-    /// repository is inside the projects root and not excluded by <c>ignore_projects</c>).
-    /// </summary>
     public static void RequireInsideProjectsRoot(string targetModPath, PathResolver paths, string operation)
         => RequireInsideProjectsRoot(targetModPath, paths, operation, ignoreProjects: null);
 
@@ -319,9 +313,6 @@ public static class ProjectsBoundary
     private static StringComparison PathComparison() =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    /// <summary>
-    /// Normalizes alternate directory separators in a path root to the platform's directory separator.
-    /// </summary>
     public static string NormalizeRoot(string root) =>
         NormalizeRoot(root, Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -339,10 +330,6 @@ public static class ProjectsBoundary
         return NormalizeRoot(rawRoot);
     }
 
-    /// <summary>
-    /// Normalizes <paramref name="altDirSep"/> to <paramref name="dirSep"/> in <paramref name="root"/>
-    /// when the two separator characters differ.
-    /// </summary>
     public static string NormalizeRoot(string root, char dirSep, char altDirSep) =>
         altDirSep != dirSep && !string.IsNullOrEmpty(root)
             ? root.Replace(altDirSep, dirSep)

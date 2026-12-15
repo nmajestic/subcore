@@ -51,31 +51,24 @@ public class DefFieldUsageTests
             var members = new[]
             {
                 new MemberRow("F:Verse.ThingDef.tradeability", "T:Verse.ThingDef", "Assembly-CSharp", MemberKinds.Field, "tradeability", "Tradeability tradeability", "T:RimWorld.Tradeability", "Tradeability", "public", false, false, false, false, 10, null, "Assembly-CSharp/Verse/ThingDef.cs", 12, 12),
-                // Direct readers: property getter, helper method on ThingDef, lifecycle method (should NOT propagate), and a direct consumer
                 new MemberRow("M:Verse.Thing.get_Tradeability", "T:Verse.Thing", "Assembly-CSharp", MemberKinds.Method, "get_Tradeability", "Tradeability get_Tradeability()", "T:RimWorld.Tradeability", "Tradeability", "public", false, true, false, false, 11, null, "Assembly-CSharp/Verse/Thing.cs", 20, 22),
                 new MemberRow("M:Verse.ThingDef.EverStorable(System.Boolean)", "T:Verse.ThingDef", "Assembly-CSharp", MemberKinds.Method, "EverStorable", "bool EverStorable(bool willMinifyIfPossible)", "T:System.Boolean", "bool", "public", false, false, false, false, 12, null, "Assembly-CSharp/Verse/ThingDef.cs", 30, 42),
                 new MemberRow("M:Verse.ThingDef.ConfigErrors", "T:Verse.ThingDef", "Assembly-CSharp", MemberKinds.Method, "ConfigErrors", "IEnumerable<string> ConfigErrors()", "T:System.Collections.Generic.IEnumerable{System.String}", "IEnumerable<string>", "public", false, true, true, false, 13, null, "Assembly-CSharp/Verse/ThingDef.cs", 45, 55),
                 new MemberRow("M:RimWorld.TradeUtility.EverPlayerSellable(Verse.ThingDef)", "T:RimWorld.TradeUtility", "Assembly-CSharp", MemberKinds.Method, "EverPlayerSellable", "bool EverPlayerSellable(ThingDef def)", "T:System.Boolean", "bool", "public", true, false, false, false, 14, null, "Assembly-CSharp/RimWorld/TradeUtility.cs", 15, 25),
-                // 1-step callers of Thing.get_Tradeability and ThingDef.EverStorable
                 new MemberRow("M:RimWorld.CaravanFormingUtility.CanFormCaravan(Verse.Thing)", "T:RimWorld.CaravanFormingUtility", "Assembly-CSharp", MemberKinds.Method, "CanFormCaravan", "bool CanFormCaravan(Thing t)", "T:System.Boolean", "bool", "public", true, false, false, false, 15, null, "Assembly-CSharp/RimWorld/CaravanFormingUtility.cs", 18, 28),
                 new MemberRow("M:RimWorld.TraderStockGenerator.TryGenerate(Verse.ThingDef)", "T:RimWorld.TraderStockGenerator", "Assembly-CSharp", MemberKinds.Method, "TryGenerate", "bool TryGenerate(ThingDef def)", "T:System.Boolean", "bool", "public", false, false, false, false, 16, null, "Assembly-CSharp/RimWorld/TraderStockGenerator.cs", 22, 35),
-                // Caller of ConfigErrors (should NOT be propagated)
                 new MemberRow("M:Verse.Def.Validate", "T:Verse.Def", "Assembly-CSharp", MemberKinds.Method, "Validate", "void Validate()", "T:System.Void", "void", "public", false, false, false, false, 17, null, "Assembly-CSharp/Verse/Def.cs", 25, 30)
             };
 
             var edges = new[]
             {
-                // Direct field_read edges
                 new EdgeRow("M:Verse.Thing.get_Tradeability", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldRead, null),
                 new EdgeRow("M:Verse.ThingDef.EverStorable(System.Boolean)", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldRead, null),
                 new EdgeRow("M:Verse.ThingDef.ConfigErrors", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldRead, null),
                 new EdgeRow("M:RimWorld.TradeUtility.EverPlayerSellable(Verse.ThingDef)", "F:Verse.ThingDef.tradeability", EdgeKinds.FieldRead, "<>c__DisplayClass0"),
-                // 1-step calls to wrappers
                 new EdgeRow("M:RimWorld.CaravanFormingUtility.CanFormCaravan(Verse.Thing)", "M:Verse.Thing.get_Tradeability", EdgeKinds.CallVirt, null),
                 new EdgeRow("M:RimWorld.TraderStockGenerator.TryGenerate(Verse.ThingDef)", "M:Verse.ThingDef.EverStorable(System.Boolean)", EdgeKinds.Call, null),
-                // Direct reader also calls EverStorable -> must NOT be duplicated as indirect
                 new EdgeRow("M:RimWorld.TradeUtility.EverPlayerSellable(Verse.ThingDef)", "M:Verse.ThingDef.EverStorable(System.Boolean)", EdgeKinds.Call, null),
-                // Caller of excluded ConfigErrors -> must NOT appear
                 new EdgeRow("M:Verse.Def.Validate", "M:Verse.ThingDef.ConfigErrors", EdgeKinds.CallVirt, null)
             };
 
@@ -95,17 +88,14 @@ public class DefFieldUsageTests
         Assert.That(result.Breakdown, Is.Null);
         Assert.That(result.Hint, Is.Null);
 
-        // Direct readers come first, sorted alphabetically
         Assert.That(result.Results[0], Is.EqualTo("direct | RimWorld.TradeUtility.bool EverPlayerSellable(ThingDef def) via <>c__DisplayClass0 — RimWorld/TradeUtility.cs:15"));
         Assert.That(result.Results[1], Is.EqualTo("direct | Verse.Thing.Tradeability get_Tradeability() — Verse/Thing.cs:20"));
         Assert.That(result.Results[2], Is.EqualTo("direct | Verse.ThingDef.bool EverStorable(bool willMinifyIfPossible) — Verse/ThingDef.cs:30"));
         Assert.That(result.Results[3], Is.EqualTo("direct | Verse.ThingDef.IEnumerable<string> ConfigErrors() — Verse/ThingDef.cs:45"));
 
-        // Indirect readers follow, sorted alphabetically, with friendly wrapper labels
         Assert.That(result.Results[4], Is.EqualTo("via Thing.Tradeability | RimWorld.CaravanFormingUtility.bool CanFormCaravan(Thing t) — RimWorld/CaravanFormingUtility.cs:18"));
         Assert.That(result.Results[5], Is.EqualTo("via ThingDef.EverStorable | RimWorld.TraderStockGenerator.bool TryGenerate(ThingDef def) — RimWorld/TraderStockGenerator.cs:22"));
 
-        // Excluded lifecycle callers are absent and direct readers are not duplicated
         Assert.That(result.Results, Has.None.Matches<string>(r => r.Contains("Verse.Def.Validate")));
         Assert.That(result.Results.Count(r => r.Contains("EverPlayerSellable")), Is.EqualTo(1));
     }
@@ -154,7 +144,6 @@ public class DefFieldUsageTests
 
         var handle = CreateHandle();
 
-        // 1. Inherited field queried via derived type
         var inherited = DefFieldUsageService.FindUsage(handle, "ThingDef.defName");
         Assert.That(inherited.Ok, Is.True);
         Assert.That(inherited.ResolvedFieldId, Is.EqualTo("F:Verse.Def.defName"));
@@ -162,7 +151,6 @@ public class DefFieldUsageTests
         Assert.That(inherited.DirectCount, Is.EqualTo(1));
         Assert.That(inherited.Results[0], Does.Contain("Verse.Def.string ToString()"));
 
-        // 2. [LoadAlias] resolution (case-insensitive)
         var viaAlias = DefFieldUsageService.FindUsage(handle, "CompProperties_Power.PowerConsumption");
         Assert.That(viaAlias.Ok, Is.True);
         Assert.That(viaAlias.ResolvedFieldId, Is.EqualTo("F:RimWorld.CompProperties_Power.basePowerConsumption"));
@@ -170,12 +158,10 @@ public class DefFieldUsageTests
         Assert.That(viaAlias.FieldType, Is.EqualTo("float"));
         Assert.That(viaAlias.DirectCount, Is.EqualTo(1));
 
-        // 3. Canonical DocID resolution
         var viaDocId = DefFieldUsageService.FindUsage(handle, "F:Verse.Def.defName");
         Assert.That(viaDocId.Ok, Is.True);
         Assert.That(viaDocId.ResolvedFieldId, Is.EqualTo("F:Verse.Def.defName"));
 
-        // 4. Missing field returns clean error + hint
         var missing = DefFieldUsageService.FindUsage(handle, "ThingDef.doesNotExist");
         Assert.That(missing.Ok, Is.False);
         Assert.That(missing.Error, Does.Contain("ThingDef.doesNotExist"));
@@ -215,7 +201,6 @@ public class DefFieldUsageTests
                 new EdgeRow("M:RimWorld.Alpha.Read1", "F:Verse.ThingDef.label", EdgeKinds.FieldRead, null),
                 new EdgeRow("M:RimWorld.Alpha.Read2", "F:Verse.ThingDef.label", EdgeKinds.FieldRead, null),
                 new EdgeRow("M:Verse.AI.Gamma.Think", "F:Verse.ThingDef.label", EdgeKinds.FieldRead, null),
-                // Indirect caller in RimWorld.Planet via Verse.ThingDef.get_LabelCap
                 new EdgeRow("M:RimWorld.Planet.Beta.UseLabel", "M:Verse.ThingDef.get_LabelCap", EdgeKinds.Call, null)
             };
 
@@ -224,8 +209,6 @@ public class DefFieldUsageTests
 
         var handle = CreateHandle();
 
-        // Namespace filter "RimWorld" includes RimWorld and RimWorld.Planet, excludes Verse and Verse.AI,
-        // while still propagating through Verse.ThingDef.get_LabelCap!
         var capped = DefFieldUsageService.FindUsage(handle, "Verse.ThingDef.label", namespaceFilter: "RimWorld", limit: 2);
 
         Assert.That(capped.Ok, Is.True);

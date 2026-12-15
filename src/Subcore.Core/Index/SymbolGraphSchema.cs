@@ -3,9 +3,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// SQLite connection, DDL initialization, and batched persistence helpers for the symbol graph.
-/// </summary>
 public static class SymbolGraphSchema
 {
     public const int CurrentSchemaVersion = 1;
@@ -114,10 +111,6 @@ public static class SymbolGraphSchema
         CREATE INDEX IF NOT EXISTS idx_attributes_type ON attributes(attribute_type_id);
         """;
 
-    /// <summary>
-    /// Opens a SQLite connection to <paramref name="dbPath"/> with pooling disabled.
-    /// In read-write mode, ensures the parent directory exists and configures WAL/NORMAL pragmas.
-    /// </summary>
     public static SqliteConnection Open(string dbPath, bool readOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
@@ -149,7 +142,6 @@ public static class SymbolGraphSchema
         return conn;
     }
 
-    /// <summary>Creates all tables and indexes if absent and sets <c>meta.schema_version</c>.</summary>
     public static void Initialize(SqliteConnection conn)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -163,7 +155,6 @@ public static class SymbolGraphSchema
         SetMeta(conn, "schema_version", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Upserts a metadata key-value pair in the <c>meta</c> table.</summary>
     public static void SetMeta(SqliteConnection conn, string key, string value)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -177,7 +168,6 @@ public static class SymbolGraphSchema
         cmd.ExecuteNonQuery();
     }
 
-    /// <summary>Reads a metadata value from the <c>meta</c> table, or null when absent.</summary>
     public static string? GetMeta(SqliteConnection conn, string key)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -189,10 +179,6 @@ public static class SymbolGraphSchema
         return cmd.ExecuteScalar() as string;
     }
 
-    /// <summary>
-    /// Deletes all rows belonging to <paramref name="assemblyName"/> across all symbol graph tables
-    /// inside a single transaction, enabling clean incremental re-indexing.
-    /// </summary>
     public static void DeleteAssemblyData(SqliteConnection conn, string assemblyName)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -227,9 +213,6 @@ public static class SymbolGraphSchema
         tx.Commit();
     }
 
-    /// <summary>
-    /// Writes an assembly and its types, interfaces, members, edges, and attributes in a single transaction.
-    /// </summary>
     public static void InsertBatch(
         SqliteConnection conn,
         AssemblyRow assembly,
@@ -259,10 +242,6 @@ public static class SymbolGraphSchema
         tx.Commit();
     }
 
-    /// <summary>
-    /// Updates decompiled source locations for types and members and replaces sequence points
-    /// for all referenced members inside a single transaction.
-    /// </summary>
     public static void UpdateSourceLocations(
         SqliteConnection conn,
         IEnumerable<(string TypeId, string SourceFile, int StartLine, int EndLine)> typeLocations,

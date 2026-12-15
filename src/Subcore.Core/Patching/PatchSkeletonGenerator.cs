@@ -9,10 +9,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Generates idiomatic, compile-and-apply-ready Harmony 3.0 C# patch skeletons
-/// from an indexed <see cref="SourceIndexHandle"/>.
-/// </summary>
 public static partial class PatchSkeletonGenerator
 {
     private const int TinyMethodInstructionThreshold = 12;
@@ -59,10 +55,6 @@ public static partial class PatchSkeletonGenerator
         bool ExplicitStateMachineMoveNext,
         string? ExplicitStateMachineMethodName);
 
-    /// <summary>
-    /// Resolves <paramref name="request"/> against the symbol graph in <paramref name="handle"/>,
-    /// inspects the target IL metadata, and generates a Harmony 3.0 C# patch skeleton.
-    /// </summary>
     public static PatchSkeletonResult Generate(
         SourceIndexHandle handle,
         PatchSkeletonRequest request,
@@ -227,7 +219,6 @@ public static partial class PatchSkeletonGenerator
 
         CollectOtherPatchingModsWarning(handle, request, method, warnings);
 
-        // Validate requested parameter names & private fields before emitting code
         var paramResolution = SelectParameters(method, request.IncludeParams, out var paramError);
         if (paramError is not null)
         {
@@ -832,7 +823,6 @@ public static partial class PatchSkeletonGenerator
         }
         catch (SqliteException)
         {
-            // Best-effort check against mods-symbols.db; ignore schema/read errors.
         }
     }
 
@@ -861,7 +851,6 @@ public static partial class PatchSkeletonGenerator
                     }
                     catch (IOException)
                     {
-                        // Ignore unreadable files
                     }
                 }
             }
@@ -876,7 +865,6 @@ public static partial class PatchSkeletonGenerator
         string buildKey,
         string patchKind)
     {
-        // 1. Canonical M:... DocID
         if (target.StartsWith("M:", StringComparison.Ordinal))
         {
             var exact = QueryMembers(conns, "m.id = $id", ("$id", target));
@@ -888,7 +876,6 @@ public static partial class PatchSkeletonGenerator
             return (null, Failure(buildKey, target, patchKind, $"Member '{target}' was not found in the symbol index."));
         }
 
-        // 2. Explicit state machine MoveNext (e.g., Outer+<YieldNumbers>d__0.MoveNext or Outer.<YieldNumbers>d__0.MoveNext)
         var smMatch = StateMachineMoveNextRegex().Match(target);
         if (smMatch.Success)
         {
@@ -904,7 +891,6 @@ public static partial class PatchSkeletonGenerator
             return (null, Failure(buildKey, target, patchKind, $"Iterator method '{outerType}.{outerMethodName}' for state machine target '{target}' was not found."));
         }
 
-        // 3. Type.Method(Params) or Type.Method or Type..ctor / Type..cctor / Type.Prop
         var (memberPath, paramFilter) = SplitSignatureParams(target);
         var (typePart, memberPart) = SplitTypeAndMember(memberPath);
         if (string.IsNullOrWhiteSpace(typePart) || string.IsNullOrWhiteSpace(memberPart))
@@ -917,7 +903,6 @@ public static partial class PatchSkeletonGenerator
 
         var matches = QueryMembersByTypeAndName(conns, normalizedType, normalizedMember);
 
-        // If no direct method/ctor match, check if it's a property (Type.Prop)
         if (matches.Count == 0)
         {
             var propMatches = QueryMembersByTypeAndName(conns, normalizedType, normalizedMember, includeProperties: true);
@@ -959,7 +944,6 @@ public static partial class PatchSkeletonGenerator
             ? "m.kind IN ('method', 'constructor', 'property')"
             : "m.kind IN ('method', 'constructor')";
 
-        // Prefer exact full_name match first, then simple name match
         var byFullName = QueryMembers(
             conns,
             $"{kindFilter} AND t.full_name = $type AND m.name = $name",
@@ -1101,7 +1085,6 @@ public static partial class PatchSkeletonGenerator
     private static string NormalizeParamForComparison(string raw)
     {
         var s = raw.Trim();
-        // Strip parameter name if signature includes "int x" or "ref string label"
         var parts = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var modifier = string.Empty;
         if (parts.Length >= 2 && parts[0] is "ref" or "out" or "in")

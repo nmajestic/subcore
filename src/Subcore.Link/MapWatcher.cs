@@ -3,11 +3,7 @@ using Verse;
 
 namespace Subcore.Link;
 
-/// <summary>Reports the first map that is being played, and then removes itself.</summary>
-/// <remarks>
-/// Not a MapComponent: the game adds those to every map and writes them to save files, also when
-/// Link is not enabled.
-/// </remarks>
+// Not a MapComponent: the game adds those to every map and writes them to save files, also when Link is not enabled.
 internal sealed class MapWatcher : MonoBehaviour
 {
     private void Update()

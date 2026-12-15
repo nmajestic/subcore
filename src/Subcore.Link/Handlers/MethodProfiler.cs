@@ -5,11 +5,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// On-demand, zero-idle-overhead live mod tick and Harmony patch profiler.
-/// Dynamically wraps active mod tick methods and Harmony patches only during an active
-/// <c>state.perf</c> sampling window with <c>profile_methods=true</c>, unpatching cleanly on stop/dispose.
-/// </summary>
 internal sealed class MethodProfiler : IDisposable
 {
     private const int MaxInstrumentedMethods = 250;

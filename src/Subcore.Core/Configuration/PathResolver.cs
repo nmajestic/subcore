@@ -2,10 +2,8 @@ using Subcore.Core.Game;
 
 namespace Subcore.Core.Configuration;
 
-/// <summary>Paths given on the command line. They win over everything else.</summary>
 public sealed record PathOverrides(string? ProjectsDir = null, string? GameDir = null, string? ModsDir = null);
 
-/// <param name="Source">Where the value came from, in words for the user.</param>
 public sealed record ResolvedPath(string Path, string Source);
 
 /// <summary>
@@ -31,7 +29,6 @@ public sealed class PathResolver(HostEnvironment host, SubcoreConfig config, Pat
         return new ResolvedPath(SteamLocator.FindGame(host), "Steam");
     }
 
-    /// <summary>Works without a game install when the mods folder is set explicitly.</summary>
     public ResolvedPath ModsDir()
     {
         if (Explicit(overrides.ModsDir, "--mods-dir", "SUBCORE_MODS_DIR", config.ModsDir, "mods_dir") is { } chosen)

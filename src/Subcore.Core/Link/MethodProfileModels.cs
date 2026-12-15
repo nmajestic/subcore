@@ -8,7 +8,6 @@ using System.Text.Json;
 
 namespace Subcore.Core.Link;
 
-/// <summary>Compact per-method profiling metrics for a single sampled symbol.</summary>
 public sealed record MethodProfileEntry(
     string Symbol,
     string Mod,
@@ -18,7 +17,6 @@ public sealed record MethodProfileEntry(
     double TotalMs,
     double BytesPerTick);
 
-/// <summary>Ranked top-N method profile snapshot with unattributed/vanilla summary.</summary>
 public sealed record MethodProfileResult(
     bool Enabled,
     string Mode,
@@ -36,7 +34,6 @@ public sealed record MethodProfileResult(
     double? MaxMeanMs = null,
     double? MaxBytesPerTick = null);
 
-/// <summary>Helpers for attributing profiled symbols to their owning RimWorld mod or vanilla assembly.</summary>
 public static class MethodAttributionResolver
 {
     public const string VanillaModId = "ludeon.rimworld";
@@ -150,11 +147,6 @@ public static class MethodAttributionResolver
     }
 }
 
-/// <summary>
-/// Thread-safe, bounded-memory per-method timing and allocation sample aggregator.
-/// Computes <c>calls</c>, <c>mean_ms</c>, <c>p99_ms</c>, <c>total_ms</c>, <c>bytes_per_tick</c>,
-/// top-N ranking, and the 1-line unattributed/vanilla summary.
-/// </summary>
 public sealed class MethodProfileAggregator
 {
     public const int DefaultTopN = 10;
@@ -387,7 +379,6 @@ public sealed class MethodProfileAggregator
         requested <= 0 ? DefaultTopN : Math.Clamp(requested, 1, MaxTopN);
 }
 
-/// <summary>Compact table formatter and JSON parser for <see cref="MethodProfileResult"/>.</summary>
 public static class MethodProfileFormatter
 {
     public static string FormatCompactTable(MethodProfileResult profile)
@@ -549,10 +540,6 @@ public static class MethodProfileFormatter
     }
 }
 
-/// <summary>
-/// Zero-dependency reflection wrapper over loaded <c>0Harmony</c> for temporary, scoped method timing
-/// and thread allocation measurement. Unpatches cleanly on <see cref="Dispose"/>.
-/// </summary>
 public sealed class ReflectionHarmonyMethodPatcher : IDisposable
 {
     public const string DefaultHarmonyId = "subcore.link.methodprofiler";
@@ -859,7 +846,6 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         }
         catch
         {
-            // Never throw from profiler cleanup.
         }
         finally
         {

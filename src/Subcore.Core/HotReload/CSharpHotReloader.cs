@@ -12,10 +12,6 @@ using Microsoft.CodeAnalysis.Emit;
 
 namespace Subcore.Core.HotReload;
 
-/// <summary>
-/// Manages one mod project's chained Roslyn <see cref="EmitBaseline"/> and <see cref="CSharpCompilation"/>
-/// across successive Edit-and-Continue hot reload saves.
-/// </summary>
 public sealed class CSharpHotReloadSession : IDisposable
 {
     private static readonly Guid EncLocalSlotMapGuid = new("755F52A8-91C5-45BE-B4B8-209571E552BD");
@@ -31,10 +27,6 @@ public sealed class CSharpHotReloadSession : IDisposable
 
     public CSharpBaselineInfo? Baseline { get; private set; }
 
-    /// <summary>
-    /// Captures the deployed DLL and PDB into <paramref name="baselineStoreDir"/> outside the mod folder,
-    /// verifies MVID, builds the initial <see cref="CSharpCompilation"/>, and initializes <see cref="EmitBaseline"/>.
-    /// </summary>
     public CSharpBaselineInfo CaptureBaseline(
         string projectPath,
         string builtDllPath,
@@ -103,10 +95,6 @@ public sealed class CSharpHotReloadSession : IDisposable
             effectiveCompilationOptions);
     }
 
-    /// <summary>
-    /// Captures or hydrates a baseline using explicit in-memory source texts keyed by canonical file path.
-    /// Used when reconstructing a persisted baseline across CLI/MCP processes after disk files have been edited.
-    /// </summary>
     public CSharpBaselineInfo CaptureBaselineFromContents(
         string projectPath,
         string builtDllPath,
@@ -221,9 +209,6 @@ public sealed class CSharpHotReloadSession : IDisposable
         return info;
     }
 
-    /// <summary>
-    /// Overload accepting <see cref="CSharpCompilerInputs"/> directly.
-    /// </summary>
     public CSharpBaselineInfo CaptureBaseline(
         string projectPath,
         string builtDllPath,
@@ -243,10 +228,6 @@ public sealed class CSharpHotReloadSession : IDisposable
             inputs.CompilationOptions);
     }
 
-    /// <summary>
-    /// Emits a Roslyn <c>EmitDifference</c> delta for <paramref name="updatedSourceContents"/>
-    /// against the current chained baseline, or reports rude edits requiring a restart.
-    /// </summary>
     public CSharpDeltaResult EmitDelta(
         IReadOnlyDictionary<string, string> updatedSourceContents,
         CancellationToken cancellationToken = default)
@@ -280,7 +261,6 @@ public sealed class CSharpHotReloadSession : IDisposable
 
         var newCompilation = oldCompilation.RemoveAllSyntaxTrees().AddSyntaxTrees(newTrees);
 
-        // Check compile errors in newCompilation first.
         var compileErrors = newCompilation.GetDiagnostics(cancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error)
             .Select(d => d.ToString())
@@ -428,11 +408,6 @@ public sealed class CSharpHotReloadSession : IDisposable
             Error: null);
     }
 
-    /// <summary>
-    /// Runs a design-time <c>dotnet msbuild</c> evaluation with <c>ProvideCommandLineArgs=true</c>
-    /// and <c>SkipCompilerExecution=true</c> to extract <c>CscCommandLineArgs</c> (sources, references,
-    /// defines, language version) without invoking <c>csc</c> or mutating build outputs on disk.
-    /// </summary>
     public static CSharpCompilerInputs ExtractCompilerInputs(
         string projectPath,
         string configuration = "Debug",
@@ -479,7 +454,6 @@ public sealed class CSharpHotReloadSession : IDisposable
             }
             catch
             {
-                // Ignore race when process exits concurrently.
             }
 
             throw new SubcoreException($"MSBuild compiler inspection timed out after {effectiveTimeout.TotalSeconds:F0}s for '{Path.GetFileName(fullProjectPath)}'.");
@@ -672,7 +646,6 @@ public sealed class CSharpHotReloadSession : IDisposable
         var oldTypes = CollectNamedTypes(oldCompilation.Assembly.GlobalNamespace);
         var newTypes = CollectNamedTypes(newCompilation.Assembly.GlobalNamespace);
 
-        // Detect removed types.
         foreach (var (key, oldType) in oldTypes)
         {
             if (!newTypes.ContainsKey(key))
@@ -683,7 +656,6 @@ public sealed class CSharpHotReloadSession : IDisposable
         {
             if (!oldTypes.TryGetValue(key, out var oldType))
             {
-                // Entirely new type inserted.
                 edits.Add(new SemanticEdit(SemanticEditKind.Insert, oldSymbol: null, newSymbol: newType));
                 continue;
             }

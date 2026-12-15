@@ -7,7 +7,6 @@ using Subcore.Core.Lint;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for running cross-mod compatibility matrix checks across named profiles.</summary>
 public static class CompatCommand
 {
     public static Command Create()

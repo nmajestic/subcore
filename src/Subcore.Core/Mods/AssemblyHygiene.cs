@@ -2,10 +2,8 @@ using System.IO.Enumeration;
 
 namespace Subcore.Core.Mods;
 
-/// <summary>Finds DLLs that must not ship with a mod, or that load when they should not.</summary>
 public static class AssemblyHygiene
 {
-    // The game, its engine, .NET itself, and Harmony, which players get from the Harmony mod.
     private static readonly string[] Forbidden =
         ["0Harmony.dll", "Assembly-CSharp.dll", "UnityStubs.dll", "Waylith*.dll", "Brutal.*.dll", "System.*.dll"];
 
@@ -40,7 +38,6 @@ public static class AssemblyHygiene
     private static IEnumerable<PlayerFile> Dlls(IEnumerable<PlayerFile> files) =>
         files.Where(file => file.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The folders RimWorld 1.7 always loads. Folders that depend on other mods are left out.</summary>
     private static List<string> LoadedBy17(ModRepo mod)
     {
         var listed = LoadFolders.Read(mod.Root).Where(folder => folder.Version == "1.7").ToList();

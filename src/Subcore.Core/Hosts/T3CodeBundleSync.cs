@@ -11,10 +11,6 @@ public sealed record T3BundleCheckResult(bool Installed, bool UpToDate, string? 
 
 public sealed record T3BundleUninstallResult(bool RemovedAny, IReadOnlyList<string> RemovedPaths);
 
-/// <summary>
-/// Cross-platform, manifest-tracked, idempotent sync/check/remove of Subcore skills, rules, and
-/// subagents across T3 Code provider directories (Antigravity, Claude Code, Codex, portable).
-/// </summary>
 public static class T3CodeBundleSync
 {
     public const string BeginMarker = "<!-- subcore:begin -->";

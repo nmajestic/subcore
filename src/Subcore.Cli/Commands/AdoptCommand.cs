@@ -6,7 +6,6 @@ using Subcore.Core.Scaffold;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for adopting an existing RimWorld mod repository into Subcore.</summary>
 public static class AdoptCommand
 {
     public static Command Create()

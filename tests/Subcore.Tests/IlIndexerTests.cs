@@ -345,7 +345,6 @@ public class IlIndexerTests
 
         var consumerDll = CompileAssembly("SyntheticConsumer", consumerSource, subDir: "consumer-build", references: [unityOriginalDll]);
 
-        // Isolate consumer DLL with ONLY UnityStubs.dll (no UnityEngine.CoreModule.dll).
         var isolatedDir = Path.Combine(_tempDir, "isolated");
         Directory.CreateDirectory(isolatedDir);
         var isolatedConsumerDll = Path.Combine(isolatedDir, "SyntheticConsumer.dll");

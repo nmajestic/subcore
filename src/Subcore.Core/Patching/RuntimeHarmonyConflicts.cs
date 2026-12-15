@@ -29,10 +29,6 @@ public sealed record RuntimePatchSnapshot(
     IReadOnlyList<RuntimePatchedMethodDto> Methods,
     string? Note);
 
-/// <summary>
-/// Converts a live runtime patch snapshot from Subcore Link (<c>harmony.patches</c>)
-/// into a <see cref="HarmonyConflictReport"/> compatible with <see cref="HarmonyConflictDetector.FormatReport"/>.
-/// </summary>
 public static class RuntimeHarmonyConflicts
 {
     private const string RuntimeBuildKey = "runtime";

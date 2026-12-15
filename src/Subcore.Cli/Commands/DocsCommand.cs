@@ -3,7 +3,6 @@ using Subcore.Core.Docs;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for validating and syncing mod documentation.</summary>
 public static class DocsCommand
 {
     public static Command Create()

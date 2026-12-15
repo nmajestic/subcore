@@ -14,11 +14,9 @@ public static class ReleaseUpdater
     public const string WindowsZipAssetName = "subcore-win-x64.zip";
     public const string ChecksumsAssetName = "SHA256SUMS.txt";
 
-    /// <summary>Returns the Subcore release RID (<c>win-x64</c> or <c>linux-x64</c>).</summary>
     public static string CurrentRid(bool? isWindows = null) =>
         (isWindows ?? OperatingSystem.IsWindows()) ? WindowsRid : LinuxRid;
 
-    /// <summary>Returns the release archive filename for the given RID.</summary>
     public static string AssetNameForRid(string rid) => rid switch
     {
         WindowsRid => WindowsZipAssetName,
@@ -26,13 +24,9 @@ public static class ReleaseUpdater
         _ => throw new SubcoreException($"Unsupported release platform '{rid}'."),
     };
 
-    /// <summary>Returns the release archive filename for the current platform.</summary>
     public static string CurrentAssetName(bool? isWindows = null) =>
         AssetNameForRid(CurrentRid(isWindows));
 
-    /// <summary>
-    /// Compares two SemVer strings (stripping leading 'v' and ordering prereleases lower than matching stable releases).
-    /// </summary>
     public static int CompareSemVer(string a, string b)
     {
         var left = ParseSemVer(a);
@@ -91,9 +85,6 @@ public static class ReleaseUpdater
         return left.Prerelease.Length.CompareTo(right.Prerelease.Length);
     }
 
-    /// <summary>
-    /// Parses standard sha256sum output (&lt;64-hex&gt;  &lt;filename&gt;) and returns the hex digest for the requested asset.
-    /// </summary>
     public static string? ParseChecksumForAsset(string checksumsText, string assetFileName)
     {
         if (string.IsNullOrWhiteSpace(checksumsText) || string.IsNullOrWhiteSpace(assetFileName))
@@ -135,9 +126,6 @@ public static class ReleaseUpdater
         return null;
     }
 
-    /// <summary>
-    /// Computes SHA-256 of <paramref name="filePath"/> and compares case-insensitively in constant time.
-    /// </summary>
     public static bool VerifySha256(string filePath, string expectedHex)
     {
         if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(expectedHex) || !File.Exists(filePath))
@@ -154,9 +142,6 @@ public static class ReleaseUpdater
         return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
     }
 
-    /// <summary>
-    /// Fetches GitHub Releases latest metadata and checks whether a newer version is available.
-    /// </summary>
     public static async Task<UpdateCheckResult> CheckForUpdateAsync(
         string currentVersion,
         string repo = DefaultRepo,
@@ -266,11 +251,6 @@ public static class ReleaseUpdater
         }
     }
 
-    /// <summary>
-    /// Verifies SHA-256 of <paramref name="tarballPath"/> (either <c>.tar.gz</c> or <c>.zip</c>), extracts safely
-    /// to a sibling staging directory, and swaps binaries and <c>link/</c> (POSIX rename + symlinks on Linux;
-    /// <c>.exe.old</c> rename-before-replace on Windows).
-    /// </summary>
     public static Task<UpdateApplyResult> ApplyFromTarballAsync(
         string tarballPath,
         string expectedSha256,
@@ -293,10 +273,6 @@ public static class ReleaseUpdater
             isWindows: null,
             ct);
 
-    /// <summary>
-    /// Verifies SHA-256 of <paramref name="archivePath"/> (<c>.tar.gz</c> or <c>.zip</c>), extracts safely
-    /// to a sibling staging directory, and updates installed binaries and <c>link/</c>.
-    /// </summary>
     public static async Task<UpdateApplyResult> ApplyFromArchiveAsync(
         string archivePath,
         string expectedSha256,
@@ -446,7 +422,6 @@ public static class ReleaseUpdater
             }
             catch
             {
-                // Best-effort cleanup of staging directory.
             }
         }
     }

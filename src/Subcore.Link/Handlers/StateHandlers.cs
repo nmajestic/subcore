@@ -6,9 +6,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Auto-discovered Subcore Link command module exposing live RimWorld 1.7 state queries and TPS profiling.
-/// </summary>
 internal sealed class StateCommandModule : ILinkCommandModule
 {
     private const int DefaultLimit = 30;

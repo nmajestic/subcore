@@ -5,7 +5,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Reads, validates, and builds T3 Code <c>settings.json</c> MCP entries and conflict diagnostics.</summary>
 public static class T3CodeSettings
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

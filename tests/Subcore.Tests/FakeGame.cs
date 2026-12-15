@@ -4,11 +4,9 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-/// <summary>A made-up install in a temp folder, where the game is a shell script that writes a log.</summary>
 [SupportedOSPlatform("linux")]
 internal sealed class FakeGame : IDisposable
 {
-    /// <summary>Gets to a map, and stays open.</summary>
     public const string Ready = """
         log 01.000 "[Subcore Link] active-mods=ludeon.rimworld,subcore.link,test.mod"
         log 04.500 "[Subcore Link] menu-ready"
@@ -26,7 +24,6 @@ internal sealed class FakeGame : IDisposable
         Write("game/Data/Core/About/About.xml", "<ModMetaData><packageId>Ludeon.RimWorld</packageId></ModMetaData>");
     }
 
-    /// <summary>The folder everything is in. The test profiles are there too.</summary>
     public string Temp { get; } = Directory.CreateTempSubdirectory("subcore-test-").FullName;
 
     public string Folder => Path.Combine(Temp, "game");
@@ -40,8 +37,7 @@ internal sealed class FakeGame : IDisposable
         Directory.Delete(Temp, recursive: true);
     }
 
-    /// <summary>Sets what the game does, and starts its log an hour after that of the last one. <c>log</c> takes the second, the message, and optionally the category and the level.</summary>
-    /// <param name="year">In the future, because a log from before its run does not count.</param>
+    // Default year is in the far future because logs older than the run start are ignored.
     public void Does(string script, bool log = true, string before = "", int year = 2999)
     {
         _hour++;
@@ -56,7 +52,6 @@ internal sealed class FakeGame : IDisposable
         File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
-    /// <summary>Writes a mod that has a package id and nothing else.</summary>
     public string WriteMod(string folder, string id = "test.mod")
     {
         Write($"{folder}/About/About.xml", $"""

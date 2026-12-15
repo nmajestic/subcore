@@ -5,7 +5,6 @@ using Subcore.Core.Link;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary><c>subcore capture</c> commands for capturing visual PNGs from a running RimWorld 1.7 test game.</summary>
 public static class CaptureCommand
 {
     private const int DefaultTimeoutSeconds = 30;

@@ -32,7 +32,6 @@ public class HostExpansionTests
     [Test]
     public void Detects_codex_cursor_opencode_and_vscode_via_binaries_desktop_and_dirs()
     {
-        // Case 1: PATH binaries
         TouchFile(Path.Combine(_sysRoot, "usr", "local", "bin", "codex"));
         TouchFile(Path.Combine(_sysRoot, "usr", "bin", "cursor"));
         TouchFile(Path.Combine(_home, ".opencode", "bin", "opencode"));
@@ -66,7 +65,6 @@ public class HostExpansionTests
             Assert.That(vscode.TargetPath, Is.EqualTo(Path.Combine(_configHome, "Code", "User", "mcp.json")));
         }
 
-        // Case 2: Config directories and code-insiders / cursor.desktop without PATH binaries
         ResetEnv();
         Directory.CreateDirectory(Path.Combine(_home, ".codex"));
         TouchFile(Path.Combine(_home, ".local", "share", "applications", "cursor.desktop"), "[Desktop Entry]\nExec=/opt/Cursor/cursor.AppImage\n");
@@ -84,7 +82,6 @@ public class HostExpansionTests
             Assert.That(detectedFallback.Single(h => h.Kind == HostKind.VsCode).Found, Is.True);
         }
 
-        // Case 3: Directories only for Cursor and VS Code
         ResetEnv();
         Directory.CreateDirectory(Path.Combine(_home, ".cursor"));
         Directory.CreateDirectory(Path.Combine(_configHome, "Code", "User"));
@@ -148,7 +145,6 @@ public class HostExpansionTests
             Assert.That(PluginBundle.CodexHasServer(configPath, mcp), Is.True);
         }
 
-        // Repeat install is idempotent and creates no second backup
         var second = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem());
         var codexSecond = second.Single(h => h.Kind == HostKind.CodexCli);
         var backupsAfterReinstall = Directory.GetFiles(Path.GetDirectoryName(configPath)!, "config.toml.bak.*");
@@ -160,7 +156,6 @@ public class HostExpansionTests
             Assert.That(backupsAfterReinstall, Has.Length.EqualTo(1));
         }
 
-        // Updating command preserves extra keys inside [mcp_servers.subcore]
         File.AppendAllText(configPath, "startup_timeout_sec = 30\n");
         var updatedMcp = new McpServerCommand("/opt/subcore/subcore-mcp", []);
         var third = HostInstaller.InstallAll(Host(), new SubcoreConfig(), updatedMcp, FakeSystem());
@@ -177,7 +172,6 @@ public class HostExpansionTests
             Assert.That(PluginBundle.CodexHasServer(configPath, updatedMcp), Is.True);
         }
 
-        // Uninstall removes only [mcp_servers.subcore], backs up, and preserves everything else
         var uninstallFirst = HostUninstaller.UninstallAll(Host(), new SubcoreConfig(), purge: false, FakeSystem());
         var codexUninstall = uninstallFirst.Single(e => e.Target == "codex-cli-mcp");
         var afterUninstall = File.ReadAllText(configPath);
@@ -439,7 +433,6 @@ public class HostExpansionTests
             Assert.That(uninstallResults.Single(e => e.Target == "codex-cli-mcp").Status, Is.EqualTo(UninstallStatus.Manual));
             Assert.That(uninstallResults.Single(e => e.Target == "cursor-mcp").Status, Is.EqualTo(UninstallStatus.Manual));
             Assert.That(uninstallResults.Single(e => e.Target == "vscode-mcp").Status, Is.EqualTo(UninstallStatus.Manual));
-            // OpenCode has valid JSON with non-object "mcp" -> nothing to remove on uninstall.
             Assert.That(uninstallResults.Single(e => e.Target == "opencode-mcp").Status, Is.EqualTo(UninstallStatus.NotInstalled));
 
             Assert.That(File.ReadAllText(codexPath), Is.EqualTo("[mcp_servers.subcore\nbroken toml"));
@@ -500,7 +493,6 @@ public class HostExpansionTests
             }
         }
 
-        // Disable OpenCode entry and break Codex command
         var mcpCommandJson = JsonSerializer.Serialize(mcp.Command);
         var mcpArgJson = JsonSerializer.Serialize(mcp.Args[0]);
         TouchFile(Path.Combine(_configHome, "opencode", "opencode.json"), $$"""
@@ -521,7 +513,6 @@ public class HostExpansionTests
             args = []
             """);
 
-        // Remove Cursor registration to verify not-registered Warn
         File.Delete(Path.Combine(_home, ".cursor", "mcp.json"));
 
         var reportIssues = DoctorChecker.Run(
@@ -551,7 +542,6 @@ public class HostExpansionTests
             Assert.That(reportIssues.Ok, Is.False);
         }
 
-        // Disabled Codex entry reports Warn (disabled) and remains idempotent under install
         TouchFile(Path.Combine(_home, ".codex", "config.toml"), $"""
             [mcp_servers.subcore]
             command = {mcpCommandJson}
@@ -662,7 +652,6 @@ public class HostExpansionTests
         var mcp = new McpServerCommand("/opt/subcore/subcore-mcp", []);
         var codexPath = Path.Combine(_home, ".codex", "config.toml");
 
-        // 1. Out-of-range \U, surrogate \u, root inline table, and duplicate keys must return Manual without modifying the file.
         foreach (var badToml in new[]
         {
             "[mcp_servers.subcore]\ncommand = \"\\U99999999\"\nargs = []\n",
@@ -693,7 +682,6 @@ public class HostExpansionTests
             }
         }
 
-        // 2. Removing [mcp_servers.subcore] must preserve comments directly above the following [table].
         var withFollowingComments = """
             [mcp_servers.subcore]
             command = "/opt/subcore/subcore-mcp"
@@ -723,7 +711,6 @@ public class HostExpansionTests
     [Test]
     public void Detects_t3_code_across_linux_signals_and_install_methods()
     {
-        // 1. Official ~/.t3/bin/t3 without AUR markers
         var officialBin = TouchFile(Path.Combine(_home, ".t3", "bin", "t3"));
         var official = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
             .Single(h => h.Kind == HostKind.T3Code);
@@ -738,7 +725,6 @@ public class HostExpansionTests
             Assert.That(official.SecondaryTargetPath, Is.EqualTo(Path.Combine(_home, ".agents", "skills", "subcore")));
         }
 
-        // 2. AUR takes precedence when ~/.local/bin/t3 symlinks to ~/.t3/bin/t3 AND /opt/t3code-bin or license exists
         var localT3 = Path.Combine(_home, ".local", "bin", "t3");
         Directory.CreateDirectory(Path.GetDirectoryName(localT3)!);
         File.CreateSymbolicLink(localT3, officialBin);
@@ -748,7 +734,6 @@ public class HostExpansionTests
             .Single(h => h.Kind == HostKind.T3Code);
         Assert.That(aur.InstallMethod, Is.EqualTo(InstallMethod.Aur));
 
-        // 3. AppImage detection
         ResetEnv();
         var appImage = TouchFile(Path.Combine(_home, "Applications", "T3Code-0.1.16.AppImage"));
         var appImageHost = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem())
@@ -760,7 +745,6 @@ public class HostExpansionTests
             Assert.That(appImageHost.BinaryPath, Is.EqualTo(appImage));
         }
 
-        // 4. Tarball under /opt/t3code without AUR markers + desktop entry
         ResetEnv();
         var tarballBin = TouchFile(Path.Combine(_sysRoot, "opt", "t3code", "t3code"));
         TouchFile(
@@ -774,7 +758,6 @@ public class HostExpansionTests
             Assert.That(tarballHost.InstallMethod, Is.EqualTo(InstallMethod.Tarball));
         }
 
-        // 5. State dir (T3CODE_HOME/userdata) + hosts.t3_code config overrides roundtrip
         ResetEnv();
         var customT3Home = Path.Combine(_root, "custom-t3");
         Directory.CreateDirectory(Path.Combine(customT3Home, "userdata"));

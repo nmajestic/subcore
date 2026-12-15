@@ -131,7 +131,6 @@ public class SymbolGraphSchemaTests
             Assert.That(Scalar(conn, "SELECT COUNT(*) FROM attributes;"), Is.EqualTo(1L));
         }
 
-        // Replace sequence points for member1 and verify old IL offsets are cleared.
         SymbolGraphSchema.UpdateSourceLocations(
             conn,
             [],
@@ -139,7 +138,6 @@ public class SymbolGraphSchemaTests
             [new SequencePointRow(member1.Id, 4, 16, 125, 125, 9, 25)]);
         Assert.That(Scalar(conn, "SELECT COUNT(*) FROM sequence_points;"), Is.EqualTo(1L));
 
-        // Incremental re-index cleanup deletes Assembly-CSharp rows but leaves RimWorld intact.
         SymbolGraphSchema.DeleteAssemblyData(conn, "Assembly-CSharp");
 
         using (Assert.EnterMultipleScope())
@@ -209,7 +207,6 @@ public class SymbolGraphSchemaTests
             Assert.That(redirects.TryRedirect("Unity.TextMeshPro", out var tmpTarget), Is.True);
             Assert.That(tmpTarget, Is.EqualTo("UnityStubs"));
 
-            // Exact match suppresses even though Unity.* wildcard also matches.
             Assert.That(redirects.TryRedirect("Unity.Newtonsoft.Json", out var newtonTarget), Is.True);
             Assert.That(newtonTarget, Is.Null);
 
@@ -225,12 +222,10 @@ public class SymbolGraphSchemaTests
             Assert.That(redirects.ResolveName("Unity.Newtonsoft.Json"), Is.Null);
         }
 
-        // Longest wildcard prefix wins.
         var precedence = AssemblyRedirects.Parse("Unity*=A;Unity.Core*=B");
         Assert.That(precedence.ResolveName("Unity.CoreModule"), Is.EqualTo("B"));
         Assert.That(precedence.ResolveName("Unity.Other"), Is.EqualTo("A"));
 
-        // LoadFromGameDir reads RimWorld.runtimeconfig.json.
         var runtimeConfigPath = Path.Combine(_tempDir, "RimWorld.runtimeconfig.json");
         File.WriteAllText(runtimeConfigPath, $$"""
             {

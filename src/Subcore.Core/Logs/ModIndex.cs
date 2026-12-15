@@ -2,10 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>
-/// Finds the mod that a name in the log belongs to. Mod files are read when a name first needs
-/// them, and only once, so share one index between readers.
-/// </summary>
 public sealed partial class ModIndex
 {
     // More owners than this, and a name says nothing about who is at fault.
@@ -18,7 +14,6 @@ public sealed partial class ModIndex
     private readonly Lazy<CodeNames> _code;
     private readonly Lazy<XmlNames> _xml;
 
-    /// <param name="mods">The active mods.</param>
     public ModIndex(IEnumerable<LogMod> mods)
     {
         var list = mods.ToList();
@@ -38,7 +33,6 @@ public sealed partial class ModIndex
 
     internal string? OwnerOfAssembly(string name) => _code.Value.Assemblies.Owner(name);
 
-    /// <summary>The mod that declares a type, or the namespace it is in.</summary>
     internal string? OwnerOfCode(string name)
     {
         // Frames write nested types with a dot or a plus, and generic types with their arguments.
@@ -52,7 +46,6 @@ public sealed partial class ModIndex
         return null;
     }
 
-    /// <summary>Mods the message names itself: by path, name, package id, type or missing assembly.</summary>
     internal IReadOnlyList<string> Stated(string message)
     {
         var found = new List<string?>();
@@ -80,7 +73,6 @@ public sealed partial class ModIndex
         return mods.Count > MaxOwners ? [] : mods;
     }
 
-    /// <summary>Mods whose XML holds the file, def or missing thing the message is about.</summary>
     internal IReadOnlyList<string> Named(string message)
     {
         return Find(XmlFile(), names => names.Files)

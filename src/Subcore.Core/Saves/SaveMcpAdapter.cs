@@ -5,10 +5,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Saves;
 
-/// <summary>
-/// Compact MCP-ready adapter over <see cref="SaveInspector"/> and <see cref="SaveReplayService"/>
-/// so MCP tool actions can delegate in a single call while staying strictly under the 4 KB summary budget.
-/// </summary>
 public static class SaveMcpAdapter
 {
     public static JsonSerializerOptions CompactJsonOptions { get; } = new()
@@ -19,9 +15,6 @@ public static class SaveMcpAdapter
         WriteIndented = false,
     };
 
-    /// <summary>
-    /// Streams and inspects a RimWorld <c>.rws</c> file, returning a compact (&lt; 4 KB) JSON string.
-    /// </summary>
     public static string InspectJson(
         string savePath,
         string? mod = null,
@@ -62,9 +55,6 @@ public static class SaveMcpAdapter
             CompactJsonOptions);
     }
 
-    /// <summary>
-    /// Prepares and optionally executes an isolated <c>.rws</c> replay, returning a compact JSON string.
-    /// </summary>
     public static async Task<string> ReplayJsonAsync(
         HostEnvironment host,
         PathResolver paths,

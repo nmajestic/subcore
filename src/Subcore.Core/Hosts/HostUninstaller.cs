@@ -5,7 +5,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Cleanly removes Subcore host plugins, MCP config entries, and optionally user config.</summary>
 public static class HostUninstaller
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

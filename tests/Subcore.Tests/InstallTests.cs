@@ -30,8 +30,6 @@ public class InstallTests
     [Test]
     public void Detects_hosts_across_official_aur_appimage_tarball_and_fresh_installs()
     {
-        // Case 1: Claude Code official (~/.local/bin/claude), Claude Desktop AUR (/opt/claude-desktop + /etc/arch-release),
-        // Antigravity App tarball (/opt/Antigravity/antigravity), Antigravity CLI official (~/.local/bin/agy)
         var localBin = TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
         TouchFile(Path.Combine(_home, ".local", "bin", "agy"));
         Directory.CreateDirectory(Path.Combine(_sysRoot, "opt", "claude-desktop"));
@@ -59,7 +57,6 @@ public class InstallTests
             Assert.That(agCli.InstallMethod, Is.EqualTo(InstallMethod.Official));
         }
 
-        // Case 2: Claude Desktop .deb Official (/usr/lib/claude-desktop + /usr/share/doc/claude-desktop) and Antigravity App AUR (license file)
         ResetSysRoot();
         Directory.CreateDirectory(Path.Combine(_sysRoot, "usr", "lib", "claude-desktop"));
         Directory.CreateDirectory(Path.Combine(_sysRoot, "usr", "share", "doc", "claude-desktop"));
@@ -78,7 +75,6 @@ public class InstallTests
             Assert.That(agApp.InstallMethod, Is.EqualTo(InstallMethod.Aur));
         }
 
-        // Case 3: Claude Desktop AppImage (~/Applications/Claude.AppImage) with zero config dirs
         ResetSysRoot();
         TouchFile(Path.Combine(_home, "Applications", "Claude.AppImage"));
         var detectedAppImage = HostDetector.DetectAll(Host(), new SubcoreConfig(), FakeSystem());
@@ -359,7 +355,6 @@ public class InstallTests
             Assert.That(transport.GetProperty("env").GetArrayLength(), Is.EqualTo(0));
             Assert.That(transport.TryGetProperty("cwd", out _), Is.False);
 
-            // Unrelated keys & redacted/stored secrets preserved
             Assert.That(root.GetProperty("mcpGatewayEnabled").GetBoolean(), Is.False);
             Assert.That(root.GetProperty("disabledAgentMcpServers")[0].GetString(), Is.EqualTo("other-server"));
             Assert.That(root.GetProperty("providerInstances").GetProperty("claude-default").GetProperty("driver").GetString(), Is.EqualTo("claudeAgent"));
@@ -369,7 +364,6 @@ public class InstallTests
             Assert.That(otherHeader.GetProperty("storedAs").GetProperty("server").GetString(), Is.EqualTo("other"));
         }
 
-        // Legacy flat mcpServers.subcore is upgraded to canonical stdio schema on install
         TouchFile(settingsPath, """
             {
               "mcpServers": {

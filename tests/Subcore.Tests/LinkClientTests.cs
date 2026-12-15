@@ -126,7 +126,6 @@ public class LinkClientTests
 
         Assert.That(launched.SocketPath, Is.Not.Null.And.Not.Empty);
 
-        // Replace the socket path with a real LinkSocketTransport while the FakeGame process stays alive.
         using var transport = CreateTestTransport(launched.SocketPath!);
         transport.Start();
 
@@ -136,7 +135,6 @@ public class LinkClientTests
             Assert.That(ping.Pong, Is.True);
         }
 
-        // Simulate a fresh MCP server / CLI invocation reconnecting solely from session.json on disk.
         await using (var second = await LinkClient.ConnectActiveAsync(game.Host))
         {
             var ping = await second.PingAsync();

@@ -5,7 +5,6 @@ using Subcore.Core.Saves;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary><c>subcore save</c> commands for streaming <c>.rws</c> forensics and isolated save replay.</summary>
 public static class SaveCommand
 {
     public static Command Create()

@@ -4,7 +4,6 @@ using Subcore.Core.Lint;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for running the static RimWorld 1.7 mod linter.</summary>
 public static class LintCommand
 {
     public static Command Create()

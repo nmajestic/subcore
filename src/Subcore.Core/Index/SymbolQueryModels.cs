@@ -1,6 +1,5 @@
 namespace Subcore.Core.Index;
 
-/// <summary>Supported query actions for <see cref="SymbolQueryService"/>.</summary>
 public static class SourceQueryActions
 {
     public const string Find = "find";
@@ -16,7 +15,6 @@ public static class SourceQueryActions
         [Find, Type, Callers, Callees, Refs, Overrides, Subtypes, Source];
 }
 
-/// <summary>Input parameters for a read-only symbol graph query.</summary>
 public sealed record SourceQueryRequest(
     string Action,
     string Target,
@@ -29,7 +27,6 @@ public sealed record SourceQueryRequest(
     bool WholeType = false,
     bool IncludeMods = false);
 
-/// <summary>Compact outline of a single type and its capped member list.</summary>
 public sealed record TypeOutlineResult(
     string Id,
     string FullName,
@@ -44,7 +41,6 @@ public sealed record TypeOutlineResult(
     int TotalMembers,
     int LeftOut);
 
-/// <summary>Decompiled C# source slice for a member or explicitly requested type range.</summary>
 public sealed record MemberSourceResult(
     string TargetId,
     string TargetName,
@@ -55,7 +51,6 @@ public sealed record MemberSourceResult(
     bool Truncated,
     string Code);
 
-/// <summary>Unified response returned by <see cref="SymbolQueryService.Query"/>.</summary>
 public sealed record SourceQueryResult(
     bool Ok,
     string Action,

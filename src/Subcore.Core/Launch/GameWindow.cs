@@ -19,7 +19,6 @@ internal sealed class GameWindow(int pid)
 
     public static bool CanShow => ToolRunner.Find("niri") is not null && Environment.GetEnvironmentVariable("NIRI_SOCKET") is not null;
 
-    /// <summary>Shows the window once it exists. Call this until the game is ready.</summary>
     public void Show()
     {
         if (_shown || Find() is not { } id)
@@ -49,7 +48,6 @@ internal sealed class GameWindow(int pid)
         }
     }
 
-    /// <summary>What niri prints, or null when it fails.</summary>
     private static string? Niri(params string[] args)
     {
         try

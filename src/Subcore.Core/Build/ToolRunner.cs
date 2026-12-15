@@ -4,14 +4,11 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Build;
 
-/// <param name="Output">Standard output and error together, or empty when they went to the console.</param>
 public sealed record ToolResult(int ExitCode, string Output)
 {
     public bool Failed => ExitCode != 0;
 }
 
-/// <summary>Runs command-line tools such as <c>dotnet</c>.</summary>
-/// <param name="capture">Whether to collect a tool's output instead of showing it as it runs.</param>
 public sealed class ToolRunner(bool capture)
 {
     // `dotnet run` and `dotnet test` set these for their children. They would point a nested
@@ -53,7 +50,6 @@ public sealed class ToolRunner(bool capture)
         }
     }
 
-    /// <summary>The full path of a tool on <c>PATH</c>, or null.</summary>
     public static string? Find(string tool)
     {
         var host = HostEnvironment.Current;

@@ -5,10 +5,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Auto-discovered Link command module exposing live RimWorld IMGUI window tree inspection
-/// and geometric layout diagnostics via <c>state.ui_tree</c>.
-/// </summary>
 internal sealed class UiTreeCommandModule : ILinkCommandModule
 {
     private const int MaxWidgetsPerWindow = 20;

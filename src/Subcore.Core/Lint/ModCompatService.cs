@@ -10,11 +10,6 @@ using Subcore.Core.Patching;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>
-/// Runs cross-mod compatibility matrix checks across built-in and user-configured modlist profiles,
-/// validating <c>LoadFolders.xml</c> branches, <c>MayRequire</c> defs, XML patches (including
-/// <c>PatchOperationFindMod</c> and silent XPath no-ops), and static Harmony checks/conflicts.
-/// </summary>
 public static class ModCompatService
 {
     public const string CorePackageId = "ludeon.rimworld";
@@ -134,7 +129,6 @@ public static class ModCompatService
         int GatedDefCount,
         IReadOnlyList<ProfileFinding> XmlIssues);
 
-    /// <summary>Resolves the ordered list of profiles to evaluate for a target mod.</summary>
     public static IReadOnlyList<CompatProfileSpec> ResolveProfiles(
         string targetPackageId,
         ModCompatOptions? options = null)
@@ -210,7 +204,6 @@ public static class ModCompatService
         return specs;
     }
 
-    /// <summary>Runs the compatibility matrix check across all resolved profiles and deduplicates findings.</summary>
     public static ModCompatReport Analyze(string modRoot, ModCompatOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modRoot);
@@ -288,16 +281,13 @@ public static class ModCompatService
                     activeModNames.Add(displayName);
             }
 
-            // 1. LoadFolders.xml resolution for v1.7
             var folderResolution = ResolveLoadFoldersForProfile(root, activePkgSet, targetVersion);
             profileIssues.AddRange(folderResolution.Issues);
             var layoutErrorCount = folderResolution.Issues.Count(i => i.Severity == LintSeverity.Error);
 
-            // 2. Scan Defs/ and Patches/ inside active folders, checking XML well-formedness & MayRequire counts
             var defScan = ScanProfileDefsAndPatches(root, folderResolution.ExistingFullFolders, targetInfo, activePkgSet);
             profileIssues.AddRange(defScan.XmlIssues);
 
-            // 3. Validate active defs under this profile
             var profileDefs = new List<RawDefRow>();
             foreach (var d in baseDefs)
             {
@@ -365,7 +355,6 @@ public static class ModCompatService
             var defErrorCount = defScan.XmlIssues.Count(i => i.Area == "defs" && i.Severity == LintSeverity.Error)
                 + profileIssues.Skip(defIssuesBefore).Count(i => i.Severity == LintSeverity.Error);
 
-            // 4. Dry-run XML patches under this profile
             var patchIssuesBefore = profileIssues.Count;
             var executedPatchOps = 0;
 
@@ -420,7 +409,6 @@ public static class ModCompatService
             var patchErrorCount = defScan.XmlIssues.Count(i => i.Area == "patches" && i.Severity == LintSeverity.Error)
                 + profileIssues.Skip(patchIssuesBefore).Count(i => i.Severity == LintSeverity.Error);
 
-            // 5. Static Harmony checks & conflict analysis against active mod set
             var harmonyChecked = false;
             var harmonyPatchCount = 0;
             var harmonyErrorCount = 0;
@@ -552,7 +540,6 @@ public static class ModCompatService
                 ErrorCount: profileErrors,
                 WarningCount: profileWarnings));
 
-            // Deduplicate findings across profiles
             foreach (var issue in profileIssues)
             {
                 var key = new FindingKey(
@@ -608,9 +595,6 @@ public static class ModCompatService
             Issues: uniqueIssues);
     }
 
-    /// <summary>
-    /// Formats a compact 1-line-per-profile status matrix followed only by deduplicated findings.
-    /// </summary>
     public static string FormatReport(ModCompatReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -1382,7 +1366,6 @@ public static class ModCompatService
         }
         catch (SubcoreException)
         {
-            // Ignore malformed LoadFolders here; per-profile check reports it.
         }
 
         TryAddFolder(modRoot);
@@ -1445,7 +1428,6 @@ public static class ModCompatService
                 activeTargetDefs.Add((row, root));
         }
 
-        // Identify parents and defNames that exist in other profiles/branches but are INACTIVE here.
         var inactiveParents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var inactiveDefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -1467,7 +1449,6 @@ public static class ModCompatService
             var parentName = row.ParentName ?? TrimOrNull(GetAttributeIgnoreCase(root, "ParentName"));
             var isAbstract = row.IsAbstract || string.Equals(GetAttributeIgnoreCase(root, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
 
-            // Missing defName
             if (!isAbstract && string.IsNullOrWhiteSpace(defName))
             {
                 var isSongWithClip = string.Equals(row.DefType, "SongDef", StringComparison.OrdinalIgnoreCase)
@@ -1485,7 +1466,6 @@ public static class ModCompatService
                 }
             }
 
-            // Duplicate defName
             if (!isAbstract && !string.IsNullOrWhiteSpace(defName)
                 && defsByTypeAndName.TryGetValue((row.DefType, defName), out var dupMatches)
                 && dupMatches.Count > 1)
@@ -1504,7 +1484,6 @@ public static class ModCompatService
                 }
             }
 
-            // Missing or circular ParentName
             if (!string.IsNullOrWhiteSpace(parentName))
             {
                 if (activeParents.ContainsKey(parentName))
@@ -1548,7 +1527,6 @@ public static class ModCompatService
                 }
             }
 
-            // Missing cross-references to defs that exist in inactive mods/branches
             if (inactiveDefs.Count > 0)
             {
                 var seenRefs = new HashSet<(string Target, string Path)>();

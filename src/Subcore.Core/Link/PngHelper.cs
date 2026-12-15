@@ -3,14 +3,8 @@ using System.IO.Compression;
 
 namespace Subcore.Core.Link;
 
-/// <summary>
-/// Decoded RGBA8 image with row-major, top-to-bottom pixel data.
-/// </summary>
 public sealed record PngImage(int Width, int Height, byte[] RgbaPixels);
 
-/// <summary>
-/// Zero-dependency PNG decoder, cropper, downscaler, and encoder for Link visual captures.
-/// </summary>
 public static class PngHelper
 {
     private static readonly byte[] PngSignature = [137, 80, 78, 71, 13, 10, 26, 10];

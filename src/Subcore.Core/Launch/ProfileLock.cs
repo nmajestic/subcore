@@ -20,10 +20,6 @@ public sealed class ProfileLock : IDisposable
         RandomAccess.SetLength(file, 0);
     }
 
-    /// <summary>
-    /// Builds the effective command-line arguments for launching the game in <paramref name="profile"/>.
-    /// On Windows, appends <c>-savedatafolder</c> and <c>-logFile</c> unless already supplied by the caller.
-    /// </summary>
     public static IReadOnlyList<string> BuildEffectiveArgs(TestProfile profile, IEnumerable<string> args)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -45,12 +41,6 @@ public sealed class ProfileLock : IDisposable
         return effectiveArgs;
     }
 
-    /// <summary>
-    /// Starts the game in this profile, detached from Subcore and in its own process group. Returns
-    /// the process id, which is also the id of the group. Dispose the lock afterwards, and
-    /// <see cref="TestProfile.InUse"/> tells when the game has ended.
-    /// </summary>
-    /// <param name="environment">Extra variables. <c>XDG_CONFIG_HOME</c> is always set to the profile.</param>
     public int Start(
         string file, IEnumerable<string> args, string workingDir, IReadOnlyDictionary<string, string>? environment = null)
     {
@@ -79,7 +69,6 @@ public sealed class ProfileLock : IDisposable
             _file.Dispose();
     }
 
-    /// <summary>The process id that <see cref="Start"/> wrote, or null when no game was started yet.</summary>
     internal static int? ReadPid(SafeFileHandle file)
     {
         var buffer = new byte[16];

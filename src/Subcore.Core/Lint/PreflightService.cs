@@ -47,10 +47,6 @@ public sealed record PreflightReport(
     IReadOnlyList<PreflightSectionStatus> Sections,
     IReadOnlyList<PreflightIssue> Issues);
 
-/// <summary>
-/// Single-call compound verification combining XML def validation, XML patch dry-run,
-/// static Harmony patch verification (plus optional conflict detection), and static mod lint.
-/// </summary>
 public static class PreflightService
 {
     public const int DefaultMaxIssues = 30;
@@ -72,7 +68,6 @@ public static class PreflightService
         }
         catch (SubcoreException)
         {
-            // Reported by ModLinter.
         }
 
         // Run fast static lint without passing DefDatabase/SourceIndex so defs, patches,
@@ -528,7 +523,6 @@ public static class PreflightService
         }
         catch (Exception)
         {
-            // Keep original path string if it is already relative or virtual.
         }
 
         return path.Replace('\\', '/');

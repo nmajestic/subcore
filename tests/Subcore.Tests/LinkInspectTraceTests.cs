@@ -327,7 +327,6 @@ public class LinkInspectTraceTests
         {
             Assert.That(depth2.GetProperty("max_depth").GetInt32(), Is.EqualTo(2));
             Assert.That(depth2.GetProperty("truncated").GetBoolean(), Is.True);
-            // At depth 2, L0 -> L1 -> L2 is summarized as a string rather than expanded to L3.
             var l1 = depth2.GetProperty("value").GetProperty("Child");
             Assert.That(l1.GetProperty("Label").GetString(), Is.EqualTo("L1"));
             Assert.That(l1.GetProperty("Child").ValueKind, Is.EqualTo(JsonValueKind.String));
@@ -345,7 +344,6 @@ public class LinkInspectTraceTests
 
         using (Assert.EnterMultipleScope())
         {
-            // max_items clamped to 50, and further trimmed by 4096 byte cap
             Assert.That(listResult.GetProperty("max_items").GetInt32(), Is.EqualTo(LiveObjectInspector.HardMaxItems));
             Assert.That(listResult.GetProperty("truncated").GetBoolean(), Is.True);
             Assert.That(listResult.GetProperty("left_out").GetInt32(), Is.GreaterThanOrEqualTo(150));
@@ -560,7 +558,6 @@ public class LinkInspectTraceTests
             }
         }
 
-        // Force EnforceMaxBytes Pass 2 (more than 256 calls) and verify "calls" stays [].
         var manyCalls = new JsonArray();
         for (var i = 0; i < 300; i++)
         {
@@ -588,7 +585,6 @@ public class LinkInspectTraceTests
 
         var cappedPass2 = LiveObjectInspector.EnforceMaxBytes(pass2Envelope, "calls", 256);
 
-        // Force Pass 3 (metadata itself exceeds 256 bytes) and verify "calls" still stays [].
         var pass3Envelope = new JsonObject
         {
             ["target"] = new string('T', 300),
@@ -625,7 +621,6 @@ public class LinkInspectTraceTests
         var r1 = TraceTargetFixture.Compute(2, "hi");
         var r2 = TraceTargetFixture.Compute(5, "abc");
         var thrown = Assert.Throws<InvalidOperationException>(() => TraceTargetFixture.Compute(-1, "bad"));
-        // 4th call exceeds limit=3 and should be counted as observed/left_out but not recorded.
         var r4 = TraceTargetFixture.Compute(9, "extra");
 
         Assert.That(session.IsLimitReached, Is.True);
@@ -662,7 +657,6 @@ public class LinkInspectTraceTests
     [Test]
     public void Trace_supports_void_methods_overload_disambiguation_and_timeout_auto_unpatch()
     {
-        // Void method + timeout auto-unpatch
         var voidTarget = $"{typeof(TraceTargetFixture).FullName}.{nameof(TraceTargetFixture.NotifyVoid)}";
         using (var session = LiveTraceEngine.StartTrace(voidTarget, new TraceOptions(Limit: 10, TimeoutMs: 60)))
         {
@@ -680,12 +674,10 @@ public class LinkInspectTraceTests
             }
         }
 
-        // Ambiguous overload without parameter signature throws helpful error
         var ambiguousTarget = $"{typeof(TraceTargetFixture).FullName}.{nameof(TraceTargetFixture.Overloaded)}";
         var ex = Assert.Throws<LinkTransportException>(() => LiveTraceEngine.ResolveTargetMethod(ambiguousTarget));
         Assert.That(ex!.Message, Does.Contain("Ambiguous"));
 
-        // Disambiguated overload succeeds and auto-unpatches cleanly
         var disambiguated = $"{ambiguousTarget}(int)";
         using (var session = LiveTraceEngine.StartTrace(disambiguated, new TraceOptions(Limit: 1, TimeoutMs: 5000)))
         {
@@ -746,7 +738,6 @@ public class LinkInspectTraceTests
             });
         transport.Start();
 
-        // 1. Direct LinkClient round-trips
         await using (var client = await LinkClient.ConnectAsync(socketPath))
         {
             var inspectRes = await client.CallAsync(LinkMethods.StateInspect, new { path = "game.comp:SampleGameComp.Tag", max_depth = 2, max_items = 10, max_bytes = 2048 });
@@ -762,7 +753,6 @@ public class LinkInspectTraceTests
             }
         }
 
-        // 2. CLI round-trips: subcore link inspect / eval / trace
         var (inspectCode, inspectOut, _) = await InvokeCliAsync(
             ["link", "--socket", socketPath, "--json", "inspect", "pawn:Bob.comp:SamplePowerComp.PowerOutput", "--depth", "3", "--limit", "15", "--max-bytes", "2048"]);
         var (evalCode, evalOut, _) = await InvokeCliAsync(
@@ -786,7 +776,6 @@ public class LinkInspectTraceTests
             Assert.That(traceJson.RootElement.GetProperty("calls").GetArrayLength(), Is.EqualTo(2));
         }
 
-        // 3. MCP subcore_link_read round-trips for inspect, eval, trace
         using var fakeGame = new FakeGame();
         var modsDir = Directory.CreateDirectory(Path.Combine(fakeGame.Folder, "Mods")).FullName;
         var projectsDir = Directory.CreateDirectory(Path.Combine(fakeGame.Temp, "projects")).FullName;

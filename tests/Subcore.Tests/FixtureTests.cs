@@ -3,7 +3,6 @@ using NUnit.Framework;
 
 namespace Subcore.Tests;
 
-// The fixture mods are what every later test runs against, so check that they are sound.
 public class FixtureTests
 {
     [TestCase("XmlOnly", "subcore.fixture.xmlonly")]
@@ -24,13 +23,10 @@ public class FixtureTests
         {
             Assert.That(about.Element("packageId")?.Value, Is.EqualTo(packageId));
             Assert.That(about.Element("supportedVersions")?.Elements().Select(v => v.Value), Is.EqualTo(new[] { "1.7" }));
-            // Game DLLs or 0Harmony.dll here would mean a reference package leaked into the output.
             Assert.That(shipped, Is.EquivalentTo(dlls));
         }
     }
 
-    // Fixtures write their own versions, so nothing else keeps them in step with each other
-    // or with Directory.Packages.props.
     [Test]
     public void Fixtures_pin_the_same_game_and_harmony_versions_as_subcore()
     {

@@ -2,10 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>An entry as it is in the file. The first line has its timestamp, level and category removed.</summary>
 internal sealed record RawEntry(DateTimeOffset Time, int Line, LogSeverity Severity, string? Category, List<string> Lines);
 
-/// <summary>Splits an entry into its message and stack, and ranks the mods it may come from.</summary>
 internal sealed partial class EntryParser(ModIndex mods, string source)
 {
     public LogEntry Parse(RawEntry raw)
@@ -53,7 +51,6 @@ internal sealed partial class EntryParser(ModIndex mods, string source)
         }
     }
 
-    /// <summary>The strongest evidence first. See "Finding the responsible mod" in the research doc.</summary>
     private List<string> Rank(
         RawEntry raw, string text, List<LogFrame> thrown, List<LogFrame> logCall, List<(LogFrame Frame, string Target)> patches)
     {
@@ -76,10 +73,8 @@ internal sealed partial class EntryParser(ModIndex mods, string source)
                 .Where(mod => !ranked.Contains(mod, StringComparer.OrdinalIgnoreCase)).ToList());
     }
 
-    /// <summary>Tells what a frame belongs to, from its assembly if it names one, else from its type.</summary>
     public LogFrame Frame(string text)
     {
-        // The engine's message calls, such as InvokeMessageMethod_SomeMod.Runner.Update.
         var method = Method(text);
         if (method.StartsWith("InvokeStub_", StringComparison.Ordinal))
             return new LogFrame(text, LogFrameKind.Engine, null);
@@ -118,7 +113,6 @@ internal sealed partial class EntryParser(ModIndex mods, string source)
         return new LogFrame(text, LogFrameKind.Harmony, mod);
     }
 
-    /// <summary>Type and method name, without arguments or the prefix of generated call methods.</summary>
     private static string Method(string frame)
     {
         var name = frame.Split('(', 2)[0];

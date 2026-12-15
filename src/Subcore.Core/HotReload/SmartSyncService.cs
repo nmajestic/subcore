@@ -11,7 +11,6 @@ using Subcore.Link;
 
 namespace Subcore.Core.HotReload;
 
-/// <summary>Outcome of a full build + deploy + restart fallback executed by <see cref="SmartSyncService"/>.</summary>
 public sealed record SmartSyncFallbackOutcome(
     bool Ok,
     int? Pid,
@@ -19,12 +18,6 @@ public sealed record SmartSyncFallbackOutcome(
     string? Error,
     string? BuildFailureDetails = null);
 
-/// <summary>
-/// Orchestrates smart delta sync (<c>subcore deploy --hot</c> and <c>subcore_dev(action="sync")</c>):
-/// diffs changed XML, texture, and C# files since the last deploy/sync marker stored under the profile's
-/// cache directory (never polluting the mod repo), hot-reloads over Subcore Link when live, and falls
-/// back cleanly to build + deploy + restart on rude edits, MVID mismatches, or cold games.
-/// </summary>
 public sealed class SmartSyncService
 {
     private static readonly HashSet<string> SkippedFolders = new(StringComparer.OrdinalIgnoreCase)
@@ -100,7 +93,6 @@ public sealed class SmartSyncService
         _fallbackRunner = fallbackRunner;
     }
 
-    /// <summary>Returns the sync marker JSON path under the profile's cache folder (outside the mod repo).</summary>
     public static string GetSyncMarkerPath(HostEnvironment host, string? profileName, string modRoot)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -109,7 +101,6 @@ public sealed class SmartSyncService
         return Path.Combine(CSharpHotReloadCoordinator.GetProfileHotReloadDir(host, profileName), "sync", $"{hash}.json");
     }
 
-    /// <summary>Persists a sync marker snapshot for <paramref name="mod"/> under the profile's cache directory.</summary>
     public static void SaveSyncMarker(
         HostEnvironment host,
         ModRepo mod,
@@ -138,7 +129,6 @@ public sealed class SmartSyncService
         WriteSyncMarker(GetSyncMarkerPath(host, effectiveProfile, mod.Root), marker);
     }
 
-    /// <summary>Best-effort marker persistence that never throws.</summary>
     public static void TrySaveSyncMarker(
         HostEnvironment host,
         ModRepo mod,
@@ -152,11 +142,9 @@ public sealed class SmartSyncService
         }
         catch
         {
-            // Non-fatal: next sync can still diff against deployed files.
         }
     }
 
-    /// <summary>Executes smart delta sync for <paramref name="mod"/>.</summary>
     public async Task<SmartSyncResult> SmartSyncAsync(
         ModRepo mod,
         SmartSyncOptions? options = null,
@@ -174,7 +162,6 @@ public sealed class SmartSyncService
         var previousMarker = TryReadSyncMarker(markerPath);
         var currentFiles = CaptureTrackedFiles(mod.Root);
 
-        // Step 1: Check whether a test game is running and Link-reachable for the target profile.
         var socketPath = !string.IsNullOrWhiteSpace(opts.SocketPath)
             ? opts.SocketPath.Trim()
             : LinkSocketPaths.ResolveActiveSocketPath(_host, profileName);
@@ -200,7 +187,6 @@ public sealed class SmartSyncService
 
         var gamePid = linkClient?.HandshakeInfo?.Pid;
 
-        // Step 2: Diff changed XML, texture, C#, and restart-only files.
         var (changedXml, changedTextures, changedCSharp, restartOnly) = DiffFiles(
             mod,
             profileName,
@@ -278,7 +264,6 @@ public sealed class SmartSyncService
             var updatedMethodsCount = 0;
             var rpcTimeout = TimeSpan.FromSeconds(Math.Max(opts.TimeoutSeconds, 10));
 
-            // Step 3: Hot-reload changed XML and textures.
             var xmlAndTextures = changedXml.Concat(changedTextures).ToList();
             if (xmlAndTextures.Count > 0)
             {
@@ -397,7 +382,6 @@ public sealed class SmartSyncService
                 summaryParts.Add($"reloaded {string.Join(" + ", assetDesc)} file(s)");
             }
 
-            // Step 4: Hot-reload changed C# files.
             if (changedCSharp.Count > 0)
             {
                 var csResult = await _coordinator
@@ -664,7 +648,6 @@ public sealed class SmartSyncService
             return (xml, textures, csharp, restartOnly);
         }
 
-        // No marker yet: compare assets against deployedModDir and C# files against coordinator baseline.
         var deployedExists = Directory.Exists(deployedModDir);
         var baselineHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hasCSharpBaseline = false;
@@ -716,7 +699,6 @@ public sealed class SmartSyncService
             }
         }
 
-        // Also detect deleted baseline .cs files when no marker exists yet.
         if (hasCSharpBaseline)
         {
             foreach (var fullPath in baselineHashes.Keys)

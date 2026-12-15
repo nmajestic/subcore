@@ -8,19 +8,11 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Executes compiled Harmony transpilers in an isolated, collectible <see cref="AssemblyLoadContext"/>
-/// inside a short-lived child process, and validates Harmony 3.0 IL invariants on the output.
-/// </summary>
 public static class TranspilerDryRunWorker
 {
     public const string InternalFlag = "--internal-transpile-dry-run";
     private const int MaxDiffLines = 25;
 
-    /// <summary>
-    /// Spawns the current Subcore host with <see cref="InternalFlag"/>, sends <paramref name="request"/>
-    /// over stdin, enforces the timeout, and returns the deserialized <see cref="TranspilerDryRunResult"/>.
-    /// </summary>
     public static TranspilerDryRunResult ExecuteInChildProcess(TranspilerDryRunRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -72,7 +64,6 @@ public static class TranspilerDryRunWorker
             }
             catch
             {
-                // Best-effort cleanup on timeout.
             }
 
             return FailedResult(
@@ -119,10 +110,6 @@ public static class TranspilerDryRunWorker
         }
     }
 
-    /// <summary>
-    /// Child-process entry point invoked when <see cref="InternalFlag"/> is passed on the command line.
-    /// Reads a <see cref="TranspilerDryRunRequest"/> from stdin and writes <see cref="TranspilerDryRunResult"/> to stdout.
-    /// </summary>
     public static int RunFromStdin()
     {
         TranspilerDryRunResult result;
@@ -143,10 +130,6 @@ public static class TranspilerDryRunWorker
         return 0;
     }
 
-    /// <summary>
-    /// Runs the transpiler in-process inside a collectible <see cref="AssemblyLoadContext"/>.
-    /// Intended for use inside the isolated child process (and direct unit tests).
-    /// </summary>
     public static TranspilerDryRunResult RunInProcess(TranspilerDryRunRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

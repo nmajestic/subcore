@@ -52,7 +52,6 @@ public class VisualCaptureServiceTests
         var decodedFromBase64 = PngHelper.Decode(Convert.FromBase64String(image.Base64Png!));
         Assert.That(decodedFromBase64.Width, Is.EqualTo(1280));
         Assert.That(decodedFromBase64.Height, Is.EqualTo(640));
-        // Inside the crop_rect (100, 50, 1400, 700), pixels are solid green (0, 255, 0, 255).
         Assert.That(decodedFromBase64.RgbaPixels[0], Is.EqualTo(0));
         Assert.That(decodedFromBase64.RgbaPixels[1], Is.EqualTo(255));
         Assert.That(decodedFromBase64.RgbaPixels[2], Is.EqualTo(0));

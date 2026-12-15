@@ -6,10 +6,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Scaffold;
 
-/// <summary>
-/// Generates, merges, and verifies compact, repo-aware, workflow-driven <c>AGENTS.md</c>
-/// files and host shims (<c>CLAUDE.md</c>, <c>GEMINI.md</c>, <c>.cursor/rules/subcore.mdc</c>).
-/// </summary>
 public static class AgentsFileGenerator
 {
     public const string StartMarker = "<!-- subcore:agents:start -->";
@@ -814,7 +810,6 @@ public static class AgentsFileGenerator
             }
             catch (SubcoreException)
             {
-                // Ignore malformed optional subcore.json during metadata inspection.
             }
         }
 
@@ -923,7 +918,6 @@ public static class AgentsFileGenerator
         var isHarmony = profile.Kind == ModTemplateKind.Harmony;
         var hasCode = !isXml;
 
-        // 1. Orient
         sb.Append("1. **Orient**: ");
         if (isXml)
         {
@@ -955,7 +949,6 @@ public static class AgentsFileGenerator
             sb.AppendLine(srcRule);
         }
 
-        // 2. Implement
         sb.Append("2. **Implement**: ");
         var editTargets = new List<string>();
         if (profile.HasDefs || isXml)
@@ -983,15 +976,12 @@ public static class AgentsFileGenerator
         impl += $" Keep {string.Join(", ", syncItems)} in sync.";
         sb.AppendLine(impl);
 
-        // 3. Pre-Launch Gate
         sb.Append("3. **Pre-Launch Gate**: ");
         sb.AppendLine(BuildGateStep(profile, mode));
 
-        // 4. Live Verify / Hot Reload
         sb.Append("4. **Live Verify / Hot Reload**: ");
         sb.AppendLine(BuildLiveVerifyStep(profile, mode));
 
-        // 5. Specialist Subagents
         sb.Append("5. **Specialist Subagents**: ");
         sb.AppendLine(BuildSubagentsStep(profile));
     }
@@ -1040,7 +1030,6 @@ public static class AgentsFileGenerator
             return $"Run {string.Join(", ", steps)}.{release}";
         }
 
-        // Mcp mode
         if (!isXml)
             steps.Add("`subcore_dev(action=\"build\")`");
         if (!isXml && profile.HasTests)
@@ -1096,7 +1085,6 @@ public static class AgentsFileGenerator
             return string.Join("; ", parts) + ".";
         }
 
-        // Mcp mode
         var mcpParts = new List<string>
         {
             $"Deploy via `subcore_dev(action=\"deploy\", launch=true{profileArg})` and poll `subcore_status(op_id, wait_seconds=15)`",
@@ -1234,7 +1222,6 @@ public static class AgentsFileGenerator
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
-            // Fall back to filename if project XML cannot be parsed.
         }
     }
 
@@ -1341,7 +1328,6 @@ public static class AgentsFileGenerator
             }
             catch
             {
-                // Ignore temp cleanup failures.
             }
 
             throw;

@@ -4,7 +4,6 @@ using Subcore.Core.LoadOrder;
 
 namespace Subcore.Tests;
 
-// Runs against a made-up Steam library with made-up mods in it.
 public class LoadOrderTests
 {
     private string _library = null!;

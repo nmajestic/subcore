@@ -5,7 +5,6 @@ using Subcore.Link;
 
 namespace Subcore.Core.Link;
 
-/// <summary>Metadata and optional base64 payload for a single captured PNG image.</summary>
 public sealed record CaptureImageResult(
     string Path,
     int Width,
@@ -14,7 +13,6 @@ public sealed record CaptureImageResult(
     string? Base64Png = null,
     string? Label = null);
 
-/// <summary>Result of a visual capture operation against a running Subcore Link instance.</summary>
 public sealed record VisualCaptureResult(
     bool Ok,
     string Kind,
@@ -23,7 +21,6 @@ public sealed record VisualCaptureResult(
     JsonElement? RawMetadata = null,
     string? CaptureMode = null);
 
-/// <summary>Metadata describing an open RimWorld window returned by <c>capture.windows</c>.</summary>
 public sealed record OpenWindowInfo(
     int Index,
     string Type,
@@ -37,10 +34,6 @@ public sealed record OpenWindowInfo(
     int PixelWidth,
     int PixelHeight);
 
-/// <summary>
-/// Host-side service that orchestrates Link <c>capture.*</c> RPC calls, allocates cache PNG paths,
-/// crops/downscales captures via <see cref="PngHelper"/>, and optionally encodes base64 PNG payloads.
-/// </summary>
 public sealed class VisualCaptureService(HostEnvironment host)
 {
     public const int DefaultMaxWidth = 1280;
@@ -48,10 +41,8 @@ public sealed class VisualCaptureService(HostEnvironment host)
     private readonly HostEnvironment _host = host ?? throw new ArgumentNullException(nameof(host));
     private long _sequence;
 
-    /// <summary>Directory where host-allocated capture PNGs are stored.</summary>
     public string CacheDirectory => Path.Combine(_host.SubcoreCacheDir, "captures");
 
-    /// <summary>Lists all open windows in the running RimWorld instance.</summary>
     public async Task<IReadOnlyList<OpenWindowInfo>> ListWindowsAsync(
         LinkClient client,
         CancellationToken ct = default)
@@ -109,7 +100,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
         return windows;
     }
 
-    /// <summary>Captures the full game screen and optionally downscales it to <paramref name="maxWidth"/>.</summary>
     public async Task<VisualCaptureResult> CaptureScreenAsync(
         LinkClient client,
         string? outputPath = null,
@@ -143,10 +133,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
             CaptureMode: captureMode);
     }
 
-    /// <summary>
-    /// Captures a specific open RimWorld window (or the topmost window when <paramref name="window"/> is null),
-    /// crops the screenshot to the window's pixel bounds, and optionally downscales it.
-    /// </summary>
     public async Task<VisualCaptureResult> CaptureWindowAsync(
         LinkClient client,
         string? window = null,
@@ -183,7 +169,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
             CaptureMode: captureMode);
     }
 
-    /// <summary>Renders a ThingDef or PawnKindDef to PNG for one or all four cardinal rotations.</summary>
     public async Task<VisualCaptureResult> CaptureDefAsync(
         LinkClient client,
         string defName,
@@ -235,7 +220,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
             RawMetadata: raw);
     }
 
-    /// <summary>Jumps the map camera if requested, captures the map view, and optionally downscales it.</summary>
     public async Task<VisualCaptureResult> CaptureMapAsync(
         LinkClient client,
         int? x = null,
@@ -272,7 +256,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
             CaptureMode: captureMode);
     }
 
-    /// <summary>Allocates a unique PNG path under <see cref="CacheDirectory"/>.</summary>
     public string AllocateCapturePath(string prefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);

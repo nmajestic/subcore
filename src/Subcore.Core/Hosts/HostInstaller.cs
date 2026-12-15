@@ -5,7 +5,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Installs native Subcore plugins and safe MCP server configurations for detected hosts.</summary>
 public static class HostInstaller
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

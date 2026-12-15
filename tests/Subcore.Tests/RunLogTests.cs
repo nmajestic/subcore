@@ -6,7 +6,6 @@ using Subcore.Core.Logs;
 
 namespace Subcore.Tests;
 
-// Runs in a made-up home folder, on logs written by hand.
 public class RunLogTests
 {
     private const string Xml = "subcore.fixture.xmlonly";
@@ -100,7 +99,6 @@ public class RunLogTests
                 seen.Add((item.Number, item.Message));
             if (item.Number != 3)
                 continue;
-            // The game writes the rest and ends.
             File.AppendAllText(_profile.PlayerLog, Sample[half..]);
             game.Dispose();
         }

@@ -11,25 +11,13 @@ namespace Subcore.Cli;
 
 internal enum OutputMode
 {
-    /// <summary>Tool output as it runs, with a heading per step.</summary>
     Full,
-
-    /// <summary>One line when everything passes. Everything there is to know when something fails.</summary>
     Compact,
-
-    /// <summary>One JSON object on standard output.</summary>
     Json,
 }
 
-/// <summary>How the work after a command's steps went. See <see cref="Reporter.Finish"/>.</summary>
 internal sealed record NextResult(string? Text, int ExitCode, string? Error = null);
 
-/// <summary>
-/// Shows the result of one command. <see cref="Run"/> is for the steps on one mod, and
-/// <see cref="Finish"/> and <see cref="Error"/> are for everything else. All return the exit code.
-/// </summary>
-/// <param name="command">The command's name, or null when the command line does not name one.</param>
-/// <param name="showJson">Takes the JSON object instead of standard output, for a command that runs on several mods.</param>
 internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObject>? showJson = null)
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -45,18 +33,14 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
     /// <summary>The errors with a message for the user. Any other exception is a bug in Subcore.</summary>
     public static bool IsExpected(Exception e) => e is SubcoreException or IOException or UnauthorizedAccessException;
 
-    /// <summary>A reporter for the command that was given, in the output mode that was asked for.</summary>
     public static Reporter For(ParseResult args, Action<JsonObject>? showJson = null)
     {
         var command = args.CommandResult.Command;
         return new Reporter(command is RootCommand ? null : command.Name, ModCommands.Mode(args), showJson);
     }
 
-    /// <summary>Adds an object of its own to the end of the JSON object, or replaces it.</summary>
     public void SetPart(string name, object? details) => _parts[name] = JsonSerializer.SerializeToNode(details, Json);
 
-    /// <summary>Runs the steps and shows them.</summary>
-    /// <param name="next">What to do with the mod when every step passed. It decides the result then.</param>
     public int Run(Func<ModTasks> prepare, Func<ModTasks, IEnumerable<StepResult>> steps, Func<ModRepo, NextResult>? next = null)
     {
         try
@@ -70,13 +54,8 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
         }
     }
 
-    /// <summary>Reports a problem that stopped the command, so JSON output is JSON even then.</summary>
     public int Error(string message, int exitCode = ExitCodes.Failure) => Finish(text: null, details: null, exitCode, message);
 
-    /// <summary>Shows the result as text, or as one JSON object with the command, whether it worked, and the details.</summary>
-    /// <param name="text">What to print when the output is not JSON.</param>
-    /// <param name="details">An object whose properties are added to the JSON object.</param>
-    /// <param name="error">The problem that stopped the command, if one did.</param>
     public int Finish(string? text, object? details, int exitCode = ExitCodes.Success, string? error = null)
     {
         if (mode == OutputMode.Json)

@@ -178,7 +178,6 @@ public class CompactIlReaderTests
     [Test]
     public void Read_triggers_on_demand_decompilation_when_sequence_points_are_missing()
     {
-        // Worker was not decompiled in OneTimeSetUp, so sequence_points are initially empty.
         var result = CompactIlReader.Read(_handle, new IlViewRequest("Synthetic.IlSample.Worker.Compute"));
 
         using (Assert.EnterMultipleScope())

@@ -7,7 +7,6 @@ public static class ModPackage
 {
     private static readonly DateTimeOffset Timestamp = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    /// <summary>Returns the path of the zip, <c>artifacts/&lt;folder&gt;-&lt;version&gt;.zip</c> in the mod repo.</summary>
     public static string Create(ModRepo mod, IEnumerable<PlayerFile> files)
     {
         var output = Directory.CreateDirectory(Path.Combine(mod.Root, "artifacts")).FullName;

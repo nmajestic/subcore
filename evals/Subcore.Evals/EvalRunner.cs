@@ -83,7 +83,6 @@ public sealed record T3ThreadStartPayload(
     string? Reply,
     string? Error);
 
-/// <summary>Headless CLI evaluation runner for Subcore (Claude Code, Antigravity CLI, T3 Code, and mock).</summary>
 public static class EvalRunner
 {
     public static readonly JsonSerializerOptions JsonOptions = new()

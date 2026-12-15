@@ -13,7 +13,6 @@ using Subcore.Link;
 
 namespace Subcore.Core.Saves;
 
-/// <summary>Prepared inputs for launching RimWorld against an isolated save replay profile.</summary>
 public sealed record SaveReplayLaunchRequest(
     TestProfile Profile,
     GameInstall Game,
@@ -24,7 +23,6 @@ public sealed record SaveReplayLaunchRequest(
     IReadOnlyList<string> LaunchArgs,
     SaveReplayOptions Options);
 
-/// <summary>Result returned by an <see cref="ISaveReplayLauncher"/> implementation.</summary>
 public sealed record SaveReplayLaunchOutcome(
     int Pid,
     int TicksAdvanced,
@@ -32,17 +30,11 @@ public sealed record SaveReplayLaunchOutcome(
     IReadOnlyList<string> Warnings,
     string? Error = null);
 
-/// <summary>Injectable abstraction for executing a prepared isolated save replay launch.</summary>
 public interface ISaveReplayLauncher
 {
     Task<SaveReplayLaunchOutcome> RunAsync(SaveReplayLaunchRequest request, CancellationToken ct);
 }
 
-/// <summary>
-/// Prepares an isolated <see cref="TestProfile"/> matching a <c>.rws</c> save's modlist, copies the save
-/// into the profile's <c>Saves/</c> folder without touching the user's real RimWorld config or saves,
-/// launches RimWorld to load the save, optionally advances ticks via Subcore Link, and returns scrubbed log results.
-/// </summary>
 public sealed class SaveReplayService
 {
     private const int MaxLogMessageChars = 220;
@@ -115,7 +107,6 @@ public sealed class SaveReplayService
             }
         }
 
-        // Ensure Core is present even if a synthetic save omitted it.
         if (activeModIds.Count == 0 && catalog.Find("ludeon.rimworld") is { } coreMod)
         {
             activeModIds.Add(coreMod.ActiveId);
@@ -123,7 +114,6 @@ public sealed class SaveReplayService
             seenActive.Add(coreMod.PackageId);
         }
 
-        // Include Subcore Link when installed so replay can detect readiness and advance ticks.
         if (catalog.Find(LinkMarkers.PackageId) is { } linkMod && seenActive.Add(linkMod.PackageId))
         {
             activeModIds.Add(linkMod.ActiveId);
@@ -138,7 +128,6 @@ public sealed class SaveReplayService
         var profile = TestProfile.Open(_host, options.Profile);
         var launchArgs = BuildLaunchArgs(saveName, options);
 
-        // Report missing locally installed mods upfront without mutating any profile or user files.
         if (missingLocalMods.Count > 0)
         {
             var preview = string.Join(", ", missingLocalMods.Take(5));
@@ -172,7 +161,6 @@ public sealed class SaveReplayService
 
         try
         {
-            // Prepare isolated TestProfile (writes ONLY under SubcoreCacheDir/profiles/<profile>).
             var savesDir = Directory.CreateDirectory(Path.Combine(profile.DataFolder, "Saves")).FullName;
             var copiedSavePath = Path.Combine(savesDir, $"{saveName}.rws");
 
@@ -270,7 +258,7 @@ public sealed class SaveReplayService
         }
     }
 
-    /// <summary>Builds RimWorld launch arguments for save replay (explicitly omitting <c>-quicktest</c>).</summary>
+    // Explicitly omits -quicktest so RimWorld loads the target save instead of a quicktest map.
     public static IReadOnlyList<string> BuildLaunchArgs(string saveName, SaveReplayOptions options)
     {
         var args = new List<string> { "-NoCrashDialog" };
@@ -280,7 +268,6 @@ public sealed class SaveReplayService
         return args;
     }
 
-    /// <summary>Formats a compact human-readable summary of a <see cref="SaveReplayReport"/>.</summary>
     public static string FormatReport(SaveReplayReport report)
     {
         var sb = new StringBuilder();
@@ -572,7 +559,6 @@ public sealed class SaveReplayService
                         }
                         catch (Exception) when (!ct.IsCancellationRequested)
                         {
-                            // Socket may not be ready yet; retry on next poll.
                         }
                     }
 

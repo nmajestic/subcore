@@ -82,7 +82,6 @@ public class GatewayConcurrencyTests
         var provider = new BlockingIndexProvider(_temp, blocker);
         using var ops = new BackgroundOperations(_host, store, provider);
 
-        // Start 12 distinct index operations concurrently plus duplicate requests for the same key.
         var keys = Enumerable.Range(0, 12).Select(i => $"build-{i}").ToArray();
         var started = new ConcurrentBag<OperationRecord>();
 
@@ -95,7 +94,6 @@ public class GatewayConcurrencyTests
         var distinctIds = started.Select(o => o.Id).Distinct(StringComparer.Ordinal).ToList();
         Assert.That(distinctIds, Has.Count.EqualTo(12));
 
-        // Cancel the first 4 operations concurrently while polling all 12.
         var cancelledIds = distinctIds.Take(4).ToHashSet(StringComparer.Ordinal);
         var completedIds = distinctIds.Skip(4).ToHashSet(StringComparer.Ordinal);
 
@@ -106,7 +104,6 @@ public class GatewayConcurrencyTests
             Assert.That(ops.CancelOperation(id), Is.True);
         })));
 
-        // Release remaining operations.
         blocker.Set();
 
         var results = await Task.WhenAll(pollTasks);
@@ -128,7 +125,6 @@ public class GatewayConcurrencyTests
             }
         }
 
-        // Subsequent StartIndex after Dispose must fail cleanly.
         ops.Dispose();
         Assert.That(() => ops.StartIndex("after-dispose", includeMods: false), Throws.TypeOf<ObjectDisposedException>());
     }
@@ -151,8 +147,6 @@ public class GatewayConcurrencyTests
             var primaryStore = new RuntimeSessionStore(_host);
             primaryStore.RecordGameStarted(profileA, pid: gamePid.Value, mod: "mod.alpha", modRoot: "/wt/alpha");
 
-            // Concurrent wrong-profile / wrong-pid clears must not remove alpha's active game,
-            // while concurrent operation upserts across multiple store instances must not lose data.
             var tasks = Enumerable.Range(0, 20).Select(i => Task.Run(() =>
             {
                 var store = new RuntimeSessionStore(_host);
@@ -191,7 +185,6 @@ public class GatewayConcurrencyTests
                 Assert.That(finalState.Operations.Count(o => o.Id.StartsWith("op_conc_", StringComparison.Ordinal)), Is.EqualTo(20));
             }
 
-            // Matching profile + pid clears cleanly.
             primaryStore.ClearGame(profileA.Name, onlyPid: gamePid.Value);
             Assert.That(primaryStore.Read().Operations.Count(o => o.Id.StartsWith("op_conc_", StringComparison.Ordinal)), Is.EqualTo(20));
         }
@@ -216,7 +209,6 @@ public class GatewayConcurrencyTests
         {
             using (var held = profile.TryLock()!)
             {
-                // Before game process starts: diagnostic still names profile and distinct profile guidance.
                 var preStartEx = Assert.Throws<SubcoreException>(() => profile.LockOrThrow("Launch failed"));
                 using (Assert.EnterMultipleScope())
                 {
@@ -228,7 +220,6 @@ public class GatewayConcurrencyTests
                 gamePid = held.Start("/bin/sh", ["-c", "exec sleep 60"], _temp);
             }
 
-            // While running game holds the lock: diagnostic includes the holder PID.
             var runningEx = Assert.Throws<SubcoreException>(() => profile.LockOrThrow());
             using (Assert.EnterMultipleScope())
             {
@@ -270,7 +261,6 @@ public class GatewayConcurrencyTests
         var store = new RuntimeSessionStore(host);
         using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(game.Temp, new ManualResetEventSlim(true)));
 
-        // Case 1: External ProfileLock held (without session.json ActiveGame).
         var profile = TestProfile.Open(host, TestProfile.DefaultName);
         using (var held = profile.TryLock()!)
         {
@@ -284,7 +274,6 @@ public class GatewayConcurrencyTests
             }
         }
 
-        // Case 2: Live launch operation already in progress in session store.
         var now = DateTimeOffset.UtcNow;
         store.UpsertOperation(new OperationRecord(
             Id: "op_live_001",
@@ -329,7 +318,6 @@ public class GatewayConcurrencyTests
         var store = new RuntimeSessionStore(host);
         using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
 
-        // Simulate worktree A actively deploying test.conflict.mod.
         var now = DateTimeOffset.UtcNow;
         store.UpsertOperation(new OperationRecord(
             Id: "op_deploy_wt_a",
@@ -417,13 +405,10 @@ public class GatewayConcurrencyTests
             ModRoot: wtARepo + Path.DirectorySeparatorChar,
             ModsDir: modsDirA));
 
-        // Same ModRoot with vs without trailing slash must NOT falsely conflict.
         Assert.DoesNotThrow(() => opsA.EnsureNoConflictingDeploy(ModRepo.Open(wtARepo), modsDirA));
 
-        // Different ModsDir with same PackageId from another worktree must NOT falsely conflict.
         Assert.DoesNotThrow(() => opsB.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), modsDirB));
 
-        // Different ModRoot targeting the SAME ModsDir MUST conflict with actionable diagnostics.
         var ex = Assert.Throws<SubcoreException>(() => opsA.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), modsDirA));
         using (Assert.EnterMultipleScope())
         {
@@ -529,7 +514,6 @@ public class GatewayConcurrencyTests
         var otherRepo = ModRepo.Open(WriteMod(Path.Combine(_temp, "wt-other", "repo"), "other.mod"));
         var targetRepo = ModRepo.Open(WriteMod(Path.Combine(_temp, "wt-target", "repo"), "target.mod"));
 
-        // Deploy other.mod into the folder name that target.mod also uses.
         var collisionDir = Path.Combine(modsDir, targetRepo.FolderName);
         Directory.CreateDirectory(collisionDir);
         File.WriteAllText(
@@ -606,7 +590,6 @@ public class GatewayConcurrencyTests
         Assert.That(releasedOp, Is.Not.Null);
         Assert.That(OperationStates.IsTerminal(releasedOp!.State), Is.True);
 
-        // After Dispose(), another worktree can reserve and complete cleanly.
         string secondId;
         using (var lease2 = ops.ReserveSyncDeploy(ModRepo.Open(wtBRepo), modsDir))
         {
@@ -641,7 +624,6 @@ public class GatewayConcurrencyTests
         var store = new RuntimeSessionStore(host);
         using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(game.Temp, new ManualResetEventSlim(true)));
 
-        // Case 1: In-flight launch owned by another live process must be rejected even with restart=true.
         using var foreignProc = Process.Start("/bin/sh", ["-c", "exec sleep 60"])!;
         try
         {
@@ -676,7 +658,6 @@ public class GatewayConcurrencyTests
             foreignProc.WaitForExit();
         }
 
-        // Case 2: Local in-flight launch owned by this BackgroundOperations is cancelled atomically on restart=true.
         game.Does("exec sleep 60");
         var op1 = ops.StartLaunch(modRepo, TestProfile.DefaultName, noMap: true, strict: false, restart: false, showWindow: false, timeoutSeconds: 15);
         try
@@ -805,10 +786,8 @@ public class GatewayConcurrencyTests
             ModRoot: wtARealRepo,
             ModsDir: realModsDir));
 
-        // Symlink alias to the SAME ModRoot must NOT falsely conflict.
         Assert.DoesNotThrow(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtASymlinkRepo), symlinkModsDir));
 
-        // Different ModRoot targeting a symlink alias to the SAME ModsDir MUST conflict.
         var ex = Assert.Throws<SubcoreException>(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), symlinkModsDir));
         using (Assert.EnterMultipleScope())
         {
@@ -838,7 +817,6 @@ public class GatewayConcurrencyTests
         using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
         var tool = new DevTool(host, ops);
 
-        // Case 1: Active deploy from another worktree blocks sync fallback via ReserveSyncDeploy.
         var now = DateTimeOffset.UtcNow;
         store.UpsertOperation(new OperationRecord(
             Id: "op_sync_deploy_conflict",
@@ -871,7 +849,6 @@ public class GatewayConcurrencyTests
             }
         }
 
-        // Clear the deploy op and test Case 2: Active live launch blocks sync fallback via EnsureNoLiveLaunch.
         store.Update(s => s.Operations.Clear());
         store.UpsertOperation(new OperationRecord(
             Id: "op_sync_live_launch",
@@ -938,22 +915,18 @@ public class GatewayConcurrencyTests
             Assert.That(activeOp.State, Is.EqualTo(OperationStates.Deploying));
             Assert.That(activeOp.Profile, Is.EqualTo(TestProfile.DefaultName));
 
-            // Second sync fallback (even for a different mod) is rejected atomically.
             var exSync = Assert.Throws<SubcoreException>(() =>
                 ops.ReserveSyncDeploy(modB, modsDir, launch: true, profileName: TestProfile.DefaultName));
             Assert.That(exSync!.Message, Does.Contain(activeOp.Id));
 
-            // StartLaunch(restart: false) is rejected.
             var exLaunch = Assert.Throws<SubcoreException>(() =>
                 ops.StartLaunch(modB, TestProfile.DefaultName, noMap: true, strict: false, restart: false, showWindow: false, timeoutSeconds: 5));
             Assert.That(exLaunch!.Message, Does.Contain(activeOp.Id));
 
-            // StartLaunch(restart: true) refuses to cancel while in Deploying state.
             var exRestart = Assert.Throws<SubcoreException>(() =>
                 ops.StartLaunch(modB, TestProfile.DefaultName, noMap: true, strict: false, restart: true, showWindow: false, timeoutSeconds: 5));
             Assert.That(exRestart!.Message, Does.Contain("building/deploying"));
 
-            // StartDeploy(launch: true) is rejected.
             var exDeployLaunch = Assert.Throws<SubcoreException>(() =>
                 ops.StartDeploy(modB, TestProfile.DefaultName, launch: true, noBuild: true, noTest: true, takeover: false, gameRefs: false, noMap: true, strict: false, showWindow: false, timeoutSeconds: 5));
             Assert.That(exDeployLaunch!.Message, Does.Contain(activeOp.Id));
@@ -961,7 +934,6 @@ public class GatewayConcurrencyTests
             lease.Complete(ok: true);
         }
 
-        // After Dispose, no active launch operation remains and a new reservation succeeds.
         Assert.That(store.ActiveLaunchOperation(), Is.Null);
         using var nextLease = ops.ReserveSyncDeploy(modB, modsDir, launch: true, profileName: TestProfile.DefaultName);
         Assert.That(store.ActiveLaunchOperation(), Is.Not.Null);
@@ -1030,10 +1002,8 @@ public class GatewayConcurrencyTests
             ModRoot: wtARepo.ToUpperInvariant(),
             ModsDir: modsDir));
 
-        // Same ModRoot differing only in case must NOT falsely conflict on Windows.
         Assert.DoesNotThrow(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtARepo), modsDir));
 
-        // Same ModsDir differing only in case from a different ModRoot MUST conflict on Windows.
         store.Update(s =>
         {
             s.Operations.Clear();

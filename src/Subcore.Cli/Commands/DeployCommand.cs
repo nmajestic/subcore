@@ -13,7 +13,6 @@ using Subcore.Link;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>Mutable per-watch-session state for incremental XML and C# hot reload.</summary>
 public sealed class HotReloadWatchState
 {
     public IReadOnlySet<DefKey>? PreviousDefs { get; set; }
@@ -23,7 +22,6 @@ public sealed class HotReloadWatchState
     public bool HarmonyLoaded { get; set; }
 }
 
-/// <summary>Outcome of a single hot-reload batch in <c>subcore deploy --watch</c>.</summary>
 public sealed record HotReloadBatchResult(
     bool Ok,
     bool RestartRequired,
@@ -31,7 +29,6 @@ public sealed record HotReloadBatchResult(
     IReadOnlyList<string> Errors,
     IReadOnlyList<string> RestartReasons);
 
-/// <summary><c>subcore deploy</c>, for one mod or for every mod in the projects folder.</summary>
 public static class DeployCommand
 {
     private static readonly Option<bool> All =
@@ -114,7 +111,6 @@ public static class DeployCommand
         return command;
     }
 
-    /// <summary>Deploys one mod, and goes on with <paramref name="launch"/> when that worked and <c>--launch</c> was given.</summary>
     private static int DeployOne(
         ParseResult args, Reporter reporter, Func<ModTasks> prepare, bool rebuild, Func<Reporter, ModRepo, NextResult> launch)
     {
@@ -202,7 +198,6 @@ public static class DeployCommand
         }
     }
 
-    /// <summary>Closes the running test game, starts a new one, and shows what its log says once it has loaded.</summary>
     /// <param name="started">Gets the game when it is ready, before its log is read, because reading that can fail.</param>
     private static NextResult LaunchAndReadLog(
         ParseResult args, Reporter reporter, ModRepo mod, CancellationToken stop, Action<LaunchedGame>? started = null)
@@ -402,10 +397,6 @@ public static class DeployCommand
         }
     }
 
-    /// <summary>
-    /// Attempts to hot-reload changed XML, texture, and C# files over an active Subcore Link connection.
-    /// Returns <see langword="null"/> if none of <paramref name="changedPaths"/> are hot-reloadable.
-    /// </summary>
     public static async Task<HotReloadBatchResult?> TryHotReloadChangesAsync(
         ModRepo mod,
         string deployedModDir,
@@ -696,7 +687,6 @@ public static class DeployCommand
             ? Directory.EnumerateFiles(deployedModDir, fileName, SearchOption.AllDirectories).FirstOrDefault()
             : null;
 
-    /// <param name="rebuild">False when no C# code changed, so the build and the tests have nothing new to do.</param>
     private static IEnumerable<StepResult> Steps(ParseResult args, ModTasks tasks, string modsDir, bool rebuild = true) =>
         tasks.Deploy(
             modsDir,

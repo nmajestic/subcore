@@ -4,11 +4,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Auto-discovered Subcore Link command module providing bounded live C# object graph inspection
-/// (<c>state.inspect</c>), safe read-only expression evaluation (<c>state.eval</c>), and
-/// temporary auto-unpatching Harmony tracepoints (<c>state.trace</c>).
-/// </summary>
 internal sealed class InspectCommandModule : ILinkCommandModule
 {
     private static readonly LiveInspectRootResolver RimWorldRoots = new()

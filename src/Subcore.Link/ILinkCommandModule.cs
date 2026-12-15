@@ -5,7 +5,6 @@ using Verse;
 
 namespace Subcore.Link;
 
-/// <summary>Execution context passed to Subcore Link command handlers.</summary>
 public sealed class LinkCommandContext(
     JsonElement? parameters,
     CancellationToken cancellationToken,
@@ -70,19 +69,16 @@ public sealed class LinkCommandContext(
     }
 }
 
-/// <summary>Error thrown by command handlers to emit a structured JSON-RPC error response.</summary>
 public sealed class LinkCommandException(int code, string message) : Exception(message)
 {
     public int Code { get; } = code;
 }
 
-/// <summary>Cooperative multi-tick command that steps once per <c>Update()</c> until complete.</summary>
 public interface ILinkMultiTickOperation
 {
     bool Step(Stopwatch frameBudget, out object? result);
 }
 
-/// <summary>Auto-discovered module that registers Link RPC handlers into <see cref="LinkCommandRegistry"/>.</summary>
 public interface ILinkCommandModule
 {
     void Register(LinkCommandRegistry registry);
@@ -117,7 +113,6 @@ public sealed class LinkCommandRegistration
     }
 }
 
-/// <summary>Registry of JSON-RPC command handlers with assembly auto-discovery.</summary>
 public sealed class LinkCommandRegistry
 {
     private readonly Dictionary<string, LinkCommandRegistration> _commands = new(StringComparer.Ordinal);

@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>Cuts an entry down to what is needed to start fixing it: what happened, and where in the mod.</summary>
 internal static partial class LogShortener
 {
     /// <summary>Stands where text was cut. <see cref="LogItem.Message"/> puts the item's number in it.</summary>
@@ -15,7 +14,6 @@ internal static partial class LogShortener
     private const int MaxModFrames = 4;
     private const int MaxGameFrames = 3;
 
-    /// <summary>The message on one line: what was logged, and the innermost exception.</summary>
     public static string Message(LogEntry entry)
     {
         var lines = entry.Message.Split('\n').Select(line => Shorten(line.Trim())).Where(line => line is not ("" or "=== CRASH ===")).ToList();
@@ -30,10 +28,6 @@ internal static partial class LogShortener
             : $"{Cap(lines[0])} {(inner.Count > 1 ? "... " : "")}{Cap(inner[^1])}";
     }
 
-    /// <summary>
-    /// The code to look at, innermost first, or null when the stack does not help. These are the mod's
-    /// own frames and the one they called into. The game's frames in between are left out.
-    /// </summary>
     public static string? Stack(LogEntry entry)
     {
         var patches = entry.Frames.Where(IsPatch).Select(Patch).ToList();
@@ -46,7 +40,6 @@ internal static partial class LogShortener
             var frames = new List<string>();
             if (first > 0)
             {
-                // Where it went wrong, and what the mod called to get there.
                 if (first > 1 && thrown[0].Kind == LogFrameKind.Game)
                     frames.Add(Name(thrown[0]) + (first > 2 ? " < ..." : ""));
                 frames.Add(Name(thrown[first - 1]));
@@ -66,7 +59,6 @@ internal static partial class LogShortener
         }
         else if (!isXml && GameFrames(thrown) is { Count: > 0 } game)
         {
-            // Nothing names a mod, so the frames are the only lead.
             parts.Add($"at {string.Join(" < ", game)}");
         }
 
@@ -100,10 +92,8 @@ internal static partial class LogShortener
             || (Callers(entry).FirstOrDefault() is { Kind: LogFrameKind.Engine } caller
                 && !caller.Text.StartsWith("System.", StringComparison.Ordinal)));
 
-    /// <summary>Whether the entry is about an exception, and not just a text that someone logged.</summary>
     public static bool HasException(LogEntry entry) => entry.Frames.Any(frame => !IsPatch(frame) && !IsLogCall(frame));
 
-    /// <summary>The call stack of the log call, without the logging code itself.</summary>
     private static IEnumerable<LogFrame> Callers(LogEntry entry) =>
         entry.Frames.Where(IsLogCall).SkipWhile(frame => LogMethod().IsMatch(frame.Text));
 
@@ -122,7 +112,6 @@ internal static partial class LogShortener
             method[(method.LastIndexOf(' ') + 1)..].Replace(':', '.'), frame.Mod);
     }
 
-    /// <summary>The method, and the source line when the log has it.</summary>
     private static string Name(LogFrame frame)
     {
         var name = frame.Text.Split('(')[0];
@@ -131,7 +120,6 @@ internal static partial class LogShortener
         return SourceLine().Match(frame.Text) is { Success: true } source ? $"{name} ({source.Groups[1]}:{source.Groups[2]})" : name;
     }
 
-    /// <summary>The blocks of Harmony's own log start with who, what and where, each on its own line.</summary>
     private static string Refusal(List<string> lines)
     {
         var error = lines.FindLast(line => !HarmonyLabel().IsMatch(line)) ?? lines[0];

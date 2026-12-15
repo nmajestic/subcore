@@ -5,10 +5,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Provides Harmony 3.0 transpiler pattern verification, <c>CodeMatcher</c> snippet generation,
-/// and isolated child-process transpiler dry-running.
-/// </summary>
 public static class TranspilerMatchService
 {
     private static readonly HashSet<string> BranchOpCodes = new(StringComparer.OrdinalIgnoreCase)
@@ -29,10 +25,6 @@ public static class TranspilerMatchService
         "leave", "leave.s"
     };
 
-    /// <summary>
-    /// Searches a target method's full IL body for <see cref="TranspileMatchRequest.Pattern"/>,
-    /// requiring a unique match and generating a Harmony 3.0 <c>CodeMatcher</c> snippet when unique.
-    /// </summary>
     public static TranspileMatchResult MatchPattern(
         SourceIndexHandle handle,
         TranspileMatchRequest request,
@@ -156,9 +148,6 @@ public static class TranspilerMatchService
             Error: null);
     }
 
-    /// <summary>
-    /// Formats a <see cref="TranspileMatchResult"/> into a concise, agent-readable summary.
-    /// </summary>
     public static string FormatMatchResult(TranspileMatchResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -225,10 +214,6 @@ public static class TranspilerMatchService
         return sb.ToString().TrimEnd();
     }
 
-    /// <summary>
-    /// Resolves <paramref name="target"/> in the symbol index and dry-runs the compiled transpiler
-    /// inside an isolated child process (<see cref="TranspilerDryRunWorker.ExecuteInChildProcess"/>).
-    /// </summary>
     public static TranspilerDryRunResult DryRunTranspiler(
         SourceIndexHandle handle,
         string target,
@@ -290,9 +275,6 @@ public static class TranspilerMatchService
         return TranspilerDryRunWorker.ExecuteInChildProcess(request);
     }
 
-    /// <summary>
-    /// Formats a <see cref="TranspilerDryRunResult"/> into a concise pass/fail summary.
-    /// </summary>
     public static string FormatDryRunResult(TranspilerDryRunResult result)
     {
         ArgumentNullException.ThrowIfNull(result);

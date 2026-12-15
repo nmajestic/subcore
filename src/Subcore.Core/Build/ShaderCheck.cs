@@ -3,16 +3,10 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Build;
 
-/// <summary>
-/// Compiles a mod's GLSL shaders with <c>glslangValidator</c>. The game compiles them too, but
-/// only when it loads the mod.
-/// </summary>
 public static partial class ShaderCheck
 {
     private const string Validator = "glslangValidator";
 
-    /// <param name="findGameShaders">Finds Core's shader folder, which mod shaders can include files from. Null without a game install.</param>
-    /// <param name="required">Whether a missing validator is a failure.</param>
     public static StepResult Run(ModRepo mod, ToolRunner tools, Func<string?>? findGameShaders, bool required)
     {
         const string name = "shaders";

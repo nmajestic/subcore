@@ -13,10 +13,6 @@ using Subcore.Mcp;
 
 namespace Subcore.Tests;
 
-/// <summary>
-/// Cross-platform unit tests exercising Windows path, Steam, host-detection, socket, and updater logic
-/// via injectable <see cref="HostEnvironment"/> and archive parameters so everything runs on Linux and Windows CI.
-/// </summary>
 public class WindowsPlatformTests
 {
     private string _root = null!;
@@ -300,14 +296,12 @@ public class WindowsPlatformTests
     [Test]
     public void LinkSocketPaths_stays_under_108_bytes_for_short_and_long_windows_localappdata()
     {
-        // Standard short Windows LOCALAPPDATA path
         var shortWinHost = new HostEnvironment(@"C:\Users\Alice", name => name == "LOCALAPPDATA" ? @"C:\Users\Alice\AppData\Local" : null)
         {
             IsWindows = true,
         };
         var shortSocket = LinkSocketPaths.ComputeSocketPath(shortWinHost, "default", fallbackTempDir: @"C:\Temp");
 
-        // Excessively long Windows LOCALAPPDATA path (> 100 bytes) triggers short fallback
         var longLocalAppData = Path.Combine(_root, new string('a', 60), new string('b', 60), "Local");
         var longWinHost = WindowsHost(new Dictionary<string, string>
         {
@@ -380,7 +374,6 @@ public class WindowsPlatformTests
         string zipSha = ComputeSha256(zipPath);
         string combinedChecksums = $"{new string('a', 64)}  {ReleaseUpdater.LinuxTarballAssetName}\n{zipSha}  {ReleaseUpdater.WindowsZipAssetName}\n";
 
-        // Wrong checksum fails without overwriting existing .exe files
         var badResult = await ReleaseUpdater.ApplyFromArchiveAsync(
             zipPath,
             new string('0', 64),
@@ -390,7 +383,6 @@ public class WindowsPlatformTests
             "1.1.0",
             isWindows: true);
 
-        // Path traversal zip is rejected
         string traversalZip = Path.Combine(_root, "evil.zip");
         CreateTestZip(traversalZip,
         [
@@ -407,7 +399,6 @@ public class WindowsPlatformTests
             "1.1.0",
             isWindows: true);
 
-        // Valid Windows zip update performs rename-before-replace (.exe.old)
         string? refreshedBinary = null;
         var applyResult = await ReleaseUpdater.ApplyFromArchiveAsync(
             zipPath,
@@ -607,7 +598,6 @@ public class WindowsPlatformTests
         var defaultUserdata = Path.Combine(_home, ".t3", "userdata");
         Directory.CreateDirectory(defaultUserdata);
 
-        // Case-insensitive T3-synced Claude artifacts should not trigger standalone Claude Code detection on Windows.
         Directory.CreateDirectory(Path.Combine(_home, ".claude", "SKILLS", "Subcore-Rimworld"));
         TouchFile(Path.Combine(_home, ".claude", "AGENTS", "Subcore-Guide.MD"), "# guide");
 
@@ -771,25 +761,21 @@ public class WindowsPlatformTests
             Assert.That(secondInstall.Single(r => r.Id == "antigravity-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
             Assert.That(secondInstall.Single(r => r.Id == "codex-cli").Status, Is.EqualTo(InstallStatus.UpToDate));
 
-            // Claude .mcp.json is deconflicted because T3 Code manages MCP.
             Assert.That(File.Exists(Path.Combine(claudePluginDir, ".claude-plugin", "plugin.json")), Is.True);
             Assert.That(File.Exists(claudeMcpJson), Is.False);
 
-            // Cross-provider skills/rules sync for T3 Code.
             Assert.That(Directory.Exists(Path.Combine(_home, ".agents", "skills", "subcore")), Is.True);
             Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "skills")), Is.True);
             Assert.That(File.Exists(Path.Combine(_home, ".gemini", "AGENTS.md")), Is.True);
             Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "agents")), Is.True);
             Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
 
-            // DoctorChecker reports Ok for all 4 Windows hosts.
             Assert.That(report.Hosts.Single(h => h.Id == "t3-code").Status, Is.EqualTo(CheckStatus.Ok));
             Assert.That(report.Hosts.Single(h => h.Id == "claude-code").Status, Is.EqualTo(CheckStatus.Ok));
             Assert.That(report.Hosts.Single(h => h.Id == "antigravity-cli").Status, Is.EqualTo(CheckStatus.Ok));
             Assert.That(report.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.Ok));
         }
 
-        // Also verify Windows-style rooted C:\Program Files\Subcore\subcore-mcp.exe backslash escaping & idempotency.
         var winProgramMcp = new McpServerCommand(@"C:\Program Files\Subcore\subcore-mcp.exe", []);
         var winInstall1 = HostInstaller.InstallAll(host, new SubcoreConfig(), winProgramMcp, sys);
         var winInstall2 = HostInstaller.InstallAll(host, new SubcoreConfig(), winProgramMcp, sys);
@@ -850,7 +836,6 @@ public class WindowsPlatformTests
                 Is.EqualTo("c:"));
         }
 
-        // Native OS round-trip (runs on both Linux and Windows CI).
         var spacedDir = Path.Combine(_root, "My RimWorld Mod");
         Directory.CreateDirectory(spacedDir);
         var nativeUri = new Uri(spacedDir).AbsoluteUri;
@@ -890,7 +875,6 @@ public class WindowsPlatformTests
             Assert.That(ModPathResolver.TryConvertFileUriToPath("file://server/share/My%20Mod", out var uncPath), Is.True);
             Assert.That(uncPath, Is.EqualTo(@"\\server\share\My Mod"));
 
-            // Bare drive-relative URI must be rejected.
             Assert.That(ModPathResolver.TryConvertFileUriToPath("file:///c%3A", out _), Is.False);
         }
     }

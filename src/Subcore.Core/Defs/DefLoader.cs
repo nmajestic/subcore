@@ -13,10 +13,6 @@ public sealed record LoadedModDefs(
     IReadOnlyList<LanguageKeyRow> LanguageKeys,
     IReadOnlyList<string> Warnings);
 
-/// <summary>
-/// Parses RimWorld 1.7 Defs, Patches, and Language XML files, extracts XML cross-references,
-/// and reads <c>[DefOf]</c> field mappings from <c>symbols.db</c>.
-/// </summary>
 public static class DefLoader
 {
     private static readonly HashSet<string> SkippedRefElements = new(StringComparer.OrdinalIgnoreCase)

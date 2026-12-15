@@ -7,10 +7,7 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Auto-discovered Subcore Link command module for C# Edit-and-Continue hot reload.
-/// Uses reflection for Harmony and Waylith.Injection hooks so Subcore.Link ships with zero extra DLLs.
-/// </summary>
+// Uses reflection for Harmony and Waylith.Injection hooks so Subcore.Link ships with zero extra DLLs.
 internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
 {
     public void Register(LinkCommandRegistry registry)
@@ -98,7 +95,6 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
 
         var updatedMethodTokens = ReadIntArray(context.Params, "updated_method_tokens");
 
-        // Step 1: Locate loaded assembly and verify MVID.
         var assembly = FindLoadedAssembly(assemblyName);
         if (assembly is null || assembly.ManifestModule.ModuleVersionId != expectedMvid)
         {
@@ -116,7 +112,6 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
             };
         }
 
-        // Step 2: Apply delta on main thread via MetadataUpdater.ApplyUpdate.
         if (!MetadataUpdater.IsSupported)
         {
             sw.Stop();
@@ -153,10 +148,8 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
             };
         }
 
-        // Step 3: Clear Verse.GenTypes caches (including private typeCache).
         ClearGenTypesCaches();
 
-        // Step 4: Re-attach Harmony patches in the same frame.
         var (regeneratedPatches, restartRequired, restartReason) =
             RegenerateHarmonyPatches(assembly, updatedMethodTokens);
 

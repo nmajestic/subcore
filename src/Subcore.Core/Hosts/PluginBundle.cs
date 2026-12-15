@@ -7,7 +7,6 @@ namespace Subcore.Core.Hosts;
 
 public sealed record PluginLayout(IReadOnlyDictionary<string, string> Files, IReadOnlyList<string> EmptyDirs);
 
-/// <summary>Generates and verifies native plugin layouts and host MCP configurations.</summary>
 public static class PluginBundle
 {
     private static readonly JsonSerializerOptions WriteJson = new()

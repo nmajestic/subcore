@@ -2,9 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Subcore.Harmony3Facts;
 
-// Small, self-contained targets for the facts. They stand in for game methods.
-// Every target that a test patches is NoInlining, so the JIT cannot hide a patch,
-// except where a test is about inlining itself.
+// Targets are NoInlining so the JIT cannot inline away a patch (inlining is tested in Inlining.cs).
 
 public class Pawn
 {

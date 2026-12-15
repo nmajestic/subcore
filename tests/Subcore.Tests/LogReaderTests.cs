@@ -81,7 +81,6 @@ public class LogReaderTests
 
         Assert.That(log.Read(), Is.Empty, "the game has not made its log yet");
 
-        // In pieces that end in the middle of lines and entries.
         var entries = new List<LogEntry>();
         for (var at = 0; at < text.Length; at += 37)
         {

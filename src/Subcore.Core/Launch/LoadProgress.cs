@@ -3,19 +3,14 @@ using Subcore.Link;
 
 namespace Subcore.Core.Launch;
 
-/// <summary>What a game's log says about how far loading has come.</summary>
-/// <param name="readyMarker">The message that means loading is done.</param>
-/// <param name="mods">The mods that have to be active.</param>
 internal sealed class LoadProgress(string readyMarker, IReadOnlyList<string> mods)
 {
-    /// <summary>What went wrong, if something did. Then the game cannot get to a usable map, but it often stays open.</summary>
     public string? Problem { get; private set; }
 
     public DateTimeOffset? ReadyAt { get; private set; }
 
     public IReadOnlyList<string> ActiveMods { get; private set; } = [];
 
-    /// <summary>Takes the next entry of the log. Only the first problem counts.</summary>
     public void Add(LogEntry entry)
     {
         if (Problem is not null)

@@ -7,7 +7,6 @@ namespace Subcore.Core.Hosts;
 
 public sealed record McpProbeResult(bool Ok, int ToolCount, string Detail);
 
-/// <summary>Spawns a registered MCP server over stdio and verifies JSON-RPC initialization and tool listing.</summary>
 public static class McpStartupProbe
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);

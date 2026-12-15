@@ -8,7 +8,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>Auto-discovered Link RPC module providing <c>reload.xml</c> for XML and texture hot reload.</summary>
 internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 {
     private readonly record struct DefKey(string DefType, string DefName);
@@ -64,10 +63,8 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
                 var targetMod = ResolveTargetMod(_modPackageId);
 
-                // Step 1: Pre-parse check BEFORE calling PlayDataLoader.HotReloadDefs().
                 ValidateXmlFilesBeforeReload(targetMod, _changedXmlFiles);
 
-                // Step 2: Detect removed and new defs against live loaded defs.
                 if (targetMod is not null)
                 {
                     var liveDefs = CollectLiveModDefs(targetMod);
@@ -115,7 +112,6 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                             return true;
                         }
 
-                        // Step 3: Reflection-only Harmony postfix for registering new defs during HotReloadDefs().
                         EnsureHarmonyNewDefPostfix();
                         s_newDefsRegisteredCount = 0;
                         s_hotReloadNewDefsActive = true;
@@ -132,10 +128,8 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                     s_newDefsRegisteredCount = 0;
                 }
 
-                // Step 4: Replace changed textures in ModContentPack.GetContentHolder<Texture2D>().contentList.
                 _texturesReplaced = ReplaceChangedTextures(targetMod, _changedTextures);
 
-                // Step 5: Trigger RimWorld's own def hot reload and wait across Update() frames.
                 _hotReloadFinished = false;
                 PlayDataLoader.HotReloadDefs();
                 LongEventHandler.ExecuteWhenFinished(() => _hotReloadFinished = true);

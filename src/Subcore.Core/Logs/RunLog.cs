@@ -9,18 +9,14 @@ namespace Subcore.Core.Logs;
 
 public enum RunState
 {
-    /// <summary>The game has not written a log yet.</summary>
     Starting,
     Running,
     ClosedCleanly,
     Crashed,
-
-    /// <summary>The log just stops, and there is no crash report.</summary>
     Killed,
 }
 
-/// <summary>The problems of the last test game in a profile, from its log, its crash reports and Harmony's log.</summary>
-/// <remarks>Not safe for use from several threads at once.</remarks>
+// Not safe for use from several threads at once.
 public sealed class RunLog
 {
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(500);
@@ -45,13 +41,9 @@ public sealed class RunLog
         _reader = new LogReader(profile.PlayerLog, _mods);
     }
 
-    /// <summary>Opens the last run in a profile.</summary>
-    /// <exception cref="SubcoreException">There was no run in it yet.</exception>
     public static RunLog Open(TestProfile profile) =>
         Newest([profile]) ?? throw new SubcoreException($"The profile {Path.GetFileName(profile.Root)} has no test run yet. Start one with: subcore launch");
 
-    /// <summary>Opens the newest run of all profiles, or of the profile with this name, headless or not.</summary>
-    /// <exception cref="SubcoreException">There was no run yet.</exception>
     public static RunLog OpenNewest(HostEnvironment host, string? profile = null) =>
         Newest(profile is null ? TestProfile.All(host) : [TestProfile.Open(host, profile), TestProfile.Open(host, profile, headless: true)])
         ?? throw new SubcoreException($"There is no test run{(profile is null ? "" : $" in the profile {profile}")} yet. Start one with: subcore launch");
@@ -61,19 +53,12 @@ public sealed class RunLog
         .Select(profile => TestRun.Load(profile) is { } run ? new RunLog(profile, run) : null)
         .FirstOrDefault(log => log is not null);
 
-    /// <summary>Finds an active mod by package id or name, in any case.</summary>
-    /// <returns>Its package id.</returns>
-    /// <exception cref="SubcoreException">No active mod has that name.</exception>
     public string FindMod(string name) =>
         (_run.Mods.FirstOrDefault(mod => Same(ModIndex.WithoutSuffix(mod.PackageId), ModIndex.WithoutSuffix(name)))
             ?? _run.Mods.FirstOrDefault(mod => Same(mod.Name, name)))?.PackageId
         ?? throw new SubcoreException(
             $"No mod called '{name}' was active in this run. Active: {string.Join(", ", _run.Mods.Select(mod => mod.PackageId))}");
 
-    /// <summary>
-    /// Like <see cref="Read"/>, but first lets the game run for a while, or until it ends. Use this right
-    /// after the game got ready, when most errors of a mod's running code are still to come.
-    /// </summary>
     public LogSummary ReadAfter(TimeSpan wait, CancellationToken stop)
     {
         var time = Stopwatch.StartNew();
@@ -87,7 +72,6 @@ public sealed class RunLog
         return Read();
     }
 
-    /// <summary>The run so far, or all of it when the game has ended.</summary>
     public LogSummary Read()
     {
         // Asked first, so what the game writes just before it ends is not missed.
@@ -100,11 +84,6 @@ public sealed class RunLog
         return Summary(inUse);
     }
 
-    /// <summary>
-    /// The run so far, or only entries added after <paramref name="since"/> when it matches the current run.
-    /// If the game restarted (new run header or smaller file), transparently falls back to a full summary with
-    /// <see cref="LogSummary.CursorReset"/> set to <see langword="true"/>.
-    /// </summary>
     public LogSummary Read(string? since)
     {
         if (string.IsNullOrWhiteSpace(since))
@@ -211,10 +190,6 @@ public sealed class RunLog
             CursorReset: false);
     }
 
-    /// <summary>
-    /// The items of the run as they appear, starting with those that are already there. Ends when the
-    /// game does, or when stopped. Call <see cref="Read"/> after it.
-    /// </summary>
     public IEnumerable<LogItem> Follow(CancellationToken stop)
     {
         var size = -1L;
@@ -231,7 +206,6 @@ public sealed class RunLog
             stop.WaitHandle.WaitOne(Poll);
         }
 
-        // These get their numbers last, as they do when a finished run is read.
         foreach (var item in AddReports())
             yield return item;
     }
@@ -269,7 +243,6 @@ public sealed class RunLog
         var refusals = HarmonyLog.Read(Path.Combine(Path.GetDirectoryName(_profile.PlayerLog)!, HarmonyLog.FileName), _started, _mods)
             // The game's log has those that the mod did not catch, or logged itself.
             .Where(entry => !_items.Problems.Any(item => SameError(item.Entry, entry)));
-        // This can run more than once, so a crash report counts only the first time.
         var crashes = CrashReports.Read(Path.Combine(_profile.DataFolder, "Crashes"), _started, _mods)
             .Where(entry => _crashes.Add(entry.Source));
         foreach (var entry in refusals.Concat(crashes))

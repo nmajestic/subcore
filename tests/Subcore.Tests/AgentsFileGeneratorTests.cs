@@ -67,7 +67,6 @@ public class AgentsFileGeneratorTests
             Assert.That(content, Does.Contain("Live Verify / Hot Reload"));
             Assert.That(content, Does.Contain("Specialist Subagents"));
             Assert.That(content, Does.Contain("Scenarios/"));
-            // XML-only omits C#, Harmony, and build rules
             Assert.That(content, Does.Not.Contain("subcore_src"));
             Assert.That(content, Does.Not.Contain("subcore src"));
             Assert.That(content, Does.Not.Contain("subcore_harmony"));
@@ -104,7 +103,6 @@ public class AgentsFileGeneratorTests
                 Assert.That(content, Does.Contain("subcore_src"));
             if (mode is AgentsToolMode.Cli or AgentsToolMode.Both)
                 Assert.That(content, Does.Contain("subcore src"));
-            // Non-Harmony C# mod omits Harmony rules
             Assert.That(content, Does.Not.Contain("subcore_harmony"));
             Assert.That(content, Does.Not.Contain("subcore harmony"));
             Assert.That(content, Does.Not.Contain("0Harmony"));
@@ -184,7 +182,6 @@ public class AgentsFileGeneratorTests
         CreateModIn(projectsDir, "AlphaXml", "author.alpha", "Alpha XML", ModTemplateKind.Xml);
         CreateModIn(projectsDir, "BetaCode", "author.beta", "Beta Code", ModTemplateKind.CSharp);
         CreateModIn(projectsDir, "GammaHarmony", "author.gamma", "Gamma Harmony", ModTemplateKind.Harmony);
-        // Add extra mods to verify large workspaces stay under 3,200 B.
         for (var i = 0; i < 12; i++)
             CreateModIn(projectsDir, $"ZetaExtra{i:D2}", $"author.zeta{i:D2}", $"Zeta Extra {i:D2}", ModTemplateKind.Xml);
 
@@ -214,7 +211,6 @@ public class AgentsFileGeneratorTests
         var modDir = CreateMod("MergeMod", "author.mergemod", "Merge Mod", ModTemplateKind.Xml);
         var agentsPath = Path.Combine(modDir, "AGENTS.md");
 
-        // Pre-existing user notes without markers.
         const string userNotes = "## My Custom Mod Notes\n\n- Always keep steel recipes balanced.\n";
         File.WriteAllText(agentsPath, userNotes);
 
@@ -228,11 +224,9 @@ public class AgentsFileGeneratorTests
             Assert.That(afterInit, Does.Contain("Always keep steel recipes balanced."));
         }
 
-        // Add custom notes both ABOVE and BELOW managed markers, then upgrade mod to C# and sync.
         const string topBanner = "<!-- custom top note -->\n# Team Policy\n\nKeep PRs small.\n\n";
         File.WriteAllText(agentsPath, topBanner + afterInit);
 
-        // Add a C# project so the managed block changes.
         var csprojDir = Path.Combine(modDir, "Source", "MergeMod");
         Directory.CreateDirectory(csprojDir);
         File.WriteAllText(Path.Combine(csprojDir, "MergeMod.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><AssemblyName>MergeMod</AssemblyName></PropertyGroup></Project>");
@@ -266,7 +260,6 @@ public class AgentsFileGeneratorTests
             Assert.That(checkClean.Reasons, Is.Empty);
         }
 
-        // Overwrite replaces everything cleanly.
         var overwriteResult = AgentsFileGenerator.Init(new AgentsRequest(modDir, Overwrite: true));
         Assert.That(overwriteResult.Ok, Is.True);
         var afterOverwrite = File.ReadAllText(agentsPath);
@@ -297,7 +290,6 @@ public class AgentsFileGeneratorTests
             Assert.That(cursorContent, Does.Contain("alwaysApply: true"));
         }
 
-        // Overwrite explicitly replaces custom CLAUDE.md.
         var overwrite = AgentsFileGenerator.Init(new AgentsRequest(modDir, Shims: shims, Overwrite: true));
         using (Assert.EnterMultipleScope())
         {
@@ -306,7 +298,6 @@ public class AgentsFileGeneratorTests
             Assert.That(overwrite.Shims.Single(s => s.Shim == AgentsHostShim.Claude).Status, Is.EqualTo(AgentsShimStatus.Updated));
         }
 
-        // Deleting GEMINI.md causes check to report drifted.
         File.Delete(Path.Combine(modDir, "GEMINI.md"));
         var check = AgentsFileGenerator.Check(new AgentsRequest(modDir, Shims: shims));
         using (Assert.EnterMultipleScope())
@@ -339,7 +330,6 @@ public class AgentsFileGeneratorTests
         var modA = CreateModIn(projectsDir, "CliModA", "author.clia", "CLI Mod A", ModTemplateKind.Xml);
         var modB = CreateModIn(projectsDir, "CliModB", "author.clib", "CLI Mod B", ModTemplateKind.Harmony);
 
-        // check before init exits non-zero with status=missing.
         var preCheck = InvokeCli("agents", "check", modA, "--json");
         Assert.That(preCheck.ExitCode, Is.Not.EqualTo(0));
         var preJson = JsonDocument.Parse(preCheck.StdOut).RootElement;
@@ -349,7 +339,6 @@ public class AgentsFileGeneratorTests
             Assert.That(preJson.GetProperty("status").GetString(), Is.EqualTo("missing"));
         }
 
-        // init creates AGENTS.md + claude & gemini shims.
         var initRes = InvokeCli("agents", "init", modA, "--mode", "both", "--shims", "claude,gemini", "--json");
         Assert.That(initRes.ExitCode, Is.EqualTo(0), initRes.StdOut + initRes.StdErr);
         var initJson = JsonDocument.Parse(initRes.StdOut).RootElement;
@@ -363,13 +352,11 @@ public class AgentsFileGeneratorTests
             Assert.That(File.Exists(Path.Combine(modA, "GEMINI.md")), Is.True);
         }
 
-        // check now passes.
         var okCheck = InvokeCli("agents", "check", modA, "--mode", "both", "--shims", "claude,gemini", "--json");
         Assert.That(okCheck.ExitCode, Is.EqualTo(0), okCheck.StdOut + okCheck.StdErr);
         var okJson = JsonDocument.Parse(okCheck.StdOut).RootElement;
         Assert.That(okJson.GetProperty("status").GetString(), Is.EqualTo("up_to_date"));
 
-        // Corrupt managed block -> check exits non-zero with status=drifted.
         var agentsPath = Path.Combine(modA, "AGENTS.md");
         File.WriteAllText(agentsPath, File.ReadAllText(agentsPath).Replace("CLI Mod A", "Stale Name") + "\n## User Section\nKeep this.\n");
         var driftCheck = InvokeCli("agents", "check", modA, "--mode", "both", "--shims", "claude,gemini", "--json");
@@ -377,13 +364,11 @@ public class AgentsFileGeneratorTests
         var driftJson = JsonDocument.Parse(driftCheck.StdOut).RootElement;
         Assert.That(driftJson.GetProperty("status").GetString(), Is.EqualTo("drifted"));
 
-        // sync repairs drift and preserves user section.
         var syncRes = InvokeCli("agents", "sync", modA, "--mode", "both", "--shims", "claude,gemini", "--json");
         Assert.That(syncRes.ExitCode, Is.EqualTo(0), syncRes.StdOut + syncRes.StdErr);
         Assert.That(File.ReadAllText(agentsPath), Does.Contain("CLI Mod A"));
         Assert.That(File.ReadAllText(agentsPath), Does.Contain("Keep this."));
 
-        // --all --workspace syncs every mod and workspace root.
         var syncAll = InvokeCli("agents", "sync", "--all", "--workspace", "--projects-dir", projectsDir, "--json");
         Assert.That(syncAll.ExitCode, Is.EqualTo(0), syncAll.StdOut + syncAll.StdErr);
         var syncAllJson = JsonDocument.Parse(syncAll.StdOut).RootElement;
@@ -410,7 +395,6 @@ public class AgentsFileGeneratorTests
 
         await using var client = await ConnectMcpAsync(game, modsDir, projectsDir);
 
-        // Initial check -> missing.
         var initialCheck = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
         {
             ["action"] = "agents_check",
@@ -422,7 +406,6 @@ public class AgentsFileGeneratorTests
             Assert.That(initialCheck.GetProperty("status").GetString(), Is.EqualTo("missing"));
         }
 
-        // Sync single mod via subcore_project(action="agents_sync").
         var synced = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
         {
             ["action"] = "agents_sync",
@@ -442,7 +425,6 @@ public class AgentsFileGeneratorTests
             Assert.That(File.Exists(Path.Combine(modDir, ".cursor", "rules", "subcore.mdc")), Is.True);
         }
 
-        // Check via dry_run=true -> up_to_date.
         var cleanCheck = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
         {
             ["action"] = "agents_sync",
@@ -456,7 +438,6 @@ public class AgentsFileGeneratorTests
             Assert.That(cleanCheck.GetProperty("status").GetString(), Is.EqualTo("up_to_date"));
         }
 
-        // Sync workspace + all mods via MCP.
         var wsSync = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
         {
             ["action"] = "agents_sync",

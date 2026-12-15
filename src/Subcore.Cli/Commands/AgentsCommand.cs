@@ -3,7 +3,6 @@ using Subcore.Core.Scaffold;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for generating, syncing, and verifying repo-aware AGENTS.md files and host shims.</summary>
 public static class AgentsCommand
 {
     public static Command Create()

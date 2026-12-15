@@ -79,8 +79,6 @@ public class UiTreeAndHeadlessCaptureTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(report.Ok, Is.True);
-            // Dialog_ModSettings overlaps Dialog_Inspector (same Dialog layer) AND leftPanel overlaps rightPanel.
-            // MainTabWindow_Inspect (GameUI) overlapping Dialog_ModSettings (Dialog) must NOT warn.
             Assert.That(overlaps, Has.Count.EqualTo(2));
             Assert.That(overlaps.Any(w => w.Target == "[1] Dialog_ModSettings" && w.RelatedTarget == "[2] Dialog_Inspector"), Is.True);
             Assert.That(overlaps.Any(w => w.Target == "[1] Dialog_ModSettings.leftPanel" && w.RelatedTarget == "[1] Dialog_ModSettings.rightPanel"), Is.True);
@@ -221,7 +219,6 @@ public class UiTreeAndHeadlessCaptureTests
             Assert.That(roundTripped, Is.Not.Null);
         }
 
-        // Non-finite viewport/scale inputs must also serialize cleanly without throwing.
         var nonFiniteViewportReport = UiLayoutAnalyzer.Analyze(new UiLayoutSnapshot(
             ScreenWidth: double.NaN,
             ScreenHeight: double.PositiveInfinity,
@@ -268,19 +265,16 @@ public class UiTreeAndHeadlessCaptureTests
             Assert.That(report.LeftOut, Is.EqualTo(5));
             Assert.That(report.Windows, Has.Count.EqualTo(20));
 
-            // 20 returned windows * 4 widgets = 80 total widgets -> capped at 60 with 20 left out.
             Assert.That(report.TotalWidgets, Is.EqualTo(80));
             Assert.That(report.ReturnedWidgets, Is.EqualTo(UiLayoutAnalyzer.DefaultMaxWidgets));
             Assert.That(report.WidgetsLeftOut, Is.EqualTo(20));
             Assert.That(report.Windows.Sum(w => w.Widgets?.Count ?? 0), Is.EqualTo(60));
 
-            // Window_00..Window_09 -> 10 matches, capped at 5 -> 5 left out.
             Assert.That(filtered.TotalWindows, Is.EqualTo(10));
             Assert.That(filtered.ReturnedWindows, Is.EqualTo(5));
             Assert.That(filtered.LeftOut, Is.EqualTo(5));
         }
 
-        // Typical 2-window report stays compact (~200-400 tokens).
         var typical = UiLayoutAnalyzer.Analyze(new UiLayoutSnapshot(
             1280,
             720,
@@ -299,7 +293,6 @@ public class UiTreeAndHeadlessCaptureTests
         const string exe = "/games/RimWorld/RimWorld";
         var warnings = new List<string>();
 
-        // 1. Default hidden mode: exact backwards-compatible -NoWindow, never wraps with Xvfb.
         var hidden = GameLauncher.ResolveLaunchCommand(
             exe,
             new LaunchOptions(),
@@ -307,7 +300,6 @@ public class UiTreeAndHeadlessCaptureTests
             isLinux: true,
             warn: warnings.Add);
 
-        // 2. Visible mode (legacy ShowWindow=true): no -NoWindow, no Xvfb.
         var visible = GameLauncher.ResolveLaunchCommand(
             exe,
             new LaunchOptions { ShowWindow = true, Map = false },
@@ -315,7 +307,6 @@ public class UiTreeAndHeadlessCaptureTests
             isLinux: true,
             warn: warnings.Add);
 
-        // 3. Explicit --window virtual when xvfb-run and Xvfb exist on PATH.
         var virtualWithXvfb = GameLauncher.ResolveLaunchCommand(
             exe,
             new LaunchOptions { Window = WindowMode.Virtual, VirtualScreenSpec = "1600x900x24" },
@@ -323,7 +314,6 @@ public class UiTreeAndHeadlessCaptureTests
             isLinux: true,
             warn: warnings.Add);
 
-        // 4. Explicit --window virtual when Xvfb is NOT installed -> falls back to -NoWindow with warning.
         var virtualFallbackWarnings = new List<string>();
         var virtualNoXvfb = GameLauncher.ResolveLaunchCommand(
             exe,
@@ -332,7 +322,6 @@ public class UiTreeAndHeadlessCaptureTests
             isLinux: true,
             warn: virtualFallbackWarnings.Add);
 
-        // 5. HeadlessCapture=true on Linux with Hidden window auto-wraps when Xvfb exists, falls back when absent.
         var autoVirtual = GameLauncher.ResolveLaunchCommand(
             exe,
             new LaunchOptions { HeadlessCapture = true },
@@ -405,7 +394,6 @@ public class UiTreeAndHeadlessCaptureTests
         var xvfbChildPidFile = Path.Combine(_temp, "fake-xvfb.pid");
         var argsFile = Path.Combine(_temp, "captured-args.txt");
 
-        // Fake xvfb-run spawns a background child (simulating Xvfb) in the same process group and runs the target binary.
         File.WriteAllText(xvfbRunScript, $$"""
             #!/bin/sh
             sleep 60 &

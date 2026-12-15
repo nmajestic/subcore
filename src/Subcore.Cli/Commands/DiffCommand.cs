@@ -8,7 +8,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI commands for comparing indexed RimWorld builds and analyzing mod impact.</summary>
 public static class DiffCommand
 {
     public static Command Create()

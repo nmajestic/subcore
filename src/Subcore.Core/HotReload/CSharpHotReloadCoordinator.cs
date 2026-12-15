@@ -17,15 +17,8 @@ using Subcore.Link;
 
 namespace Subcore.Core.HotReload;
 
-/// <summary>Discovered C# mod project metadata for hot reload.</summary>
 public sealed record ModProjectInfo(string ProjectPath, string AssemblyName, string ProjectDir);
 
-/// <summary>
-/// Manages per-session (keyed by profile + running game PID/socket + project path) chained
-/// <see cref="CSharpHotReloadSession"/> instances and persisted baseline DLL/PDB metadata under the
-/// profile's cache directory (outside the mod folder) so consecutive CLI and MCP calls can emit
-/// chained Roslyn <c>EmitDifference</c> deltas and verify MVIDs against <c>reload.capabilities</c>.
-/// </summary>
 public sealed class CSharpHotReloadCoordinator : IDisposable
 {
     private static readonly HashSet<string> SkippedFolders = new(StringComparer.OrdinalIgnoreCase)
@@ -133,7 +126,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
     private readonly Func<string, CSharpCompilerInputs> _compilerInputsResolver;
     private bool _disposed;
 
-    /// <summary>Shared process-wide coordinator used by CLI commands and long-lived MCP servers.</summary>
     public static CSharpHotReloadCoordinator Shared { get; } = new();
 
     public CSharpHotReloadCoordinator(Func<string, CSharpCompilerInputs>? compilerInputsResolver = null)
@@ -142,7 +134,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             ?? (projectPath => CSharpHotReloadSession.ExtractCompilerInputs(projectPath, "Release"));
     }
 
-    /// <summary>Returns the hot-reload cache directory inside a profile's cache folder (never inside the mod folder).</summary>
     public static string GetProfileHotReloadDir(HostEnvironment host, string? profileName)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -153,7 +144,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return Path.Combine(profile.Root, "hotreload");
     }
 
-    /// <summary>Returns the deploy-time baseline directory for a project under the user cache folder.</summary>
     public static string GetDeployBaselineDir(HostEnvironment host, string projectPath)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -161,14 +151,12 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return Path.Combine(host.CacheHome, "subcore", "hotreload", "baselines", ComputeShortHash(Path.GetFullPath(projectPath)));
     }
 
-    /// <summary>Returns the per-session directory under the profile's cache folder.</summary>
     public static string GetSessionDir(HostEnvironment host, string profileName, int gamePid, string? socketPath, string projectPath)
     {
         var keyMaterial = $"{profileName}|{gamePid}|{NormalizeSocket(socketPath)}|{Path.GetFullPath(projectPath)}";
         return Path.Combine(GetProfileHotReloadDir(host, profileName), "sessions", ComputeShortHash(keyMaterial));
     }
 
-    /// <summary>Resolves a mod repository from an explicit path/packageId, the active game's <c>ModRoot</c>, or CWD.</summary>
     public static ModRepo ResolveMod(HostEnvironment host, string? mod, string? profile = null, PathResolver? paths = null)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -220,7 +208,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return ModRepo.Find(Environment.CurrentDirectory);
     }
 
-    /// <summary>Discovers non-test C# mod projects in <paramref name="mod"/>.</summary>
     public static IReadOnlyList<ModProjectInfo> ResolveModProjects(ModRepo mod)
     {
         ArgumentNullException.ThrowIfNull(mod);
@@ -231,7 +218,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return projects;
     }
 
-    /// <summary>Reads the MVID from a compiled PE assembly file.</summary>
     public static Guid ReadAssemblyMvid(string dllPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dllPath);
@@ -241,10 +227,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return reader.GetGuid(reader.GetModuleDefinition().Mvid);
     }
 
-    /// <summary>
-    /// Captures and persists a baseline DLL/PDB and source snapshot into the profile session cache dir
-    /// (and primes the in-memory session when <paramref name="compilerInputs"/> are provided).
-    /// </summary>
     public CSharpBaselineInfo CaptureSessionBaseline(
         HostEnvironment host,
         ModRepo mod,
@@ -312,10 +294,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             Path.Combine(sessionDir, "baseline"));
     }
 
-    /// <summary>
-    /// Captures and persists a deploy-time baseline for every non-test C# project in <paramref name="mod"/>
-    /// that has a built DLL and portable PDB.
-    /// </summary>
     public IReadOnlyList<CSharpBaselineInfo> CaptureDeployBaselines(
         HostEnvironment host,
         ModRepo mod,
@@ -357,7 +335,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return captured;
     }
 
-    /// <summary>Best-effort deploy baseline capture that never throws.</summary>
     public static void TryCaptureDeployBaselines(HostEnvironment host, ModRepo mod, string? deployedModDir = null)
     {
         try
@@ -366,11 +343,9 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         }
         catch
         {
-            // Non-fatal: reload-csharp will report restart_required if baseline artifacts are missing.
         }
     }
 
-    /// <summary>Best-effort session baseline capture when a game launches.</summary>
     public static void TryCaptureSessionBaselines(
         HostEnvironment host,
         ModRepo mod,
@@ -392,11 +367,9 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         }
         catch
         {
-            // Non-fatal: reload-csharp will report restart_required if baseline artifacts are missing.
         }
     }
 
-    /// <summary>Returns the last applied source text map for <paramref name="projectPath"/> if a baseline exists.</summary>
     internal IReadOnlyDictionary<string, string>? TryGetLastAppliedSourceHashes(
         HostEnvironment host,
         string profileName,
@@ -417,7 +390,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return dict;
     }
 
-    /// <summary>Connects to Subcore Link and applies a Roslyn Edit-and-Continue C# hot reload for <paramref name="mod"/>.</summary>
     public async Task<CSharpHotReloadResult> ReloadCSharpAsync(
         HostEnvironment host,
         ModRepo mod,
@@ -451,10 +423,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         return await ReloadCSharpAsync(host, mod, client, profile, resolvedSocket, timeout, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Verifies MVIDs against <c>reload.capabilities</c>, emits chained Roslyn EnC deltas for changed C# projects,
-    /// sends <c>reload.csharp</c> RPCs, and returns a compact <see cref="CSharpHotReloadResult"/>.
-    /// </summary>
     public async Task<CSharpHotReloadResult> ReloadCSharpAsync(
         HostEnvironment host,
         ModRepo mod,
@@ -671,7 +639,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                     Summary: reason);
             }
 
-            // Collect current source files on disk and check against the latest applied generation.
             var latestGen = meta.Generations[^1];
             var currentDiskSources = CollectCurrentProjectSources(project, latestGen);
             if (!HasSourceChanges(latestGen, currentDiskSources))
@@ -688,7 +655,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                     Summary: $"No C# changes in '{project.AssemblyName}'.");
             }
 
-            // Ensure compiler inputs are resolved and cached in session.json.
             if (meta.CompilerInputs is null)
             {
                 try
@@ -713,7 +679,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                 }
             }
 
-            // Hydrate or synchronize the in-memory Roslyn session to latestGen.Generation.
             var roslynSession = EnsureHydratedSession(managed, sessionDir, meta, ct);
 
             // Build updatedSourceContents map (including empty string for deleted baseline files so Roslyn flags rude edits).
@@ -819,7 +784,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                     Summary: rpcResult.Summary);
             }
 
-            // Persist the new generation so subsequent CLI/MCP invocations chain cleanly.
             var nextGenNumber = latestGen.Generation + 1;
             var newGen = WriteGenerationSnapshot(sessionDir, nextGenNumber, currentDiskSources);
             meta.Generations.Add(newGen);
@@ -860,7 +824,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         if (existing is not null && File.Exists(existing.BaselineDllPath) && File.Exists(existing.BaselinePdbPath))
             return existing;
 
-        // Promote a deploy-time baseline if present.
         var deployBaselineDir = GetDeployBaselineDir(host, project.ProjectPath);
         var deployMeta = TryLoadMetadata(deployBaselineDir);
         if (deployMeta is not null && File.Exists(deployMeta.BaselineDllPath) && File.Exists(deployMeta.BaselinePdbPath))
@@ -874,7 +837,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             return PromoteBaselineToSession(deployBaselineDir, deployMeta, sessionDir, profileName, gamePid, socketPath);
         }
 
-        // No baseline exists yet; check built artifacts on disk to report MVID mismatch if applicable.
         var (dllPath, _) = FindBuiltArtifacts(mod, project, deployedModDir: null);
         if (dllPath is not null)
         {
@@ -889,7 +851,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             }
             catch
             {
-                // Ignore PE read failures and fall through to missing-baseline message.
             }
         }
 
@@ -937,12 +898,10 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                 return managed.RoslynSession;
         }
 
-        // Full reconstruction from gen-0000 baseline + deterministic replay of gen-0001..N.
         managed.Invalidate();
         var roslyn = new CSharpHotReloadSession();
         var gen0Contents = ReadGenerationSourceContents(sessionDir, meta.Generations[0]);
 
-        // Include any generated obj/*.cs files (e.g. GlobalUsings.g.cs) if present on disk and not already in gen0.
         foreach (var generatedPath in meta.CompilerInputs!.GeneratedSourceFiles)
         {
             var fullGen = Path.GetFullPath(generatedPath);
@@ -1156,7 +1115,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        // Read any files tracked in latestGen that still exist on disk.
         foreach (var entry in latestGen.Sources)
         {
             var full = Path.GetFullPath(entry.OriginalPath);
@@ -1164,7 +1122,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                 result[full] = File.ReadAllText(full, Encoding.UTF8);
         }
 
-        // Also include any newly created .cs files under the project directory.
         foreach (var csFile in EnumerateProjectSourceFiles(project.ProjectDir))
         {
             if (!result.ContainsKey(csFile))
@@ -1317,7 +1274,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         }
         catch
         {
-            // Fall back to project file name.
         }
 
         return Path.GetFileNameWithoutExtension(csprojPath);
@@ -1328,7 +1284,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         var dllName = $"{project.AssemblyName}.dll";
         var pdbName = $"{project.AssemblyName}.pdb";
 
-        // 1. Prefer sibling DLL + PDB in known Assemblies folders inside the mod repo.
         string[] candidateDirs =
         [
             Path.Combine(mod.Root, "1.7", "Assemblies"),
@@ -1344,7 +1299,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                 return (dll, pdb);
         }
 
-        // 2. Search anywhere under mod.Root (e.g. bin/Release, custom load folder) for a sibling pair.
         if (Directory.Exists(mod.Root))
         {
             foreach (var dll in Directory.EnumerateFiles(mod.Root, dllName, SearchOption.AllDirectories))
@@ -1359,7 +1313,6 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             }
         }
 
-        // 3. Fallback: DLL in deployedModDir paired with any matching PDB under mod.Root or deployedModDir.
         if (!string.IsNullOrWhiteSpace(deployedModDir) && Directory.Exists(deployedModDir))
         {
             var deployedDll = Directory.EnumerateFiles(deployedModDir, dllName, SearchOption.AllDirectories).FirstOrDefault();

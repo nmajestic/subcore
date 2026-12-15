@@ -127,12 +127,10 @@ public class ModAdoptTests
         Assert.That(RunGit(_root, "branch", "--show-current"), Is.EqualTo("subcore/adopt"));
         Assert.That(RunGit(_root, "rev-parse", "main"), Is.EqualTo(mainHeadBefore));
 
-        // Legacy items removed
         Assert.That(File.Exists(Path.Combine(_root, "build.cs")), Is.False);
         Assert.That(Directory.Exists(Path.Combine(_root, ".claude")), Is.False);
         Assert.That(File.Exists(Path.Combine(_root, "docs", "legacy.md")), Is.False);
 
-        // Core, unknown, and --keep items preserved
         Assert.That(Directory.Exists(Path.Combine(_root, "Source")), Is.True);
         Assert.That(Directory.Exists(Path.Combine(_root, "About")), Is.True);
         Assert.That(Directory.Exists(Path.Combine(_root, "Defs")), Is.True);
@@ -140,17 +138,14 @@ public class ModAdoptTests
         Assert.That(File.Exists(Path.Combine(_root, "MyCustomFolder", "art.png")), Is.True);
         Assert.That(File.Exists(Path.Combine(_root, "deploy.sh")), Is.True);
 
-        // About.xml updated for 1.7
         var aboutXml = XDocument.Load(Path.Combine(_root, "About", "About.xml"));
         var versions = aboutXml.Root!.Element("supportedVersions")!.Elements("li").Select(e => e.Value.Trim()).ToList();
         Assert.That(versions, Does.Contain("1.7"));
         Assert.That(result.Warnings, Has.Some.Contains("1.7"));
 
-        // LoadFolders.xml created with v1.7
         var loadFolders = XDocument.Load(Path.Combine(_root, "LoadFolders.xml"));
         Assert.That(loadFolders.Root!.Element("v1.7"), Is.Not.Null);
 
-        // Directory.Build.props and csproj checks
         var buildProps = File.ReadAllText(Path.Combine(_root, "Directory.Build.props"));
         Assert.That(buildProps, Does.Contain("<TargetFramework>net10.0</TargetFramework>"));
         Assert.That(buildProps, Does.Contain("<EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>"));
@@ -161,7 +156,6 @@ public class ModAdoptTests
         Assert.That(result.Warnings, Has.Some.Contains("Krafs.Rimworld.Ref"));
         Assert.That(result.Warnings, Has.Some.Contains("net10.0"));
 
-        // Generated standard files
         Assert.That(File.ReadAllText(Path.Combine(_root, "CLAUDE.md")), Is.EqualTo("@AGENTS.md\n"));
         Assert.That(File.ReadAllText(Path.Combine(_root, "AGENTS.md")), Does.Contain("example.mymod"));
         Assert.That(File.ReadAllText(Path.Combine(_root, "README.md")), Does.Contain("Ludeon Studios"));

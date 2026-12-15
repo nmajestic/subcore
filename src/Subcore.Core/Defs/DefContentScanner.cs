@@ -24,10 +24,6 @@ public sealed record ModContentFiles(
     IReadOnlyList<ScannedXmlFile> PatchFiles,
     IReadOnlyList<ScannedLanguageFile> LanguageFiles);
 
-/// <summary>
-/// Resolves RimWorld 1.7 active content folders via <c>LoadFolders.xml</c> (including conditional
-/// <c>IfModActive*</c> attributes) and collects Defs, Patches, and Language XML files.
-/// </summary>
 public static class DefContentScanner
 {
     public static ModContentFiles Scan(

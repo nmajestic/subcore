@@ -4,22 +4,10 @@ using System.Text.Json;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>
-/// Reads crashes in native code from the game's <c>Crashes</c> folder. The game's log just stops
-/// at one. Other crashes are in the log itself, as a <c>Crash</c> entry.
-/// </summary>
-/// <remarks>
-/// Only <c>core.crashreport.json</c> is read. Never open the zip's <c>core</c> file: it is the
-/// game's memory, with the environment variables and everything else in it.
-/// </remarks>
+// Only core.crashreport.json is read. Never open the zip's core file: it is the
+// game's memory, with the environment variables and everything else in it.
 public static class CrashReports
 {
-    /// <param name="folder">The <c>Crashes</c> folder next to <c>Logs</c>.</param>
-    /// <param name="started">When the run started. Earlier crashes are left out. Null reads all of them.</param>
-    /// <returns>
-    /// The crashes, oldest first. The game writes the zip after it has ended and renames it when
-    /// complete, so it can be some seconds late.
-    /// </returns>
     public static IReadOnlyList<LogEntry> Read(string folder, DateTimeOffset? started, ModIndex mods)
     {
         if (!Directory.Exists(folder))

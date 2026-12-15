@@ -6,7 +6,6 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-// Runs in a made-up home folder, with shell scripts in place of the game.
 public class TestProfileTests
 {
     private const string GameFolder = "unity3d/Ludeon Studios/RimWorld by Ludeon Studios";
@@ -199,7 +198,6 @@ public class TestProfileTests
         _game = held.Start("/bin/sh", ["-c", script], workingDir ?? _home, new Dictionary<string, string> { ["EXTRA"] = "ünicode with spaces" });
     }
 
-    /// <summary>Kills the whole process group, and waits for the lock to go.</summary>
     private void Kill()
     {
         using var kill = Process.Start("/bin/sh", ["-c", $"kill -s KILL -- -{_game}"]);

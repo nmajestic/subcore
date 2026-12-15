@@ -1,14 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Executable checks for the Harmony 3 facts in docs/harmony/harmony-3.md.
-    RimWorld 1.7 runs on .NET 10, so these run on net10.0 as well.
-
-    HarmonyVersion is pinned on purpose, in Directory.Packages.props. Harmony 3.0 is still a
-    prerelease and its API can change between release candidates. The default is the version
-    the RimWorld 1.7 Harmony mod bundles. CI also runs the tests against the oldest release
-    candidate the findings doc relies on.
-    Override it with: dotnet test -c Release -p:HarmonyVersion=3.0.0-rc.N
+    Executable checks for Harmony 3 behavior on .NET 10 (RimWorld 1.7's runtime).
+    Override HarmonyVersion with: dotnet test -c Release -p:HarmonyVersion=3.0.0-rc.N
     Run in Release: the inlining test needs JIT optimization and is ignored in Debug.
   -->
   <PropertyGroup>

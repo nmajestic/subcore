@@ -7,10 +7,6 @@ using Subcore.Core.LoadOrder;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// Statically validates RimWorld XML defs against the C# symbol schema (<see cref="DefFieldMapper"/>)
-/// and the active def load-order universe before launch.
-/// </summary>
 public static class DefValidator
 {
     private sealed record ParsedDef(
@@ -46,10 +42,6 @@ public static class DefValidator
         public required DefFieldMapper Mapper { get; init; }
     }
 
-    /// <summary>
-    /// Validates all defs belonging to <paramref name="targetModPackageId"/> (or all active defs when null)
-    /// against the C# schema (<paramref name="mapper"/>) and full active def load order.
-    /// </summary>
     public static DefValidationReport Validate(
         IReadOnlyList<RawDefRow> allActiveDefs,
         DefFieldMapper mapper,
@@ -208,10 +200,6 @@ public static class DefValidator
         return BuildReport(targetModPackageId ?? "all", targetDefs.Count, issues);
     }
 
-    /// <summary>
-    /// High-level convenience entry point loading defs from <paramref name="defHandle"/>, reading <c>About.xml</c>
-    /// dependencies when <paramref name="targetModRoot"/> is provided, and validating the target mod.
-    /// </summary>
     public static DefValidationReport ValidateFromDatabase(
         DefDatabaseHandle defHandle,
         SourceIndexHandle sourceHandle,
@@ -299,7 +287,6 @@ public static class DefValidator
         return Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds, loadOrderByPkg);
     }
 
-    /// <summary>Formats a <see cref="DefValidationReport"/> into concise 1-line-per-problem output grouped by file.</summary>
     public static string FormatReport(DefValidationReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -339,7 +326,6 @@ public static class DefValidator
         var row = def.Row;
         var rootLine = GetLine(def.Root, row.StartLine);
 
-        // Check A — Unknown def type
         if (def.Schema is null)
         {
             var typeName = def.EffectiveClassAttr ?? row.DefType;
@@ -358,7 +344,6 @@ public static class DefValidator
                 fix));
         }
 
-        // Check B — Missing defName
         if (!def.EffectiveIsAbstract && string.IsNullOrWhiteSpace(def.EffectiveDefName))
         {
             var isSongWithClipPath = string.Equals(row.DefType, "SongDef", StringComparison.OrdinalIgnoreCase) &&
@@ -377,7 +362,6 @@ public static class DefValidator
             }
         }
 
-        // Check C — Duplicate defName (scoped per root Def type and load order)
         if (!def.EffectiveIsAbstract && !string.IsNullOrWhiteSpace(def.EffectiveDefName))
         {
             var key = (def.RootDefTypeKey, def.EffectiveDefName);
@@ -412,7 +396,6 @@ public static class DefValidator
             }
         }
 
-        // Check D — Missing ParentName + Undeclared DLC Dependency
         var rootHasDlcGuard = HasMayRequireForDlc(def.Root, universe.DlcPackageIds);
         if (!string.IsNullOrWhiteSpace(def.EffectiveParentName))
         {
@@ -448,7 +431,6 @@ public static class DefValidator
             }
         }
 
-        // Check E — Recursive field validation
         if (def.Schema is not null && !def.Schema.HasCustomXmlLoader)
         {
             ValidateElementFields(def.Root, def.Schema, rootHasDlcGuard, def, universe, issues);

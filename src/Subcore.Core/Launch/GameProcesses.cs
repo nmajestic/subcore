@@ -49,7 +49,6 @@ internal sealed class GameProcesses
         return new(ids);
     }
 
-    /// <summary>Returns whether a Windows process with <paramref name="pid"/> is still running for <paramref name="lockFile"/>.</summary>
     internal static bool IsAliveForProfile(int pid, string lockFile)
     {
         if (pid <= 0 || !File.Exists(lockFile))
@@ -68,7 +67,6 @@ internal sealed class GameProcesses
         }
     }
 
-    /// <summary>Sends a signal (or Windows close/kill equivalent) to the processes.</summary>
     public void Signal(int signal)
     {
         if (OperatingSystem.IsWindows())
@@ -78,10 +76,9 @@ internal sealed class GameProcesses
         }
 
         foreach (var group in _ids.Select(getpgid).Where(group => group > 1 && group != getpgid(0)).Distinct().ToList())
-            _ = kill(-group, signal); // Fails when the group has just ended, which is fine.
+            _ = kill(-group, signal);
     }
 
-    /// <summary>Whether <paramref name="processId"/> currently belongs to process group <paramref name="groupId"/>.</summary>
     public static bool IsInProcessGroup(int processId, int groupId) =>
         !OperatingSystem.IsWindows() && processId > 0 && groupId > 0 && getpgid(processId) == groupId;
 
@@ -115,7 +112,6 @@ internal sealed class GameProcesses
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                // Process already ended.
             }
         }
     }
@@ -163,7 +159,7 @@ internal sealed class GameProcesses
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            return false; // It has ended.
+            return false;
         }
     }
 
@@ -179,7 +175,6 @@ internal sealed class GameProcesses
         }
     }
 
-    /// <summary>Empty when the process has ended, or belongs to someone else.</summary>
     private static string Read(int id, string file)
     {
         try

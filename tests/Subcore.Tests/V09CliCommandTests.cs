@@ -83,7 +83,6 @@ public class V09CliCommandTests
             Assert.That(docsJson.GetProperty("pages_checked").GetInt32(), Is.GreaterThanOrEqualTo(2));
         }
 
-        // Publish requires About/Preview.png unless RequirePreview=false.
         var missingPreviewRes = Invoke("publish", modRoot, "--bump", "patch", "--dry-run", "--json");
         Assert.That(missingPreviewRes.ExitCode, Is.Not.EqualTo(0));
         var missingPreviewJson = JsonDocument.Parse(missingPreviewRes.StdOut).RootElement;

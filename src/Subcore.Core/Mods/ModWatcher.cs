@@ -2,22 +2,8 @@ using System.Diagnostics;
 
 namespace Subcore.Core.Mods;
 
-/// <param name="Rebuild">Whether the mod has to be built first.</param>
-/// <param name="Changes">The changed files, relative to the mod root. Empty for the first run.</param>
 public sealed record WatchBatch(bool Rebuild, IReadOnlyList<string> Changes);
 
-/// <summary>Deploys a mod again whenever its files change.</summary>
-/// <remarks>
-/// File events only say that something happened. What changed comes from comparing snapshots of the
-/// repo, so events that are missed, merged or out of order do no harm.
-/// </remarks>
-/// <param name="root">The folder that holds <c>About/About.xml</c>.</param>
-/// <param name="redeploy">
-/// Builds if asked to and deploys. Returns whether everything worked. It should open the mod again
-/// each time, because <c>LoadFolders.xml</c> and <c>subcore.json</c> can change too.
-/// </param>
-/// <param name="quiet">How long the repo must be quiet before a deploy starts. The default is 300 ms.</param>
-/// <param name="builds">False when <paramref name="redeploy"/> never builds, so every changed DLL is someone else's and counts.</param>
 public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, TimeSpan? quiet = null, bool builds = true)
 {
     // Linux error codes, which .NET passes on as the HResult.
@@ -30,10 +16,6 @@ public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, Tim
     private volatile bool _restart;
     private volatile Exception? _error;
 
-    /// <summary>
-    /// Builds and deploys once, then again after every change, until <paramref name="cancel"/> fires.
-    /// Never runs two deploys at once. An exception from the deploy ends the watch.
-    /// </summary>
     public void Run(CancellationToken cancel)
     {
         try
@@ -70,7 +52,6 @@ public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, Tim
         }
     }
 
-    /// <summary>Waits until something changed and the repo is quiet again. Returns false when cancelled.</summary>
     private bool WaitForChanges(CancellationToken cancel)
     {
         WaitHandle[] handles = [cancel.WaitHandle, _changed];

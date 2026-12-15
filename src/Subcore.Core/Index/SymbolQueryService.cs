@@ -4,9 +4,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// Read-only symbol graph query engine over <see cref="SourceIndexHandle"/>.
-/// </summary>
 public static class SymbolQueryService
 {
     public const int DefaultLimit = 30;
@@ -18,7 +15,6 @@ public static class SymbolQueryService
     private static readonly string[] CallEdgeKinds = [EdgeKinds.Call, EdgeKinds.CallVirt, EdgeKinds.Delegate];
     private static readonly string[] OverrideEdgeKinds = [EdgeKinds.Override, EdgeKinds.Implements];
 
-    /// <summary>Executes a structured symbol graph query.</summary>
     public static SourceQueryResult Query(SourceIndexHandle handle, SourceQueryRequest request)
     {
         ArgumentNullException.ThrowIfNull(handle);
@@ -82,10 +78,6 @@ public static class SymbolQueryService
         }
     }
 
-    /// <summary>
-    /// Splits a comma-separated batch target list on top-level commas only, ignoring commas inside
-    /// parentheses, angle brackets, square brackets, or curly braces (such as method or generic signatures).
-    /// </summary>
     public static IReadOnlyList<string> SplitBatchTargets(string target)
     {
         if (string.IsNullOrWhiteSpace(target))
@@ -819,7 +811,6 @@ public static class SymbolQueryService
                 if (typeRes.ErrorOrAmbiguous.Ambiguous)
                     return typeRes.ErrorOrAmbiguous;
 
-                // Fallback: resolve as member and take its declaring type.
                 var memRes = ResolveMembers(
                     conns, handle, SourceQueryActions.Source, target, nsFilter,
                     allowMultipleOverloadsOnSameType: false, limit);
@@ -1215,7 +1206,6 @@ public static class SymbolQueryService
         var results = new List<TypeInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        // 1. Canonical ID match.
         if (SymbolId.IsCanonicalId(target))
         {
             foreach (var conn in conns)
@@ -1233,7 +1223,6 @@ public static class SymbolQueryService
             }
         }
 
-        // 2. Exact full_name match (with '+' -> '.' normalization fallback).
         if (results.Count == 0)
         {
             var normalized = target.Replace('+', '.');
@@ -1254,7 +1243,6 @@ public static class SymbolQueryService
             }
         }
 
-        // 3. Exact short name match (including generic arity suffix when target has no '`').
         if (results.Count == 0)
         {
             var includeArity = !target.Contains('`', StringComparison.Ordinal);
@@ -1339,7 +1327,6 @@ public static class SymbolQueryService
         var matches = new List<MemberInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        // 1. Canonical ID match.
         if (SymbolId.IsCanonicalId(target))
         {
             foreach (var conn in conns)
@@ -1429,7 +1416,6 @@ public static class SymbolQueryService
                 ReadMembersInto(cmd, seen, matches);
             }
 
-            // Fallback: TypeName.TypeName -> .ctor
             if (matches.Count == 0 && memberPart.Equals(StripArity(declaringType.Name), StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var conn in conns)

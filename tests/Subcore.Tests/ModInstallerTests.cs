@@ -4,7 +4,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-// Deploys a made-up mod to a made-up mods folder.
 public class ModInstallerTests
 {
     private const string About = "About/About.xml";
@@ -84,7 +83,6 @@ public class ModInstallerTests
         Deploy(takeover: true);
         Assert.That(InMods(), Is.EquivalentTo(Deployed("Defs/Old.xml")));
 
-        // What a deploy leaves behind when the mod's folder setting changes.
         Directory.Move(_target, copy);
         Deploy();
         Assert.That(InMods(), Is.EquivalentTo(Deployed("Defs/Old.xml")));
@@ -132,7 +130,6 @@ public class ModInstallerTests
         Directory.CreateDirectory(Path.Combine(work, "old"));
         Directory.Move(_target, Path.Combine(work, "old/test.mod"));
 
-        // Deploying another mod recovers it too.
         var other = AddMod(Path.Combine(_temp, "other"), "other.mod");
         ModInstaller.Install(other, PlayerFiles.List(other), _mods, takeover: false);
 
@@ -151,7 +148,6 @@ public class ModInstallerTests
 
     private static string[] Deployed(string def) => [$"test.mod/{Marker}", $"test.mod/{About}", $"test.mod/{def}"];
 
-    /// <summary>Every file in the mods folder, and every empty folder.</summary>
     private IEnumerable<string> InMods() =>
         Directory.GetFileSystemEntries(_mods, "*", SearchOption.AllDirectories)
             .Where(path => !Directory.Exists(path) || Directory.GetFileSystemEntries(path).Length == 0)

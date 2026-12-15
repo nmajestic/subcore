@@ -4,7 +4,6 @@ namespace Subcore.Core.Defs;
 
 public enum DefResolutionMode
 {
-    /// <summary>Raw un-inherited XML exactly as written on disk.</summary>
     Raw,
 
     /// <summary>ParentName inheritance resolved with official Core/DLC patches only (no third-party mod patches).</summary>

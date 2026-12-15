@@ -3,9 +3,6 @@ using NUnit.Framework;
 
 namespace Subcore.Harmony3Facts;
 
-// Fact: Harmony 3 type-checks injected parameters such as __instance and __result
-// when the patch is applied, and rejects definite mismatches. Harmony 2 accepted them
-// and failed (or corrupted memory) only when the patched method ran.
 [TestFixture, NonParallelizable]
 public class Injections
 {

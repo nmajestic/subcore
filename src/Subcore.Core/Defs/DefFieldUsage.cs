@@ -6,9 +6,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// Result of tracing direct and 1-step indirect readers of a Def field in the symbol graph.
-/// </summary>
 public sealed record DefFieldUsageResult(
     bool Ok,
     string Query,
@@ -25,10 +22,6 @@ public sealed record DefFieldUsageResult(
     string? Hint,
     string? Error = null);
 
-/// <summary>
-/// Traces direct <c>field_read</c> usages and 1-step property/helper callers for a Def field
-/// over <see cref="SourceIndexHandle"/>.
-/// </summary>
 public static class DefFieldUsageService
 {
     public const int DefaultLimit = 30;
@@ -50,10 +43,6 @@ public static class DefFieldUsageService
         "PostLoad"
     };
 
-    /// <summary>
-    /// Finds direct <c>field_read</c> readers and 1-step callers through property getters and
-    /// helper methods on the Def type hierarchy for <paramref name="target"/>.
-    /// </summary>
     public static DefFieldUsageResult FindUsage(
         SourceIndexHandle handle,
         string target,
@@ -291,7 +280,6 @@ public static class DefFieldUsageService
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var results = new List<TypeHeader>();
 
-        // 1. Exact id match
         foreach (var conn in conns)
         {
             using var cmd = conn.CreateCommand();
@@ -307,7 +295,6 @@ public static class DefFieldUsageService
         if (results.Count > 0)
             return results;
 
-        // 2. Exact full_name match
         var normalized = typePart.Replace('+', '.');
         foreach (var conn in conns)
         {
@@ -326,7 +313,6 @@ public static class DefFieldUsageService
         if (results.Count > 0)
             return results;
 
-        // 3. Verse.<t> then RimWorld.<t>
         foreach (var prefix in new[] { "Verse.", "RimWorld." })
         {
             var qualified = prefix + typePart;
@@ -346,7 +332,6 @@ public static class DefFieldUsageService
                 return results;
         }
 
-        // 4. Exact short name match
         foreach (var conn in conns)
         {
             using var cmd = conn.CreateCommand();
@@ -539,11 +524,9 @@ public static class DefFieldUsageService
         if (candidateTypeId == fieldDeclaringTypeId)
             return true;
 
-        // Candidate is a subclass of fieldDeclaringTypeId
         if (IsDerivedFrom(conns, candidateTypeId, fieldDeclaringTypeId, baseTypeCache))
             return true;
 
-        // Candidate is a base class of fieldDeclaringTypeId
         return IsDerivedFrom(conns, fieldDeclaringTypeId, candidateTypeId, baseTypeCache);
     }
 

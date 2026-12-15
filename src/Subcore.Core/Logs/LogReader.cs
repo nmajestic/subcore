@@ -4,11 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>
-/// Reads <c>Player.log</c>, complete or still being written. The format is described in
-/// docs/research/eng-926-logs-and-config.md.
-/// </summary>
-/// <remarks>Not safe for use from several threads at once.</remarks>
+// Not safe for use from several threads at once.
 public sealed partial class LogReader(string path, ModIndex mods)
 {
     private readonly EntryParser _parser = new(mods, Path.GetFileName(path));
@@ -22,29 +18,16 @@ public sealed partial class LogReader(string path, ModIndex mods)
     private RawEntry? _pending;
     private RawEntry? _flushed;
 
-    /// <summary>Current byte offset reached in the log file.</summary>
     public long Offset => _offset;
 
-    /// <summary>When the game started, from the header. Null until the header is read.</summary>
     public DateTimeOffset? Started { get; private set; }
 
-    /// <summary>The game's process id, from the header.</summary>
     public int? Pid { get; private set; }
 
-    /// <summary>Whether the game ended normally. If not, it crashed, was killed, or is still running.</summary>
     public bool ClosedCleanly { get; private set; }
 
     internal string HeaderFingerprint => string.Join('\n', _headerLines);
 
-    /// <summary>
-    /// The entries added since the last call, or all of them the first time. They are read one by
-    /// one, so a large log does not have to fit in memory. When a new run has replaced the log,
-    /// this continues at the start of the new one, and <see cref="Started"/> changes.
-    /// </summary>
-    /// <param name="flush">
-    /// Also return the last entry. Without this it is held back until the next entry starts or the
-    /// log is closed, because more lines may follow. Ask for it once the game has ended.
-    /// </param>
     public IEnumerable<LogEntry> Read(bool flush = false) =>
         ReadWithOffsets(flush).Select(item => item.Entry);
 
@@ -118,7 +101,6 @@ public sealed partial class LogReader(string path, ModIndex mods)
         return isNew;
     }
 
-    /// <summary>Adds a line, and returns the entry before it if this line starts a new one.</summary>
     private (LogEntry Entry, long StartOffset)? Add(string line, long lineStartOffset)
     {
         _line++;

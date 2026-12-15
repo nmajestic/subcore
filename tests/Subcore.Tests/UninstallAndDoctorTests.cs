@@ -72,7 +72,6 @@ public class UninstallAndDoctorTests
             Assert.That(Directory.Exists(Path.Combine(_home, ".gemini", "config", "plugins", "subcore")), Is.False);
             Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "skills", "subcore")), Is.False);
 
-            // Only 2 backups total: 1 from InstallAll, 1 from first UninstallAll (second UninstallAll created none).
             Assert.That(desktopBackups, Has.Length.EqualTo(2));
             Assert.That(File.Exists(desktopConfig), Is.True);
 
@@ -194,11 +193,9 @@ public class UninstallAndDoctorTests
         var mcp = McpServerLocator.Resolve(Host(), config, system: FakeSystem());
         HostInstaller.InstallAll(Host(), config, mcp, FakeSystem());
 
-        // 1. Outdated plugin: modify Claude Code plugin manifest.
         var ccManifest = Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json");
         File.WriteAllText(ccManifest, "{\"name\":\"subcore\",\"version\":\"0.0.1\"}\n");
 
-        // 2. Disabled plugin: disable subcore in Antigravity config.json.
         TouchFile(Path.Combine(_home, ".gemini", "config", "config.json"), """
             {
               "plugins": {
@@ -209,7 +206,6 @@ public class UninstallAndDoctorTests
             }
             """);
 
-        // 3. Failing MCP probe: point Claude Desktop at a nonexistent binary.
         var desktopConfig = Path.Combine(_configHome, "Claude", "claude_desktop_config.json");
         TouchFile(desktopConfig, """
             {
@@ -254,7 +250,6 @@ public class UninstallAndDoctorTests
         var validIcdDir = Directory.CreateDirectory(Path.Combine(_root, "valid-icd")).FullName;
         TouchFile(Path.Combine(validIcdDir, "radeon_icd.json"), "{}");
 
-        // Case 1: missing glslangValidator -> Warn (report.Ok stays true when everything else is Ok); valid Vulkan loader + ICD -> Ok.
         using var game = new FakeGame();
         var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
         var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
@@ -288,7 +283,6 @@ public class UninstallAndDoctorTests
             Assert.That(vulkan.Detail, Does.Contain("radeon_icd.json"));
         }
 
-        // Case 2: missing .NET 10 SDK and missing Vulkan ICD -> Fail with fixes.
         var reportMissingNetAndIcd = DoctorChecker.Run(
             Host(),
             new SubcoreConfig(),
@@ -432,7 +426,6 @@ public class UninstallAndDoctorTests
         var config = new SubcoreConfig { McpCommand = mcpBin };
         var overrides = new PathOverrides(projectsDir, gameDir, modsDir);
 
-        // 1. Not registered -> Warn
         var notReg = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
             .Hosts.Single(h => h.Id == "t3-code");
         using (Assert.EnterMultipleScope())
@@ -442,7 +435,6 @@ public class UninstallAndDoctorTests
             Assert.That(notReg.Registered, Is.False);
         }
 
-        // 2. Installed cleanly -> Ok
         HostInstaller.InstallAll(Host(), config, new McpServerCommand(mcpBin, []), FakeSystem());
         var okReport = DoctorChecker.Run(Host(), config, overrides, FakeSystem(), OkPrerequisitesProbes(useRealMcpProbe: false))
             .Hosts.Single(h => h.Id == "t3-code");
@@ -454,7 +446,6 @@ public class UninstallAndDoctorTests
             Assert.That(okReport.McpOk, Is.True);
         }
 
-        // 3. enabled: false -> Warn
         TouchFile(settingsPath, $$"""
             {
               "mcpServers": {
@@ -473,7 +464,6 @@ public class UninstallAndDoctorTests
             Assert.That(disabledReport.Fix, Does.Contain("mcpServers.subcore"));
         }
 
-        // 4. disabledAgentMcpServers contains "subcore" -> Warn explaining claudeAgent / deniedMcpServers
         TouchFile(settingsPath, $$"""
             {
               "disabledAgentMcpServers": ["subcore"],
@@ -494,7 +484,6 @@ public class UninstallAndDoctorTests
             Assert.That(agentDisabledReport.Fix, Does.Contain("disabledAgentMcpServers"));
         }
 
-        // 5. Startup probe failure -> Fail
         TouchFile(settingsPath, "{}");
         HostInstaller.InstallAll(Host(), config, new McpServerCommand(mcpBin, []), FakeSystem());
         var failingProbes = OkPrerequisitesProbes(useRealMcpProbe: false) with
@@ -509,7 +498,6 @@ public class UninstallAndDoctorTests
             Assert.That(failedReport.McpOk, Is.False);
         }
 
-        // 6. Duplicate subcore MCP in ~/.claude.json -> Warn
         TouchFile(Path.Combine(_home, ".claude.json"), """
             {
               "mcpServers": {
@@ -525,8 +513,6 @@ public class UninstallAndDoctorTests
             Assert.That(duplicateReport.Detail, Does.Contain(".claude.json"));
         }
 
-        // 7. FindDuplicateSources detects ~/.claude/skills/subcore/.mcp.json even without ClaudeCode detected,
-        // and Doctor reports claude-code as Warn (blocked by disabledAgentMcpServers) rather than "not registered".
         File.Delete(Path.Combine(_home, ".claude.json"));
         var claudeMcpJson = TouchFile(Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json"), """
             {

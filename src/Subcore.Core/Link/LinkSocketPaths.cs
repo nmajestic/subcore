@@ -6,18 +6,11 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Core.Link;
 
-/// <summary>
-/// Allocates and resolves short, user-only Unix domain socket paths for Subcore Link.
-/// </summary>
 public static class LinkSocketPaths
 {
     /// <summary>Maximum socket path length in UTF-8 bytes (safely under Linux's 108-byte sun_path limit).</summary>
     public const int MaxUnixSocketPathBytes = 100;
 
-    /// <summary>
-    /// Computes a unique, short Unix domain socket path for a test launch, keeping the UTF-8 byte length
-    /// under <see cref="MaxUnixSocketPathBytes"/> on both Linux and Windows.
-    /// </summary>
     public static string ComputeSocketPath(HostEnvironment host, string profileName, string? fallbackTempDir = null)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -69,10 +62,6 @@ public static class LinkSocketPaths
         return candidate;
     }
 
-    /// <summary>
-    /// Resolves the active game's Unix socket path from <see cref="RuntimeSessionStore"/>,
-    /// returning null when no game is running, the profile does not match, or the socket file is missing.
-    /// </summary>
     public static string? ResolveActiveSocketPath(HostEnvironment host, string? profileName = null)
     {
         ArgumentNullException.ThrowIfNull(host);

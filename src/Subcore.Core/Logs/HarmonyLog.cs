@@ -2,10 +2,6 @@ using System.Globalization;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>
-/// Finds the patches Harmony refused in <c>harmony.log.txt</c>. The file is in the same folder as
-/// <c>Player.log</c>, and only exists when the game ran with <c>HARMONY_DEBUG=1</c>.
-/// </summary>
 public static class HarmonyLog
 {
     public const string FileName = "harmony.log.txt";
@@ -17,11 +13,6 @@ public static class HarmonyLog
     // What can follow a rejection without a line in between.
     private static readonly string[] Sections = [Rejection, "Harmony id=", "Patch: "];
 
-    /// <param name="started">
-    /// When the run started, from <see cref="LogReader.Started"/>. Harmony adds to the file of
-    /// earlier runs, so this leaves those out. Null reads all of it.
-    /// </param>
-    /// <returns>The errors, or nothing when there is no such file.</returns>
     public static IReadOnlyList<LogEntry> Read(string path, DateTimeOffset? started, ModIndex mods)
     {
         if (!File.Exists(path))

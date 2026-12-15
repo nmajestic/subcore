@@ -11,12 +11,6 @@ using Subcore.Link;
 
 namespace Subcore.Core.Launch;
 
-/// <summary>
-/// Starts test games and watches them load. A game does not need Subcore after that, so it stays
-/// open when Subcore exits. The recipe is in docs/findings/v0.1.0.md, under "Test runs".
-/// </summary>
-/// <param name="warn">Gets each problem that does not stop the launch, as soon as it is found.</param>
-/// <param name="findTool">Optional PATH lookup override for testing external tool detection (e.g. <c>xvfb-run</c> / <c>Xvfb</c>).</param>
 public sealed class GameLauncher(
     HostEnvironment host,
     SubcoreConfig config,
@@ -27,12 +21,6 @@ public sealed class GameLauncher(
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
     private readonly RuntimeSessionStore _session = new(host);
 
-    /// <summary>
-    /// Starts the game with the deployed copy of the mod, and returns once it is ready. Throws
-    /// <see cref="LaunchException"/> for a problem with the game itself, and then leaves no game running.
-    /// </summary>
-    /// <param name="stop">Gives up, and closes the game.</param>
-    /// <param name="onStarted">Called with the game's process id as soon as it starts.</param>
     public LaunchedGame Launch(ModRepo mod, LaunchOptions options, CancellationToken stop, Action<int>? onStarted = null)
     {
         var profile = TestProfile.Open(host, options.Profile);
@@ -80,10 +68,6 @@ public sealed class GameLauncher(
         }
     }
 
-    /// <summary>
-    /// Returns once the game has closed. Throws <see cref="LaunchException"/> when it crashed or was killed.
-    /// </summary>
-    /// <param name="stop">Closes the game.</param>
     public void WaitForExit(LaunchedGame game, CancellationToken stop)
     {
         var interrupted = false;
@@ -111,8 +95,6 @@ public sealed class GameLauncher(
             throw new LaunchException("The game did not close normally, so it crashed or was killed.", game.Profile.PlayerLog);
     }
 
-    /// <summary>The mods folder of the game.</summary>
-    /// <exception cref="SubcoreException">Mods are deployed to another one, which the game does not read.</exception>
     public static string GameModsDir(PathResolver paths)
     {
         // Both can be the same folder through a link. One that does not exist yet has no links.
@@ -128,11 +110,6 @@ public sealed class GameLauncher(
         return modsDir;
     }
 
-    /// <summary>
-    /// Resolves the command line and environment for launching RimWorld, wrapping in <c>xvfb-run</c>
-    /// when a virtual display is requested (or <see cref="LaunchOptions.HeadlessCapture"/> is enabled)
-    /// and both <c>xvfb-run</c> and <c>Xvfb</c> are available on <c>PATH</c> on Linux.
-    /// </summary>
     public static LaunchCommandSpec ResolveLaunchCommand(
         string executablePath,
         LaunchOptions options,

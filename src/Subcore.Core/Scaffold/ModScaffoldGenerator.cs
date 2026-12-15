@@ -6,7 +6,6 @@ using System.Xml.Linq;
 
 namespace Subcore.Core.Scaffold;
 
-/// <summary>Generates clean, build-and-deploy-ready RimWorld 1.7 mod repositories.</summary>
 public static partial class ModScaffoldGenerator
 {
     public const string DefaultRimWorldRefVersion = "1.7.5028";

@@ -2,7 +2,6 @@ using System.Xml;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>The names in the <c>Defs</c> and <c>Patches</c> of mods.</summary>
 internal sealed class XmlNames
 {
     private const int MaxLength = 120;

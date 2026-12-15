@@ -3,12 +3,7 @@ using NUnit.Framework;
 
 namespace Subcore.Harmony3Facts;
 
-// Fact: the runtime patch registry that a conflict detector reads is
-// Harmony.GetAllPatchedMethods() + Harmony.GetPatchInfo(method). It lists the patches of
-// every Harmony instance (every mod ID). These tests use one Harmony copy; that the
-// registry is shared across copies comes from Harmony's docs, not from a test here.
-// Infix patches are registered on the OUTER method in Inner* lists, not on the member
-// they target. A detector that only indexes the target member misses them.
+// These tests use one Harmony copy; cross-copy registry sharing comes from Harmony's docs, not from a test here.
 [TestFixture, NonParallelizable]
 public class PatchListing
 {
@@ -49,7 +44,6 @@ public class PatchListing
         var prefix = info.Prefixes.Single(p => p.owner == ModA);
         Assert.That((prefix.priority, prefix.PatchMethod.Name), Is.EqualTo((Priority.High, nameof(PrefixA))));
 
-        // index is the order in which patches were added, counted per list.
         Assert.That(info.Prefixes.Select(p => (p.owner, p.index)), Is.EqualTo(new[] { (ModA, 0), (ModB, 1) }));
 
         var postfix = info.Postfixes.Single();

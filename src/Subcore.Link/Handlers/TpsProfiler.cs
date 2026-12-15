@@ -6,10 +6,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>
-/// Lightweight, on-demand TPS, tick-entity, component, and memory profiler for Subcore Link.
-/// Zero continuous overhead when <c>state.perf</c> is not actively sampling.
-/// </summary>
 internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
 {
     private const int DefaultSampleMs = 500;

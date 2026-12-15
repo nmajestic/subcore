@@ -8,7 +8,6 @@ public enum ChangeKind
     Rebuild,
 }
 
-/// <summary>Decides what a change to one file of a mod repo asks for.</summary>
 public static class ModChange
 {
     private static readonly string[] BuildNames =
@@ -20,13 +19,8 @@ public static class ModChange
     private static readonly string[] IgnoredSuffixes =
         [".dll", ".exe", ".pdb", ".log", ".binlog", ".trx", ".user", ".md", ".tmp", ".bak", ".orig", "~"];
 
-    /// <param name="path">Relative to the mod root, with <c>/</c> separators.</param>
-    /// <param name="inProject">Whether the file is in a C# project's folder, where a build can embed any file.</param>
-    /// <param name="ships">Whether <see cref="PlayerFiles"/> lists the file.</param>
-    /// <remarks>
-    /// Test projects count like any other. The solution builds them too, so a mistake in one stops
-    /// deploys, and the change that fixes it has to start one.
-    /// </remarks>
+    // Test projects count like any other: the solution builds them too, so a mistake in one stops
+    // deploys, and the change that fixes it has to start one.
     public static ChangeKind KindOf(string path, bool inProject, bool ships)
     {
         var name = Path.GetFileName(path);

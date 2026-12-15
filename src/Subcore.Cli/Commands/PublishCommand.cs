@@ -7,7 +7,6 @@ using Subcore.Core.Publish;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for preparing a RimWorld 1.7 mod release and Workshop bundle.</summary>
 public static class PublishCommand
 {
     public static Command Create()

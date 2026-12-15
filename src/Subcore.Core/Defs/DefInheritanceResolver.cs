@@ -24,7 +24,6 @@ public static class DefInheritanceResolver
 
     private sealed record OriginInfo(string OriginKind, string SourceLabel);
 
-    /// <summary>Builds the raw un-inherited &lt;Defs&gt; XDocument (filtered by MayRequire/MayRequireAnyOf) with each top-level element annotated with its RawDefRow.Key string.</summary>
     public static XDocument BuildRawDefsDocument(
         IReadOnlyList<RawDefRow> rawDefs,
         IReadOnlySet<string> activePackageIds,
@@ -60,7 +59,6 @@ public static class DefInheritanceResolver
         return new XDocument(root);
     }
 
-    /// <summary>Resolves all defs in an in-memory set (ideal for unit tests and validation).</summary>
     public static IReadOnlyList<ResolvedDef> ResolveAll(
         IReadOnlyList<RawDefRow> rawDefs,
         IReadOnlyList<DefPatchFileRow> patchFiles,
@@ -124,7 +122,6 @@ public static class DefInheritanceResolver
         return results;
     }
 
-    /// <summary>Resolves all defs from a DefDatabaseHandle (reads game defs.db + optional mods-defs.db).</summary>
     public static IReadOnlyList<ResolvedDef> ResolveFromDatabase(
         DefDatabaseHandle handle,
         DefResolutionMode mode = DefResolutionMode.AsLoaded,
@@ -177,7 +174,6 @@ public static class DefInheritanceResolver
             officialPackageIds);
     }
 
-    /// <summary>Resolves a single def by defName (or XmlName) and optional defType from a DefDatabaseHandle.</summary>
     public static ResolvedDef? ResolveSingleFromDatabase(
         DefDatabaseHandle handle,
         string targetName,
@@ -214,7 +210,6 @@ public static class DefInheritanceResolver
         return insensitiveMatch;
     }
 
-    /// <summary>Evaluates RimWorld's MayRequire and MayRequireAnyOf attributes on an element.</summary>
     public static bool PassesMayRequire(XElement element, IReadOnlySet<string> activePackageIds)
     {
         ArgumentNullException.ThrowIfNull(element);

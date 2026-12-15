@@ -97,22 +97,18 @@ public class ModCompatTests
             Assert.That(report.Ok, Is.False);
             Assert.That(report.ProfileCount, Is.EqualTo(4));
 
-            // core-only loads Common + Compat/CoreFallback (neither Royalty nor Biotech active)
             Assert.That(byName["core-only"].Ok, Is.True);
             Assert.That(byName["core-only"].ActiveFolders, Is.EqualTo(new[] { "Common", "Compat/CoreFallback" }));
             Assert.That(byName["core-only"].ActiveDefCount, Is.EqualTo(2));
 
-            // all-dlc loads Common + Compat/DlcAny (IfModNotActive excluded)
             Assert.That(byName["all-dlc"].Ok, Is.True);
             Assert.That(byName["all-dlc"].ActiveFolders, Is.EqualTo(new[] { "Common", "Compat/DlcAny" }));
             Assert.That(byName["all-dlc"].ActiveDefCount, Is.EqualTo(2));
 
-            // custom-ok loads Common + Compat/CoreFallback + Compat/CustomMod
             Assert.That(byName["custom-ok"].Ok, Is.True);
             Assert.That(byName["custom-ok"].ActiveFolders, Is.EqualTo(new[] { "Common", "Compat/CoreFallback", "Compat/CustomMod" }));
             Assert.That(byName["custom-ok"].ActiveDefCount, Is.EqualTo(3));
 
-            // custom-broken triggers Compat/MissingBranch which does not exist on disk
             Assert.That(byName["custom-broken"].Ok, Is.False);
             Assert.That(byName["custom-broken"].LayoutErrorCount, Is.EqualTo(1));
 
@@ -170,22 +166,18 @@ public class ModCompatTests
 
         using (Assert.EnterMultipleScope())
         {
-            // Under core-only: BioOnlyParent, GuardedBioChild, RoyaltyOrIdeoItem are gated (3 gated, 2 active)
             Assert.That(core.ActiveDefCount, Is.EqualTo(2));
             Assert.That(core.GatedDefCount, Is.EqualTo(3));
             Assert.That(core.Ok, Is.False);
 
-            // Under all-dlc: all 5 defs are active and valid!
             Assert.That(allDlc.ActiveDefCount, Is.EqualTo(5));
             Assert.That(allDlc.GatedDefCount, Is.EqualTo(0));
             Assert.That(allDlc.Ok, Is.True);
 
-            // UnguardedBioChild fails missing_parent ONLY under core-only
             var missingParent = report.Issues.Single(i => i.Code == "missing_parent");
             Assert.That(missingParent.Profiles, Is.EqualTo(new[] { "core-only" }));
             Assert.That(missingParent.Message, Does.Contain("BioOnlyParent"));
 
-            // UnguardedCrossRefItem flags GuardedBioChild ONLY under core-only, and does NOT flag the guarded RoyaltyOrIdeoItem
             var crossRefIssues = report.Issues.Where(i => i.Code == "missing_cross_ref").ToList();
             Assert.That(crossRefIssues, Has.Count.EqualTo(1));
             Assert.That(crossRefIssues[0].Profiles, Is.EqualTo(new[] { "core-only" }));
@@ -275,17 +267,14 @@ public class ModCompatTests
 
         using (Assert.EnterMultipleScope())
         {
-            // core-only: only the valid base patch runs; DLC/Harmony patches are cleanly skipped/inactive
             Assert.That(core.Ok, Is.True);
             Assert.That(core.ErrorCount, Is.EqualTo(0));
             Assert.That(core.WarningCount, Is.EqualTo(0));
 
-            // all-dlc: missing biotech target fails; silent no-op and findmod_uses_package_id warn
             Assert.That(allDlc.Ok, Is.False);
             Assert.That(allDlc.PatchErrorCount, Is.EqualTo(1));
             Assert.That(allDlc.WarningCount, Is.EqualTo(2));
 
-            // harmony: additionally hits broken XPath syntax
             Assert.That(harmony.Ok, Is.False);
             Assert.That(harmony.PatchErrorCount, Is.EqualTo(2));
 
@@ -341,7 +330,6 @@ public class ModCompatTests
             Assert.That(report.Ok, Is.False);
             Assert.That(report.ProfileCount, Is.EqualTo(3));
 
-            // 1 error + 1 warning shared across all 3 profiles -> only 2 unique issues total (NOT 6!)
             Assert.That(report.ErrorCount, Is.EqualTo(1));
             Assert.That(report.WarningCount, Is.EqualTo(1));
             Assert.That(report.Issues, Has.Count.EqualTo(2));
@@ -354,7 +342,6 @@ public class ModCompatTests
             Assert.That(report.Issues[1].Code, Is.EqualTo("patch_silent_noop"));
             Assert.That(report.Issues[1].Profiles, Is.EqualTo(new[] { "core-only", "all-dlc", "harmony" }));
 
-            // Verify crisp matrix table header and 1-line-per-profile rows
             Assert.That(formatted, Does.Contain("Compat FAILED: test.shared (3 profiles, 1 unique error, 1 unique warning)"));
             Assert.That(formatted, Does.Contain("| profile"));
             Assert.That(formatted, Does.Contain("| defs"));
@@ -365,7 +352,6 @@ public class ModCompatTests
             Assert.That(formatted, Does.Contain("| all-dlc   |"));
             Assert.That(formatted, Does.Contain("| harmony   |"));
 
-            // Findings appear once with combined profile list, never duplicated per profile
             Assert.That(formatted, Does.Contain("Findings (2 unique):"));
             Assert.That(formatted, Does.Contain("ERROR [core-only, all-dlc, harmony] defs/missing_def_name"));
             Assert.That(formatted, Does.Contain("WARN [core-only, all-dlc, harmony] patches/patch_silent_noop"));
@@ -484,7 +470,6 @@ public class ModCompatTests
             </Patch>
             """);
 
-        // Normal run with --json: 0 errors, 1 warning deduplicated across all-dlc and custom-dlc -> exit 0
         var (exitCode, output) = Cli.Run(home, "compat", modRoot, "--profiles", "core-only,all-dlc,custom-dlc", "--json");
         Assert.That(exitCode, Is.EqualTo(0), output);
 
@@ -510,7 +495,6 @@ public class ModCompatTests
             Assert.That(affectedProfiles, Is.EqualTo(new[] { "all-dlc", "custom-dlc" }));
         }
 
-        // Strict run with --json: fails with exit 1 due to the warning
         var (strictExit, strictOutput) = Cli.Run(home, "compat", modRoot, "--profiles", "core-only,all-dlc", "--strict", "--json");
         using var strictDoc = JsonDocument.Parse(strictOutput);
 

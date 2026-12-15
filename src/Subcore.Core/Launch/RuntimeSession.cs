@@ -55,9 +55,6 @@ public sealed class RuntimeSessionState
     public List<OperationRecord> Operations { get; set; } = [];
 }
 
-/// <summary>
-/// Shared, <c>flock</c>-locked runtime session state in <c>$XDG_RUNTIME_DIR/subcore/session.json</c>.
-/// </summary>
 public sealed class RuntimeSessionStore
 {
     private const int MaxFinishedOperations = 20;
@@ -344,7 +341,6 @@ public sealed class RuntimeSessionStore
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    // Best-effort cleanup of temp file.
                 }
             }
         }

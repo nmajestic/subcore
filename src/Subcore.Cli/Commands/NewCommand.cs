@@ -5,7 +5,6 @@ using Subcore.Core.Scaffold;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command for scaffolding a new RimWorld 1.7 mod repository.</summary>
 public static class NewCommand
 {
     public static Command Create()

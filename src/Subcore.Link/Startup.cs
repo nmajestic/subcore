@@ -3,7 +3,6 @@ using Verse;
 
 namespace Subcore.Link;
 
-// The game runs this on the main thread near the end of startup, once all defs are loaded.
 [StaticConstructorOnStartup]
 internal static class Startup
 {

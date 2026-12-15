@@ -3,11 +3,6 @@ using System.Text;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>
-/// Indexes texture and asset relative paths from RimWorld 1.7 packed <c>Assets.zip</c> archives
-/// (including compression method 93 Zstandard) and unpacked <c>Textures/</c> directories without
-/// decompressing entries.
-/// </summary>
 public sealed class AssetArchiveIndex
 {
     private const uint EocdSignature = 0x06054b50;

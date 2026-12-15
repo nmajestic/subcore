@@ -6,11 +6,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Launch;
 
-/// <summary>
-/// A folder that a test game uses instead of the player's own. The game finds it through
-/// <c>XDG_CONFIG_HOME</c>, and keeps its config, mod list, saves, logs, crash reports and caches there.
-/// Reusing a profile keeps those caches, which makes the next launch faster.
-/// </summary>
 public sealed partial class TestProfile
 {
     public const string DefaultName = "default";
@@ -25,13 +20,10 @@ public sealed partial class TestProfile
 
     internal HostEnvironment Host { get; }
 
-    /// <summary>The folder to use as <c>XDG_CONFIG_HOME</c>.</summary>
     public string Root { get; }
 
-    /// <summary>The profile's name, which ends in <c>.headless</c> for headless runs.</summary>
     public string Name => Path.GetFileName(Root);
 
-    /// <summary>The folder the game keeps its files in.</summary>
     public string DataFolder => Path.Combine(Root, "unity3d", "Ludeon Studios", "RimWorld by Ludeon Studios");
 
     public string PlayerLog => Path.Combine(DataFolder, "Logs", "Player.log");
@@ -52,7 +44,6 @@ public sealed partial class TestProfile
         return new TestProfile(host, Path.Combine(Folder(host), headless ? $"{name}.headless" : name));
     }
 
-    /// <summary>Every profile that exists, in use or not.</summary>
     public static IReadOnlyList<TestProfile> All(HostEnvironment host)
     {
         var folder = Folder(host);
@@ -61,7 +52,6 @@ public sealed partial class TestProfile
             : [];
     }
 
-    /// <summary>Every profile that is in use.</summary>
     public static IReadOnlyList<TestProfile> Running(HostEnvironment host)
     {
         var folder = Folder(host);
@@ -74,12 +64,9 @@ public sealed partial class TestProfile
     }
 
     /// <summary>
-    /// Writes the mod list and the prefs a test run needs. Do this before every run, because the
-    /// game replaces a mod list that fails to load. Take the lock first.
+    /// Must run before every launch (while holding the lock), because the game replaces a mod list that fails to load.
     /// </summary>
-    /// <param name="activeMods">The package ids of all mods including Core and the DLCs, in load order.</param>
-    /// <param name="knownExpansions">Every installed DLC. The game shows a dialog for one that is not listed.</param>
-    /// <param name="gameVersion">The version as in the game's <c>Version.txt</c>.</param>
+    /// <param name="knownExpansions">Every installed DLC; the game shows a dialog for any installed DLC not listed.</param>
     public void Write(IReadOnlyList<string> activeMods, IReadOnlyList<string> knownExpansions, string gameVersion)
     {
         var config = Directory.CreateDirectory(Path.Combine(DataFolder, "Config")).FullName;
@@ -88,17 +75,14 @@ public sealed partial class TestProfile
             new XElement("activeMods", activeMods.Select(id => new XElement("li", id))),
             new XElement("knownExpansions", knownExpansions.Select(id => new XElement("li", id)))));
 
-        // The game fills in the prefs that are missing.
         var file = Path.Combine(config, "Prefs.xml");
         var prefs = ReadPrefs(file) ?? new XElement("PrefsData");
         prefs.SetElementValue("devMode", "True");
         prefs.SetElementValue("runInBackground", "True");
-        // Test games start often, and usually without a window, so they should not make a sound.
         prefs.SetElementValue("volumeMaster", "0");
         Save(file, prefs);
     }
 
-    /// <summary>Returns null when the profile is in use.</summary>
     public ProfileLock? TryLock()
     {
         Directory.CreateDirectory(Root);
@@ -125,16 +109,9 @@ public sealed partial class TestProfile
         }
     }
 
-    /// <summary>
-    /// Acquires the profile lock or throws a <see cref="SubcoreException"/> with actionable
-    /// diagnostics naming the locked profile, holder PID if available, and resolution steps.
-    /// </summary>
     public ProfileLock LockOrThrow(string? context = null) =>
         TryLock() ?? throw new SubcoreException(FormatLockConflict(context: context));
 
-    /// <summary>
-    /// Formats an actionable diagnostic message when this profile is locked by another run.
-    /// </summary>
     public string FormatLockConflict(int? holderPid = null, string? holderMod = null, string? context = null)
     {
         var pid = holderPid ?? GamePid;
@@ -160,7 +137,6 @@ public sealed partial class TestProfile
     /// </summary>
     public bool InUse => Probe().InUse;
 
-    /// <summary>The process id, and process group, of the game in this profile. Null when it is not started or has ended.</summary>
     public int? GamePid => Probe().Pid;
 
     private (bool InUse, int? Pid) Probe()
@@ -198,7 +174,6 @@ public sealed partial class TestProfile
 
     private static void Save(string file, XElement root)
     {
-        // Without a byte order mark. The game writes one itself, but reads the file either way.
         var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true, NewLineChars = "\n" };
         using var writer = XmlWriter.Create(file, settings);
         root.Save(writer);

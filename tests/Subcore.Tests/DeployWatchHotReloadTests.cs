@@ -44,7 +44,6 @@ public class DeployWatchHotReloadTests
             PreviousDefs = XmlHotReloader.SnapshotModDefs(modRoot),
         };
 
-        // Edit the XML while keeping the same defName.
         File.WriteAllText(
             Path.Combine(modRoot, "Defs", "Things.xml"),
             """
@@ -120,7 +119,6 @@ public class DeployWatchHotReloadTests
             PreviousDefs = XmlHotReloader.SnapshotModDefs(modRoot),
         };
 
-        // Write malformed XML.
         File.WriteAllText(Path.Combine(modRoot, "Defs", "Things.xml"), "<Defs><ThingDef><broken></Defs>");
 
         var reloadRpcCalled = false;
@@ -172,7 +170,6 @@ public class DeployWatchHotReloadTests
             PreviousDefs = XmlHotReloader.SnapshotModDefs(modRoot),
         };
 
-        // Remove SampleThing from the XML.
         File.WriteAllText(Path.Combine(modRoot, "Defs", "Things.xml"), "<Defs></Defs>");
 
         var reloadRpcCalled = false;

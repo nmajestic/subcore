@@ -61,7 +61,6 @@ public class SymbolQueryTests
         var allPawn = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Find, "Pawn"));
         Assert.That(allPawn.Ok, Is.True);
         Assert.That(allPawn.Total, Is.EqualTo(6));
-        // Exact short name match ("Pawn") ranks ahead of prefix ("pawnId", "Pawn.Kill", "PawnHelper", "PawnTracker") and substring ("SubPawnManager")
         Assert.That(allPawn.Results[0], Does.Contain("class | Alpha.Pawn"));
         Assert.That(allPawn.Results.Skip(1).Take(4), Has.Some.Matches<string>(r => r.Contains("PawnTracker")));
         Assert.That(allPawn.Results.Skip(1).Take(4), Has.Some.Matches<string>(r => r.Contains("PawnHelper")));
@@ -128,7 +127,6 @@ public class SymbolQueryTests
         Assert.That(result.Outline.Members, Has.Count.EqualTo(3));
         Assert.That(result.Results, Is.EqualTo(result.Outline.Members));
         Assert.That(result.Hint, Does.Contain("omitted"));
-        // Ordered by kind priority: field, property, constructor
         Assert.That(result.Outline.Members[0], Does.Contain("public field int age"));
         Assert.That(result.Outline.Members[1], Does.Contain("public property bool Dead"));
         Assert.That(result.Outline.Members[2], Does.Contain("public constructor Pawn()"));
@@ -155,7 +153,6 @@ public class SymbolQueryTests
                 new MemberRow("M:Verse.A.Target", "T:Verse.A", "GameAsm", MemberKinds.Method, "Target", "void Target()", "T:System.Void", "void", "public", false, false, false, false, 12, null, "Verse/A.cs", 20, 28)
             };
 
-            // Cycle: Start -> Mid -> Target -> Start, plus external callee from Target
             var edges = new[]
             {
                 new EdgeRow("M:Verse.A.Start", "M:Verse.A.Mid", EdgeKinds.Call, "<Start>b__0"),
@@ -352,13 +349,11 @@ public class SymbolQueryTests
             return relPath;
         });
 
-        // Passing a type without whole_type=true or start_line is blocked.
         var blocked = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn"));
         Assert.That(blocked.Ok, Is.False);
         Assert.That(blocked.Error, Does.Contain("whole_type=true"));
         Assert.That(decompileCount, Is.EqualTo(0));
 
-        // Requesting member triggers on-demand decompile and returns only lines 5..8.
         var memberSrc = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn.Kill"));
         Assert.That(memberSrc.Ok, Is.True);
         Assert.That(decompileCount, Is.EqualTo(1));
@@ -369,7 +364,6 @@ public class SymbolQueryTests
         Assert.That(memberSrc.Source.Code, Does.Contain("Destroy();"));
         Assert.That(memberSrc.Source.Code, Does.Not.Contain("namespace Verse"));
 
-        // Explicit whole_type=true does not re-trigger decompile since file exists on disk.
         var wholeType = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Source, "Verse.Pawn", WholeType: true));
         Assert.That(wholeType.Ok, Is.True);
         Assert.That(decompileCount, Is.EqualTo(1));

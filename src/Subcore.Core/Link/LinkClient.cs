@@ -8,16 +8,11 @@ using Subcore.Link;
 
 namespace Subcore.Core.Link;
 
-/// <summary>Error returned by a remote Subcore Link instance over JSON-RPC.</summary>
 public sealed class LinkRemoteException(int code, string message) : SubcoreException(message)
 {
     public int Code { get; } = code;
 }
 
-/// <summary>
-/// Host-side NDJSON JSON-RPC client for communicating with a running Subcore Link instance
-/// over a Unix domain socket.
-/// </summary>
 public sealed class LinkClient : IAsyncDisposable, IDisposable
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
@@ -43,15 +38,10 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         _readTask = Task.Run(() => ReadLoopAsync(_disposeCts.Token));
     }
 
-    /// <summary>Fired whenever Subcore Link pushes an asynchronous event frame.</summary>
     public event Action<LinkRpcEvent>? EventReceived;
 
-    /// <summary>Handshake metadata returned by Subcore Link upon connection.</summary>
     public LinkHandshakeResult? HandshakeInfo { get; private set; }
 
-    /// <summary>
-    /// Connects to a Subcore Link Unix socket and completes the protocol-checked handshake.
-    /// </summary>
     public static async Task<LinkClient> ConnectAsync(
         string socketPath,
         TimeSpan? timeout = null,
@@ -89,9 +79,6 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>
-    /// Connects to the currently active test game's Subcore Link socket recorded in <see cref="RuntimeSessionStore"/>.
-    /// </summary>
     public static Task<LinkClient> ConnectActiveAsync(
         HostEnvironment host,
         string? profile = null,
@@ -110,7 +97,6 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         return ConnectAsync(socketPath, timeout, ct);
     }
 
-    /// <summary>Sends a JSON-RPC request and awaits the matching response.</summary>
     public Task<JsonElement> CallAsync(
         string method,
         object? parameters = null,
@@ -118,7 +104,6 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         CancellationToken ct = default) =>
         SendRequestAsync(method, parameters, timeout, protocolVersion: null, ct);
 
-    /// <summary>Sends a JSON-RPC request and deserializes the result into <typeparamref name="T"/>.</summary>
     public async Task<T> CallAsync<T>(
         string method,
         object? parameters = null,
@@ -133,11 +118,9 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
             ?? throw new SubcoreException($"Link RPC '{method}' returned null for {typeof(T).Name}.");
     }
 
-    /// <summary>Calls the Link <c>ping</c> method.</summary>
     public Task<LinkPingResult> PingAsync(TimeSpan? timeout = null, CancellationToken ct = default) =>
         CallAsync<LinkPingResult>(LinkMethods.Ping, parameters: null, timeout, ct);
 
-    /// <summary>Best-effort removal of a stale Unix socket file when a game stops.</summary>
     public static void TryCleanupSocketFile(string? socketPath)
     {
         if (string.IsNullOrWhiteSpace(socketPath))

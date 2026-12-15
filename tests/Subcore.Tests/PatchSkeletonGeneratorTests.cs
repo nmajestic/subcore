@@ -135,7 +135,6 @@ public class PatchSkeletonGeneratorTests
 
         var requests = new[]
         {
-            // 1. Overloaded method with ref param + private field + prefix + __state
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.TrickyTarget.Compute(int, ref string)",
                 PatchKind: SkeletonPatchKinds.Prefix,
@@ -144,21 +143,18 @@ public class PatchSkeletonGeneratorTests
                 PrivateFields: ["_secret"],
                 IncludeState: true),
 
-            // 2. Property getter (postfix)
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.TrickyTarget.Mood",
                 PatchKind: SkeletonPatchKinds.Postfix,
                 Namespace: "GeneratedPatches",
                 ClassName: "TrickyTarget_Mood_Postfix"),
 
-            // 3. Struct instance method (ref __instance, finalizer)
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.Counter.Increment",
                 PatchKind: SkeletonPatchKinds.Finalizer,
                 Namespace: "GeneratedPatches",
                 ClassName: "Counter_Increment_Finalizer"),
 
-            // 4. Generic method (TargetMethod + GenericTypeArgs, postfix)
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.TrickyTarget.Echo",
                 PatchKind: SkeletonPatchKinds.Postfix,
@@ -166,14 +162,12 @@ public class PatchSkeletonGeneratorTests
                 ClassName: "TrickyTarget_Echo_Postfix",
                 GenericTypeArgs: "int"),
 
-            // 5. Iterator method (MethodType.Enumerator, postfix)
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.TrickyTarget.YieldNumbers",
                 PatchKind: SkeletonPatchKinds.Postfix,
                 Namespace: "GeneratedPatches",
                 ClassName: "TrickyTarget_YieldNumbers_Postfix"),
 
-            // 6. Transpiler with CodeMatcher
             new PatchSkeletonRequest(
                 Target: "Synthetic.Game.TrickyTarget.Compute(int)",
                 PatchKind: SkeletonPatchKinds.Transpiler,
@@ -194,7 +188,6 @@ public class PatchSkeletonGeneratorTests
             generatedSources[result.SuggestedFileName!] = result.Code!;
         }
 
-        // Spot-check key Harmony 3.0 constructs in generated code
         Assert.That(generatedSources["TrickyTarget_ComputeRef_Prefix.cs"], Does.Contain("ArgumentType.Ref"));
         Assert.That(generatedSources["TrickyTarget_ComputeRef_Prefix.cs"], Does.Contain("ref int ____secret"));
         Assert.That(generatedSources["TrickyTarget_ComputeRef_Prefix.cs"], Does.Contain("out object? __state"));
@@ -205,10 +198,8 @@ public class PatchSkeletonGeneratorTests
         Assert.That(generatedSources["TrickyTarget_Compute_Transpiler.cs"], Does.Contain("CodeMatcher"));
         Assert.That(generatedSources["TrickyTarget_Compute_Transpiler.cs"], Does.Contain("ThrowIfInvalid"));
 
-        // Compile all generated skeletons into a real assembly referencing SyntheticGame + Lib.Harmony
         var patchDll = CompilePatchAssembly("GeneratedPatchMod", targetDll, generatedSources);
 
-        // Load both in an isolated AssemblyLoadContext and apply all patches with Harmony 3.0
         var alc = new AssemblyLoadContext("PatchSkeletonVerifyAlc", isCollectible: true);
         var harmony = new Harmony("test.skeletons." + Guid.NewGuid().ToString("N"));
         try
@@ -273,14 +264,12 @@ public class PatchSkeletonGeneratorTests
 
         var handle = new SourceIndexHandle("test-build", dbPath, _tempDir, null, null);
 
-        // 1. Refuse abstract method for postfix
         var abstractResult = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest("Synthetic.Quality.BaseThing.AbstractMethod", SkeletonPatchKinds.Postfix));
         Assert.That(abstractResult.Ok, Is.False);
         Assert.That(abstractResult.Error, Does.Contain("no IL body"));
 
-        // 2. Tiny getter + non-Assembly-CSharp + OtherPatchingMods
         var tinyResult = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest(
@@ -292,21 +281,18 @@ public class PatchSkeletonGeneratorTests
         Assert.That(tinyResult.Warnings, Has.Some.Contains("WaylithClr.JitPatchableAssemblies"));
         Assert.That(tinyResult.Warnings, Has.Some.Contains("ModA, ModB"));
 
-        // 3. Hot method warning
         var hotResult = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest("Synthetic.Quality.Thing.PawnTick", SkeletonPatchKinds.Prefix));
         Assert.That(hotResult.Ok, Is.True);
         Assert.That(hotResult.Warnings, Has.Some.Contains("hot tick/render path"));
 
-        // 4. Static constructor warning
         var cctorResult = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest("Synthetic.Quality.Thing..cctor", SkeletonPatchKinds.Prefix));
         Assert.That(cctorResult.Ok, Is.True);
         Assert.That(cctorResult.Warnings, Has.Some.Contains("static constructor"));
 
-        // 5. Always-throwing method warning on Postfix
         var throwResult = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest("Synthetic.Quality.Thing.AlwaysThrows", SkeletonPatchKinds.Postfix));
@@ -336,7 +322,6 @@ public class PatchSkeletonGeneratorTests
             IlIndexer.IndexAssembly(targetDll, db);
         }
 
-        // Create a mock mod root with an existing [HarmonyPatch] file
         var modRoot = Path.Combine(_tempDir, "MyCoolMod");
         var modSourceDir = Path.Combine(modRoot, "Source", "MyCoolMod");
         Directory.CreateDirectory(modSourceDir);
@@ -351,14 +336,12 @@ public class PatchSkeletonGeneratorTests
 
         var handle = new SourceIndexHandle("test-build", dbPath, _tempDir, null, null);
 
-        // 1. Ambiguous overload without parameter list
         var ambiguous = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest("Synthetic.Resolve.Worker.Run"));
         Assert.That(ambiguous.Ok, Is.False);
         Assert.That(ambiguous.AmbiguousMatches, Is.Not.Null.And.Count.EqualTo(2));
 
-        // 2. Disambiguated + ModRoot namespace detection
         var disambiguated = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest(
@@ -367,7 +350,6 @@ public class PatchSkeletonGeneratorTests
         Assert.That(disambiguated.Ok, Is.True);
         Assert.That(disambiguated.Code, Does.Contain("namespace MyCoolMod.HarmonyPatches;"));
 
-        // 3. Missing parameter error
         var badParam = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest(
@@ -376,7 +358,6 @@ public class PatchSkeletonGeneratorTests
         Assert.That(badParam.Ok, Is.False);
         Assert.That(badParam.Error, Does.Contain("doesNotExist"));
 
-        // 4. Missing private field error
         var badField = PatchSkeletonGenerator.Generate(
             handle,
             new PatchSkeletonRequest(

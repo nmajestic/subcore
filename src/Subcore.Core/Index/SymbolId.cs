@@ -4,12 +4,8 @@ using ICSharpCode.Decompiler.TypeSystem;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// Canonical cross-build stable symbol IDs based on C# XML DocIDs.
-/// </summary>
 public static class SymbolId
 {
-    /// <summary>Returns the canonical XML DocID for an entity (type, method, field, property, or event).</summary>
     public static string ForEntity(IEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
@@ -54,7 +50,6 @@ public static class SymbolId
     private static string DeclaringPrefix(IMember member) =>
         member.DeclaringType is not null ? FormatTypeBody(member.DeclaringType) + "." : string.Empty;
 
-    /// <summary>Returns the canonical XML DocID for a type.</summary>
     public static string ForType(IType type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -71,7 +66,6 @@ public static class SymbolId
             }
             catch (NotSupportedException)
             {
-                // Fall through to deterministic formatting.
             }
         }
 
@@ -92,23 +86,17 @@ public static class SymbolId
         };
     }
 
-    /// <summary>Returns true when <paramref name="value"/> has a canonical DocID kind prefix.</summary>
     public static bool IsCanonicalId(string? value) =>
         value is { Length: >= 2 } &&
         value[1] == ':' &&
         value[0] is 'T' or 'M' or 'F' or 'P' or 'E';
 
-    /// <summary>Strips a leading 2-character DocID prefix such as <c>M:</c> or <c>T:</c> when present.</summary>
     public static string StripPrefix(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
         return IsCanonicalId(id) ? id[2..] : id;
     }
 
-    /// <summary>
-    /// Extracts a short, readable type name without namespaces for signatures,
-    /// e.g. <c>System.Nullable{Verse.DamageInfo}</c> -> <c>DamageInfo?</c> or <c>Verse.Pawn</c> -> <c>Pawn</c>.
-    /// </summary>
     public static string ShortTypeName(string fullTypeName)
     {
         if (string.IsNullOrWhiteSpace(fullTypeName))
@@ -123,7 +111,6 @@ public static class SymbolId
 
     private static string FormatShortType(string typeName)
     {
-        // Preserve trailing array / ref / pointer modifiers.
         var suffix = string.Empty;
         while (typeName.Length > 0)
         {

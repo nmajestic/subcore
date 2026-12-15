@@ -5,7 +5,6 @@ using Verse;
 
 namespace Subcore.Link;
 
-/// <summary>Main-thread <see cref="MonoBehaviour"/> pump draining Link work items in <c>Update()</c>.</summary>
 internal sealed class LinkBehaviour : MonoBehaviour
 {
     public const double DefaultFrameBudgetMs = 8.0;

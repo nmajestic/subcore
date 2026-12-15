@@ -12,14 +12,12 @@ using Subcore.Link;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Injectable probe hooks for <see cref="DoctorChecker"/>, defaulting to live Linux probes.</summary>
 public sealed record DoctorProbes(
     Func<McpServerCommand, McpProbeResult>? ProbeMcp = null,
     Func<string, IReadOnlyList<string>, (bool Found, int ExitCode, string Output)>? RunCommand = null,
     Func<bool>? HasVulkanLoader = null,
     IReadOnlyList<string>? VulkanIcdDirs = null);
 
-/// <summary>Runs comprehensive diagnostics across AI hosts, Subcore paths, and system prerequisites.</summary>
 public static class DoctorChecker
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

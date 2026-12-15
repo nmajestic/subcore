@@ -182,7 +182,6 @@ internal static class CodexToml
             {
                 if (commandEntry is not null)
                 {
-                    // Insert right after the updated command line.
                     var cmdIdx = lines.FindIndex(section.HeaderLine + 1, l => l == commandLine);
                     insertAt = cmdIdx >= 0 ? cmdIdx + 1 : section.HeaderLine + 1;
                 }
@@ -194,7 +193,6 @@ internal static class CodexToml
             return true;
         }
 
-        // Trim trailing empty lines so we insert a single clean blank separator when non-empty.
         while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1]))
             lines.RemoveAt(lines.Count - 1);
 
@@ -239,10 +237,8 @@ internal static class CodexToml
                     endExclusive--;
             }
 
-            // Remove the section lines.
             lines.RemoveRange(start, endExclusive - start);
 
-            // Collapse adjacent duplicate blank lines at the splice point.
             while (start > 0 && start < lines.Count &&
                    string.IsNullOrWhiteSpace(lines[start - 1]) &&
                    string.IsNullOrWhiteSpace(lines[start]))
@@ -250,7 +246,6 @@ internal static class CodexToml
                 lines.RemoveAt(start);
             }
 
-            // If removing a section left leading blank lines at start of file, trim them.
             if (start == 0)
             {
                 while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[0]))

@@ -9,7 +9,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>The commands that work on one mod repo. They share their arguments and output.</summary>
 internal static class ModCommands
 {
     public static readonly Argument<string> Folder = new("mod")
@@ -67,10 +66,8 @@ internal static class ModCommands
     public static OutputMode Mode(ParseResult args) =>
         GlobalOptions.WantsJson(args) ? OutputMode.Json : args.GetValue(Compact) ? OutputMode.Compact : OutputMode.Full;
 
-    /// <summary>The mod given on the command line.</summary>
     public static ModRepo FindMod(ParseResult args) => ModRepo.Find(Path.GetFullPath(args.GetValue(Folder)!));
 
-    /// <param name="capture">Whether to keep the tools' output back. The default follows the output mode.</param>
     public static ModTasks Tasks(ParseResult args, ModRepo mod, bool? capture = null)
     {
         var paths = GlobalOptions.Paths(args);

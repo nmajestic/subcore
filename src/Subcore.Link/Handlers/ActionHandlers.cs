@@ -7,7 +7,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>Auto-discovered Link RPC handlers for live game actions (spawning, incidents, time, pawns, dev actions, save/reload).</summary>
 internal sealed class ActionCommandModule : ILinkCommandModule
 {
     private const double MultiTickFrameBudgetMs = 12.0;

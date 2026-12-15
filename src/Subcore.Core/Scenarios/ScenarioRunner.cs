@@ -10,7 +10,6 @@ using Subcore.Link;
 
 namespace Subcore.Core.Scenarios;
 
-/// <summary>Options controlling how <see cref="ScenarioRunner"/> connects to or launches the game.</summary>
 public sealed record ScenarioRunOptions(
     string? Profile = null,
     bool UseRunningGame = false,
@@ -21,7 +20,6 @@ public sealed record ScenarioRunOptions(
     int? RepeatOverride = null,
     TimeSpan? RpcTimeout = null);
 
-/// <summary>An active game session bound to a <see cref="LinkClient"/> and its player log.</summary>
 public interface IScenarioSession : IAsyncDisposable
 {
     LinkClient Client { get; }
@@ -29,7 +27,6 @@ public interface IScenarioSession : IAsyncDisposable
     (int Errors, int Warnings, IReadOnlyList<string> RecentErrors) ReadLogCounts();
 }
 
-/// <summary>Executes parsed <see cref="ScenarioDefinition"/> runs against a live or mocked Subcore Link instance.</summary>
 public sealed class ScenarioRunner
 {
     private static readonly TimeSpan DefaultRpcTimeout = TimeSpan.FromSeconds(15);

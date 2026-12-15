@@ -1,7 +1,5 @@
 namespace Subcore.Core.LoadOrder;
 
-/// <param name="Mods">Everything to activate, in load order, with Core and the expansions.</param>
-/// <param name="KnownExpansions">The packageIds of the installed expansions, in release order.</param>
 public sealed record ResolvedOrder(
     IReadOnlyList<InstalledMod> Mods, IReadOnlyList<string> KnownExpansions, IReadOnlyList<string> Warnings);
 
@@ -11,9 +9,6 @@ public sealed record ResolvedOrder(
 /// </summary>
 public static class LoadOrderResolver
 {
-    /// <param name="modPackageId">The mod under test. It loads last unless a load rule says otherwise.</param>
-    /// <param name="extraMods">PackageIds of mods to always add.</param>
-    /// <param name="strict">Whether a mod that does not list 1.7 as supported is an error instead of a warning.</param>
     public static ResolvedOrder Resolve(ModCatalog catalog, string modPackageId, IReadOnlyList<string> extraMods, bool strict)
     {
         var target = catalog.Find(modPackageId) ?? throw new SubcoreException(
@@ -37,10 +32,6 @@ public static class LoadOrderResolver
             warnings);
     }
 
-    /// <summary>
-    /// Follows dependencies from the mod under test and the extra mods. Returns the mods in the order
-    /// they would load if there were no rules, and every dependency between them.
-    /// </summary>
     private static (List<InstalledMod> Mods, List<Rule> Needs) Include(ModCatalog catalog, InstalledMod target, IReadOnlyList<string> extraMods)
     {
         var missing = new List<(ModDependency Mod, string NeededBy)>();
@@ -160,12 +151,10 @@ public static class LoadOrderResolver
         return $"Not installed:{string.Concat(lines)}\nSubscribe to them on the Workshop, or put them in {catalog.ModsDir}.{Unreadable(catalog)}";
     }
 
-    /// <summary>A mod that seems to be missing may be one whose About.xml is broken.</summary>
     private static string Unreadable(ModCatalog catalog) =>
         catalog.Unreadable.Count == 0 ? "" : $"\nThese mods were skipped:{string.Concat(catalog.Unreadable.Select(problem => $"\n  {problem}"))}";
 
     private static string Label(InstalledMod mod) => $"{mod.Name} ({mod.PackageId})";
 
-    /// <summary>One mod has to load before another, and why.</summary>
     private sealed record Rule(InstalledMod Before, InstalledMod After, string Reason);
 }

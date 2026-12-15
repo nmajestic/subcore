@@ -6,7 +6,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-// Works on a made-up mod repo in a temp folder.
 public class ModRepoTests
 {
     private string _root = null!;

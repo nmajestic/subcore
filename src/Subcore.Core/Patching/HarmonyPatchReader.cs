@@ -10,9 +10,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Extracts Harmony 3.0 patches and obsolete API usages statically from compiled mod assemblies.
-/// </summary>
 public static class HarmonyPatchReader
 {
     private const int DefaultPriority = 400;
@@ -91,7 +88,6 @@ public static class HarmonyPatchReader
                 patches);
         }
 
-        // Scan IL of all methods for obsolete Harmony 3 API calls and manual harmony.Patch(...) calls.
         foreach (var typeDef in mainModule.TypeDefinitions)
         {
             if (IsCompilerGenerated(typeDef))

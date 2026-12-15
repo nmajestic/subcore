@@ -5,7 +5,6 @@ using Verse;
 
 namespace Subcore.Link;
 
-/// <summary>Hosts the active <see cref="LinkSocketTransport"/> and built-in RPC handlers inside RimWorld.</summary>
 internal static class LinkSocketServer
 {
     private static readonly object Gate = new();

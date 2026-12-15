@@ -32,27 +32,20 @@ public class MethodProfilerTests
     [Test]
     public void Aggregator_computes_calls_mean_p99_total_bytes_per_tick_and_unattributed_summary()
     {
-        // Use a deterministic stopwatch frequency of 1,000,000 ticks/sec (1 tick = 0.001 ms).
         var agg = new MethodProfileAggregator(stopwatchFrequency: 1_000_000);
         var heavySlot = agg.RegisterMethod("HeavyMod.CompHeavy.CompTick", "author.heavymod");
         var lightSlot = agg.RegisterMethod("LightMod.CompLight.CompTick", "author.lightmod");
-        agg.RegisterMethod("IdleMod.Unused.CompTick", "author.idlemod"); // 0 calls -> excluded from top_methods
+        agg.RegisterMethod("IdleMod.Unused.CompTick", "author.idlemod");
 
-        // Record 100 samples for HeavyMod: 98 calls at 1.0 ms, 1 call at 5.0 ms, 1 call at 10.0 ms.
         // Sorted: [1.0 x98, 5.0, 10.0]. Nearest-rank p99 = ceil(0.99 * 100) - 1 = index 98 => 5.0 ms.
         for (var i = 0; i < 98; i++)
             agg.RecordSample(heavySlot, elapsedStopwatchTicks: 1000, allocatedBytes: 600);
         agg.RecordSample(heavySlot, elapsedStopwatchTicks: 5000, allocatedBytes: 600);
         agg.RecordSample(heavySlot, elapsedStopwatchTicks: 10000, allocatedBytes: 600);
 
-        // Record 60 samples for LightMod: 0.2 ms each, 120 B each.
         for (var i = 0; i < 60; i++)
             agg.RecordSample(lightSlot, elapsedStopwatchTicks: 200, allocatedBytes: 120);
 
-        // Total heavy = 98 + 5 + 10 = 113.0 ms, mean = 1.13 ms, bytes = 60,000 => 1000 B/tick over 60 ticks.
-        // Total light = 12.0 ms, mean = 0.2 ms, bytes = 7,200 => 120 B/tick over 60 ticks.
-        // Attributed total = 125.0 ms; sampled elapsed = 200.0 ms => unattributed = 75.0 ms (37.5%).
-        // Window allocated = 100,000 B; attributed = 67,200 B => unattributed = 32,800 B => 546.67 B/tick.
         var report = agg.BuildReport(
             ticksSampled: 60,
             sampledElapsedMs: 200.0,
@@ -164,7 +157,6 @@ public class MethodProfilerTests
         {
             modHarmony.Patch(targetMethod, postfix: new HarmonyMethod(patchMethod));
 
-            // Verify reflection discovery finds our active Harmony patch method.
             var discovered = ReflectionHarmonyMethodPatcher.DiscoverActiveHarmonyPatchMethods(
                 typeof(Harmony),
                 excludeHarmonyId: profilerId);
@@ -190,7 +182,6 @@ public class MethodProfilerTests
                 report = agg.BuildReport(ticksSampled: 20, sampledElapsedMs: 50.0, windowAllocatedBytes: 128_000);
             }
 
-            // Clean unpatching: no patches remain under profilerId, and subsequent calls are NOT recorded.
             Assert.That(Harmony.HasAnyPatches(profilerId), Is.False);
             Assert.That(Harmony.HasAnyPatches(sampleOwner), Is.True, "Mod's own Harmony patch must remain intact.");
 
@@ -295,7 +286,6 @@ public class MethodProfilerTests
                 string.Join("\n", failingResults.Select(r => r.Summary)));
         }
 
-        // Missing method profile must fail method perf assertions rather than silently passing with 0.
         var missingProfileSnapshot = CreateSnapshot(minTps: 60.0, methodProfile: null);
         var missingResults = ScenarioAssertionEvaluator.Evaluate(scenario, missingProfileSnapshot);
         using (Assert.EnterMultipleScope())
@@ -365,7 +355,6 @@ public class MethodProfilerTests
             Assert.That(degradedResults[4].Passed, Is.True);
         }
 
-        // Healthy empty profile (instrumented > 0, no note) still evaluates to 0.0 and passes.
         var healthyEmptyProfile = degradedProfile with { InstrumentedCount = 3, Note = null };
         var healthyResults = ScenarioAssertionEvaluator.Evaluate(
             scenario,
@@ -380,7 +369,6 @@ public class MethodProfilerTests
     {
         var agg = new MethodProfileAggregator(stopwatchFrequency: 1_000_000);
 
-        // 10 frequent methods dominate TotalMs (100 calls * 0.5 ms = 50.0 ms total, low mean, low alloc).
         for (var i = 1; i <= 10; i++)
         {
             var slot = agg.RegisterMethod($"BusyMod.Comp{i}.CompTick", $"author.busy{i}");
@@ -388,17 +376,14 @@ public class MethodProfilerTests
                 agg.RecordSample(slot, elapsedStopwatchTicks: 500, allocatedBytes: 10);
         }
 
-        // Outlier 1: Rare slow method (1 call * 12.0 ms = 12.0 ms total -> outside top-10 by TotalMs!).
         var slowRareSlot = agg.RegisterMethod("RareSlowMod.Burst.Run", "author.rareslow");
         agg.RecordSample(slowRareSlot, elapsedStopwatchTicks: 12_000, allocatedBytes: 64);
 
-        // Outlier 2: High allocator with tiny TotalMs (1 call * 0.1 ms = 0.1 ms total, 100,000 B over 10 ticks = 10,000 B/tick).
         var heavyAllocSlot = agg.RegisterMethod("LeakyMod.Cache.Rebuild", "author.leaky");
         agg.RecordSample(heavyAllocSlot, elapsedStopwatchTicks: 100, allocatedBytes: 100_000);
 
         var report = agg.BuildReport(ticksSampled: 10, sampledElapsedMs: 600.0, topN: 10);
 
-        // Round-trip through JSON with LinkProtocol.JsonOptions to verify snake_case serialization and parsing.
         var json = JsonSerializer.Serialize(new { method_profile = report }, LinkProtocol.JsonOptions);
         using var doc = JsonDocument.Parse(json);
         var parsed = MethodProfileFormatter.TryParseFromPerfJson(doc.RootElement);
@@ -641,7 +626,6 @@ public class MethodProfilerTests
             Assert.That(output, Does.Contain("Unattributed/vanilla:"));
         }
 
-        // Also verify MCP LinkReadTool forwards profile_methods and limit->top cleanly.
         capturedPerfParams = null;
         var host = new HostEnvironment(_temp, _ => null);
         var tool = new LinkReadTool(host);

@@ -11,7 +11,6 @@ using Subcore.Link;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary>CLI command group for querying and acting on a running RimWorld 1.7 game via Subcore Link.</summary>
 public static class LinkCommand
 {
     private static readonly Option<string?> ProfileOption = new("--profile")

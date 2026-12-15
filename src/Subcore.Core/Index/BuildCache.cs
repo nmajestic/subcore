@@ -6,12 +6,8 @@ using Subcore.Core.Game;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// Paths and build-key helpers for the per-build game symbol cache and the shared mod symbol graph.
-/// </summary>
 public static class BuildCache
 {
-    /// <summary>Ordered list of managed game assemblies to index when present in the game directory.</summary>
     public static readonly IReadOnlyList<string> TargetGameAssemblies =
     [
         "Assembly-CSharp.dll",
@@ -22,28 +18,24 @@ public static class BuildCache
         "Waylith.Injection.dll"
     ];
 
-    /// <summary>Root folder containing per-build symbol caches.</summary>
     public static string BuildsRoot(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
         return Path.Combine(host.SubcoreCacheDir, "builds");
     }
 
-    /// <summary>Path to the separate SQLite database for indexed mod assemblies.</summary>
     public static string ModsSymbolsDbPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
         return Path.Combine(host.SubcoreCacheDir, "mods-symbols.db");
     }
 
-    /// <summary>Path to the lock file guarding writes to <c>mods-symbols.db</c>.</summary>
     public static string ModsLockPath(HostEnvironment host)
     {
         ArgumentNullException.ThrowIfNull(host);
         return Path.Combine(host.SubcoreCacheDir, "mods-index.lock");
     }
 
-    /// <summary>Computes a deterministic, filesystem-safe cache key for a RimWorld install.</summary>
     public static string BuildKey(GameInstall install)
     {
         ArgumentNullException.ThrowIfNull(install);
@@ -51,7 +43,6 @@ public static class BuildCache
         return BuildKey(install.Version, assemblyVersion, install.SteamBuild);
     }
 
-    /// <summary>Computes a deterministic, filesystem-safe cache key from build metadata.</summary>
     public static string BuildKey(string gameVersion, string? assemblyVersion, string? steamBuild)
     {
         var parts = new List<string>(3)
@@ -66,7 +57,6 @@ public static class BuildCache
         return string.Join("__", parts);
     }
 
-    /// <summary>Replaces characters outside <c>[A-Za-z0-9._-]</c> with <c>_</c>.</summary>
     public static string SanitizeKeyPart(string value)
     {
         if (string.IsNullOrEmpty(value))
@@ -81,7 +71,6 @@ public static class BuildCache
         return sb.ToString();
     }
 
-    /// <summary>Returns the cache directory layout for <paramref name="buildKey"/>.</summary>
     public static BuildCachePaths ForBuild(HostEnvironment host, string buildKey)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -102,7 +91,6 @@ public static class BuildCache
     }
 }
 
-/// <summary>Per-build cache directory and file paths.</summary>
 public sealed record BuildCachePaths(string BuildKey, string Root)
 {
     public string SymbolsDb => Path.Combine(Root, "symbols.db");
@@ -112,7 +100,6 @@ public sealed record BuildCachePaths(string BuildKey, string Root)
     public string LockPath => Path.Combine(Root, "index.lock");
 }
 
-/// <summary>Metadata manifest persisted as <c>build.json</c> for an indexed game build.</summary>
 public sealed record BuildManifest(
     [property: JsonPropertyName("build_key")] string BuildKey,
     [property: JsonPropertyName("game_version")] string GameVersion,

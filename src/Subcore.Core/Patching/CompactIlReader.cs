@@ -9,10 +9,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Renders any indexed method's IL body in compact, agent-readable form with resolved member names,
-/// typed locals, branch labels, C# sequence-point mapping, range slicing, and pattern search.
-/// </summary>
 public static class CompactIlReader
 {
     public const int DefaultLimit = 80;
@@ -74,10 +70,6 @@ public static class CompactIlReader
         return set;
     }
 
-    /// <summary>
-    /// Resolves <see cref="IlViewRequest.Target"/> in the symbol index, decodes its IL body,
-    /// maps sequence points to C# source lines, and applies search or range slicing.
-    /// </summary>
     public static IlViewResult Read(
         SourceIndexHandle handle,
         IlViewRequest request,
@@ -285,10 +277,6 @@ public static class CompactIlReader
         }
     }
 
-    /// <summary>
-    /// Parses a multi-step pattern (separated by <c>;</c> or newlines, supporting <c>*</c> and <c>...</c> wildcards)
-    /// and returns all non-overlapping match windows across <paramref name="allInstructions"/>.
-    /// </summary>
     public static IReadOnlyList<IlMatchWindow> SearchInstructions(
         IReadOnlyList<IlInstructionLine> allInstructions,
         string pattern,
@@ -346,9 +334,6 @@ public static class CompactIlReader
         return matches;
     }
 
-    /// <summary>
-    /// Formats an <see cref="IlViewResult"/> as a compact, token-efficient text block.
-    /// </summary>
     public static string FormatText(IlViewResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -522,7 +507,6 @@ public static class CompactIlReader
             return SelectSingleOrError(matches, target);
         }
 
-        // Normalize :: separator when not a DocID
         var normalized = target.Replace("::", ".", StringComparison.Ordinal);
         var parenIdx = normalized.IndexOf('(');
         var prefix = parenIdx >= 0 ? normalized[..parenIdx] : normalized;
@@ -559,7 +543,6 @@ public static class CompactIlReader
         if (matches.Count > 0)
             return SelectSingleOrError(matches, target);
 
-        // Property name shortcut when no parameter list was provided
         if (paramFilter is null)
         {
             var propResult = ResolvePropertyShortcut(connections, typePart, memberPart, hasNamespace, target);

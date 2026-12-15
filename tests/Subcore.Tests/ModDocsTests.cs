@@ -96,7 +96,6 @@ public class ModDocsTests
             Assert.That(File.Exists(Path.Combine(result.SyncTargetDir!, "assets", "shot.png")), Is.True);
         }
 
-        // Subsequent --check should pass cleanly with no issues.
         var checkResult = ModDocsService.ProcessMod(modRoot, new ModDocsOptions(CheckOnly: true, DocsSitePath: siteRoot));
         Assert.That(checkResult.Ok, Is.True);
         Assert.That(checkResult.Issues, Is.Empty);
@@ -127,7 +126,6 @@ public class ModDocsTests
         Assert.That(initial.Ok, Is.True);
         Assert.That(initial.SyncedFileCount, Is.EqualTo(2));
 
-        // Delete extra.md and update index.md
         File.Delete(Path.Combine(modRoot, "docs", "extra.md"));
         WriteFile(modRoot, "docs/index.md", """
             ---
@@ -140,7 +138,6 @@ public class ModDocsTests
         var staleTargetFile = Path.Combine(initial.SyncTargetDir!, "extra.md");
         Assert.That(File.Exists(staleTargetFile), Is.True);
 
-        // --check should detect out-of-sync without modifying target directory
         var check = ModDocsService.ProcessMod(modRoot, new ModDocsOptions(CheckOnly: true, DocsSitePath: siteRoot));
         using (Assert.EnterMultipleScope())
         {
@@ -150,7 +147,6 @@ public class ModDocsTests
             Assert.That(File.Exists(staleTargetFile), Is.True);
         }
 
-        // Write sync removes stale file and reports RemovedStaleFiles == 1
         var resync = ModDocsService.ProcessMod(modRoot, new ModDocsOptions(DocsSitePath: siteRoot));
         using (Assert.EnterMultipleScope())
         {
@@ -237,11 +233,9 @@ public class ModDocsTests
             Beta body.
             """);
 
-        // Ignored mod should not be processed.
         var modIgnored = CreateModIn(projectsDir, "ModIgnored", packageId: "acme.ignored", name: "Mod Ignored");
         WriteFile(modIgnored, "docs/only-bad.md", "no frontmatter");
 
-        // Starlight site only mentions "mod-alpha", not "custom-beta".
         var siteRoot = CreateStarlightSite("mod-alpha");
 
         var allResult = ModDocsService.ProcessAll(

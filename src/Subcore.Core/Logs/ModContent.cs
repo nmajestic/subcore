@@ -10,10 +10,6 @@ internal static class ModContent
         MaxRecursionDepth = 12,
     };
 
-    /// <summary>
-    /// Files inside a content folder of that name, in any load folder. Those for other game versions
-    /// count too: they belong to the same mod.
-    /// </summary>
     public static IEnumerable<string> Files(string root, string pattern, params string[] folders) =>
         Directory.Exists(root)
             ? Directory.EnumerateFiles(root, pattern, Everywhere)

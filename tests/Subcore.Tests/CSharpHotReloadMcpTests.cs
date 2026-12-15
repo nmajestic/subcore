@@ -79,7 +79,6 @@ public class CSharpHotReloadMcpTests
             fixture.PdbPath,
             fixture.CompilerInputs);
 
-        // Baseline must live under the profile's cache dir, never inside the mod folder.
         Assert.That(baseline.BaselineDllPath, Does.Not.StartWith(fixture.ModRoot));
         Assert.That(baseline.BaselineDllPath, Does.StartWith(Path.Combine(host.CacheHome, "subcore", "profiles", "default", "hotreload")));
 
@@ -130,7 +129,6 @@ public class CSharpHotReloadMcpTests
         });
         transport.Start();
 
-        // Delta 1 via coordinator1.
         File.WriteAllText(fixture.SourcePath, v2, Encoding.UTF8);
         var result1 = await coordinator1.ReloadCSharpAsync(host, mod, "default", _socketPath);
 
@@ -150,7 +148,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(reloadCSharpCalls[0].Pdb, Is.Not.Empty);
         }
 
-        // Delta 2 via a brand-new coordinator (simulates consecutive CLI process replaying persisted generations).
         File.WriteAllText(fixture.SourcePath, v3, Encoding.UTF8);
         using var coordinator2 = new CSharpHotReloadCoordinator(_ => fixture.CompilerInputs);
         var result2 = await coordinator2.ReloadCSharpAsync(host, mod, "default", _socketPath);
@@ -165,7 +162,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(reloadCSharpCalls[1].Il, Is.Not.Empty);
         }
 
-        // No-op call when sources are unchanged does not send another reload.csharp RPC.
         var noOp = await coordinator2.ReloadCSharpAsync(host, mod, "default", _socketPath);
         using (Assert.EnterMultipleScope())
         {
@@ -357,7 +353,6 @@ public class CSharpHotReloadMcpTests
         });
         transport.Start();
 
-        // 1. Base type rude edit.
         File.WriteAllText(fixture.SourcePath, changedBase, Encoding.UTF8);
         var baseResult = await coordinator.ReloadCSharpAsync(host, mod, "default", _socketPath);
         using (Assert.EnterMultipleScope())
@@ -368,7 +363,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(reloadCalled, Is.False);
         }
 
-        // 2. Harmony attribute change.
         File.WriteAllText(fixture.SourcePath, changedHarmonyAttr, Encoding.UTF8);
         var harmonyResult = await coordinator.ReloadCSharpAsync(host, mod, "default", _socketPath);
         using (Assert.EnterMultipleScope())
@@ -452,7 +446,6 @@ public class CSharpHotReloadMcpTests
             fixture.CompilerInputs);
         SmartSyncService.SaveSyncMarker(host, mod, "default", Environment.ProcessId, _socketPath);
 
-        // Verify sync marker is stored outside the mod folder.
         var markerPath = SmartSyncService.GetSyncMarkerPath(host, "default", fixture.ModRoot);
         Assert.That(File.Exists(markerPath), Is.True);
         Assert.That(markerPath, Does.Not.StartWith(fixture.ModRoot));
@@ -526,7 +519,6 @@ public class CSharpHotReloadMcpTests
                 return Task.FromResult(new SmartSyncFallbackOutcome(Ok: true, Pid: 4242, SocketPath: _socketPath, Error: null));
             });
 
-        // Phase A: XML + texture edit -> XML hot reload only.
         File.WriteAllText(xmlPath, """
             <Defs>
               <ThingDef>
@@ -554,7 +546,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(File.Exists(Path.Combine(deployedDir, "Textures", "Things", "Widget.png")), Is.True);
         }
 
-        // Phase B: C# method edit -> C# hot reload only.
         File.WriteAllText(fixture.SourcePath, v2, Encoding.UTF8);
         var csSync = await service.SmartSyncAsync(mod, new SmartSyncOptions(Profile: "default", SocketPath: _socketPath));
         using (Assert.EnterMultipleScope())
@@ -570,7 +561,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(fallbackCalls, Is.EqualTo(0));
         }
 
-        // Phase C: Rude edit with NoRestart=true -> reports restart_required without invoking fallback.
         File.WriteAllText(fixture.SourcePath, rudeV3, Encoding.UTF8);
         var noRestartSync = await service.SmartSyncAsync(mod, new SmartSyncOptions(Profile: "default", SocketPath: _socketPath, NoRestart: true));
         using (Assert.EnterMultipleScope())
@@ -583,7 +573,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(fallbackCalls, Is.EqualTo(0));
         }
 
-        // Phase D: Rude edit with NoRestart=false -> triggers restart fallback cleanly.
         var fallbackSync = await service.SmartSyncAsync(mod, new SmartSyncOptions(Profile: "default", SocketPath: _socketPath, NoRestart: false));
         using (Assert.EnterMultipleScope())
         {
@@ -596,7 +585,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(lastFallbackReasons, Has.Some.Contains("base type"));
         }
 
-        // Phase E: Cold game (no running game / no socket) -> falls back cleanly.
         var coldSync = await service.SmartSyncAsync(mod, new SmartSyncOptions(Profile: "default", SocketPath: null, NoRestart: false));
         using (Assert.EnterMultipleScope())
         {
@@ -703,7 +691,6 @@ public class CSharpHotReloadMcpTests
         });
         transport.Start();
 
-        // 1. CLI: subcore link reload-csharp
         File.WriteAllText(fixture.SourcePath, v2, Encoding.UTF8);
         var (reloadExit, reloadOut) = Cli.Run(
             _game.Temp,
@@ -729,7 +716,6 @@ public class CSharpHotReloadMcpTests
             }
         }
 
-        // 2. CLI: subcore deploy --hot (XML change hot-reloaded)
         File.WriteAllText(xmlPath, """
             <Defs>
               <ThingDef>
@@ -765,7 +751,6 @@ public class CSharpHotReloadMcpTests
             }
         }
 
-        // 3. CLI: subcore deploy --hot --no-restart with no running game reports restart_required.
         var (coldExit, coldOut) = Cli.Run(
             _game.Temp,
             "deploy",
@@ -917,7 +902,6 @@ public class CSharpHotReloadMcpTests
 
         await using var client = await ConnectMcpAsync();
 
-        // 1. First C# delta via subcore_link_act(action="reload_csharp").
         File.WriteAllText(fixture.SourcePath, v2, Encoding.UTF8);
         var act1 = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
         {
@@ -935,7 +919,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(act1.GetProperty("updated_methods_count").GetInt32(), Is.GreaterThanOrEqualTo(1));
         }
 
-        // 2. Chained second C# delta in the same MCP server session.
         File.WriteAllText(fixture.SourcePath, v3, Encoding.UTF8);
         var act2 = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
         {
@@ -951,7 +934,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(act2.GetProperty("updated_methods_count").GetInt32(), Is.GreaterThanOrEqualTo(1));
         }
 
-        // 3. XML edit via subcore_dev(action="sync").
         File.WriteAllText(xmlPath, """
             <Defs>
               <ThingDef>
@@ -976,7 +958,6 @@ public class CSharpHotReloadMcpTests
             Assert.That(syncXml.GetProperty("changed_xml_count").GetInt32(), Is.EqualTo(1));
         }
 
-        // 4. Rude edit via subcore_dev(action="sync", no_restart=true) -> restart_required.
         File.WriteAllText(fixture.SourcePath, rudeV4, Encoding.UTF8);
         var syncRude = await CallJsonAsync(client, "subcore_dev", new Dictionary<string, object?>
         {

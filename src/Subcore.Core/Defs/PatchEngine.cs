@@ -5,10 +5,6 @@ using System.Xml.XPath;
 
 namespace Subcore.Core.Defs;
 
-/// <summary>
-/// Executes and dry-runs RimWorld 1.7 XML <c>PatchOperation</c> files against raw <c>&lt;Defs&gt;</c> XML,
-/// preserving top-level def key annotations and stamping <see cref="AppliedPatchNote"/> provenance.
-/// </summary>
 public sealed class PatchEngine : IPatchApplicator
 {
     private const int MaxSnippetLines = 20;

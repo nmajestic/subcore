@@ -3,7 +3,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>Removes private details from log text. Use it on every piece of game output before showing it.</summary>
 public static partial class LogScrubber
 {
     private static readonly Regex Home = new(
@@ -12,7 +11,6 @@ public static partial class LogScrubber
     private static readonly Regex MachineName = new(
         $@"(?<![\w.-]){Regex.Escape(Environment.MachineName)}(?![\w-])", RegexOptions.Compiled);
 
-    /// <summary>Replaces home folders, the game's command line, the machine name and Steam ids.</summary>
     public static string Scrub(string text)
     {
         text = MachineName.Replace(Home.Replace(text, "~"), "<machine>");

@@ -7,7 +7,6 @@ using Verse;
 
 namespace Subcore.Link.Handlers;
 
-/// <summary>Auto-discovered Link command module for in-engine visual capture handlers.</summary>
 internal sealed class CaptureCommandModule : ILinkCommandModule
 {
     private const int DefaultTimeoutMs = 5000;

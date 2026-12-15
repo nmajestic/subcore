@@ -5,16 +5,12 @@ using System.Text.Json.Nodes;
 
 namespace Subcore.Core.Scaffold;
 
-/// <summary>Result of applying a <c>t3.json</c> preset to a repository root.</summary>
 public sealed record T3PresetResult(
     string Path,
     bool Created,
     bool Updated,
     bool Changed);
 
-/// <summary>
-/// Generates and non-destructively merges an opt-in <c>t3.json</c> preset for T3 Code (v0.1.16+ schema).
-/// </summary>
 public static class T3PresetGenerator
 {
     public const string FileName = "t3.json";
@@ -37,19 +33,9 @@ public static class T3PresetGenerator
         ("Hot Reload", "subcore deploy --watch --hot-reload", "debug"),
     ];
 
-    /// <summary>
-    /// Validates any existing <c>t3.json</c> and computes what <see cref="Apply"/> would create or update
-    /// without writing to disk.
-    /// </summary>
     public static T3PresetResult ValidateOrPlan(string repoRoot, bool overwrite = false) =>
         ComputePlan(repoRoot, overwrite).Result;
 
-    /// <summary>
-    /// Creates or non-destructively merges <c>t3.json</c> in <paramref name="repoRoot"/>.
-    /// When <paramref name="overwrite"/> is <c>false</c> and <c>t3.json</c> already exists,
-    /// preserves all user-customized top-level properties and existing scripts by <c>name</c>,
-    /// appending only missing preset scripts.
-    /// </summary>
     public static T3PresetResult Apply(string repoRoot, bool overwrite = false)
     {
         var (result, content) = ComputePlan(repoRoot, overwrite);
@@ -72,7 +58,6 @@ public static class T3PresetGenerator
                 }
                 catch
                 {
-                    // Best-effort cleanup of temp file.
                 }
 
                 throw;

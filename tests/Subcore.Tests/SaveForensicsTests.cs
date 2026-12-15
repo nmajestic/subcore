@@ -335,7 +335,6 @@ public class SaveForensicsTests
             Assert.That(report.BrokenScribeRefs.Any(r => r.RefId == "Pawn_404" && r.Kind == "dangling_ref"), Is.True);
             Assert.That(report.BrokenScribeRefs.Any(r => r.RefId == "Thing_null" && r.Kind == "null_ref"), Is.True);
             Assert.That(report.BrokenScribeRefs.Any(r => r.RefId == "null" && r.Kind == "null_ref" && r.Occurrences == 2), Is.True);
-            // Valid references must NOT be flagged.
             Assert.That(report.BrokenScribeRefs.Any(r => r.RefId == "Faction_1"), Is.False);
             Assert.That(report.BrokenScribeRefs.Any(r => r.RefId == "Thing_Human1"), Is.False);
         }
@@ -398,7 +397,6 @@ public class SaveForensicsTests
             Assert.That(report.MissingLocalMods, Is.EqualTo(new[] { "author.alphamod" }));
             Assert.That(report.MissingDefs.Select(d => d.DefName), Is.EqualTo(new[] { "AlphaMod_Item" }));
             Assert.That(report.OrphanedNodes.Select(o => o.ClassName), Is.EqualTo(new[] { "AlphaMod.MapComp_Alpha" }));
-            // BetaMod's missing mod + missing def + orphaned component were filtered out (3 items).
             Assert.That(report.ModFilteredCount, Is.EqualTo(3));
         }
     }
@@ -427,7 +425,6 @@ public class SaveForensicsTests
             writer.WriteLine("  <game>");
             writer.WriteLine("    <maps><li>");
 
-            // Write ~3 MB of base64 grid blobs to simulate real RimWorld map grids.
             var blobChunk = new string('A', 4096);
             writer.Write("      <topGrid>");
             for (var b = 0; b < 768; b++)
@@ -633,7 +630,6 @@ public class SaveForensicsTests
             Assert.That(report.WarningCount, Is.EqualTo(1));
             Assert.That(report.Errors[0].Mod, Is.EqualTo("author.mymod"));
             Assert.That(report.Errors[0].Count, Is.EqualTo(3));
-            // Real user ModsConfig.xml must be untouched.
             Assert.That(File.ReadAllText(realModsConfig), Does.Not.Contain("author.mymod"));
         }
     }

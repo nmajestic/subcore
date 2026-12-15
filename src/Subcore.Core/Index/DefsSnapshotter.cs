@@ -2,13 +2,8 @@ using Subcore.Core.LoadOrder;
 
 namespace Subcore.Core.Index;
 
-/// <summary>Summary of vanilla and DLC XML files copied into a build's <c>defs-snapshot</c> directory.</summary>
 public sealed record DefsSnapshotSummary(int OfficialMods, int XmlFilesCopied, long BytesCopied);
 
-/// <summary>
-/// Copies official Core and DLC <c>About/About.xml</c>, <c>Defs/</c>, and <c>Patches/</c> XML files
-/// into a per-build snapshot directory so historical game builds remain queryable after updates.
-/// </summary>
 public static class DefsSnapshotter
 {
     public static DefsSnapshotSummary Snapshot(string gameDir, string snapshotDir)

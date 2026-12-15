@@ -727,7 +727,6 @@ public sealed class BackgroundOperations(
             }
             catch (Exception e) when (launchFailure is not null && McpErrors.IsExpected(e))
             {
-                // Best-effort log read when launch already failed.
             }
 
             var ok = launchFailure is null && summary is { Failed: false };

@@ -2,7 +2,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Hosts;
 
-/// <summary>Detects installed AI hosts and their install methods using filesystem, PATH, and desktop entries only.</summary>
 public static class HostDetector
 {
     public static IReadOnlyList<DetectedHost> DetectAll(

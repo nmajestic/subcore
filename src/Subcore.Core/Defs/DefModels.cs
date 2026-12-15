@@ -20,53 +20,53 @@ public static class LanguageKeyKinds
 public sealed record DefSourceRow(
     string ModPackageId,
     string ModName,
-    string SourceKind, // "core", "dlc", "local", "workshop", "project"
+    string SourceKind,
     string RootPath,
     int LoadOrder,
     string ContentHash,
     DateTimeOffset IndexedAt);
 
 public sealed record RawDefRow(
-    string Key,             // deterministic unique key: "{ModPackageId}|{RelativeFile}|{StartLine}|{DefType}|{DefName ?? XmlName ?? idx}"
-    string DefType,         // XML element name, e.g. "ThingDef"
-    string? DefName,        // <defName> text, null for abstract-only defs
-    string? XmlName,        // Name="..." attribute
-    string? ParentName,     // ParentName="..." attribute
-    bool IsAbstract,        // Abstract="True" (case-insensitive)
-    string? ClassAttr,      // Class="..." attribute on the def root element
-    string? MayRequire,     // MayRequire="..." attribute
-    string? MayRequireAnyOf,// MayRequireAnyOf="..." attribute
-    string? Label,          // <label> text when directly present
+    string Key,
+    string DefType,
+    string? DefName,
+    string? XmlName,
+    string? ParentName,
+    bool IsAbstract,
+    string? ClassAttr,
+    string? MayRequire,
+    string? MayRequireAnyOf,
+    string? Label,
     string ModPackageId,
     string ModName,
-    string SourceFile,      // path relative to mod root using POSIX '/'
+    string SourceFile,
     string FullFilePath,
     int StartLine,
     int EndLine,
     string RawXml);
 
 public sealed record DefPatchFileRow(
-    string Key,             // "{ModPackageId}|{RelativeFile}"
+    string Key,
     string ModPackageId,
     string ModName,
-    string SourceFile,      // path relative to mod root using POSIX '/'
+    string SourceFile,
     string FullFilePath,
     string RawXml);
 
 public sealed record DefRefRow(
-    string SourceId,        // RawDefRow.Key or C# "[DefOf]" member DocID (e.g. "F:RimWorld.ThingDefOf.Steel")
-    string SourceMod,       // ModPackageId or assembly name
-    string TargetDefName,   // referenced defName or parent Name
-    string? TargetDefType,  // optional target def type (from DefOf field type or parent def type)
-    string Kind,            // DefRefKinds.XmlRef | Parent | DefOf
-    string? FieldPath);     // XML element path (e.g. "costList/Steel") or C# member signature
+    string SourceId,
+    string SourceMod,
+    string TargetDefName,
+    string? TargetDefType,
+    string Kind,
+    string? FieldPath);
 
 public sealed record LanguageKeyRow(
     string ModPackageId,
-    string Language,        // e.g. "English"
-    string Kind,            // LanguageKeyKinds.Keyed | DefInjected
-    string? DefType,        // null for Keyed, e.g. "ThingDef" for DefInjected/ThingDef/...
-    string KeyName,         // e.g. "Steel.label" or keyed element name
+    string Language,
+    string Kind,
+    string? DefType,
+    string KeyName,
     string Value,
     string SourceFile,
     int Line);
@@ -91,7 +91,6 @@ public sealed record DefLoadSummary(
     int DefRefs,
     double Seconds);
 
-/// <summary>Shared patch applicator hook implemented by ENG-961 and consumed by ENG-959.</summary>
 public interface IPatchApplicator
 {
     XDocument ApplyPatches(
@@ -120,7 +119,6 @@ public interface IDefDatabaseProvider
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>Cache file and lock paths for per-build game defs and shared mod defs databases.</summary>
 public static class DefCachePaths
 {
     public static string GameDefsDbPath(HostEnvironment host, string buildKey)

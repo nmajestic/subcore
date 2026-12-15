@@ -390,18 +390,15 @@ public class DefValidatorTests
 
         var allErrors = report.Files.SelectMany(f => f.Errors).ToList();
 
-        // Missing defRef with suggestion ("Steal" -> "Steel") and missing list DefRef
         var stealErr = allErrors.FirstOrDefault(e => e.Code == "missing_def_ref" && e.Message.Contains("Steal"));
         Assert.That(stealErr, Is.Not.Null);
         Assert.That(stealErr!.Fix, Does.Contain("Steel"));
 
         Assert.That(allErrors.Any(e => e.Code == "missing_def_ref" && e.Message.Contains("MissingListDef")), Is.True);
 
-        // MayRequire for inactive mod must NOT produce errors
         Assert.That(allErrors.Any(e => e.Message.Contains("MissingInactiveModDef")), Is.False);
         Assert.That(allErrors.Any(e => e.Message.Contains("AlsoInactive")), Is.False);
 
-        // Duplicate defName is flagged on ThingDef files, NOT on RecipeDef (different root Def type)
         var dupErrors = allErrors.Where(e => e.Code == "duplicate_def_name").ToList();
         Assert.That(dupErrors, Has.Count.EqualTo(2));
         Assert.That(dupErrors.Any(e => e.File == "Defs/Recipes.xml"), Is.False);
@@ -484,12 +481,10 @@ public class DefValidatorTests
         Assert.That(missingParent, Is.Not.Null);
         Assert.That(missingParent!.Fix, Does.Contain("BiotechBase"));
 
-        // Unguarded Mod_BiotechChild should emit undeclared_dlc_dep warnings; guarded Mod_GuardedBiotechChild should not
         var dlcWarnings = file.Warnings.Where(w => w.Code == "undeclared_dlc_dep").ToList();
         Assert.That(dlcWarnings, Has.Count.EqualTo(2));
         Assert.That(dlcWarnings.All(w => w.DefName == "Mod_BiotechChild"), Is.True);
 
-        // Now pass biotech as a declared dependency -> zero DLC warnings
         var declaredDeps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ludeon.rimworld.biotech" };
         var reportWithDep = DefValidator.Validate(
             defs,
@@ -651,7 +646,6 @@ public class DefValidatorTests
                 """)
         };
 
-        // Core should have zero errors and zero undeclared_dlc_dep warnings for CoreSharedBase or SharedOverrideDef
         var coreReport = DefValidator.Validate(
             defs,
             mapper,
@@ -662,9 +656,6 @@ public class DefValidatorTests
         Assert.That(coreReport.Ok, Is.True, DefValidator.FormatReport(coreReport));
         Assert.That(coreReport.WarningCount, Is.EqualTo(0));
 
-        // Target mod should pass BuildableDef (ThingDef + TerrainDef), Meat_Human, FlagstoneGranite,
-        // Blueprint_Install_Steel, Granite_Rough, and SongDef with <clipPath>, while still catching
-        // Meat_NonExistent, FlagstoneNonExistent, and missing <defName> on ThingDef.
         var modReport = DefValidator.Validate(
             defs,
             mapper,

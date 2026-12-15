@@ -5,7 +5,6 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-// Runs the real command line, because agents depend on its exit codes and on what it prints.
 public class CliTests
 {
     private string _temp = null!;
@@ -20,7 +19,6 @@ public class CliTests
     public void A_mod_that_does_not_build_has_its_own_exit_code()
     {
         Write("About/About.xml", "<ModMetaData><packageId>test.mod</packageId></ModMetaData>");
-        // Stands in for a failing test, without needing a test framework.
         Write("Source/Test.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>

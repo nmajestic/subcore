@@ -8,10 +8,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Lint;
 
-/// <summary>
-/// Safe, deterministic auto-fixer for common RimWorld 1.7 mod lint issues.
-/// Applies only low-risk, reversible fixes and re-runs <see cref="ModLinter"/> to report the exact delta.
-/// </summary>
 public static class ModLintFixer
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -383,7 +379,6 @@ public static class ModLintFixer
         }
         catch (Exception ex) when (ex is SubcoreException or XmlException or IOException)
         {
-            // Fall back to default folders when LoadFolders.xml is malformed.
         }
 
         foreach (var folder in folders)
@@ -407,7 +402,6 @@ public static class ModLintFixer
                 }
                 catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
                 {
-                    // Skip malformed XML files.
                 }
             }
         }
@@ -487,7 +481,6 @@ public static class ModLintFixer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Best-effort cleanup of temp file.
             }
 
             throw;

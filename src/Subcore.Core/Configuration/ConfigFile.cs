@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 
 namespace Subcore.Core.Configuration;
 
-/// <summary>Reads and writes Subcore's JSON config files. Unknown keys are errors, so a typo cannot silently do nothing.</summary>
 internal static class ConfigFile
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -26,7 +25,6 @@ internal static class ConfigFile
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-    /// <summary>A missing file is the same as an empty one.</summary>
     public static T Load<T>(string path) where T : new()
     {
         if (!File.Exists(path))

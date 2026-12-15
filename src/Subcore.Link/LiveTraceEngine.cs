@@ -7,7 +7,6 @@ using System.Text.Json.Nodes;
 
 namespace Subcore.Link;
 
-/// <summary>Hard-capped bounds for temporary Harmony tracepoints.</summary>
 public sealed record TraceOptions(
     int Limit = LiveTraceEngine.DefaultLimit,
     int TimeoutMs = LiveTraceEngine.DefaultTimeoutMs,
@@ -25,7 +24,6 @@ public sealed record TraceOptions(
             : Math.Clamp(MaxBytes, LiveObjectInspector.MinMaxBytes, LiveObjectInspector.HardMaxBytes));
 }
 
-/// <summary>Compact captured invocation record for a single traced call.</summary>
 public sealed record TraceCallRecord(
     double TimestampMs,
     double DurationMs,
@@ -33,10 +31,6 @@ public sealed record TraceCallRecord(
     string? ReturnSummary,
     string? ExceptionSummary);
 
-/// <summary>
-/// Active reflection-driven Harmony 3.0 tracepoint session.
-/// Guarantees idempotent auto-unpatching on completion, timeout, cancellation, or disposal.
-/// </summary>
 public sealed class HarmonyTraceSession : IDisposable
 {
     private readonly object _harmonyInstance;
@@ -108,7 +102,6 @@ public sealed class HarmonyTraceSession : IDisposable
         }
     }
 
-    /// <summary>Stops recording and unpatches this session's Harmony wrapper exactly once.</summary>
     public void StopAndUnpatch()
     {
         if (Interlocked.Exchange(ref _stopped, 1) != 0)
@@ -128,7 +121,6 @@ public sealed class HarmonyTraceSession : IDisposable
         }
     }
 
-    /// <summary>Stops and unpatches the tracepoint and returns a strictly byte-capped JSON payload.</summary>
     public JsonElement CompleteAndBuildResult()
     {
         var timedOut = !IsLimitReached && IsTimedOut;
@@ -186,9 +178,7 @@ public sealed class HarmonyTraceSession : IDisposable
     public void Dispose() => StopAndUnpatch();
 }
 
-/// <summary>
-/// Reflection-only Harmony 3.0 tracepoint engine so <c>Subcore.Link</c> stays zero-external-dependency.
-/// </summary>
+// Reflection-only Harmony 3.0 binding so Subcore.Link stays zero-external-dependency.
 public static class LiveTraceEngine
 {
     public const int DefaultLimit = 20;
@@ -234,7 +224,6 @@ public static class LiveTraceEngine
     private static readonly MethodInfo FinalizerHook =
         typeof(LiveTraceEngine).GetMethod(nameof(TraceFinalizer), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    /// <summary>Attaches a temporary Harmony tracepoint to <paramref name="targetSpec"/>.</summary>
     public static HarmonyTraceSession StartTrace(string targetSpec, TraceOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(targetSpec))
@@ -339,7 +328,6 @@ public static class LiveTraceEngine
         }
     }
 
-    /// <summary>Resolves a <c>Type.Method</c> (or <c>Type.Method(ArgType1, ...)</c>) target string to a concrete <see cref="MethodBase"/>.</summary>
     public static MethodBase ResolveTargetMethod(string targetSpec)
     {
         if (string.IsNullOrWhiteSpace(targetSpec))
@@ -409,7 +397,6 @@ public static class LiveTraceEngine
             if (candidates.Count == 0)
                 candidates = FindMethodCandidates(type, methodName, flags);
 
-            // Allow tracing a property getter by property name (e.g. Type.Health -> Type.get_Health).
             if (candidates.Count == 0 && requestedArgTypes is null)
             {
                 var prop = type.GetProperty(methodName, flags | BindingFlags.IgnoreCase);

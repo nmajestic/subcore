@@ -183,7 +183,6 @@ internal static class UpdateCommand
             }
             catch
             {
-                // Best-effort cleanup of temp download directory.
             }
         }
     }
@@ -216,7 +215,6 @@ internal static class UpdateCommand
             }
             catch
             {
-                // Fall back to the raw process path if link resolution fails.
             }
 
             string? processDir = Path.GetDirectoryName(resolvedProcessPath);

@@ -8,10 +8,6 @@ using Subcore.Core.LoadOrder;
 
 namespace Subcore.Core.Saves;
 
-/// <summary>
-/// Streaming RimWorld <c>.rws</c> save-file forensic inspector powered by <see cref="XmlReader"/>.
-/// Never loads whole save files into memory and bounds default output to under 4 KB.
-/// </summary>
 public static class SaveInspector
 {
     private const int MaxLeafTextChars = 256;
@@ -136,10 +132,6 @@ public static class SaveInspector
         public HashSet<string> AssociatedDefs { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Streams only the <c>&lt;savegame&gt;&lt;meta&gt;</c> header from a <c>.rws</c> file
-    /// and stops reading immediately after <c>&lt;/meta&gt;</c>.
-    /// </summary>
     public static SaveMetadata ReadMetadata(string savePath)
     {
         var fullPath = ValidateSavePath(savePath);
@@ -243,9 +235,6 @@ public static class SaveInspector
         return new SaveMetadata(fullPath, fileSize, gameVersion, mods);
     }
 
-    /// <summary>
-    /// Performs a single-pass streaming forensic inspection of a RimWorld <c>.rws</c> save file.
-    /// </summary>
     public static SaveInspectionReport Inspect(string savePath, SaveInspectOptions? options = null)
     {
         options ??= new SaveInspectOptions();
@@ -293,10 +282,8 @@ public static class SaveInspector
         var allMods = BuildModEntries(modIds, modNames, modSteamIds);
         var warnings = new List<string>();
 
-        // Resolve installed mods, known defs, and def ownership if available.
         var (installedMods, knownDefs, defOwners) = ResolveExternalCatalogs(options, allMods, warnings);
 
-        // 1. Missing local mods
         var missingLocalMods = new List<string>();
         var missingModEntries = new List<SaveModEntry>();
         if (installedMods is not null)
@@ -312,7 +299,6 @@ public static class SaveInspector
             }
         }
 
-        // 2. Missing defs
         var missingDefs = new List<MissingDefEntry>();
         var missingDefSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (knownDefs is not null)
@@ -328,7 +314,6 @@ public static class SaveInspector
             }
         }
 
-        // 3. Broken Scribe cross-references
         var brokenScribeRefs = new List<BrokenScribeRefEntry>();
         foreach (var (refId, occ) in referencedIds.OrderByDescending(kv => kv.Value.Count).ThenBy(kv => kv.Key, StringComparer.Ordinal))
         {
@@ -347,7 +332,6 @@ public static class SaveInspector
             brokenScribeRefs.Add(new BrokenScribeRefEntry("null", "null_ref", occ.Count, pathKey));
         }
 
-        // 4. Orphaned polymorphic nodes (comps, hediffs, mapComponents, gameComponents, worldComponents)
         var orphanedNodes = DetectOrphanedNodes(
             allMods,
             missingModEntries,
@@ -356,7 +340,6 @@ public static class SaveInspector
             polyNodes,
             nullPolyNodes);
 
-        // 5. Optional --mod filter
         var modFilteredCount = 0;
         var modsForReport = allMods;
         string? normalizedFilter = null;
@@ -399,7 +382,6 @@ public static class SaveInspector
             modFilteredCount += beforeBrokenRefs - brokenScribeRefs.Count;
         }
 
-        // 6. Apply per-list limits and byte-budget trimming to guarantee < 4 KB default JSON output
         var hasAnyProblem = missingLocalMods.Count > 0
             || missingDefs.Count > 0
             || brokenScribeRefs.Count > 0
@@ -423,7 +405,6 @@ public static class SaveInspector
             maxJsonBytes: options.MaxJsonBytes);
     }
 
-    /// <summary>Formats a compact human-readable summary of a <see cref="SaveInspectionReport"/>.</summary>
     public static string FormatReport(SaveInspectionReport report)
     {
         var sb = new StringBuilder();
@@ -622,7 +603,6 @@ public static class SaveInspector
         Dictionary<(string ClassName, string Category), PolyNodeAggregate> polyNodes,
         Dictionary<(string Category, string ContextPath), int> nullPolyNodes)
     {
-        // Header metadata (<savegame><meta>...)
         if (stack.Count == 3 && stack[1].Name == "meta" && frame.Name == "gameVersion")
         {
             if (!string.IsNullOrEmpty(leafText))
@@ -652,7 +632,6 @@ public static class SaveInspector
         if (!IsInsideGame(stack))
             return;
 
-        // Polymorphic node closing (comp / hediff / mapComponent / gameComponent / worldComponent)
         if (frame.PolyCategory is not null)
             RecordPolyNode(frame, polyNodes, nullPolyNodes);
 
@@ -667,7 +646,6 @@ public static class SaveInspector
             return;
         }
 
-        // Def references (<def>, <stuff>, <kindDef>)
         if (DefReferenceElements.Contains(frame.Name))
         {
             if (!leafText.Equals("null", StringComparison.OrdinalIgnoreCase)
@@ -683,7 +661,6 @@ public static class SaveInspector
             return;
         }
 
-        // Defined Scribe IDs (<id>, <loadID>, <uniqueLoadID>)
         if (frame.Name == "id")
         {
             RecordDefinedId(stack, leafText, definedIds);
@@ -702,7 +679,6 @@ public static class SaveInspector
             return;
         }
 
-        // Reference list null entries (e.g., <ownedPawns><li>null</li></ownedPawns>)
         if (frame.Name == "li"
             && leafText.Equals("null", StringComparison.OrdinalIgnoreCase)
             && stack.Count >= 2
@@ -713,7 +689,6 @@ public static class SaveInspector
             return;
         }
 
-        // Cross-references: Thing_*, Pawn_*, Faction_*
         if (!NonRefLeafElements.Contains(frame.Name) && IsScribeReferenceToken(leafText))
         {
             var path = BuildCompactPath(stack, includeTop: true);
@@ -1018,7 +993,6 @@ public static class SaveInspector
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
-            // Ignore malformed mod XML during best-effort def catalog cross-check.
         }
     }
 

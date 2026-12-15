@@ -8,10 +8,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Patching;
 
-/// <summary>
-/// Detects Harmony patch conflicts between a target mod and other installed mods
-/// indexed in <c>mods-symbols.db</c>, and summarizes most-patched methods across all mods.
-/// </summary>
 public static class HarmonyConflictDetector
 {
     public const int DefaultLimit = 25;
@@ -548,7 +544,6 @@ public static class HarmonyConflictDetector
             if (SkippedAssemblyFileNames.Contains(fileName))
                 continue;
 
-            // Skip assemblies known not to reference Harmony when metadata is present.
             if (assembliesWithMetadata.Contains(name) && !harmonyAssemblies.Contains(name))
                 continue;
 

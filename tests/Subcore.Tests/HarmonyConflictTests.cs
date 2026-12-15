@@ -176,7 +176,6 @@ public class HarmonyConflictTests
         }
         catch
         {
-            // Best-effort cleanup.
         }
     }
 
@@ -214,7 +213,6 @@ public class HarmonyConflictTests
         Assert.That(report.HighRiskCount, Is.EqualTo(2));
         Assert.That(report.Conflicts.Count, Is.EqualTo(3));
 
-        // MethodD is patched only by TargetMod -> must NOT be in Conflicts, and TargetMod must be self-excluded.
         Assert.That(report.Conflicts.Any(c => c.TargetDisplay.Contains("MethodD", StringComparison.Ordinal)), Is.False);
         Assert.That(report.Conflicts.SelectMany(c => c.OtherPatches).Any(p => p.ModPackageId == "target.mod"), Is.False);
 
@@ -243,7 +241,6 @@ public class HarmonyConflictTests
         var methodC = report.Conflicts.Single(c => c.TargetDisplay.Contains("MethodC", StringComparison.Ordinal));
         Assert.That(methodC.Risks.Any(r => r.Kind == ConflictRiskKinds.MultipleTranspilers && r.Severity == "high"), Is.True);
 
-        // High-risk items must appear before non-risky MethodB.
         var indexA = report.Conflicts.ToList().IndexOf(methodA);
         var indexC = report.Conflicts.ToList().IndexOf(methodC);
         var indexB = report.Conflicts.ToList().IndexOf(methodB);
@@ -280,7 +277,6 @@ public class HarmonyConflictTests
         Assert.That(fullReport.HighRiskCount, Is.EqualTo(2));
         Assert.That(fullReport.LeftOut, Is.EqualTo(0));
 
-        // First 3 methods have ModCount == 2; MethodD has ModCount == 1 and must come last.
         Assert.That(fullReport.HotMethods.Take(3).All(m => m.ModCount == 2), Is.True);
         Assert.That(fullReport.HotMethods.Last().TargetDisplay, Does.Contain("MethodD"));
         Assert.That(fullReport.HotMethods.Last().ModCount, Is.EqualTo(1));
@@ -302,7 +298,6 @@ public class HarmonyConflictTests
             Assert.That(methodC.Risks.Any(r => r.Kind == ConflictRiskKinds.MultipleTranspilers), Is.True);
         }
 
-        // Verify capping & LeftOut.
         var cappedReport = HarmonyConflictDetector.AnalyzeAll(
             handle,
             gameDir: Path.GetDirectoryName(gameDll),

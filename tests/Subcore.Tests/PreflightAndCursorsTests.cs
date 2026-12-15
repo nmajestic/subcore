@@ -350,7 +350,6 @@ public class PreflightAndCursorsTests
                 Assert.That(first.Items.Where(i => i.IsProblem).Count(), Is.EqualTo(2));
             }
 
-            // Reading again with the same cursor and no new lines yields an empty delta.
             var unchanged = RunLog.Open(profile).Read(first.Cursor);
             using (Assert.EnterMultipleScope())
             {
@@ -360,7 +359,6 @@ public class PreflightAndCursorsTests
                 Assert.That(unchanged.Cursor, Is.EqualTo(first.Cursor));
             }
 
-            // Append a new error and verify only the newly added entry is returned, with canonical item numbering.
             File.AppendAllText(profile.PlayerLog, "2030-01-02 10:00:05.000 ERROR [Verse] [test.mod] Second error after action\n");
             var delta = RunLog.Open(profile).Read(first.Cursor);
             var fullAfterAppend = RunLog.Open(profile).Read();
@@ -375,7 +373,6 @@ public class PreflightAndCursorsTests
                 Assert.That(fullAfterAppend.Find(delta.Items[0].Number).Message, Does.Contain("Second error after action"));
             }
 
-            // Simulate a game restart (new Started timestamp & pid) -> transparent fallback with cursor_reset=true.
             var restartedLog = """
                 === Waylith log ===
                 Started:   2030-01-03 11:00:00.000 +00:00
@@ -397,7 +394,6 @@ public class PreflightAndCursorsTests
                 Assert.That(afterRestart.Items.Any(i => i.Message.Contains("Second error after action")), Is.False);
             }
 
-            // Simulate a truncated/smaller file with same header -> transparent reset.
             File.WriteAllText(profile.PlayerLog, """
                 === Waylith log ===
                 Started:   2030-01-03 11:00:00.000 +00:00
@@ -466,7 +462,6 @@ public class PreflightAndCursorsTests
                 """;
             File.WriteAllText(profile.PlayerLog, header + "2030-01-02 10:00:01.000 ERROR [Verse] [test.mod] Initial failure\n");
 
-            // CLI: initial read always emits cursor.
             var cliInitial = RunCliWithEnv(home, Path.Combine(home, ".state"), "log", "--json");
             using var cliInitialDoc = JsonDocument.Parse(cliInitial.Output);
             var cliCursor1 = cliInitialDoc.RootElement.GetProperty("cursor").GetString();
@@ -485,7 +480,6 @@ public class PreflightAndCursorsTests
                 Assert.That(items[0].GetProperty("message").GetString(), Does.Contain("Follow-up failure"));
             }
 
-            // MCP: verify subcore_log emits cursor, returns delta with since, and resets on new run.
             var mcpProfile = TestProfile.Open(new HostEnvironment(
                 temp,
                 name => name switch
@@ -525,7 +519,6 @@ public class PreflightAndCursorsTests
                 Assert.That(mcpDelta.GetProperty("items")[0].GetProperty("message").GetString(), Does.Contain("Delta warning"));
             }
 
-            // Restart game log -> cursor_reset: true.
             File.WriteAllText(mcpProfile.PlayerLog, """
                 Started:   2030-01-04 08:00:00.000 +00:00
                 Process:   pid 6262
@@ -554,7 +547,6 @@ public class PreflightAndCursorsTests
     [Test]
     public async Task Batched_src_queries_handle_csv_targets_shared_limit_and_preserve_signature_commas()
     {
-        // Unit-test top-level comma splitting directly first.
         using (Assert.EnterMultipleScope())
         {
             Assert.That(
@@ -583,7 +575,6 @@ public class PreflightAndCursorsTests
 
             await using var client = await ConnectMcpAsync(temp, gameDir);
 
-            // Batched type query with shared cap.
             var batchType = await CallJsonAsync(client, "subcore_src", new Dictionary<string, object?>
             {
                 ["action"] = "type",
@@ -602,7 +593,6 @@ public class PreflightAndCursorsTests
                 Assert.That(returnedMembers, Is.LessThanOrEqualTo(4), "Shared limit must cap total members across batches.");
             }
 
-            // Batched find query.
             var batchFind = await CallJsonAsync(client, "subcore_src", new Dictionary<string, object?>
             {
                 ["action"] = "find",
@@ -618,7 +608,6 @@ public class PreflightAndCursorsTests
                 Assert.That(returnedResults, Is.LessThanOrEqualTo(6));
             }
 
-            // Batched refs query.
             var batchRefs = await CallJsonAsync(client, "subcore_src", new Dictionary<string, object?>
             {
                 ["action"] = "refs",
@@ -633,7 +622,6 @@ public class PreflightAndCursorsTests
                 Assert.That(batches[1].GetProperty("results").GetArrayLength(), Is.GreaterThanOrEqualTo(1));
             }
 
-            // Method signature with comma MUST NOT be split into batches!
             var sigFind = await CallJsonAsync(client, "subcore_src", new Dictionary<string, object?>
             {
                 ["action"] = "find",
@@ -646,7 +634,6 @@ public class PreflightAndCursorsTests
                 Assert.That(sigFind.GetProperty("results").EnumerateArray().Any(e => e.GetString()!.Contains("Add")), Is.True, sigFind.ToString());
             }
 
-            // Single-target query preserves backwards-compatible shape (no batches property).
             var singleType = await CallJsonAsync(client, "subcore_src", new Dictionary<string, object?>
             {
                 ["action"] = "type",
@@ -659,7 +646,6 @@ public class PreflightAndCursorsTests
                 Assert.That(singleType.GetProperty("full_name").GetString(), Is.EqualTo("Verse.Pawn"));
             }
 
-            // CLI batched query (--json and human text).
             var cliBatch = Cli.Run(home, "src", "type", "Verse.Pawn,Verse.ThingComp", "--game-dir", gameDir, "--json");
             Assert.That(cliBatch.ExitCode, Is.EqualTo(0), cliBatch.Output);
             using (var doc = JsonDocument.Parse(cliBatch.Output))

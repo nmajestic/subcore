@@ -6,12 +6,8 @@ using NUnit.Framework;
 
 namespace Subcore.Harmony3Facts;
 
-// Fact: on .NET 10 (CoreCLR), the JIT inlines small methods into optimized callers.
-// A detour on the small method does not reach the inlined copies.
-// AggressiveOptimization skips tiering, so each caller is compiled once, fully optimized,
-// on its first call. That makes the result deterministic.
-// Under RimWorld 1.7 the game installs patched bodies itself (method-body hosting), which
-// this test cannot reproduce. See docs/harmony/harmony-3.md for what that means.
+// AggressiveOptimization skips tiering so each caller is compiled once, fully optimized, on its first call.
+// RimWorld 1.7 installs patched bodies itself (method-body hosting), which this standalone test cannot reproduce.
 static class InlineTargets
 {
     public static int Tiny(int x) => x + 1;

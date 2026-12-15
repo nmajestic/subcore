@@ -2,20 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Mods;
 
-/// <param name="Path">Relative to the mod root, with <c>/</c> separators.</param>
 public sealed record PlayerFile(string Path, string FullPath)
 {
     public string Name => System.IO.Path.GetFileName(Path);
 }
 
-/// <summary>
-/// Decides which files of a mod repo reach players. Deploying and packaging both use it, so what
-/// you test is what you ship.
-/// </summary>
-/// <remarks>
-/// The repo root only ships names on a list, because a repo root holds anything. Inside the
-/// folders that ship, everything goes except source folders and known leftovers.
-/// </remarks>
 public static partial class PlayerFiles
 {
     private static readonly string[] ContentFolders =
@@ -32,7 +23,6 @@ public static partial class PlayerFiles
     private static readonly string[] ExcludedNames =
         ["Assets.zip", "Assets.zip.fingerprint", "Assets.zip.roles", "Assets.zip.stamps", "Thumbs.db"];
 
-    /// <summary>The files to ship, sorted by path.</summary>
     public static IReadOnlyList<PlayerFile> List(ModRepo mod)
     {
         var files = new SortedDictionary<string, PlayerFile>(StringComparer.Ordinal);
@@ -108,7 +98,6 @@ public static partial class PlayerFiles
     private static bool IsExcluded(string path)
     {
         var name = Path.GetFileName(path);
-        // Dotfiles are tool files, such as .gitkeep and the swap files of editors.
         return name.StartsWith('.')
             || ExcludedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
             || ExcludedSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))

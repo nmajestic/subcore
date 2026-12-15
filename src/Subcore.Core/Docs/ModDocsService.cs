@@ -169,7 +169,6 @@ public static partial class ModDocsService
                 }
                 catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
                 {
-                    // Fall back to deriving from modName when subcore.json cannot be parsed.
                 }
             }
         }
@@ -326,7 +325,6 @@ public static partial class ModDocsService
             if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith('#'))
                 continue;
 
-            // Top-level keys have no leading indentation.
             if (char.IsWhiteSpace(line[0]))
                 continue;
 
@@ -512,7 +510,6 @@ public static partial class ModDocsService
             if (fenceChar is not null)
                 continue;
 
-            // Check duplicate H1 (# Heading) outside fenced code blocks.
             if (trimmedStart.Length > 0 && trimmedStart[0] == '#' &&
                 (trimmedStart.Length == 1 || trimmedStart[1] is ' ' or '\t'))
             {
@@ -539,7 +536,6 @@ public static partial class ModDocsService
         var i = 0;
         while (i < line.Length)
         {
-            // Skip inline code spans (`...` or ``...``).
             if (line[i] == '`')
             {
                 var tickCount = 0;

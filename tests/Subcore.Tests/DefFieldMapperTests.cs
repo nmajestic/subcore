@@ -175,13 +175,11 @@ public class DefFieldMapperTests
         Assert.That(thingDef.RootDefTypeId, Is.EqualTo("T:Verse.ThingDef"));
         Assert.That(thingDef.HasCustomXmlLoader, Is.False);
 
-        // Inherited fields from Verse.Def + declared fields on Verse.ThingDef
         Assert.That(mapper.LookupField(thingDef.TypeId, "defName"), Is.Not.Null);
         Assert.That(mapper.LookupField(thingDef.TypeId, "label")!.IsMustTranslate, Is.True);
         Assert.That(mapper.LookupField(thingDef.TypeId, "defName")!.IsNoTranslate, Is.True);
         Assert.That(mapper.LookupField(thingDef.TypeId, "shortHash")!.IsUnsaved, Is.True);
 
-        // [LoadAlias] and case-insensitive lookup
         var massField = mapper.LookupField(thingDef.TypeId, "oldMass");
         Assert.That(massField, Is.Not.Null);
         Assert.That(massField!.Name, Is.EqualTo("mass"));
@@ -189,7 +187,6 @@ public class DefFieldMapperTests
         Assert.That(mapper.LookupField(thingDef.TypeId, "MASS"), Is.EqualTo(massField));
         Assert.That(mapper.LookupField(thingDef.TypeId, "nonExistentField"), Is.Null);
 
-        // Class="..." resolution with and without namespace
         var compShort = mapper.ResolveType("CompProperties_Power");
         var compFull = mapper.ResolveType("RimWorld.CompProperties_Power");
         Assert.That(compShort, Is.Not.Null);
@@ -216,7 +213,6 @@ public class DefFieldMapperTests
         Assert.That(thingDef.FieldLookup["costList"].DefaultValue, Is.EqualTo("computed / see .ctor"));
         Assert.That(thingDef.FieldLookup["defName"].DefaultValue, Is.Null);
 
-        // Derived .ctor overrides base .ctor default
         var specialThingDef = mapper.ResolveType("SpecialThingDef")!;
         Assert.That(specialThingDef.RootDefTypeId, Is.EqualTo("T:Verse.ThingDef"));
         Assert.That(specialThingDef.FieldLookup["mass"].DefaultValue, Is.EqualTo("2.5"));

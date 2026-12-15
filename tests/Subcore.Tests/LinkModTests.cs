@@ -5,7 +5,6 @@ using Subcore.Link;
 
 namespace Subcore.Tests;
 
-// Installs the Subcore Link mod that ships with the build into a made-up mods folder.
 public class LinkModTests
 {
     private const string Dll = "1.7/Assemblies/Subcore.Link.dll";
@@ -39,7 +38,6 @@ public class LinkModTests
     public void Installs_once_and_then_leaves_a_current_copy_alone()
     {
         Assert.That(LinkMod.Install(_mods), Is.True);
-        // A new install would remove this, because it replaces the whole folder.
         Directory.CreateDirectory(Path.Combine(_target, "untouched"));
 
         Assert.That(LinkMod.Install(_mods), Is.False);

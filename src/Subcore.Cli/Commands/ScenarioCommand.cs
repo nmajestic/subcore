@@ -8,7 +8,6 @@ using Subcore.Core.Scenarios;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary><c>subcore scenario</c> commands for validating and running deterministic RimWorld 1.7 scenarios.</summary>
 public static class ScenarioCommand
 {
     public static Command Create()
@@ -452,7 +451,6 @@ public static class ScenarioCommand
             }
             catch (SubcoreException)
             {
-                // Fall back to current working directory when scenario is outside a mod repo.
             }
         }
 

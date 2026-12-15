@@ -171,7 +171,6 @@ public class T3PresetTests
         Directory.CreateDirectory(repoDir);
         var t3Path = Path.Combine(repoDir, "t3.json");
 
-        // 4-space indented JSON with CRLF and all required keys + 4 preset scripts.
         const string customFormattedJson =
             "{\r\n" +
             "    \"$schema\": \"https://t3.codes/schema/t3.json\",\r\n" +

@@ -3,10 +3,6 @@ using NUnit.Framework;
 
 namespace Subcore.Tests;
 
-// Runs only on request, on a machine with RimWorld 1.7 installed. CI never runs it:
-//   SUBCORE_GAME_DIR=/path/to/RimWorld dotnet test tests/Subcore.Tests --filter TestCategory=Smoke
-// A skeleton for now. It grows into "build a fixture, launch the game, read the log" as the
-// commands it needs land.
 [Explicit("Needs a RimWorld install")]
 [Category("Smoke")]
 public class SmokeTests

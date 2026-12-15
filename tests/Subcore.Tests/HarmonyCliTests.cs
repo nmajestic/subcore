@@ -94,7 +94,6 @@ public class HarmonyCliTests
         var targetAssemblyInGame = Path.Combine(_gameDir, "Assembly-CSharp.dll");
         var harmonyInGame = Path.Combine(_gameDir, "0Harmony.dll");
 
-        // Good mod: valid postfix + valid transpiler on Simulation.EvaluateMood
         _goodModDir = Path.Combine(_projectsDir, "GoodMod");
         _goodModDll = BuildMod(
             _goodModDir,
@@ -136,7 +135,6 @@ public class HarmonyCliTests
             }
             """);
 
-        // Other mod: also patches Simulation.EvaluateMood with a skipping prefix (creates conflict with GoodMod)
         _otherModDir = Path.Combine(_gameDir, "Mods", "OtherMod");
         BuildMod(
             _otherModDir,
@@ -162,7 +160,6 @@ public class HarmonyCliTests
             }
             """);
 
-        // Bad mod: targets a non-existent method so `harmony patch check` fails
         _badModDir = Path.Combine(_rootTemp, "BadMod");
         BuildMod(
             _badModDir,
@@ -186,7 +183,6 @@ public class HarmonyCliTests
             }
             """);
 
-        // Pre-warm the index and decompile Simulation so CLI calls are fast and deterministic.
         var host = new HostEnvironment(_rootTemp, name => name is "XDG_CACHE_HOME" or "XDG_CONFIG_HOME" or "XDG_RUNTIME_DIR" ? _rootTemp : null);
         var manager = new IndexManager(host, new SubcoreConfig(), new PathOverrides(_projectsDir, _gameDir, _modsDir));
         var handle = manager.EnsureReady(includeMods: true);

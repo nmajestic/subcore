@@ -6,7 +6,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.Index;
 
-/// <summary>Summary of an incremental mod assembly indexing pass.</summary>
 public sealed record ModIndexSummary(
     int ModsScanned,
     int AssembliesTotal,
@@ -16,10 +15,6 @@ public sealed record ModIndexSummary(
     double Seconds,
     IReadOnlyList<string> Warnings);
 
-/// <summary>
-/// Resolves 1.7-active mod assemblies via <c>LoadFolders.xml</c> and incrementally indexes them
-/// into the shared <c>mods-symbols.db</c> graph under <c>mods-index.lock</c>.
-/// </summary>
 public static class ModAssemblyIndexer
 {
     public static IReadOnlyList<string> ResolveActiveAssemblyPaths(string modRoot, string targetVersion = "1.7")

@@ -2,7 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>One thing to look at in a log: an entry, and how often it or one just like it came back.</summary>
 public sealed class LogItem
 {
     private const int MaxVariants = 10;
@@ -17,35 +16,24 @@ public sealed class LogItem
         Stack = LogShortener.Stack(entry);
     }
 
-    /// <summary>
-    /// Names the item in <c>--full</c>. Items are numbered in the order they first appear, so a
-    /// growing log does not change the numbers. 0 for an entry that is no problem while the game runs.
-    /// </summary>
     public int Number { get; internal set; }
 
     public int Count { get; private set; } = 1;
 
-    /// <summary>The first entry, complete.</summary>
     public LogEntry Entry { get; }
 
-    /// <summary>The package id of the mod it most likely comes from, or null when nothing points at one.</summary>
     public string? Mod => Entry.Mods.Count == 0 ? null : Entry.Mods[0];
 
-    /// <summary>Warnings and everything worse. The rest is only of interest when asked for.</summary>
     public bool IsProblem => Entry.IsRootCause || Entry.Severity >= LogSeverity.Warning;
 
     public bool IsError => Entry.IsRootCause || Entry.Severity >= LogSeverity.Error;
 
-    /// <summary>The message on one line. Where it was cut, it says how to see the rest.</summary>
     public string Message => _message.Replace(LogShortener.Cut, $"[cut, see --full {Number}]");
 
-    /// <summary>The code to look at, innermost first, such as <c>at Verse.Pawn.Kill &lt; SomeMod.Trap.Spring</c>.</summary>
     public string? Stack { get; }
 
-    /// <summary>The messages of the other entries, as far as they are not the same. At most 10.</summary>
     public IReadOnlyList<string> Variants => _variants;
 
-    /// <summary>Everything known about the item, with the complete message and stack.</summary>
     public string ToFullText()
     {
         var source = $"{Entry.Source}{(Entry.Line == 0 ? "" : $" line {Entry.Line}")}";
@@ -76,10 +64,6 @@ public sealed class LogItem
     }
 }
 
-/// <summary>
-/// Collects entries into items. Entries become one item when they have the same mod, severity and
-/// stack, and messages that differ only in numbers, ids and the names of things in the game.
-/// </summary>
 internal sealed partial class LogItems
 {
     private readonly Dictionary<(string?, LogSeverity, string?, string), LogItem> _byKey = [];
@@ -89,17 +73,14 @@ internal sealed partial class LogItems
 
     public IReadOnlyList<LogItem> Problems => _problems;
 
-    /// <summary>How many entries of the engine there are, by logger. They are not kept.</summary>
     public IReadOnlyDictionary<string, int> Engine => _engine;
 
-    /// <returns>The item when it is a new one, else null.</returns>
     public LogItem? Add(LogEntry entry)
     {
         var item = AddOrMerge(entry, out var isNew);
         return isNew ? item : null;
     }
 
-    /// <summary>Adds or merges an entry, returning its item (or null for engine noise).</summary>
     public LogItem? AddOrMerge(LogEntry entry, out bool isNew)
     {
         if (LogShortener.IsEngineNoise(entry))
@@ -127,7 +108,6 @@ internal sealed partial class LogItems
         return item;
     }
 
-    /// <summary>Every item by number. Those that are no problem come last, so they do not take the low numbers.</summary>
     public IReadOnlyList<LogItem> All()
     {
         for (var i = 0; i < _others.Count; i++)
@@ -135,7 +115,6 @@ internal sealed partial class LogItems
         return [.. _problems, .. _others];
     }
 
-    /// <summary>The message without the parts that change from one time to the next.</summary>
     private static string Pattern(LogEntry entry)
     {
         var text = entry.Message;
@@ -146,7 +125,6 @@ internal sealed partial class LogItems
         return Number().Replace(ThingId().Replace(text, "$1#"), "#");
     }
 
-    // The first exception type in the message.
     [GeneratedRegex(@"\b(?:\w+\.)+\w*Exception\b")]
     private static partial Regex Thrown();
 

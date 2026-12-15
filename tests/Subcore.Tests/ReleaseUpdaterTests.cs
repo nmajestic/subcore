@@ -280,7 +280,6 @@ public class ReleaseUpdaterTests
             Assert.That(File.ResolveLinkTarget(Path.Combine(binDir, "subcore-mcp"), returnFinalTarget: false)?.FullName, Is.EqualTo(Path.Combine(installDir, "subcore-mcp")));
         }
 
-        // Verify bad checksum is rejected by install.sh.
         (int badCode, string _, string badErr) = await RunProcessAsync(
             "bash",
             [scriptPath, "--from-tarball", tarballPath, "--checksum", new string('0', 64), "--skip-host-install"],

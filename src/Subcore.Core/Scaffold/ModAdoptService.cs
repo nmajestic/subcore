@@ -7,10 +7,6 @@ using System.Xml.Linq;
 
 namespace Subcore.Core.Scaffold;
 
-/// <summary>
-/// Brings an existing RimWorld mod repository into Subcore on a dedicated branch
-/// using a keep-allowlist clean wipe and standard 1.7 / Starlight / Subcore regeneration.
-/// </summary>
 public static partial class ModAdoptService
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);

@@ -3,7 +3,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-// Works on a made-up projects folder.
 public class ProjectModsTests
 {
     private string _projects = null!;

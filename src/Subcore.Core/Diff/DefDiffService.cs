@@ -384,7 +384,6 @@ public static class DefDiffService
         rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
         patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
-        // 1. Resolve full inheritance + official DLC patches via DefInheritanceResolver.
         var resolvedDefs = DefInheritanceResolver.ResolveAll(
             rawDefs,
             patchFiles,
@@ -394,7 +393,7 @@ public static class DefDiffService
             applicator,
             activePackageIds);
 
-        // 2. Build post-patch, pre-inheritance raw XML elements so we can detect parent-child field moves.
+        // Build post-patch, pre-inheritance raw XML elements so we can detect parent-child field moves.
         var rawDoc = DefInheritanceResolver.BuildRawDefsDocument(rawDefs, activePackageIds, out var keyToRow);
         if (rawDoc.Root is not null && patchFiles.Count > 0)
         {

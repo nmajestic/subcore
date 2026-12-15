@@ -1,6 +1,5 @@
 namespace Subcore.Core.Scaffold;
 
-/// <summary>The template kind for a newly scaffolded RimWorld 1.7 mod repository.</summary>
 public enum ModTemplateKind
 {
     Xml,
@@ -8,7 +7,6 @@ public enum ModTemplateKind
     Harmony,
 }
 
-/// <summary>Parameters for generating a new RimWorld 1.7 mod repository.</summary>
 public sealed record ModScaffoldRequest(
     string OutputDir,
     string Name,
@@ -22,7 +20,6 @@ public sealed record ModScaffoldRequest(
     bool Overwrite = false,
     bool T3 = false);
 
-/// <summary>Outcome of scaffolding a new RimWorld 1.7 mod repository.</summary>
 public sealed record ModScaffoldResult(
     bool Ok,
     string ModRoot,

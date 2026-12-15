@@ -8,10 +8,6 @@ using Subcore.Core.Patching;
 
 namespace Subcore.Core.Diff;
 
-/// <summary>
-/// Combines code diff, def diff, Harmony validation, transpiler dry-run, IL edge scanning,
-/// and XML patch dry-run to classify what a game update broke, put at risk, or left fine for mods.
-/// </summary>
 public static class ModImpactAnalyzer
 {
     private sealed class DiffContext
@@ -642,7 +638,6 @@ public static class ModImpactAnalyzer
             IlIndexer.IndexAssembly(dll, modDb, redirects, searchDirs, packageId);
         }
 
-        // 1. Subclass base types and implemented interfaces
         using (var typeCmd = modDb.CreateCommand())
         {
             typeCmd.CommandText = "SELECT full_name, base_type_id FROM types WHERE base_type_id IS NOT NULL;";
@@ -675,7 +670,6 @@ public static class ModImpactAnalyzer
             }
         }
 
-        // 2. Method/field/type edges (overrides, calls, field reads/writes, type refs)
         using var edgeCmd = modDb.CreateCommand();
         edgeCmd.CommandText = "SELECT DISTINCT source_id, target_id, kind FROM edges;";
         using var edgeReader = edgeCmd.ExecuteReader();
@@ -811,7 +805,6 @@ public static class ModImpactAnalyzer
             loadOrder: 1000,
             activePackageIds);
 
-        // 1. ParentName references
         foreach (var parentRef in loaded.ParentRefs)
         {
             var removed = LookupDef(
@@ -850,7 +843,6 @@ public static class ModImpactAnalyzer
             }
         }
 
-        // 2. XML cross-references
         if (context.TargetDefNamesForCrossRefs is { Count: > 0 } && loaded.Defs.Count > 0)
         {
             var xrefs = DefLoader.ExtractXmlCrossRefs(loaded.Defs, context.TargetDefNamesForCrossRefs);
@@ -883,7 +875,6 @@ public static class ModImpactAnalyzer
             }
         }
 
-        // 3. XPath patches dry-run against newDefs
         if (loaded.Patches.Count > 0 && context.NewRawDefsDoc is not null)
         {
             var activeModNames = new HashSet<string>(

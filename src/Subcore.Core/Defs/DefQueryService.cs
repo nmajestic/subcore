@@ -64,10 +64,6 @@ public sealed record DefRefsResult(
     string? Hint,
     string? Error = null);
 
-/// <summary>
-/// Shared query and orchestration layer for RimWorld XML defs and patches, consumed by both
-/// <c>Subcore.Cli</c> and <c>Subcore.Mcp</c>.
-/// </summary>
 public static class DefQueryService
 {
     public const int DefaultLimit = 30;
@@ -126,7 +122,6 @@ public static class DefQueryService
         }
         catch (SubcoreException)
         {
-            // Projects dir may be unconfigured when querying installed mods directly.
         }
 
         try
@@ -144,7 +139,6 @@ public static class DefQueryService
         }
         catch (SubcoreException)
         {
-            // Ignore when game dir is unavailable; caller will receive the not-found error below.
         }
 
         throw new SubcoreException($"Mod '{trimmed}' was not found as a mod folder, project, or installed mod.");

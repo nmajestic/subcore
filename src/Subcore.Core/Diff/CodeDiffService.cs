@@ -5,10 +5,6 @@ using Subcore.Core.Index;
 
 namespace Subcore.Core.Diff;
 
-/// <summary>
-/// Compares two indexed game builds (<c>symbols.db</c> and decompiled source caches)
-/// to report added, removed, renamed, signature-changed, and body-changed types and members.
-/// </summary>
 public static class CodeDiffService
 {
     public const int DefaultLimit = 50;
@@ -19,7 +15,6 @@ public static class CodeDiffService
 
     private static readonly string[] ModdingNamespaces = ["Verse", "RimWorld"];
 
-    /// <summary>Compares <paramref name="oldBuild"/> and <paramref name="newBuild"/>.</summary>
     public static CodeDiffResult Diff(
         SourceIndexHandle oldBuild,
         SourceIndexHandle newBuild,
@@ -142,11 +137,6 @@ public static class CodeDiffService
             Error: null);
     }
 
-    /// <summary>
-    /// Reads decompiled C# member slices from <paramref name="oldBuild"/> and <paramref name="newBuild"/>
-    /// (triggering <see cref="SourceIndexHandle.EnsureTypeDecompiled"/> if needed) and returns a compact
-    /// unified diff with 2 lines of context, capped at <paramref name="maxLines"/>.
-    /// </summary>
     public static string? BuildCompactSourceDiff(
         SourceIndexHandle oldBuild,
         string oldMemberId,
@@ -167,7 +157,6 @@ public static class CodeDiffService
         return BuildUnifiedDiff(oldLines, newLines, Math.Max(1, maxLines));
     }
 
-    /// <summary>Formats a summary-first human-readable report of <paramref name="result"/>.</summary>
     public static string FormatReport(CodeDiffResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -260,8 +249,6 @@ public static class CodeDiffService
                 unmatchedNew.Add(newType);
         }
 
-        // Build global frequency maps of non-empty IL hashes among unmatched types
-        // to identify unique non-trivial hashes for single-member rename matching.
         var oldHashFreq = CountUnmatchedIlHashes(unmatchedOld, oldSnap.MembersByType);
         var newHashFreq = CountUnmatchedIlHashes(unmatchedNew, newSnap.MembersByType);
 
@@ -407,7 +394,6 @@ public static class CodeDiffService
             return false;
         }
 
-        // Fallback when no IL hashes exist (e.g. interfaces, enums, data-only structs)
         var oldSigs = oldMembers.Select(m => $"{m.Kind}|{m.Name}|{m.Signature}").ToList();
         var newSigs = newMembers.Select(m => $"{m.Kind}|{m.Name}|{m.Signature}").ToList();
         sharedCount = CountMultisetIntersection(oldSigs, newSigs);
@@ -445,7 +431,6 @@ public static class CodeDiffService
         var unmatchedOld = new List<MemberRecord>();
         var unmatchedNew = new List<MemberRecord>();
 
-        // 1. Match by canonical members.id
         foreach (var oldMember in oldSnap.Members.Values)
         {
             if (newSnap.Members.TryGetValue(oldMember.Id, out var newMember))
@@ -471,15 +456,14 @@ public static class CodeDiffService
                 unmatchedNew.Add(newMember);
         }
 
-        // Helper to map an old member's type_id to its corresponding new type_id
         string MapOldTypeId(string oldTypeId) =>
             renamedTypeOldToNew.TryGetValue(oldTypeId, out var mapped) ? mapped : oldTypeId;
 
         var matchedOldIds = new HashSet<string>(StringComparer.Ordinal);
         var matchedNewIds = new HashSet<string>(StringComparer.Ordinal);
 
-        // 2. For members on renamed types, match identical signatures first so unchanged
-        //    or body-changed members aren't misclassified as SignatureChanged.
+        // For members on renamed types, match identical signatures first so unchanged
+        // or body-changed members aren't misclassified as SignatureChanged.
         if (renamedTypeOldToNew.Count > 0)
         {
             var newByTypeSig = unmatchedNew
@@ -513,7 +497,6 @@ public static class CodeDiffService
             }
         }
 
-        // 3. Signature changes on same (mapped_type_id, name, kind)
         var sigCandidates = new List<(MemberRecord Old, MemberRecord New, int Score)>();
         var newByTypeNameKind = unmatchedNew
             .Where(m => !matchedNewIds.Contains(m.Id))
@@ -560,8 +543,6 @@ public static class CodeDiffService
                 CombineAccessibility(cand.Old.Accessibility, cand.New.Accessibility)));
         }
 
-        // 4. Member rename heuristic: remaining unmatched removed & added methods/properties
-        //    on the same (mapped_type_id, kind) with unique identical non-null il_hash and same return_type_id.
         var remOldByTypeKind = unmatchedOld
             .Where(m => !matchedOldIds.Contains(m.Id) &&
                         !string.IsNullOrEmpty(m.IlHash) &&
@@ -609,7 +590,6 @@ public static class CodeDiffService
             }
         }
 
-        // 5. Remaining unmatched members -> Removed / Added
         foreach (var oldMember in unmatchedOld)
         {
             if (matchedOldIds.Contains(oldMember.Id))
@@ -1039,7 +1019,6 @@ public static class CodeDiffService
         if (!ops.Any(op => op.Kind != DiffOpKind.Equal))
             return null;
 
-        // Identify changed indices in ops
         var changedIndices = new List<int>();
         for (var i = 0; i < ops.Count; i++)
         {
@@ -1047,7 +1026,6 @@ public static class CodeDiffService
                 changedIndices.Add(i);
         }
 
-        // Group changed ops into hunks with DiffContextLines of context
         var hunks = new List<(int StartOp, int EndOp)>();
         var hunkStart = Math.Max(0, changedIndices[0] - DiffContextLines);
         var hunkEnd = Math.Min(ops.Count - 1, changedIndices[0] + DiffContextLines);
@@ -1117,7 +1095,6 @@ public static class CodeDiffService
         var n = oldLines.Length;
         var m = newLines.Length;
 
-        // Guard against quadratic blowup on extraordinarily large members
         if ((long)n * m > 1_000_000)
             return ComputeFallbackEditScript(oldLines, newLines);
 

@@ -10,7 +10,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Subcore.Core.Index;
 
-/// <summary>Summary statistics returned by <see cref="IlIndexer.IndexAssembly"/>.</summary>
 public sealed record IndexAssemblyResult(
     string AssemblyName,
     int TypeCount,
@@ -109,7 +108,6 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
             }
             catch
             {
-                // Ignore inaccessible directories.
             }
         }
 
@@ -169,9 +167,6 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
     }
 }
 
-/// <summary>
-/// Fast IL-based symbol graph indexer using ICSharpCode.Decompiler and System.Reflection.Metadata.
-/// </summary>
 public static class IlIndexer
 {
     public static IndexAssemblyResult IndexAssembly(
@@ -218,7 +213,6 @@ public static class IlIndexer
         var userMethods = new List<(IMethod Method, string MemberId)>();
         var allTypeDefs = mainModule.TypeDefinitions.ToList();
 
-        // Assembly-level attributes
         foreach (var attr in mainModule.GetAssemblyAttributes())
         {
             attributes.Add(new AttributeRow(
@@ -228,7 +222,6 @@ public static class IlIndexer
                 FormatAttributeArgumentsJson(attr)));
         }
 
-        // Pass A: User types, interfaces, members, attributes, and inheritance/signature edges
         foreach (var typeDef in allTypeDefs)
         {
             if (IsCompilerGeneratedType(typeDef))
@@ -360,10 +353,8 @@ public static class IlIndexer
             }
         }
 
-        // Pass B: Compiler-generated ownership resolution
         var compilerGeneratedOwners = ResolveCompilerGeneratedOwners(peFile, mainModule, allTypeDefs);
 
-        // Pass C: IL body edge extraction for user methods and attributed compiler-generated methods
         foreach (var (method, memberId) in userMethods)
         {
             ExtractMethodBodyEdges(peFile, mainModule, method, memberId, null, edgeMap);
@@ -416,7 +407,6 @@ public static class IlIndexer
                 if (isGenType || IsCompilerGeneratedHelperMember(method))
                     compilerGenMethods.Add(method);
 
-                // 1. State machine attributes
                 foreach (var attr in method.GetAttributes())
                 {
                     var attrFullName = attr.AttributeType.FullName;
@@ -436,7 +426,6 @@ public static class IlIndexer
             }
         }
 
-        // 2. IL reference scan (pre-pass)
         foreach (var caller in allMethods)
         {
             if (caller.MetadataToken is not { IsNil: false } mh || mh.Kind != HandleKind.MethodDefinition)
@@ -481,7 +470,6 @@ public static class IlIndexer
             }
         }
 
-        // 3. Transitive resolution (up to 8 hops)
         var resolved = new List<(IMethod Method, string OwnerMethodId, string ViaLabel)>();
         foreach (var genMethod in compilerGenMethods)
         {
@@ -665,7 +653,6 @@ public static class IlIndexer
 
         var genericContext = new GenericContext(method.DeclaringType?.TypeParameters, method.TypeParameters);
 
-        // Local variable type_refs
         if (!body.LocalSignature.IsNil)
         {
             try
@@ -676,11 +663,9 @@ public static class IlIndexer
             }
             catch
             {
-                // Ignore malformed local signatures.
             }
         }
 
-        // Exception catch clause type_refs
         foreach (var region in body.ExceptionRegions)
         {
             if (region.Kind == ExceptionRegionKind.Catch && !region.CatchType.IsNil)
@@ -692,12 +677,10 @@ public static class IlIndexer
                 }
                 catch
                 {
-                    // Ignore unresolvable catch types.
                 }
             }
         }
 
-        // IL instruction edges
         foreach (var instr in instructions)
         {
             switch (instr.OpCode)

@@ -4,10 +4,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Core.LoadOrder;
 
-/// <summary>
-/// Every mod the game would find: Core, the installed expansions, <c>&lt;game&gt;/Mods</c> and the
-/// subscribed Workshop mods. The rules are in docs/findings/v0.1.0.md, under "Paths and detection rules".
-/// </summary>
 public sealed class ModCatalog
 {
     private const string CoreId = "ludeon.rimworld";
@@ -39,20 +35,14 @@ public sealed class ModCatalog
     /// </summary>
     public IReadOnlyList<InstalledMod> Mods => _mods;
 
-    /// <summary>The folder the game loads local mods from.</summary>
     public string ModsDir { get; }
 
     public IReadOnlyList<string> Warnings => _warnings;
 
-    /// <summary>Mods left out because their About.xml is broken, as messages that name the file.</summary>
     public IReadOnlyList<string> Unreadable => _unreadable;
 
     public static ModCatalog Load(string gameDir) => new(gameDir);
 
-    /// <summary>
-    /// The mod to use for a packageId in any letter case, or null. With <c>_steam</c> at the end it
-    /// is the Workshop copy of a mod that is also installed locally.
-    /// </summary>
     public InstalledMod? Find(string id) =>
         _mods.Find(mod => mod.ActiveId.Equals(id.Trim(), StringComparison.OrdinalIgnoreCase))
         ?? _mods.Find(mod => mod.PackageId == ModRules.NormalizeId(id));
@@ -92,7 +82,6 @@ public sealed class ModCatalog
             Add(root, about, id!, ModSource.Dlc);
     }
 
-    /// <summary>Returns what is wrong with the mod, or null. A folder that holds no mod is skipped.</summary>
     private string? TryAdd(string root, ModSource source)
     {
         if (AboutFile(root) is not { } file)

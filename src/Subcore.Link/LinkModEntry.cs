@@ -3,7 +3,6 @@ using Verse;
 
 namespace Subcore.Link;
 
-/// <summary>RimWorld <see cref="Mod"/> entry point that starts the Link host when <c>SUBCORE_LINK_SOCKET</c> is set.</summary>
 public sealed class LinkModEntry : Mod
 {
     public LinkModEntry(ModContentPack content) : base(content)

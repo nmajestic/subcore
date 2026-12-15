@@ -106,14 +106,12 @@ public class T3CodeBundleTests
             Assert.That(agSkills["subcore-loop"].Files["SKILL.md"], Does.Contain("disable-slash-command: true"));
             Assert.That(ccSkills["subcore-loop"].Files["SKILL.md"], Does.Contain("user-invocable: false"));
 
-            // Lazy-loading references are preserved in named layouts and portable bundle.
             Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/harmony3-patterns.md"), Is.True);
             Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/transpilers-and-perf.md"), Is.True);
             Assert.That(
                 portable.Files.Keys.Count(k => k.Contains("/references/", StringComparison.Ordinal)),
                 Is.EqualTo(12));
 
-            // T3 Claude agents use mcp__subcore__* without duplicate plugin-prefixed tools.
             foreach (var (fileName, content) in claudeAgents)
             {
                 Assert.That(fileName, Does.StartWith("subcore-").And.EndWith(".md"));
@@ -121,7 +119,6 @@ public class T3CodeBundleTests
                 Assert.That(content, Does.Not.Contain("mcp__plugin_subcore_subcore__"));
             }
 
-            // Token-budget discipline: managed AGENTS.md block stays well under 3,200 bytes.
             var block = $"{T3CodeBundleSync.BeginMarker}\n{PluginBundle.RulesAgentsMarkdown().TrimEnd('\n')}\n{T3CodeBundleSync.EndMarker}\n";
             Assert.That(Encoding.UTF8.GetByteCount(block), Is.LessThan(3200));
         }
@@ -149,22 +146,17 @@ public class T3CodeBundleTests
         Assert.That(manifest["agents"]!.AsArray().Count, Is.EqualTo(7));
         Assert.That(manifest["managed_targets"]!.AsArray().Count, Is.GreaterThan(0));
 
-        // Portable ~/.agents/skills/subcore-<skill>
         Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore-loop", "SKILL.md")), Is.True);
         Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore-harmony", "references", "harmony3-patterns.md")), Is.True);
 
-        // T3 Antigravity ~/.gemini/config/skills/subcore-<skill> + ~/.gemini/AGENTS.md
         Assert.That(File.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-test", "SKILL.md")), Is.True);
         Assert.That(File.Exists(Path.Combine(_home, ".gemini", "AGENTS.md")), Is.True);
 
-        // T3 Claude ~/.claude/skills/subcore-<skill> + ~/.claude/agents/subcore-<agent>.md
         Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-source", "SKILL.md")), Is.True);
         Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.True);
 
-        // Codex ~/.codex/AGENTS.md
         Assert.That(File.Exists(Path.Combine(_home, ".codex", "AGENTS.md")), Is.True);
 
-        // Second sync is 100% idempotent.
         var second = T3CodeBundleSync.Sync(
             _host,
             _bundleRoot,
@@ -186,7 +178,6 @@ public class T3CodeBundleTests
         Assert.That(okCheck.Version, Is.EqualTo(SubcoreVersion.Current));
         Assert.That(okCheck.Issues, Is.Empty);
 
-        // Drift detection: modify a skill file and bump manifest version.
         var driftedSkill = Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md");
         File.WriteAllText(driftedSkill, "drifted");
         manifest["version"] = "0.0.1";
@@ -223,7 +214,6 @@ public class T3CodeBundleTests
         var codexAgentsMd = Path.Combine(_home, ".codex", "AGENTS.md");
         Directory.CreateDirectory(Path.GetDirectoryName(codexAgentsMd)!);
         File.WriteAllText(geminiAgentsMd, "# My Gemini Rules\n\nKeep tabs as spaces.\n");
-        // Leave codex AGENTS.md absent before sync so it is created with only managed block.
 
         T3CodeBundleSync.Sync(
             _host,
@@ -247,12 +237,10 @@ public class T3CodeBundleTests
             Assert.That(Directory.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop")), Is.False);
             Assert.That(File.Exists(Path.Combine(_home, ".claude", "agents", "subcore-navigator.md")), Is.False);
 
-            // User-authored siblings remain untouched.
             Assert.That(File.ReadAllText(userPortableSkill), Is.EqualTo("user portable skill"));
             Assert.That(File.ReadAllText(userGeminiSkill), Is.EqualTo("user gemini skill"));
             Assert.That(File.ReadAllText(userClaudeAgent), Is.EqualTo("user claude agent"));
 
-            // User-authored AGENTS.md content is preserved without managed block; empty Codex AGENTS.md is deleted.
             Assert.That(File.Exists(geminiAgentsMd), Is.True);
             Assert.That(File.ReadAllText(geminiAgentsMd), Is.EqualTo("# My Gemini Rules\n\nKeep tabs as spaces.\n"));
             Assert.That(File.Exists(codexAgentsMd), Is.False);
@@ -320,10 +308,8 @@ public class T3CodeBundleTests
             Assert.That(t3Install.Status, Is.EqualTo(InstallStatus.Installed));
             Assert.That(claudeInstall.Status, Is.EqualTo(InstallStatus.Installed));
             Assert.That(claudeInstall.Detail, Does.Contain("delegated to T3 Code"));
-            // No duplicate .mcp.json in Claude plugin when T3 Code manages MCP
             Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore", ".mcp.json")), Is.False);
             Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json")), Is.True);
-            // Cross-provider skills, rules, and subagents synced
             Assert.That(File.Exists(Path.Combine(_home, ".agents", "skills", "subcore", "manifest.json")), Is.True);
             Assert.That(File.Exists(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md")), Is.True);
             Assert.That(File.Exists(Path.Combine(_home, ".claude", "skills", "subcore-loop", "SKILL.md")), Is.True);
@@ -332,7 +318,6 @@ public class T3CodeBundleTests
             Assert.That(File.ReadAllText(Path.Combine(_home, ".gemini", "AGENTS.md")), Does.Contain(T3CodeBundleSync.BeginMarker));
         }
 
-        // Second install is idempotent across all hosts
         var secondInstall = HostInstaller.InstallAll(_host, config, mcp, sys);
         using (Assert.EnterMultipleScope())
         {
@@ -340,7 +325,6 @@ public class T3CodeBundleTests
             Assert.That(secondInstall.Single(h => h.Kind == HostKind.ClaudeCode).Status, Is.EqualTo(InstallStatus.UpToDate));
         }
 
-        // Doctor reports Ok for T3 Code, Claude Code, Antigravity CLI, and Codex CLI
         var probes = new DoctorProbes(
             ProbeMcp: _ => new McpProbeResult(true, 14, "MCP server started (14 tools)"),
             RunCommand: (cmd, _) => cmd switch
@@ -361,7 +345,6 @@ public class T3CodeBundleTests
             Assert.That(report.Hosts.Single(h => h.Id == "codex-cli").Status, Is.EqualTo(CheckStatus.Ok));
         }
 
-        // Drift in a synced skill triggers a Doctor warning
         File.WriteAllText(Path.Combine(_home, ".gemini", "config", "skills", "subcore-loop", "SKILL.md"), "drifted");
         var driftReport = DoctorChecker.Run(_host, config, new PathOverrides(), sys, probes);
         using (Assert.EnterMultipleScope())
@@ -371,7 +354,6 @@ public class T3CodeBundleTests
             Assert.That(t3Drift.Detail, Does.Contain("skills/bundle drift"));
         }
 
-        // Uninstall cleanly removes MCP entry and cross-provider bundle while preserving user rules
         var uninstall = HostUninstaller.UninstallAll(_host, config, purge: false, sys);
         using (Assert.EnterMultipleScope())
         {
@@ -563,7 +545,6 @@ public class T3CodeBundleTests
         var externalFile = Path.Combine(externalDir, "secret.txt");
         File.WriteAllText(externalFile, "untouched");
 
-        // 1. Nested directory symlink inside a managed skill directory must be unlinked without deleting external files.
         var nestedLink = Path.Combine(_home, ".claude", "skills", "subcore-loop", "extra-link");
         Directory.CreateSymbolicLink(nestedLink, externalDir);
 
@@ -582,7 +563,6 @@ public class T3CodeBundleTests
             Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
         }
 
-        // 2. Tampered manifest pointing at a symlinked subcore-* target must not follow or remove external files.
         var symlinkTarget = Path.Combine(_home, ".claude", "skills", "subcore-symlinked");
         Directory.CreateSymbolicLink(symlinkTarget, externalDir);
 
@@ -597,11 +577,9 @@ public class T3CodeBundleTests
         {
             Assert.That(Directory.Exists(externalDir), Is.True);
             Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
-            // IsAllowedManifestTarget rejected the symlinked target so it remained un-traversed.
             Assert.That(new FileInfo(symlinkTarget).LinkTarget, Is.Not.Null);
         }
 
-        // 3. Symlinked managed root skill directory must cause Sync to refuse without touching external files.
         var symlinkedLoop = Path.Combine(_home, ".claude", "skills", "subcore-loop");
         Directory.CreateDirectory(Path.GetDirectoryName(symlinkedLoop)!);
         Directory.CreateSymbolicLink(symlinkedLoop, externalDir);
@@ -622,7 +600,6 @@ public class T3CodeBundleTests
 
         Directory.Delete(symlinkedLoop, recursive: false);
 
-        // 4. Symlinked expected subdirectory (subcore-harmony/references) must also cause Sync to refuse.
         var symlinkedRefs = Path.Combine(_home, ".claude", "skills", "subcore-harmony", "references");
         Directory.CreateDirectory(Path.GetDirectoryName(symlinkedRefs)!);
         Directory.CreateSymbolicLink(symlinkedRefs, externalDir);
@@ -643,7 +620,6 @@ public class T3CodeBundleTests
 
         Directory.Delete(symlinkedRefs, recursive: false);
 
-        // 5. Remove with a trailing separator on a symlinked bundleRoot unlinks only the symlink, not its target.
         Directory.CreateDirectory(Path.GetDirectoryName(_bundleRoot)!);
         Directory.CreateSymbolicLink(_bundleRoot, externalDir);
         T3CodeBundleSync.Remove(_host, _bundleRoot + Path.DirectorySeparatorChar);

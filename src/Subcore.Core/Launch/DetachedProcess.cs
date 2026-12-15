@@ -6,10 +6,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Subcore.Core.Launch;
 
-/// <summary>
-/// Starts a program that keeps running after Subcore exits, and on Unix shares one open file with it.
-/// On Windows, uses <see cref="Process"/> with <see cref="ProcessStartInfo.CreateNoWindow"/>.
-/// </summary>
 internal static class DetachedProcess
 {
     private const short ResetSignals = 0x04, ResetSignalMask = 0x08, NewSession = 0x80;
@@ -24,12 +20,9 @@ internal static class DetachedProcess
     private static readonly List<int> Started = [];
 
     /// <summary>
-    /// Returns the process id (and on Unix, the id of the program's own process group). The program
-    /// gets no input, its output is dropped, and on Unix the only other file it has open is
-    /// <paramref name="shared"/>. While Subcore is still running, a program that has ended stays
-    /// behind as a zombie until the next one is started, so a process id that exists does not mean the program is still alive.
+    /// On Unix, the child starts in its own process group (pgid == pid) and remains a zombie after
+    /// exiting until the next <see cref="Start"/> reaps it, so PID existence does not imply liveness.
     /// </summary>
-    /// <param name="environment">Variables to set on top of Subcore's own.</param>
     public static int Start(
         string file,
         IEnumerable<string> args,

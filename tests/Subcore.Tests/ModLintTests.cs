@@ -53,7 +53,6 @@ public class ModLintTests
             Path.Combine(gameDir, "Assets.zip"),
             ["Textures/Things/VanillaItem.png"]);
 
-        // 1. about: invalid packageId, missing 1.7, TODO placeholder, missing dependency
         WriteFile(modRoot, "About/About.xml", """
             <?xml version="1.0" encoding="utf-8"?>
             <ModMetaData>
@@ -73,7 +72,6 @@ public class ModLintTests
             </ModMetaData>
             """);
 
-        // 2. layout: missing folder, 1.9 vs 1.10 ordering, misplaced DLL, leftover dev files (.bak/.psd), .gitkeep ignored
         WriteFile(modRoot, "LoadFolders.xml", """
             <?xml version="1.0" encoding="utf-8"?>
             <loadFolders>
@@ -90,10 +88,8 @@ public class ModLintTests
         WriteFile(modRoot, "Common/Textures/source.psd", "psd");
         WriteFile(modRoot, "Common/Textures/.gitkeep", "");
 
-        // 3. assemblies: forbidden 0Harmony.dll
         WriteFile(modRoot, "1.7/Assemblies/0Harmony.dll", "dll");
 
-        // 4. defs & patches: malformed XML + valid Def referencing missing texture and Graphic_Multi missing cardinals
         WriteFile(modRoot, "Defs/Bad.xml", "<Defs><ThingDef></Defs>");
         WriteFile(modRoot, "Patches/BadPatch.xml", "<Patch><Operation>");
         WriteFile(modRoot, "Defs/Items.xml", """
@@ -115,12 +111,10 @@ public class ModLintTests
             </Defs>
             """);
 
-        // 5. textures: Graphic_Multi with only _south, orphan _m mask, unused texture
         WriteMinimalPng(Path.Combine(modRoot, "Textures/Things/MultiThing_south.png"));
         WriteMinimalPng(Path.Combine(modRoot, "Textures/Things/Orphan_m.png"));
         WriteMinimalPng(Path.Combine(modRoot, "Textures/Things/UnusedTex.png"));
 
-        // 6. translations: missing literal .Translate() key (while ignoring interpolated/concatenated), stale DefInjected
         WriteFile(modRoot, "Source/Mod.cs", """
             public static class Mod
             {
@@ -147,7 +141,6 @@ public class ModLintTests
             </LanguageData>
             """);
 
-        // 7. docs hook
         WriteFile(modRoot, "docs/index.md", "# Docs");
         var options = new ModLintOptions(
             GameDir: gameDir,

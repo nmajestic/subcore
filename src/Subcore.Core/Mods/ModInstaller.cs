@@ -25,18 +25,12 @@ public static class ModInstaller
 
     private sealed record Marker(string? PackageId, string Source, DateTimeOffset Time);
 
-    /// <summary>Returns the installed folder.</summary>
-    /// <param name="takeover">Whether to replace copies of the mod that Subcore did not make.</param>
     public static string Install(ModRepo mod, IEnumerable<PlayerFile> files, string modsDir, bool takeover)
     {
         using var handle = Open(modsDir);
         return Replace(mod, files, modsDir, takeover, "Pass --takeover to delete it and deploy.");
     }
 
-    /// <summary>
-    /// Installs the mod unless the installed copy already has the same files. Never replaces a copy
-    /// that Subcore did not make. Returns whether it installed anything.
-    /// </summary>
     public static bool Update(ModRepo mod, IReadOnlyList<PlayerFile> files, string modsDir)
     {
         // Compared under the lock, so a game that another run starts right after its own update
@@ -49,10 +43,8 @@ public static class ModInstaller
         return true;
     }
 
-    /// <summary>Locks the mods folder and repairs what a run that died left there.</summary>
     private static SafeFileHandle Open(string modsDir)
     {
-        // The game only creates its Mods folder when it needs it.
         Directory.CreateDirectory(modsDir);
 
         // One deploy at a time per mods folder. Whoever has the lock knows that a work folder
@@ -84,7 +76,6 @@ public static class ModInstaller
             && files.All(file => File.ReadAllBytes(file.FullPath).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(target, file.Path))));
     }
 
-    /// <param name="advice">What to do about a folder that is in the way.</param>
     private static string Replace(ModRepo mod, IEnumerable<PlayerFile> files, string modsDir, bool takeover, string advice)
     {
         var target = Path.Combine(modsDir, mod.FolderName);
@@ -116,7 +107,6 @@ public static class ModInstaller
         }
     }
 
-    /// <summary>Copies of the mod under other folder names. The game would see the mod twice.</summary>
     private static List<string> Duplicates(ModRepo mod, string modsDir)
     {
         var target = Path.Combine(modsDir, mod.FolderName);
@@ -202,7 +192,6 @@ public static class ModInstaller
         }
     }
 
-    /// <summary>Null when the folder is not a mod, or is one whose About.xml cannot be read.</summary>
     private static string? PackageId(string folder)
     {
         try

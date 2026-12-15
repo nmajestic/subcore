@@ -3,7 +3,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Cli;
 
-/// <summary>Options every command accepts.</summary>
 internal static class GlobalOptions
 {
     private static readonly Option<string?> GameDir = Folder("--game-dir", "The RimWorld install folder.");

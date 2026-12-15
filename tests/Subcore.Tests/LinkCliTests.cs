@@ -75,27 +75,21 @@ public class LinkCliTests
         using var transport = CreateMockTransport(socketPath, recorded);
         transport.Start();
 
-        // 1. ping
         var (pingCode, pingOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "ping"]);
 
-        // 2. overview
         var (overviewCode, overviewOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "overview"]);
 
-        // 3. def <defName> --type <defType> --field <fieldPath>
         var (defCode, defOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "def", "Steel", "--type", "ThingDef", "--field", "statBases.MaxHitPoints"]);
 
-        // 4. spawn <defOrKind> --count <n> --x <x> --z <z> --stuff <def> --quality <q> --faction <f>
         var (spawnCode, spawnOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "spawn", "SculptureSmall", "--count", "2", "--x", "10", "--z", "20", "--stuff", "Gold", "--quality", "Masterwork", "--faction", "player"]);
 
-        // 5. time --speed <speed> --pause --ticks <n> --days <d>
         var (timeCode, timeOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "time", "--speed", "fast", "--pause", "--ticks", "120", "--days", "0.5"]);
 
-        // 6. patches --mod <packageId> --target <query> --limit <n>
         var (patchesCode, patchesOut, _) = await InvokeAsync(
             ["link", "--socket", socketPath, "--json", "patches", "--mod", "example.mod", "--target", "Pawn.Tick", "--limit", "25"]);
 

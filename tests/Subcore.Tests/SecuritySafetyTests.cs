@@ -219,16 +219,12 @@ public class SecuritySafetyTests
         var outsideWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "outside-wt")).FullName;
         CreateLinkedWorktreeMetadata(outsideRepo, outsideWorktree, "outside-wt");
 
-        // 1. Forged .git pointing to an existing worktree admin dir of a legit repo, but back-pointer doesn't match.
         var forgedBackpointer = Directory.CreateDirectory(Path.Combine(_game.Temp, "forged-backpointer")).FullName;
         File.WriteAllText(Path.Combine(forgedBackpointer, ".git"), $"gitdir: {legitAdminDir}\n");
 
-        // 2. Forged .git pointing directly to a main repo's .git dir (not a worktree admin dir).
         var forgedMainGit = Directory.CreateDirectory(Path.Combine(_game.Temp, "forged-main-git")).FullName;
         File.WriteAllText(Path.Combine(forgedMainGit, ".git"), $"gitdir: {Path.Combine(legitRepo, ".git")}\n");
 
-        // 3. Forged .git pointing to a valid worktree whose parent repo is outside projects_dir.
-        // 4. Path traversal in commondir inside worktree admin dir.
         var traversalWorktree = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "traversal-wt")).FullName;
         var traversalAdminDir = CreateLinkedWorktreeMetadata(legitRepo, traversalWorktree, "traversal-wt");
         File.WriteAllText(Path.Combine(traversalAdminDir, "commondir"), "../../../../outside-repo/.git\n");
@@ -376,7 +372,6 @@ public class SecuritySafetyTests
         var symlinkInProjects = Path.Combine(subDir, "link");
         Directory.CreateSymbolicLink(symlinkInProjects, outsideRoot);
 
-        // Create worktree metadata under the symlinked path so .git points into <projects_dir>/sub/link/evil-repo
         var symlinkedEvilRepo = Path.Combine(symlinkInProjects, "evil-repo");
         var commonGitDir = Directory.CreateDirectory(Path.Combine(evilRepo, ".git")).FullName;
         var adminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "evil-wt")).FullName;
@@ -881,7 +876,6 @@ public class ProjectsBoundaryCrossPlatformTests
                 "build"));
         }
 
-        // Relative gitdir with forward slashes
         var relAdminDir = Directory.CreateDirectory(Path.Combine(commonGitDir, "worktrees", "feat-rel")).FullName;
         var relWorktreeDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "worktrees", "feat-rel")).FullName;
         var relDotGitPath = Path.Combine(relWorktreeDir, ".git");
@@ -904,7 +898,6 @@ public class ProjectsBoundaryCrossPlatformTests
         var worktreeDir = Directory.CreateDirectory(Path.Combine(_tempRoot, "worktrees", "WinWt")).FullName;
         var dotGitPath = Path.Combine(worktreeDir, ".git");
 
-        // Mixed-case .Git/Worktrees and lowercase back-pointer
         var mixedCaseAdminDir = Path.Combine(repoDir, ".Git", "Worktrees", "WinWt").Replace('\\', '/');
         File.WriteAllText(dotGitPath, $"gitdir: {mixedCaseAdminDir}\n");
         File.WriteAllText(Path.Combine(adminDir, "commondir"), "../..\n");

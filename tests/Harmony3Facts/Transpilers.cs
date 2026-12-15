@@ -4,10 +4,6 @@ using NUnit.Framework;
 
 namespace Subcore.Harmony3Facts;
 
-// Facts for the transpiler helper:
-// - CodeMatch.GetsProperty / SetsProperty are new in Harmony 3 and match accessor calls.
-// - A branch to a label that no instruction carries is rejected at patch time.
-// - CodeMatcher itself has no API changes between 2.4.3 and 3.0 (checked in the source diff).
 [TestFixture, NonParallelizable]
 public class Transpilers
 {

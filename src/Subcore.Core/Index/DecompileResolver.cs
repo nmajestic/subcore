@@ -3,11 +3,6 @@ using ICSharpCode.Decompiler.Metadata;
 
 namespace Subcore.Core.Index;
 
-/// <summary>
-/// Assembly resolver for <c>ICSharpCode.Decompiler</c> that honors <see cref="AssemblyRedirects"/>,
-/// searches primary and additional directories (with case-insensitive fallback on Linux),
-/// and never throws on missing optional assemblies.
-/// </summary>
 public sealed class DecompileResolver : IAssemblyResolver, IDisposable
 {
     private readonly UniversalAssemblyResolver _inner;

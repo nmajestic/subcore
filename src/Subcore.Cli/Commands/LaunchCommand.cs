@@ -5,7 +5,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Cli.Commands;
 
-/// <summary><c>subcore launch</c>, which starts a test game and waits until it has loaded.</summary>
 internal static class LaunchCommand
 {
     private static readonly LaunchOptions Defaults = new();
@@ -82,7 +81,6 @@ internal static class LaunchCommand
         _ = GameLauncher.GameModsDir(GlobalOptions.Paths(args));
     }
 
-    /// <summary>Launches the game as the command line says. Prints that it is ready, and any warnings, unless the output is JSON.</summary>
     public static LaunchResult Launch(ParseResult args, ModRepo mod, bool restart, CancellationToken stop)
     {
         var windowMode = args.GetValue(Window) switch
@@ -129,7 +127,6 @@ internal static class LaunchCommand
 }
 
 /// <param name="Game">The game that got ready. It may have crashed since then.</param>
-/// <param name="Failure">What went wrong, if something did.</param>
 internal sealed record LaunchResult(ModRepo Mod, string Profile, IReadOnlyList<string> Warnings, LaunchedGame? Game, Exception? Failure)
 {
     public int ExitCode => Failure switch
@@ -139,7 +136,6 @@ internal sealed record LaunchResult(ModRepo Mod, string Profile, IReadOnlyList<s
         _ => ExitCodes.Failure,
     };
 
-    /// <summary>The launch for JSON output.</summary>
     public object Details
     {
         get

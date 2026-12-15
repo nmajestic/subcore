@@ -3,14 +3,6 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Core.Logs;
 
-/// <summary>What went wrong in a run, grouped by mod.</summary>
-/// <param name="Run">The mod under test and the active mods.</param>
-/// <param name="Started">When the game started. Null when it has no log yet.</param>
-/// <param name="Items">Everything that was logged, by number. Not only problems.</param>
-/// <param name="Engine">How many messages the engine itself logged, by logger. They are not in <paramref name="Items"/>.</param>
-/// <param name="Cursor">Opaque incremental read cursor for subsequent <c>since</c> queries.</param>
-/// <param name="NewEntriesOnly">True when this summary contains only entries added after the supplied cursor.</param>
-/// <param name="CursorReset">True when the supplied cursor did not match the current run and fell back to a full summary.</param>
 public sealed record LogSummary(
     TestRun Run,
     RunState State,
@@ -21,28 +13,20 @@ public sealed record LogSummary(
     bool NewEntriesOnly = false,
     bool CursorReset = false)
 {
-    // What fits on one screen. Lines that are longer than the screen is wide count for more.
     private const int MaxRows = 50;
     private const int RowWidth = 120;
-
-    // Of one kind of problem, show this many before the other kinds.
     private const int MaxOfAKind = 3;
-
     private const int MaxModsLeftOut = 5;
 
-    /// <summary>Whether the mod under test has errors, or the run went wrong as a whole, such as in a crash.</summary>
     public bool Failed => State == RunState.Crashed
         || Items.Any(item => item.Entry.IsRootCause || (item.IsError && IsMod(item, Run.Mod)));
 
-    /// <summary>The problems of the mod under test.</summary>
     public ProblemCount TestedMod => Count(item => IsMod(item, Run.Mod));
 
     public ProblemCount OtherMods => Count(item => item.Mod is not null && !IsMod(item, Run.Mod));
 
-    /// <summary>Problems that nothing connects to a mod.</summary>
     public ProblemCount UnknownMod => Count(item => item.Mod is null);
 
-    /// <summary>The first line: how many problems there are, whose they are, and how the game ended.</summary>
     public string Headline
     {
         get
@@ -59,7 +43,6 @@ public sealed record LogSummary(
                 RunState.Running => "is still running",
                 RunState.ClosedCleanly => "closed cleanly",
                 RunState.Crashed => "CRASHED",
-                // Nobody can tell whether it died or was killed, for example by Subcore after a timeout.
                 _ => "did not close normally, and left no crash report",
             };
             var started = Started is { } time ? $" (started {time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)})" : "";
@@ -67,13 +50,9 @@ public sealed record LogSummary(
         }
     }
 
-    /// <exception cref="SubcoreException">There is no item with that number.</exception>
     public LogItem Find(int number) => Items.FirstOrDefault(item => item.Number == number)
         ?? throw new SubcoreException($"There is no item {number} in this run. {(Items.Count == 0 ? "It has none." : $"The last one is {Items.Count}.")}");
 
-    /// <summary>The items to show, most important first, and the ones that did not fit on the screen.</summary>
-    /// <param name="mod">Only this mod's items. Null for every mod.</param>
-    /// <param name="all">Everything that was logged, and no limit. Otherwise only errors and warnings.</param>
     public (IReadOnlyList<LogItem> Shown, IReadOnlyList<LogItem> LeftOut) Select(string? mod = null, bool all = false)
     {
         var items = Items.Where(item => (all || item.IsProblem) && (mod is null || IsMod(item, mod)))
@@ -95,8 +74,6 @@ public sealed record LogSummary(
         return (items.FindAll(shown.Contains), items.FindAll(item => !shown.Contains(item)));
     }
 
-    /// <summary>The summary as text, for one screen.</summary>
-    /// <inheritdoc cref="Select"/>
     public string ToText(string? mod = null, bool all = false)
     {
         var (shown, leftOut) = Select(mod, all);
@@ -133,21 +110,17 @@ public sealed record LogSummary(
         return string.Join('\n', lines);
     }
 
-    /// <summary>One item as text: its number, how often it came, the message, and the code to look at on a second line.</summary>
-    /// <param name="showMod">Name the mod too, for an item that is not below its mod's name.</param>
     public static string Line(LogItem item, bool showMod = false)
     {
         var number = item.Number == 0 ? "" : $"[{item.Number}] ";
         var count = item.Count == 1 ? "" : $"{item.Count}x{(item.Variants.Count == 0 ? "" : " similar")} ";
         var severity = item.IsError ? "" : $"{item.Entry.Severity.ToString().ToLowerInvariant()}: ";
         var mod = showMod && item.Mod is not null ? $"{item.Mod}: " : "";
-        // The stack of something that is no problem does not matter.
         return $"{number}{mod}{count}{severity}{item.Message}{(item.Stack is null || !item.IsProblem ? "" : $"\n    {item.Stack}")}";
     }
 
     private static int Rows(LogItem item) => Line(item).Split('\n').Sum(line => (line.Length + RowWidth - 1) / RowWidth);
 
-    /// <summary>Root causes, the mod under test, other mods, and what no mod was found for.</summary>
     private int Section(LogItem item) =>
         item.Entry.IsRootCause ? 0 : IsMod(item, Run.Mod) ? 1 : item.Mod is not null ? 2 : 3;
 
@@ -167,7 +140,6 @@ public sealed record LogSummary(
     }
 }
 
-/// <summary>How many different problems there are. One that came back many times counts once.</summary>
 public sealed record ProblemCount(int Errors, int Warnings)
 {
     internal bool Any => Errors + Warnings > 0;

@@ -1,6 +1,5 @@
 namespace Subcore.Core.Patching;
 
-/// <summary>Canonical string constants for Harmony 3.0 patch kinds supported by <see cref="PatchSkeletonGenerator"/>.</summary>
 public static class SkeletonPatchKinds
 {
     public const string Prefix = "prefix";
@@ -17,7 +16,6 @@ public static class SkeletonPatchKinds
     };
 }
 
-/// <summary>Input options for generating a Harmony 3.0 C# patch skeleton.</summary>
 public sealed record PatchSkeletonRequest(
     string Target,
     string PatchKind = SkeletonPatchKinds.Postfix,
@@ -31,7 +29,6 @@ public sealed record PatchSkeletonRequest(
     IReadOnlyList<string>? OtherPatchingMods = null,
     bool IncludeMods = false);
 
-/// <summary>Result of generating a Harmony 3.0 C# patch skeleton.</summary>
 public sealed record PatchSkeletonResult(
     bool Ok,
     string BuildKey,

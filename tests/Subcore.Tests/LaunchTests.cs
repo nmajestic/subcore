@@ -8,7 +8,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-// Runs against a made-up install, where the game is a shell script that writes a log.
 [SupportedOSPlatform("linux")]
 [Platform("Linux")]
 public class LaunchTests
@@ -72,7 +71,6 @@ public class LaunchTests
         _game.Does(FakeGame.Ready);
         GameStopper.Stop(Launch().Profile);
 
-        // The old log says that the game is ready. First it stays there, then it is replaced soon after the start.
         _game.Does("exit 1", log: false);
         Assert.That(() => Launch(), Throws.TypeOf<LaunchException>().With.Message.Contains("closed before it was ready"));
         _game.Does("exec sleep 60", before: "sleep 0.1");
@@ -158,13 +156,11 @@ public class LaunchTests
 
         Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
 
-        // With deploys going elsewhere, a copy in the game's folder would be an old one.
         _game.WriteMod("game/Mods/test.mod");
         _game.Does(FakeGame.Ready);
         _paths = _paths with { ModsDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "elsewhere")).FullName };
         Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains("elsewhere"));
 
-        // A link to the game's folder is that folder.
         _paths = _paths with { ModsDir = Directory.CreateSymbolicLink(Path.Combine(_game.Temp, "link"), Path.Combine(_game.Folder, "Mods")).FullName };
         Assert.That(() => Launch(), Throws.Nothing);
     }

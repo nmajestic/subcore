@@ -126,12 +126,10 @@ public class PngHelperTests
         {
             Assert.That(exact.Width, Is.EqualTo(2));
             Assert.That(exact.Height, Is.EqualTo(2));
-            // (1,2) -> R=10, G=20; (2,2) -> R=20, G=20
             Assert.That(exact.RgbaPixels[0], Is.EqualTo(10));
             Assert.That(exact.RgbaPixels[1], Is.EqualTo(20));
             Assert.That(exact.RgbaPixels[4], Is.EqualTo(20));
             Assert.That(exact.RgbaPixels[5], Is.EqualTo(20));
-            // (1,3) -> R=10, G=30
             Assert.That(exact.RgbaPixels[8], Is.EqualTo(10));
             Assert.That(exact.RgbaPixels[9], Is.EqualTo(30));
         }
@@ -141,7 +139,6 @@ public class PngHelperTests
         {
             Assert.That(clamped.Width, Is.EqualTo(2));
             Assert.That(clamped.Height, Is.EqualTo(2));
-            // (0,2) -> R=0, G=20
             Assert.That(clamped.RgbaPixels[0], Is.EqualTo(0));
             Assert.That(clamped.RgbaPixels[1], Is.EqualTo(20));
         }
