@@ -379,7 +379,7 @@ public static class PluginBundle
 
     public static bool Matches(string directory, PluginLayout expected)
     {
-        if (!Directory.Exists(directory))
+        if (T3CodeBundleSync.IsReparsePoint(directory) || !Directory.Exists(directory))
             return false;
 
         foreach (var (rel, content) in expected.Files)
@@ -422,6 +422,9 @@ public static class PluginBundle
 
         foreach (var dir in existingDirs)
         {
+            if (T3CodeBundleSync.IsReparsePoint(dir))
+                return false;
+
             var rel = NormalizeRel(Path.GetRelativePath(directory, dir));
             if (!expectedDirs.Contains(rel))
                 return false;

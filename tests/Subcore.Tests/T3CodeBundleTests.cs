@@ -600,6 +600,59 @@ public class T3CodeBundleTests
             // IsAllowedManifestTarget rejected the symlinked target so it remained un-traversed.
             Assert.That(new FileInfo(symlinkTarget).LinkTarget, Is.Not.Null);
         }
+
+        // 3. Symlinked managed root skill directory must cause Sync to refuse without touching external files.
+        var symlinkedLoop = Path.Combine(_home, ".claude", "skills", "subcore-loop");
+        Directory.CreateDirectory(Path.GetDirectoryName(symlinkedLoop)!);
+        Directory.CreateSymbolicLink(symlinkedLoop, externalDir);
+
+        var rootLinkEx = Assert.Throws<SubcoreException>(() => T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(rootLinkEx!.Message, Does.Contain("symlink or reparse point"));
+            Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
+            Assert.That(File.Exists(Path.Combine(externalDir, "SKILL.md")), Is.False);
+        }
+
+        Directory.Delete(symlinkedLoop, recursive: false);
+
+        // 4. Symlinked expected subdirectory (subcore-harmony/references) must also cause Sync to refuse.
+        var symlinkedRefs = Path.Combine(_home, ".claude", "skills", "subcore-harmony", "references");
+        Directory.CreateDirectory(Path.GetDirectoryName(symlinkedRefs)!);
+        Directory.CreateSymbolicLink(symlinkedRefs, externalDir);
+
+        var subDirLinkEx = Assert.Throws<SubcoreException>(() => T3CodeBundleSync.Sync(
+            _host,
+            _bundleRoot,
+            _t3BaseDir,
+            includeAntigravity: false,
+            includeClaude: true,
+            includeCodex: false));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(subDirLinkEx!.Message, Does.Contain("symlink or reparse point"));
+            Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
+            Assert.That(File.Exists(Path.Combine(externalDir, "harmony3-patterns.md")), Is.False);
+        }
+
+        Directory.Delete(symlinkedRefs, recursive: false);
+
+        // 5. Remove with a trailing separator on a symlinked bundleRoot unlinks only the symlink, not its target.
+        Directory.CreateDirectory(Path.GetDirectoryName(_bundleRoot)!);
+        Directory.CreateSymbolicLink(_bundleRoot, externalDir);
+        T3CodeBundleSync.Remove(_host, _bundleRoot + Path.DirectorySeparatorChar);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new FileInfo(_bundleRoot).LinkTarget, Is.Null);
+            Assert.That(Directory.Exists(externalDir), Is.True);
+            Assert.That(File.ReadAllText(externalFile), Is.EqualTo("untouched"));
+        }
     }
 
     [Test]

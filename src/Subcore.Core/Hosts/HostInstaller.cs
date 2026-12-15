@@ -344,6 +344,25 @@ public static class HostInstaller
 
     private static InstallStatus SyncDirectory(string dir, PluginLayout layout)
     {
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        var expectedFiles = new HashSet<string>(
+            layout.Files.Keys.Select(NormalizeRel),
+            relComparer);
+        var expectedDirs = new HashSet<string>(relComparer);
+        foreach (var emptyDir in layout.EmptyDirs)
+            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
+        foreach (var rel in expectedFiles)
+        {
+            var parent = Path.GetDirectoryName(rel);
+            if (!string.IsNullOrEmpty(parent))
+                AddDirAndParents(expectedDirs, parent);
+        }
+
+        T3CodeBundleSync.EnsureNotReparsePointTree(dir, expectedDirs);
+
         if (PluginBundle.Matches(dir, layout))
             return InstallStatus.UpToDate;
 
@@ -358,29 +377,12 @@ public static class HostInstaller
         foreach (var emptyDir in layout.EmptyDirs)
             Directory.CreateDirectory(Path.Combine(dir, emptyDir));
 
-        var relComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-
-        var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(NormalizeRel),
-            relComparer);
         var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(dir);
         foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
                 T3CodeBundleSync.DeleteFileClearingReadOnly(file);
-        }
-
-        var expectedDirs = new HashSet<string>(relComparer);
-        foreach (var emptyDir in layout.EmptyDirs)
-            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
-        foreach (var rel in expectedFiles)
-        {
-            var parent = Path.GetDirectoryName(rel);
-            if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
         }
 
         var allDirs = existingDirs

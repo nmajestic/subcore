@@ -271,12 +271,15 @@ public static class T3CodeBundleSync
                 removedPaths.Add(path);
         }
 
-        var manifestTargets = ReadManifestTargets(Path.Combine(bundleRoot, "manifest.json"));
+        var normalizedBundleRoot = Path.TrimEndingDirectorySeparator(bundleRoot);
+        var manifestTargets = IsReparsePoint(normalizedBundleRoot)
+            ? []
+            : ReadManifestTargets(Path.Combine(normalizedBundleRoot, "manifest.json"));
 
-        if (Directory.Exists(bundleRoot))
+        if (Directory.Exists(normalizedBundleRoot) || IsReparsePoint(normalizedBundleRoot))
         {
-            DeleteDirectoryClearingReadOnly(bundleRoot);
-            Record(bundleRoot);
+            DeleteDirectoryClearingReadOnly(normalizedBundleRoot);
+            Record(normalizedBundleRoot);
         }
 
         var skillNames = PluginBundle.T3CodeNamedSkillLayouts(isAntigravity: false).Keys;
@@ -711,6 +714,25 @@ public static class T3CodeBundleSync
 
     private static bool SyncLayout(string dir, PluginLayout layout)
     {
+        var relComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        var expectedFiles = new HashSet<string>(
+            layout.Files.Keys.Select(NormalizeRel),
+            relComparer);
+        var expectedDirs = new HashSet<string>(relComparer);
+        foreach (var emptyDir in layout.EmptyDirs)
+            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
+        foreach (var rel in expectedFiles)
+        {
+            var parent = Path.GetDirectoryName(rel);
+            if (!string.IsNullOrEmpty(parent))
+                AddDirAndParents(expectedDirs, parent);
+        }
+
+        EnsureNotReparsePointTree(dir, expectedDirs);
+
         if (PluginBundle.Matches(dir, layout))
             return false;
 
@@ -722,29 +744,12 @@ public static class T3CodeBundleSync
         foreach (var emptyDir in layout.EmptyDirs)
             Directory.CreateDirectory(Path.Combine(dir, emptyDir));
 
-        var relComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-
-        var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(NormalizeRel),
-            relComparer);
         var (existingFiles, existingDirs) = WalkWithoutFollowingReparsePoints(dir);
         foreach (var file in existingFiles)
         {
             var rel = NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
                 DeleteFileClearingReadOnly(file);
-        }
-
-        var expectedDirs = new HashSet<string>(relComparer);
-        foreach (var emptyDir in layout.EmptyDirs)
-            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
-        foreach (var rel in expectedFiles)
-        {
-            var parent = Path.GetDirectoryName(rel);
-            if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
         }
 
         var allDirs = existingDirs
@@ -760,15 +765,33 @@ public static class T3CodeBundleSync
         return true;
     }
 
+    internal static void EnsureNotReparsePointTree(string dir, IEnumerable<string> expectedDirs)
+    {
+        var normalizedDir = Path.TrimEndingDirectorySeparator(dir);
+        if (IsReparsePoint(normalizedDir))
+            throw new SubcoreException($"Refusing to sync managed directory through symlink or reparse point: '{normalizedDir}'.");
+
+        foreach (var relDir in expectedDirs)
+        {
+            var candidate = Path.TrimEndingDirectorySeparator(Path.Combine(normalizedDir, relDir));
+            if (IsReparsePoint(candidate))
+                throw new SubcoreException($"Refusing to sync managed directory through symlink or reparse point: '{candidate}'.");
+        }
+    }
+
     internal static bool IsReparsePoint(string path)
     {
+        var normalized = Path.TrimEndingDirectorySeparator(path);
+        if (string.IsNullOrEmpty(normalized))
+            return false;
+
         try
         {
-            var fi = new FileInfo(path);
+            var fi = new FileInfo(normalized);
             if (fi.LinkTarget is not null)
                 return true;
 
-            var attrs = File.GetAttributes(path);
+            var attrs = File.GetAttributes(normalized);
             return (attrs & FileAttributes.ReparsePoint) != 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -781,8 +804,12 @@ public static class T3CodeBundleSync
     {
         var files = new List<string>();
         var dirs = new List<string>();
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(rootDir);
+        if (IsReparsePoint(normalizedRoot) || !Directory.Exists(normalizedRoot))
+            return (files, dirs);
+
         var pending = new Stack<string>();
-        pending.Push(rootDir);
+        pending.Push(normalizedRoot);
 
         while (pending.Count > 0)
         {
@@ -803,38 +830,41 @@ public static class T3CodeBundleSync
 
     internal static void DeleteFileClearingReadOnly(string path)
     {
-        if (!File.Exists(path) && !IsReparsePoint(path))
+        var normalized = Path.TrimEndingDirectorySeparator(path);
+        var isReparse = IsReparsePoint(normalized);
+        if (!isReparse && !File.Exists(normalized))
             return;
 
-        if (!IsReparsePoint(path))
+        if (!isReparse)
         {
-            var attrs = File.GetAttributes(path);
+            var attrs = File.GetAttributes(normalized);
             if ((attrs & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+                File.SetAttributes(normalized, attrs & ~FileAttributes.ReadOnly);
         }
 
-        File.Delete(path);
+        File.Delete(normalized);
     }
 
     internal static void DeleteDirectoryClearingReadOnly(string path)
     {
-        var isReparse = IsReparsePoint(path);
-        if (!isReparse && !Directory.Exists(path))
+        var normalized = Path.TrimEndingDirectorySeparator(path);
+        var isReparse = IsReparsePoint(normalized);
+        if (!isReparse && !Directory.Exists(normalized))
             return;
 
         if (isReparse)
         {
             try
             {
-                var attrs = File.GetAttributes(path);
+                var attrs = File.GetAttributes(normalized);
                 if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+                    File.SetAttributes(normalized, attrs & ~FileAttributes.ReadOnly);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
             }
 
-            Directory.Delete(path, recursive: false);
+            Directory.Delete(normalized, recursive: false);
             return;
         }
 
@@ -844,7 +874,7 @@ public static class T3CodeBundleSync
             AttributesToSkip = FileAttributes.ReparsePoint,
             IgnoreInaccessible = true,
         };
-        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", options))
+        foreach (var entry in Directory.EnumerateFileSystemEntries(normalized, "*", options))
         {
             try
             {
@@ -857,11 +887,11 @@ public static class T3CodeBundleSync
             }
         }
 
-        var rootAttrs = File.GetAttributes(path);
+        var rootAttrs = File.GetAttributes(normalized);
         if ((rootAttrs & FileAttributes.ReadOnly) != 0)
-            File.SetAttributes(path, rootAttrs & ~FileAttributes.ReadOnly);
+            File.SetAttributes(normalized, rootAttrs & ~FileAttributes.ReadOnly);
 
-        Directory.Delete(path, recursive: true);
+        Directory.Delete(normalized, recursive: true);
     }
 
     private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');

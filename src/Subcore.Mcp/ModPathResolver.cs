@@ -176,6 +176,8 @@ public static class ModPathResolver
 
     public static string ExtractRawFilePath(Uri uri, bool isWindows)
     {
+        ArgumentNullException.ThrowIfNull(uri);
+
         var rawLocalPath = string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
             ? Uri.UnescapeDataString(uri.AbsolutePath)
             : uri.LocalPath;
