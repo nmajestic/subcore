@@ -62,7 +62,7 @@ public sealed class BackgroundOperations(
                 if (FindLiveLaunchOp(state.Operations) is { } live)
                 {
                     throw new SubcoreException(
-                        $"Another launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish, check it with subcore_status, pass restart=true, or use a distinct profile parameter.");
+                        $"Another launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish, check it with subcore_status, or pass restart=true.");
                 }
 
                 if (profile.InUse)
@@ -133,14 +133,10 @@ public sealed class BackgroundOperations(
             if (launch && FindLiveLaunchOp(state.Operations) is { } live)
             {
                 throw new SubcoreException(
-                    $"Another launch or deploy+launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}') is already in progress. Check it with subcore_status, wait for it to finish, or use a distinct profile parameter.");
+                    $"Another launch or deploy+launch operation ('{live.Id}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}') is already in progress. Wait for it to finish, check it with subcore_status, or deploy with launch=false (or stop the active game / pass restart=true via subcore_dev(action='launch')).");
             }
 
-            if (FindConflictingDeployOp(state.Operations, modRepo) is { } conflict)
-            {
-                throw new SubcoreException(
-                    $"Cannot deploy '{modRepo.PackageId}' from '{modRepo.Root}' to '{modsDir}': another deploy operation ('{conflict.Id}') is already deploying the same package ID from '{conflict.ModRoot}'. Serialize concurrent deploys or use separate ModsDir/profiles for parallel worktrees.");
-            }
+            ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
 
             var now = DateTimeOffset.UtcNow;
             var created = new OperationRecord(
@@ -158,7 +154,8 @@ public sealed class BackgroundOperations(
                 Error: null,
                 Hint: null,
                 Result: null,
-                ModRoot: modRepo.Root);
+                ModRoot: modRepo.Root,
+                ModsDir: modsDir);
             state.Operations.Add(created);
             return created;
         });
@@ -213,6 +210,13 @@ public sealed class BackgroundOperations(
         }
 
         return op;
+    }
+
+    public void EnsureNoConflictingDeploy(ModRepo modRepo, string modsDir)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var state = sessionStore.Read();
+        ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
     }
 
     public bool CancelOperation(string opId)
@@ -445,6 +449,7 @@ public sealed class BackgroundOperations(
 
             tasks.Starting += step =>
             {
+                opCts.Token.ThrowIfCancellationRequested();
                 var nextState = step switch
                 {
                     "build" => OperationStates.Building,
@@ -460,7 +465,7 @@ public sealed class BackgroundOperations(
                 });
             };
 
-            var steps = CollectSteps(tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover));
+            var steps = CollectSteps(tasks.Deploy(paths.ModsDir().Path, build: !noBuild, test: !noTest, takeover), opCts.Token);
             var stepsOk = steps.All(s => !s.Result.Failed);
 
             if (!stepsOk)
@@ -502,6 +507,7 @@ public sealed class BackgroundOperations(
                 return;
             }
 
+            opCts.Token.ThrowIfCancellationRequested();
             var deployedModDir = Path.Combine(paths.ModsDir().Path, modRepo.FolderName);
             CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
             SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
@@ -565,7 +571,7 @@ public sealed class BackgroundOperations(
                     });
                 });
             }
-            catch (Exception e) when (McpErrors.IsExpected(e) || e is OperationCanceledException)
+            catch (Exception e) when (McpErrors.IsExpected(e) || (e is OperationCanceledException && !opCts.IsCancellationRequested))
             {
                 launchFailure = e;
             }
@@ -585,7 +591,9 @@ public sealed class BackgroundOperations(
 
             var ok = launchFailure is null && summary is { Failed: false };
             var launchError = launchFailure is not null
-                ? McpErrors.OneLine(launchFailure.Message)
+                ? (launchFailure is OperationCanceledException && opCts.IsCancellationRequested
+                    ? "Operation cancelled."
+                    : McpErrors.OneLine(launchFailure.Message))
                 : summary is { Failed: true }
                     ? McpErrors.OneLine(summary.Headline)
                     : null;
@@ -741,16 +749,37 @@ public sealed class BackgroundOperations(
     private static OperationRecord? FindLiveLaunchOp(IEnumerable<OperationRecord> ops) =>
         ops.FirstOrDefault(o => !OperationStates.IsTerminal(o.State) && o.Kind is "launch" or "deploy_launch");
 
-    private static OperationRecord? FindConflictingDeployOp(IEnumerable<OperationRecord> ops, ModRepo modRepo) =>
-        ops.FirstOrDefault(o =>
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static string NormalizePath(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static void ThrowIfConflictingDeploy(IEnumerable<OperationRecord> ops, ModRepo modRepo, string modsDir)
+    {
+        if (FindConflictingDeployOp(ops, modRepo, modsDir) is { } conflict)
+        {
+            throw new SubcoreException(
+                $"Cannot deploy '{modRepo.PackageId}' from '{modRepo.Root}' to '{modsDir}': another deploy operation ('{conflict.Id}') is already deploying the same package ID from '{conflict.ModRoot}'. Serialize concurrent deploys or use separate ModsDir/profiles for parallel worktrees.");
+        }
+    }
+
+    private static OperationRecord? FindConflictingDeployOp(
+        IEnumerable<OperationRecord> ops,
+        ModRepo modRepo,
+        string modsDir)
+    {
+        var normalizedModRoot = NormalizePath(modRepo.Root);
+        var normalizedModsDir = NormalizePath(modsDir);
+        return ops.FirstOrDefault(o =>
             !OperationStates.IsTerminal(o.State)
             && o.Kind is "deploy" or "deploy_launch"
             && string.Equals(o.Mod, modRepo.PackageId, StringComparison.OrdinalIgnoreCase)
+            && (string.IsNullOrWhiteSpace(o.ModsDir)
+                || string.Equals(NormalizePath(o.ModsDir), normalizedModsDir, PathComparison))
             && !string.IsNullOrWhiteSpace(o.ModRoot)
-            && !string.Equals(
-                Path.GetFullPath(o.ModRoot),
-                Path.GetFullPath(modRepo.Root),
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+            && !string.Equals(NormalizePath(o.ModRoot), normalizedModRoot, PathComparison));
+    }
 
     private static string NewOpId() => $"op_{Guid.NewGuid().ToString("N")[..12]}";
 
@@ -765,12 +794,16 @@ public sealed class BackgroundOperations(
             : $"{tested.Errors} error{(tested.Errors == 1 ? "" : "s")}, {tested.Warnings} warning{(tested.Warnings == 1 ? "" : "s")}";
     }
 
-    private static List<(StepResult Result, double Seconds)> CollectSteps(IEnumerable<StepResult> steps)
+    private static List<(StepResult Result, double Seconds)> CollectSteps(
+        IEnumerable<StepResult> steps,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var results = new List<(StepResult Result, double Seconds)>();
         var watch = Stopwatch.StartNew();
         foreach (var step in steps)
         {
+            ct.ThrowIfCancellationRequested();
             results.Add((step, Math.Round(watch.Elapsed.TotalSeconds, 1)));
             watch.Restart();
         }

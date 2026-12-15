@@ -45,7 +45,8 @@ public sealed record OperationRecord(
     string? Error,
     string? Hint,
     JsonElement? Result,
-    string? ModRoot = null);
+    string? ModRoot = null,
+    string? ModsDir = null);
 
 public sealed class RuntimeSessionState
 {

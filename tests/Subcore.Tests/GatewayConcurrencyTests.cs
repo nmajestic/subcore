@@ -1,13 +1,18 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using NUnit.Framework;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.Game;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
+using Subcore.Core.LoadOrder;
 using Subcore.Core.Mods;
 using Subcore.Mcp;
+using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
@@ -319,6 +324,156 @@ public class GatewayConcurrencyTests
             Assert.That(ex.Message, Does.Contain(wtBRepo));
             Assert.That(ex.Message, Does.Contain(modsDir));
             Assert.That(ex.Message, Does.Contain("op_deploy_wt_a"));
+        }
+    }
+
+    [Test]
+    public void FindConflictingDeployOp_normalizes_trailing_slashes_and_scopes_to_ModsDir()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDirA = Directory.CreateDirectory(Path.Combine(_temp, "mods-a")).FullName;
+        var modsDirB = Directory.CreateDirectory(Path.Combine(_temp, "mods-b")).FullName;
+        var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.scope.mod");
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.scope.mod");
+
+        var hostA = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDirA,
+            _ => null,
+        });
+        var hostB = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDirB,
+            _ => null,
+        });
+
+        var store = new RuntimeSessionStore(hostA);
+        using var opsA = new BackgroundOperations(hostA, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+        using var opsB = new BackgroundOperations(hostB, new RuntimeSessionStore(hostB), new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_deploy_scope",
+            Kind: "deploy",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.scope.mod",
+            Mod: "test.scope.mod",
+            Profile: null,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: wtARepo + Path.DirectorySeparatorChar,
+            ModsDir: modsDirA));
+
+        // Same ModRoot with vs without trailing slash must NOT falsely conflict.
+        Assert.DoesNotThrow(() => opsA.EnsureNoConflictingDeploy(ModRepo.Open(wtARepo), modsDirA));
+
+        // Different ModsDir with same PackageId from another worktree must NOT falsely conflict.
+        Assert.DoesNotThrow(() => opsB.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), modsDirB));
+
+        // Different ModRoot targeting the SAME ModsDir MUST conflict with actionable diagnostics.
+        var ex = Assert.Throws<SubcoreException>(() => opsA.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), modsDirA));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("test.scope.mod"));
+            Assert.That(ex.Message, Does.Contain(modsDirA));
+            Assert.That(ex.Message, Does.Contain("op_deploy_scope"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [SupportedOSPlatform("linux")]
+    public void GameLauncher_Start_lock_contention_uses_FormatLockConflict()
+    {
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        game.WriteMod("game/Mods/test.lock.mod", "test.lock.mod");
+        var modDir = game.WriteMod("repo", "test.lock.mod");
+
+        var config = SubcoreConfig.Load(SubcoreConfig.FilePath(game.Host));
+        var paths = new PathResolver(game.Host, config, new PathOverrides(GameDir: game.Folder, ModsDir: modsDir));
+        var launcher = new GameLauncher(game.Host, config, paths, _ => { });
+        var profile = TestProfile.Open(game.Host, TestProfile.DefaultName);
+        var mod = ModRepo.Open(modDir);
+        var gameInstall = GameInstall.Read(game.Folder);
+        var order = new ResolvedOrder([], [], []);
+        var run = new TestRun(mod.PackageId, []);
+        var startMethod = typeof(GameLauncher).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        using var held = profile.TryLock()!;
+        var tie = Assert.Throws<TargetInvocationException>(() =>
+            startMethod.Invoke(launcher, [profile, gameInstall, order, run, mod, new LaunchOptions(), CancellationToken.None, null]));
+        var ex = tie!.InnerException as SubcoreException;
+        Assert.That(ex, Is.Not.Null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("default"));
+            Assert.That(ex.Message, Does.Contain("currently locked"));
+            Assert.That(ex.Message, Does.Contain("serialize"));
+            Assert.That(ex.Message, Does.Not.Contain("is in use. Try again."));
+        }
+    }
+
+    [Test]
+    public async Task DevTool_synchronous_deploy_detects_active_background_deploy_conflict()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDir = Directory.CreateDirectory(Path.Combine(gameDir, "Mods")).FullName;
+        var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.sync.conflict.mod");
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.sync.conflict.mod");
+
+        var host = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDir,
+            "SUBCORE_PROJECTS_DIR" => _temp,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_deploy_sync",
+            Kind: "deploy",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.sync.conflict.mod",
+            Mod: "test.sync.conflict.mod",
+            Profile: null,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: wtARepo,
+            ModsDir: modsDir));
+
+        var tool = new DevTool(host, ops);
+        var json = await tool.Dev(action: "deploy", mod: wtBRepo, launch: false, no_build: true, no_test: true);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.False);
+            var error = root.GetProperty("error").GetString();
+            Assert.That(error, Does.Contain("test.sync.conflict.mod"));
+            Assert.That(error, Does.Contain(wtARepo));
+            Assert.That(error, Does.Contain(wtBRepo));
+            Assert.That(error, Does.Contain(modsDir));
+            Assert.That(error, Does.Contain("op_deploy_sync"));
         }
     }
 

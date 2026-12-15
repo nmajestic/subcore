@@ -240,10 +240,10 @@ public sealed class GameLauncher(
         CancellationToken stop, Action<int>? onStarted)
     {
         using var held = profile.TryLock();
-        // Again, because another launch may have got here first.
-        RequireNoGame(except: held is null ? null : profile);
         if (held is null)
-            throw new SubcoreException($"{profile.Root} is in use. Try again.");
+            throw new SubcoreException(profile.FormatLockConflict());
+        // Again, because another launch may have got here first.
+        RequireNoGame(except: profile);
 
         profile.Write([.. order.Mods.Select(mod => mod.ActiveId)], order.KnownExpansions, game.Version);
         run.Save(profile);

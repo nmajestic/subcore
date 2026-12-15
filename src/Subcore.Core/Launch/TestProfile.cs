@@ -150,7 +150,8 @@ public sealed partial class TestProfile
         var prefix = string.IsNullOrWhiteSpace(context) ? "" : $"{context}: ";
 
         return $"{prefix}Profile '{Name}' ({Root}) is currently locked ({holder}). " +
-               $"Pass a distinct '--profile <name>' (CLI) or 'profile' parameter (MCP), or wait for / serialize the concurrent launch.";
+               $"Wait for / serialize the concurrent launch, stop the active game (`subcore stop` or `subcore_dev(action='stop')`), " +
+               $"or use a distinct '--profile <name>' only when running isolated CLI profiles in separate game runs.";
     }
 
     /// <summary>
