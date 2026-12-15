@@ -333,6 +333,67 @@ public class EvalHarnessTests
         }
     }
 
+    [Test]
+    public void BuildT3ServeArguments_validates_port_range_and_omits_port_zero()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => EvalRunner.BuildT3ServeArguments("/tmp/t3-base", 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => EvalRunner.BuildT3ServeArguments("/tmp/t3-base", -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => EvalRunner.BuildT3ServeArguments("/tmp/t3-base", 65536));
+
+        var minArgs = EvalRunner.BuildT3ServeArguments("/tmp/t3-base", 1);
+        Assert.That(minArgs, Is.EqualTo(["serve", "--base-dir", "/tmp/t3-base", "--port", "1", "--no-browser"]));
+
+        var maxArgs = EvalRunner.BuildT3ServeArguments("/tmp/t3-base", 65535);
+        Assert.That(maxArgs, Is.EqualTo(["serve", "--base-dir", "/tmp/t3-base", "--port", "65535", "--no-browser"]));
+    }
+
+    [Test]
+    public void AllocateLoopbackPort_returns_valid_ephemeral_port()
+    {
+        var port = EvalRunner.AllocateLoopbackPort();
+        Assert.That(port, Is.InRange(1, 65535));
+    }
+
+    [Test]
+    public void CreateT3ServeStartInfo_sets_base_dir_cwd_disables_auto_bootstrap_and_clears_t3code_port()
+    {
+        var originalT3Port = Environment.GetEnvironmentVariable("T3CODE_PORT");
+        Environment.SetEnvironmentVariable("T3CODE_PORT", "43210");
+        try
+        {
+            var psiWith = EvalRunner.CreateT3ServeStartInfo("t3", "/tmp/t3-base", 45123, allowOutsideProjects: true);
+            Assert.That(psiWith.FileName, Is.EqualTo("t3"));
+            Assert.That(psiWith.WorkingDirectory, Is.EqualTo("/tmp/t3-base"));
+            Assert.That(psiWith.RedirectStandardOutput, Is.True);
+            Assert.That(psiWith.RedirectStandardError, Is.True);
+            Assert.That(psiWith.UseShellExecute, Is.False);
+            Assert.That(psiWith.Environment["T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"], Is.EqualTo("false"));
+            Assert.That(psiWith.Environment.ContainsKey("T3CODE_PORT"), Is.False);
+            Assert.That(psiWith.Environment["SUBCORE_ALLOW_OUTSIDE_PROJECTS"], Is.EqualTo("1"));
+            Assert.That(psiWith.ArgumentList, Is.EqualTo(["serve", "--base-dir", "/tmp/t3-base", "--port", "45123", "--no-browser"]));
+
+            var psiWithout = EvalRunner.CreateT3ServeStartInfo("t3", "/tmp/t3-base", 45124, allowOutsideProjects: false);
+            Assert.That(psiWithout.WorkingDirectory, Is.EqualTo("/tmp/t3-base"));
+            Assert.That(psiWithout.Environment["T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"], Is.EqualTo("false"));
+            Assert.That(psiWithout.Environment.ContainsKey("T3CODE_PORT"), Is.False);
+            Assert.That(psiWithout.ArgumentList, Is.EqualTo(["serve", "--base-dir", "/tmp/t3-base", "--port", "45124", "--no-browser"]));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("T3CODE_PORT", originalT3Port);
+        }
+    }
+
+    [Test]
+    public void IsT3ProjectAddSatisfied_treats_already_exists_as_satisfied_and_fails_real_errors()
+    {
+        Assert.That(EvalRunner.IsT3ProjectAddSatisfied(0, string.Empty, string.Empty, timedOut: false), Is.True);
+        Assert.That(EvalRunner.IsT3ProjectAddSatisfied(1, string.Empty, "ProjectAlreadyExistsError: project ALREADY EXISTS", timedOut: false), Is.True);
+        Assert.That(EvalRunner.IsT3ProjectAddSatisfied(1, "Project already exists at /tmp/work", string.Empty, timedOut: false), Is.True);
+        Assert.That(EvalRunner.IsT3ProjectAddSatisfied(1, string.Empty, "Permission denied", timedOut: false), Is.False);
+        Assert.That(EvalRunner.IsT3ProjectAddSatisfied(0, "already exists", string.Empty, timedOut: true), Is.False);
+    }
+
     private static bool GitVerifyHead(string workdir)
     {
         var psi = new ProcessStartInfo("git")

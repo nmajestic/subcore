@@ -25,7 +25,7 @@ never queries package managers (`pacman`, `dpkg`, `apt`, `rpm`, `winget`, etc.).
 | **MCP Gateway & `roots`** | `McpGateway` proxies only OAuth HTTP servers; `stdio` servers are passed unchanged to each provider session with thread `cwd` (`worktreePath ?? projectRoot`). T3 does **not** send `roots/list` to `stdio` servers (though underlying providers or other hosts may). |
 | **Git worktree layout** | `<worktreesDir>/<basename(projectRoot)>/<branchPrefix>-<sha256_hex_16>[-<n>]` (default `<baseDir>/worktrees/`), containing a standard `.git` file pointing to `<common-git-dir>/worktrees/<name>` with bidirectional `<worktree-admin-dir>/gitdir` back-pointer. |
 | **Repo `t3.json` schema** | Optional `$schema`, `iconPath`, `defaultThreadEnvMode` (`"local" \| "worktree"`), `worktreeSubmodules`, `ignoreRepositories`, `worktreeLayout`, `worktreeSparsePatternsPath`, `scripts[]`. Each `scripts[]` item has `{ name, command, icon?, runOnWorktreeCreate?, runOnSettle?, stopOnSettle?, async?, previewUrl?, autoOpenPreview? }` — **no `id` field**, and `runOnWorktreeCreate` is per-script, not top-level. |
-| **Automated eval isolation** | Use isolated `--base-dir <tmp>` per mode (`with-subcore` vs `without-subcore`) with `t3 serve --base-dir <tmp> --port 0 --no-browser` + `t3 thread start --base-dir <tmp> [--provider <p> --model <m>] --wait --json` + `t3 thread show --base-dir <tmp> --json`. In `without-subcore`, disable `mcpServers.subcore` and set `disabledAgentMcpServers: ["subcore"]`. |
+| **Automated eval isolation** | Use isolated `--base-dir <tmp>` per mode (`with-subcore` vs `without-subcore`) with `t3 serve --base-dir <tmp> --port <1-65535> --no-browser` (`t3 v0.1.16` validates `--port` in `1..65535`, rejecting `--port 0`) + `t3 thread start --base-dir <tmp> [--provider <p> --model <m>] --wait --json` + `t3 thread show --base-dir <tmp> --json`. In `without-subcore`, disable `mcpServers.subcore` and set `disabledAgentMcpServers: ["subcore"]`. |
 
 ---
 
@@ -201,7 +201,7 @@ Schema rules & gotchas:
 
 Verified CLI flags (`t3 --help`, `t3 serve --help`, `t3 thread <subcommand> --help`):
 - **Isolated state:** `--base-dir <dir>` (or `T3CODE_HOME=<dir>`) on `t3 serve`, `t3 project add`, and all `t3 thread` subcommands (`list`, `start`, `send`, `show`, `configure`).
-- **Headless server:** `t3 serve --base-dir <dir> --port 0 --no-browser` writes `<dir>/userdata/server-runtime.json`, which `t3 thread ... --base-dir <dir>` auto-discovers.
+- **Headless server:** `t3 serve --base-dir <dir> --port <1-65535> --no-browser` writes `<dir>/userdata/server-runtime.json`, which `t3 thread ... --base-dir <dir>` auto-discovers (`t3 v0.1.16` validates `--port` in `1..65535`, so `--port 0` is rejected).
 - **Starting a run:**
   ```bash
   t3 thread start --base-dir <dir> \

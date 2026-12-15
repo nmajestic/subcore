@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -1471,6 +1473,68 @@ public static class EvalRunner
         return null;
     }
 
+    public static int AllocateLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    public static IReadOnlyList<string> BuildT3ServeArguments(string t3BaseDir, int port)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(t3BaseDir);
+        if (port is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be between 1 and 65535.");
+
+        return
+        [
+            "serve",
+            "--base-dir",
+            t3BaseDir,
+            "--port",
+            port.ToString(CultureInfo.InvariantCulture),
+            "--no-browser",
+        ];
+    }
+
+    public static ProcessStartInfo CreateT3ServeStartInfo(
+        string t3Bin,
+        string t3BaseDir,
+        int port,
+        bool allowOutsideProjects)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(t3Bin);
+        var args = BuildT3ServeArguments(t3BaseDir, port);
+
+        var psi = new ProcessStartInfo(t3Bin)
+        {
+            WorkingDirectory = t3BaseDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.Environment.Remove("T3CODE_PORT");
+        psi.Environment["T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"] = "false";
+        if (allowOutsideProjects)
+            psi.Environment["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1";
+
+        foreach (var arg in args)
+            psi.ArgumentList.Add(arg);
+
+        return psi;
+    }
+
+    public static bool IsT3ProjectAddSatisfied(int exitCode, string? stdout, string? stderr, bool timedOut)
+    {
+        if (timedOut)
+            return false;
+        if (exitCode == 0)
+            return true;
+
+        return (!string.IsNullOrEmpty(stderr) && stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(stdout) && stdout.Contains("already exists", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static (string RawOutput, string? Error, string VerifyDir) RunT3Task(
         EvalTaskSpec task,
         string mode,
@@ -1496,21 +1560,8 @@ public static class EvalRunner
             : null;
         WriteT3Settings(t3BaseDir, mode, subcoreMcpPath, extraEnv);
 
-        var servePsi = new ProcessStartInfo("t3")
-        {
-            WorkingDirectory = workdir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        if (mode == "with-subcore")
-            servePsi.Environment["SUBCORE_ALLOW_OUTSIDE_PROJECTS"] = "1";
-        servePsi.ArgumentList.Add("serve");
-        servePsi.ArgumentList.Add("--base-dir");
-        servePsi.ArgumentList.Add(t3BaseDir);
-        servePsi.ArgumentList.Add("--port");
-        servePsi.ArgumentList.Add("0");
-        servePsi.ArgumentList.Add("--no-browser");
+        var port = AllocateLoopbackPort();
+        var servePsi = CreateT3ServeStartInfo("t3", t3BaseDir, port, mode == "with-subcore");
 
         using var serveProc = Process.Start(servePsi)
             ?? throw new InvalidOperationException("Failed to start t3 serve");
@@ -1544,14 +1595,14 @@ public static class EvalRunner
             if (!runtimeReady)
                 return (string.Empty, "Timed out waiting for t3 serve server-runtime.json", workdir);
 
-            var (addExit, _, addErr, addTimedOut) = RunCommand(
+            var (addExit, addOut, addErr, addTimedOut) = RunCommand(
                 "t3",
                 ["project", "add", "--base-dir", t3BaseDir, workdir],
                 workdir,
                 TimeSpan.FromSeconds(30));
-            if (addTimedOut || addExit != 0)
+            if (!IsT3ProjectAddSatisfied(addExit, addOut, addErr, addTimedOut))
             {
-                var detail = addTimedOut ? "timed out" : addErr.Trim();
+                var detail = addTimedOut ? "timed out" : (string.IsNullOrWhiteSpace(addErr) ? addOut : addErr).Trim();
                 return (string.Empty, $"t3 project add failed ({addExit}): {detail}", workdir);
             }
 

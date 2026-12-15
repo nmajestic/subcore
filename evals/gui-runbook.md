@@ -99,7 +99,7 @@ Record each run in your evaluation log using the table below, explicitly noting 
 Use this checklist when running manual GUI evaluations inside **T3 Code** so results remain comparable across providers and isolated from `~/.t3`:
 
 1. **Isolated Profile (`--base-dir` / `T3CODE_HOME`):**
-   - Launch an isolated instance (`t3 serve --base-dir /tmp/t3-gui-eval --port 0 --no-browser` or set `T3CODE_HOME=/tmp/t3-gui-eval`) instead of mutating your personal `~/.t3/userdata/settings.json`.
+   - Launch an isolated instance (`t3 serve --base-dir /tmp/t3-gui-eval --port <1-65535> --no-browser` or `t3 serve --base-dir /tmp/t3-gui-eval --no-browser`, or set `T3CODE_HOME=/tmp/t3-gui-eval`) instead of mutating your personal `~/.t3/userdata/settings.json`.
    - Verify `<baseDir>/userdata/settings.json` has the intended `mcpServers.subcore` and `disabledAgentMcpServers` state before starting each mode.
 2. **Provider Switching (`antigravity`, `claudeAgent`, `codex`):**
    - Select the target provider and model in the T3 Code thread composer before submitting the prompt (e.g., `antigravity`, `claudeAgent`, or `codex`).
