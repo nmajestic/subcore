@@ -74,23 +74,52 @@ public class ConfigTuiShellTests
     {
         await using var harness = ConfigTuiTestHarness.StartGlobal();
 
-        await harness.Automator.WaitUntilTextAsync("Model routing is currently disabled");
+        await harness.Automator.WaitUntilTextAsync("Model Routing Disabled (opt-in)");
 
         await harness.Automator.KeyAsync(Hex1bKey.D2);
-        await harness.Automator.WaitUntilTextAsync("ProjectsDir:");
+        await harness.Automator.WaitUntilTextAsync("Paths (4)");
         Assert.That(harness.State.ActiveTabIndex, Is.EqualTo(1));
 
         await harness.Automator.KeyAsync(Hex1bKey.D3);
-        await harness.Automator.WaitUntilTextAsync("Configured profiles: 0");
+        await harness.Automator.WaitUntilTextAsync("default\" works implicitly");
         Assert.That(harness.State.ActiveTabIndex, Is.EqualTo(2));
 
         await harness.Automator.KeyAsync(Hex1bKey.D4);
-        await harness.Automator.WaitUntilTextAsync("McpCommand:");
+        await harness.Automator.WaitUntilTextAsync("mcp_command:");
         Assert.That(harness.State.ActiveTabIndex, Is.EqualTo(3));
 
         await harness.Automator.KeyAsync(Hex1bKey.D1);
-        await harness.Automator.WaitUntilTextAsync("Model routing is currently disabled");
+        await harness.Automator.WaitUntilTextAsync("Model Routing Disabled (opt-in)");
         Assert.That(harness.State.ActiveTabIndex, Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task Compact_terminal_dimensions_render_and_exit_cleanly()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal(width: 90, height: 26);
+
+        await harness.Automator.WaitUntilTextAsync("Subcore Config");
+        await harness.Automator.WaitUntilTextAsync("Model Roles");
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Paths (4)");
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.Q);
+
+        await harness.WaitForExitAsync();
+        Assert.That(harness.RunTask.IsCompletedSuccessfully, Is.True);
+    }
+
+    [Test]
+    public async Task Default_mod_view_renders_and_exits_cleanly()
+    {
+        await using var harness = ConfigTuiTestHarness.StartMod();
+
+        await harness.Automator.WaitUntilTextAsync("Subcore Mod Config");
+        await harness.Automator.WaitUntilTextAsync("Mod Settings");
+        await harness.Automator.WaitUntilTextAsync("Model Overrides");
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.Q);
+
+        await harness.WaitForExitAsync();
+        Assert.That(harness.RunTask.IsCompletedSuccessfully, Is.True);
     }
 
     [Test]

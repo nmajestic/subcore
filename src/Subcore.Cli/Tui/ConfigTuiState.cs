@@ -125,7 +125,10 @@ internal sealed partial class ConfigTuiState
             modDir: null,
             modName: null,
             modConfigPath: null,
-            modConfig: null);
+            modConfig: null)
+        {
+            SaveAndSyncHandler = SaveAndSyncFlow.Execute,
+        };
     }
 
     public static ConfigTuiState CreateMod(
@@ -158,7 +161,10 @@ internal sealed partial class ConfigTuiState
             modDir: modDir,
             modName: modName,
             modConfigPath: modConfigPath,
-            modConfig: modConfig);
+            modConfig: modConfig)
+        {
+            SaveAndSyncHandler = SaveAndSyncFlow.Execute,
+        };
     }
 
     public void UpdateGlobal(Func<SubcoreConfig, SubcoreConfig> mutator, string? status = null)

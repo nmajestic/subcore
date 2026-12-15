@@ -9,9 +9,9 @@ internal static class ConfigTuiApp
     private const string KeybindingHints =
         "Tab: Focus | Arrows: Navigate | 1-4: Tabs | s / Ctrl+S: Save | S: Save & Sync | q / Ctrl+Q: Quit";
 
-    public static IReadOnlyList<IConfigTuiTab> DefaultTabs { get; set; } = CreateDefaultTabs();
+    public static Func<IReadOnlyList<IConfigTuiTab>> DefaultTabsFactory { get; set; } = CreateDefaultTabs;
 
-    public static IModConfigTuiView DefaultModView { get; set; } = new PlaceholderModView();
+    public static Func<IModConfigTuiView> DefaultModViewFactory { get; set; } = CreateDefaultModView;
 
     public static int RunInteractive(
         ConfigTuiState state,
@@ -29,8 +29,8 @@ internal static class ConfigTuiApp
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(state);
-        var resolvedTabs = tabs ?? DefaultTabs;
-        var resolvedModView = modView ?? DefaultModView;
+        var resolvedTabs = tabs ?? DefaultTabsFactory();
+        var resolvedModView = modView ?? DefaultModViewFactory();
 
         await using var terminal = Hex1bTerminal.CreateBuilder()
             .WithHex1bApp(
@@ -49,8 +49,8 @@ internal static class ConfigTuiApp
         IModConfigTuiView? modView = null)
     {
         ArgumentNullException.ThrowIfNull(state);
-        var resolvedTabs = tabs ?? DefaultTabs;
-        var resolvedModView = modView ?? DefaultModView;
+        var resolvedTabs = tabs ?? DefaultTabsFactory();
+        var resolvedModView = modView ?? DefaultModViewFactory();
 
         return Hex1bTerminal.CreateBuilder()
             .WithHex1bApp(
@@ -334,52 +334,13 @@ internal static class ConfigTuiApp
         app.Invalidate();
     }
 
-    private static IReadOnlyList<IConfigTuiTab> CreateDefaultTabs() =>
+    public static IReadOnlyList<IConfigTuiTab> CreateDefaultTabs() =>
     [
-        new PlaceholderConfigTab("models", "Model Roles", state =>
-        {
-            var models = state.DraftConfig.Models;
-            var status = models is { Enabled: true } ? "enabled" : "disabled";
-            return $"Model routing is currently {status} ({models?.Roles.Count ?? 0} roles, {models?.Aliases.Count ?? 0} aliases).";
-        }),
-        new PlaceholderConfigTab("paths", "Paths", state =>
-            $"ProjectsDir: {state.DraftConfig.ProjectsDir ?? "(auto)"} | GameDir: {state.DraftConfig.GameDir ?? "(auto)"} | ModsDir: {state.DraftConfig.ModsDir ?? "(auto)"}"),
-        new PlaceholderConfigTab("profiles", "Test Profiles", state =>
-            $"Configured profiles: {state.DraftConfig.Profiles.Count}"),
-        new PlaceholderConfigTab("hosts", "AI Hosts", state =>
-            $"McpCommand: {state.DraftConfig.McpCommand ?? "(auto)"}"),
+        new ModelRolesTab(),
+        new PathsTab(),
+        new TestProfilesTab(),
+        new AiHostsTab(),
     ];
 
-    private sealed class PlaceholderConfigTab(
-        string id,
-        string title,
-        Func<ConfigTuiState, string> describe) : IConfigTuiTab
-    {
-        public string Id { get; } = id;
-
-        public string Title { get; } = title;
-
-        public Hex1bWidget Build(WidgetContext<VStackWidget> ctx, ConfigTuiState state, Action invalidate)
-        {
-            return ctx.VStack(v =>
-            [
-                v.Text(Title),
-                v.Text(describe(state)),
-            ]).FillHeight();
-        }
-    }
-
-    private sealed class PlaceholderModView : IModConfigTuiView
-    {
-        public Hex1bWidget Build(WidgetContext<VStackWidget> ctx, ConfigTuiState state, Action invalidate)
-        {
-            var mod = state.DraftModConfig;
-            return ctx.VStack(v =>
-            [
-                v.Text($"Mod: {state.ModName ?? "(unknown)"}"),
-                v.Text($"Folder: {mod?.Folder ?? "(auto)"} | Solution: {mod?.Solution ?? "(auto)"}"),
-                v.Text($"Config: {state.ModConfigPath ?? string.Empty}"),
-            ]).FillHeight();
-        }
-    }
+    public static IModConfigTuiView CreateDefaultModView() => new ModConfigTuiView();
 }
