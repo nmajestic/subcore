@@ -15,13 +15,13 @@ public sealed class LinkReadTool(HostEnvironment host)
     {
         "ping", "status", "overview", "pawns", "things", "def",
         "storyteller", "messages", "perf", "patches", "capabilities",
-        "inspect", "eval", "trace",
+        "inspect", "eval", "trace", "ui_tree",
     };
 
     [McpServerTool(Name = "subcore_link_read", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Live RimWorld state, inspect/eval/trace, TPS, or patches.")]
+    [Description("Live RimWorld state, inspect/eval/trace, ui_tree, TPS, or patches.")]
     public async Task<string> LinkRead(
-        [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities|inspect|eval|trace")] string action,
+        [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities|inspect|eval|trace|ui_tree")] string action,
         string? profile = null,
         string? socket = null,
         string? filter = null,
@@ -43,7 +43,7 @@ public sealed class LinkReadTool(HostEnvironment host)
         {
             return McpErrors.Fail(
                 normalized.Length == 0 ? "link_read" : normalized,
-                $"Unknown action '{action}'. Expected: ping, status, overview, pawns, things, def, storyteller, messages, perf, patches, capabilities, inspect, eval, trace.",
+                $"Unknown action '{action}'. Expected: ping, status, overview, pawns, things, def, storyteller, messages, perf, patches, capabilities, inspect, eval, trace, ui_tree.",
                 "live");
         }
 
@@ -229,6 +229,14 @@ public sealed class LinkReadTool(HostEnvironment host)
                     if (maxBytes.HasValue)
                         p["max_bytes"] = maxBytes.Value;
                     return (LinkMethods.StateTrace, p, null);
+                }
+            case "ui_tree":
+                {
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    AddIfNotNull(p, "window", filter);
+                    if (limit.HasValue)
+                        p["max_windows"] = limit.Value;
+                    return (LinkMethods.StateUiTree, p.Count > 0 ? p : null, null);
                 }
             default:
                 return (null, null, $"Unknown action '{action}'.");

@@ -2,8 +2,10 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Logs;
+using Subcore.Core.Saves;
 
 namespace Subcore.Mcp.Tools;
 
@@ -11,16 +13,35 @@ namespace Subcore.Mcp.Tools;
 public sealed class LogTool(HostEnvironment host)
 {
     [McpServerTool(Name = "subcore_log", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read test game log errors/warnings (summary, delta via since, or entry_id).")]
+    [Description("Read test game log errors/warnings (summary, delta via since, entry_id, or .rws save_file).")]
     public string Log(
         [Description("Profile (default: newest).")] string? profile = null,
         [Description("Mod packageId or name.")] string? mod = null,
         [Description("Summary item # for detail.")] int? entry_id = null,
         [Description("Return all items.")] bool all = false,
-        [Description("Cursor for delta.")] string? since = null)
+        [Description("Cursor for delta.")] string? since = null,
+        [Description(".rws save to inspect.")] string? save_file = null)
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(save_file))
+            {
+                string? gameDir = null;
+                try
+                {
+                    var cfg = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
+                    gameDir = new PathResolver(host, cfg, new PathOverrides()).GameDir().Path;
+                }
+                catch (SubcoreException)
+                {
+                }
+
+                return SaveMcpAdapter.InspectJson(
+                    host.FullPath(save_file.Trim(), Environment.CurrentDirectory),
+                    mod,
+                    limit: null,
+                    gameDir: gameDir);
+            }
             var log = RunLog.OpenNewest(host, string.IsNullOrWhiteSpace(profile) ? null : profile);
             var filterMod = string.IsNullOrWhiteSpace(mod) ? null : log.FindMod(mod);
             var summary = entry_id is not null || string.IsNullOrWhiteSpace(since)
