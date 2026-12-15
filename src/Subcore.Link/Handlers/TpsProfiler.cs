@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
+using Subcore.Core.Link;
 using Verse;
 
 namespace Subcore.Link.Handlers;
@@ -9,7 +10,7 @@ namespace Subcore.Link.Handlers;
 /// Lightweight, on-demand TPS, tick-entity, component, and memory profiler for Subcore Link.
 /// Zero continuous overhead when <c>state.perf</c> is not actively sampling.
 /// </summary>
-internal sealed class TpsProfiler : ILinkMultiTickOperation
+internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
 {
     private const int DefaultSampleMs = 500;
     private const int MaxSampleMs = 5000;
@@ -31,6 +32,8 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation
 
     private readonly int _sampleMs;
     private readonly int _sampleTicks;
+    private readonly int _topN;
+    private readonly MethodProfiler? _methodProfiler;
     private readonly long _startTimestamp;
     private readonly int _startTicksGame;
 
@@ -40,10 +43,12 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation
     private double _minTps = double.MaxValue;
     private bool _hasTpsSample;
 
-    private TpsProfiler(int sampleMs, int sampleTicks)
+    private TpsProfiler(int sampleMs, int sampleTicks, bool profileMethods, int topN)
     {
         _sampleMs = sampleMs;
         _sampleTicks = sampleTicks;
+        _topN = topN;
+        _methodProfiler = profileMethods ? MethodProfiler.Start() : null;
         _startTimestamp = Stopwatch.GetTimestamp();
         _startTicksGame = Find.TickManager?.TicksGame ?? 0;
         _lastTimestamp = _startTimestamp;
@@ -54,8 +59,12 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation
     {
         var sampleMs = Math.Clamp(context.GetInt("sample_ms", DefaultSampleMs), 0, MaxSampleMs);
         var sampleTicks = Math.Clamp(context.GetInt("sample_ticks", 0), 0, MaxSampleTicks);
-        return new TpsProfiler(sampleMs, sampleTicks);
+        var profileMethods = context.GetBool("profile_methods", defaultValue: false);
+        var topN = MethodProfileAggregator.ClampTopN(context.GetInt("top", MethodProfileAggregator.DefaultTopN));
+        return new TpsProfiler(sampleMs, sampleTicks, profileMethods, topN);
     }
+
+    public void Dispose() => _methodProfiler?.Dispose();
 
     public bool Step(Stopwatch frameBudget, out object? result)
     {
@@ -102,6 +111,8 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation
 
     private object BuildSnapshot(TickManager? tickManager, double elapsedMs, int ticksSampled)
     {
+        var methodProfile = _methodProfiler?.StopAndBuildReport(ticksSampled, elapsedMs, _topN);
+
         var elapsedSec = elapsedMs / 1000.0;
         var meanTps = elapsedSec > 0 && ticksSampled > 0 ? ticksSampled / elapsedSec : 0.0;
         var currentTps = _hasTpsSample ? _lastInstantTps : meanTps;
@@ -156,6 +167,7 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation
                 GameComponents = gameComponents,
             },
             Memory = memory,
+            MethodProfile = methodProfile,
         };
     }
 

@@ -188,15 +188,34 @@ public static class LinkCommand
             HelpName = "n",
             DefaultValueFactory = _ => 60,
         };
-
-        var sub = new Command("perf", "Sample live TPS, tick-list counts, and memory usage.")
+        var profileMethodsOpt = new Option<bool>("--profile-methods")
         {
-            ticksOpt,
+            Description = "Profile active mod tick and Harmony patch methods during the sample window.",
+        };
+        var topOpt = new Option<int?>("--top")
+        {
+            Description = "Maximum ranked methods to return (1-25, default 10).",
+            HelpName = "n",
         };
 
-        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePerf, a => new Dictionary<string, object?>(StringComparer.Ordinal)
+        var sub = new Command("perf", "Sample live TPS, tick-list counts, memory usage, and optional per-method timings.")
         {
-            ["sample_ticks"] = a.GetValue(ticksOpt),
+            ticksOpt,
+            profileMethodsOpt,
+            topOpt,
+        };
+
+        sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.StatePerf, a =>
+        {
+            var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["sample_ticks"] = a.GetValue(ticksOpt),
+            };
+            if (a.GetValue(profileMethodsOpt))
+                p["profile_methods"] = true;
+            if (a.GetValue(topOpt) is { } top)
+                p["top"] = MethodProfileAggregator.ClampTopN(top);
+            return p;
         }, ct));
 
         return sub;
@@ -668,6 +687,9 @@ public static class LinkCommand
                 return summary;
         }
 
+        if (MethodProfileFormatter.TryParseFromPerfJson(result) is { } methodProfile)
+            return FormatPerfWithMethodProfile(result, methodProfile);
+
         var sb = new StringBuilder();
         foreach (var prop in result.EnumerateObject())
         {
@@ -691,6 +713,54 @@ public static class LinkCommand
 
         return sb.Length > 0 ? sb.ToString() : "ok";
     }
+
+    private static string FormatPerfWithMethodProfile(JsonElement result, MethodProfileResult methodProfile)
+    {
+        var sb = new StringBuilder();
+
+        var currentTps = ReadDoubleOrDefault(result, "current_tps");
+        var meanTps = ReadDoubleOrDefault(result, "mean_tps");
+        var minTps = ReadDoubleOrDefault(result, "min_tps");
+        var targetTps = ReadDoubleOrDefault(result, "target_tps");
+        var ticksSampled = ReadIntOrDefault(result, "ticks_sampled", methodProfile.TicksSampled);
+        var elapsedMs = ReadDoubleOrDefault(result, "elapsed_ms", methodProfile.SampledElapsedMs);
+        var timeSpeed = result.TryGetProperty("time_speed", out var speedProp) && speedProp.ValueKind == JsonValueKind.String
+            ? speedProp.GetString()
+            : null;
+
+        sb.Append(CultureInfo.InvariantCulture,
+            $"TPS: current={currentTps:F1} mean={meanTps:F1} min={minTps:F1} target={targetTps:F1} ({ticksSampled} ticks in {elapsedMs:F1} ms");
+        if (!string.IsNullOrWhiteSpace(timeSpeed))
+            sb.Append(", speed=").Append(timeSpeed);
+        sb.Append(')');
+
+        if (result.TryGetProperty("memory", out var memProp) && memProp.ValueKind == JsonValueKind.Object)
+        {
+            var managedMb = ReadDoubleOrDefault(memProp, "managed_mb");
+            var workingSetMb = ReadDoubleOrDefault(memProp, "working_set_mb");
+            var gen0 = ReadIntOrDefault(memProp, "gc_gen0");
+            var gen1 = ReadIntOrDefault(memProp, "gc_gen1");
+            var gen2 = ReadIntOrDefault(memProp, "gc_gen2");
+            sb.AppendLine();
+            sb.Append(CultureInfo.InvariantCulture,
+                $"Memory: managed={managedMb:F1} MB, working_set={workingSetMb:F1} MB, GC={gen0}/{gen1}/{gen2}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine();
+        sb.Append(MethodProfileFormatter.FormatCompactTable(methodProfile));
+        return sb.ToString();
+    }
+
+    private static double ReadDoubleOrDefault(JsonElement obj, string name, double fallback = 0) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var v)
+            ? v
+            : fallback;
+
+    private static int ReadIntOrDefault(JsonElement obj, string name, int fallback = 0) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var v)
+            ? v
+            : fallback;
 
     private static void AddIfNotNull(Dictionary<string, object?> dict, string key, string? value)
     {

@@ -1,3 +1,5 @@
+using Subcore.Core.Link;
+
 namespace Subcore.Core.Scenarios;
 
 public sealed record ScenarioStep(string Type, IReadOnlyDictionary<string, string> Params, int Line = 0);
@@ -73,7 +75,8 @@ public sealed record ScenarioGameSnapshot(
     IReadOnlyDictionary<string, int> ThingCountsByDef,
     IReadOnlyDictionary<string, int> IncidentCountsByDef,
     IReadOnlyDictionary<string, string> DefFieldValues,
-    IReadOnlyList<string> RecentErrors);
+    IReadOnlyList<string> RecentErrors,
+    MethodProfileResult? MethodProfile = null);
 
 public sealed record ScenarioAssertionResult(
     bool Passed,

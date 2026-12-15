@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Subcore.Core.Link;
 
 namespace Subcore.Core.Scenarios;
 
@@ -229,10 +230,31 @@ public static class ScenarioAssertionEvaluator
                 stringValue = LookupString(snapshot.DefFieldValues, target);
                 return true;
             case "tps_min":
+            case "min_tps":
                 numericValue = snapshot.MinTps;
                 return true;
             case "tps_mean":
                 numericValue = snapshot.MeanTps;
+                return true;
+            case "max_method_ms":
+                if (snapshot.MethodProfile is null)
+                {
+                    isNumeric = false;
+                    stringValue = null;
+                    return true;
+                }
+
+                numericValue = ResolveMethodMetric(snapshot.MethodProfile, target, static e => e.MeanMs);
+                return true;
+            case "max_alloc_bytes_per_tick":
+                if (snapshot.MethodProfile is null)
+                {
+                    isNumeric = false;
+                    stringValue = null;
+                    return true;
+                }
+
+                numericValue = ResolveMethodMetric(snapshot.MethodProfile, target, static e => e.BytesPerTick);
                 return true;
             case "ticks_elapsed":
                 numericValue = snapshot.TicksElapsed;
@@ -303,6 +325,90 @@ public static class ScenarioAssertionEvaluator
         }
 
         return null;
+    }
+
+    private static double ResolveMethodMetric(
+        MethodProfileResult profile,
+        string? target,
+        Func<MethodProfileEntry, double> selector)
+    {
+        if (profile.TopMethods.Count == 0)
+        {
+            return 0.0;
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            var worst = 0.0;
+            foreach (var entry in profile.TopMethods)
+            {
+                var value = selector(entry);
+                if (value > worst)
+                {
+                    worst = value;
+                }
+            }
+
+            return worst;
+        }
+
+        var trimmed = target.Trim();
+        var foundExact = false;
+        var exactMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (string.Equals(entry.Symbol, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundExact = true;
+                var value = selector(entry);
+                if (value > exactMax)
+                {
+                    exactMax = value;
+                }
+            }
+        }
+
+        if (foundExact)
+        {
+            return exactMax;
+        }
+
+        var foundMod = false;
+        var modMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (string.Equals(entry.Mod, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundMod = true;
+                var value = selector(entry);
+                if (value > modMax)
+                {
+                    modMax = value;
+                }
+            }
+        }
+
+        if (foundMod)
+        {
+            return modMax;
+        }
+
+        var foundPartial = false;
+        var partialMax = 0.0;
+        foreach (var entry in profile.TopMethods)
+        {
+            if (entry.Symbol.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                foundPartial = true;
+                var value = selector(entry);
+                if (value > partialMax)
+                {
+                    partialMax = value;
+                }
+            }
+        }
+
+        return foundPartial ? partialMax : 0.0;
     }
 
     private static string FormatExpected(ScenarioAssertion assertion)

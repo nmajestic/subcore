@@ -31,6 +31,7 @@ public sealed class LinkReadTool(HostEnvironment host)
         string? mod = null,
         int? limit = null,
         int? ticks = null,
+        bool? profile_methods = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -44,7 +45,8 @@ public sealed class LinkReadTool(HostEnvironment host)
 
         try
         {
-            var (method, rpcParams, error) = BuildRequest(normalized, filter, def, def_type, field, id, mod, limit, ticks);
+            var (method, rpcParams, error) = BuildRequest(
+                normalized, filter, def, def_type, field, id, mod, limit, ticks, profile_methods);
             if (error is not null)
                 return McpErrors.Fail(normalized, error, "live");
 
@@ -89,7 +91,8 @@ public sealed class LinkReadTool(HostEnvironment host)
         string? id,
         string? mod,
         int? limit,
-        int? ticks)
+        int? ticks,
+        bool? profileMethods)
     {
         switch (action)
         {
@@ -147,10 +150,17 @@ public sealed class LinkReadTool(HostEnvironment host)
                     return (LinkMethods.StateMessages, p.Count > 0 ? p : null, null);
                 }
             case "perf":
-                return (LinkMethods.StatePerf, new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
-                    ["sample_ticks"] = ticks ?? 60,
-                }, null);
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["sample_ticks"] = ticks ?? 60,
+                    };
+                    if (profileMethods == true)
+                        p["profile_methods"] = true;
+                    if (limit.HasValue)
+                        p["top"] = MethodProfileAggregator.ClampTopN(limit.Value);
+                    return (LinkMethods.StatePerf, p, null);
+                }
             case "patches":
                 {
                     var p = new Dictionary<string, object?>(StringComparer.Ordinal);

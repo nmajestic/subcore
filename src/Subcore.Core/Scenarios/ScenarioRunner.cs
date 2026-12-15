@@ -433,6 +433,37 @@ public sealed class ScenarioRunner
         var incidentCounts = new Dictionary<string, int>(advance.IncidentCounts, StringComparer.OrdinalIgnoreCase);
         MergeStorytellerIncidents(storyteller, incidentCounts);
 
+        var meanTps = advance.MeanTps;
+        var minTps = advance.MinTps;
+        MethodProfileResult? methodProfile = null;
+
+        var requiresMethodProfile = HasMethodPerfAssertions(scenario.Assertions);
+        var requiresPerfSample = requiresMethodProfile
+            || (!advance.Executed && HasTpsAssertions(scenario.Assertions));
+
+        if (requiresPerfSample)
+        {
+            var perfParams = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["sample_ticks"] = 60,
+            };
+            if (requiresMethodProfile)
+            {
+                perfParams["profile_methods"] = true;
+                perfParams["top"] = MethodProfileAggregator.MaxTopN;
+            }
+
+            var perfResult = await client.CallAsync(LinkMethods.StatePerf, perfParams, rpcTimeout, ct)
+                .ConfigureAwait(false);
+            methodProfile = MethodProfileFormatter.TryParseFromPerfJson(perfResult);
+
+            if (!advance.Executed)
+            {
+                meanTps = ReadDouble(perfResult, "mean_tps", meanTps);
+                minTps = ReadDouble(perfResult, "min_tps", minTps);
+            }
+        }
+
         var (logErrors, logWarnings, recentErrors) = SafeReadLogCounts(session);
 
         var ticksElapsed = advance.Executed
@@ -452,16 +483,28 @@ public sealed class ScenarioRunner
             DaysElapsed: daysElapsed,
             ColonistCount: ReadInt(overview, "colonist_count"),
             Wealth: ReadDouble(overview, "wealth_total"),
-            MeanTps: advance.MeanTps,
-            MinTps: advance.MinTps,
+            MeanTps: meanTps,
+            MinTps: minTps,
             LogErrorCount: logErrors,
             LogWarningCount: logWarnings,
             PawnCountsByFilter: pawnCounts,
             ThingCountsByDef: thingCounts,
             IncidentCountsByDef: incidentCounts,
             DefFieldValues: defFieldValues,
-            RecentErrors: recentErrors);
+            RecentErrors: recentErrors,
+            MethodProfile: methodProfile);
     }
+
+    private static bool HasMethodPerfAssertions(IReadOnlyList<ScenarioAssertion> assertions) =>
+        assertions.Any(static a =>
+            string.Equals(a.Metric, "max_method_ms", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a.Metric, "max_alloc_bytes_per_tick", StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasTpsAssertions(IReadOnlyList<ScenarioAssertion> assertions) =>
+        assertions.Any(static a =>
+            string.Equals(a.Metric, "min_tps", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a.Metric, "tps_min", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(a.Metric, "tps_mean", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> GetDistinctTargets(
         IReadOnlyList<ScenarioAssertion> assertions,
@@ -576,8 +619,9 @@ public sealed class ScenarioRunner
         }
     }
 
-    private static Dictionary<string, object?> BuildSnapshotKeyNumbers(ScenarioGameSnapshot snapshot) =>
-        new(StringComparer.OrdinalIgnoreCase)
+    private static Dictionary<string, object?> BuildSnapshotKeyNumbers(ScenarioGameSnapshot snapshot)
+    {
+        var numbers = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["colonists"] = snapshot.ColonistCount,
             ["wealth"] = snapshot.Wealth,
@@ -588,6 +632,15 @@ public sealed class ScenarioRunner
             ["log_errors"] = snapshot.LogErrorCount,
             ["log_warnings"] = snapshot.LogWarningCount,
         };
+
+        if (snapshot.MethodProfile is { TopMethods.Count: > 0 } mp)
+        {
+            numbers["max_method_ms"] = mp.TopMethods.Max(static m => m.MeanMs);
+            numbers["max_alloc_bytes_per_tick"] = mp.TopMethods.Max(static m => m.BytesPerTick);
+        }
+
+        return numbers;
+    }
 
     private static Dictionary<string, object?> BuildAdvanceKeyNumbers(AdvanceMetrics advance, int logErrors) =>
         new(StringComparer.OrdinalIgnoreCase)
