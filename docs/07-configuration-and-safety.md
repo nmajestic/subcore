@@ -198,7 +198,7 @@ When you run `subcore install` or `subcore config roles ... --sync`, Subcore com
 
 - **Claude Code / Claude Desktop / T3 Claude agents:** Writes `model:` frontmatter onto generated specialist agent definitions, mapping tiers (`fast` → `haiku`, `balanced` → `sonnet`, `deep` → `opus`) or explicit Claude models.
 - **T3 Code:** Renders a compact `## Role Routing` table into host and repo instructions so the coordinator passes each role's target, `effort` (mapped to `thought_level` for Antigravity and `effort` for Claude/Codex in `delegate_task` `target.options`), fallback, and `ro`/`rw` bounds into `delegate_task`.
-- **Antigravity:** Maps `fast` → `flash`, `balanced`/`deep` → `pro`, and `inherit` → `inherit` (or passes through explicit Antigravity model IDs).
+- **Antigravity:** Maps `fast` → `flash`, `balanced`/`deep` → `pro`, `inherit` → `inherit`, and normalizes explicit Gemini/Antigravity model IDs to Antigravity's native agent tiers (`flash_lite`, `flash`, `pro`, `inherit`) while T3 Code's `## Role Routing` table keeps full model IDs for `delegate_task`.
 - **OpenCode:** Populates `agent.subcore-*` entries in OpenCode's configuration.
 - **Codex CLI:** Renders the routing table into `~/.codex/AGENTS.md`.
 - **Repo `AGENTS.md`:** Includes compact per-mod overrides in the Subcore-managed block whenever `subcore.json` defines `models`.

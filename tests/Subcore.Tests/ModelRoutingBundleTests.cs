@@ -136,7 +136,8 @@ public class ModelRoutingBundleTests
             Assert.That(ag.Files["agents/designer.md"], Does.Contain("\nmodel: pro\n"));
             Assert.That(ag.Files["agents/migrator.md"], Does.Contain("\nmodel: pro\n"));
             Assert.That(ag.Files["agents/publisher.md"], Does.Contain("\nmodel: inherit\n"));
-            Assert.That(ag.Files["agents/runner.md"], Does.Contain("\nmodel: gemini-2.5-pro\n"));
+            Assert.That(ag.Files["agents/runner.md"], Does.Contain("\nmodel: pro\n"));
+            Assert.That(ag.Files["agents/runner.md"], Does.Not.Contain("gemini-2.5-pro"));
             Assert.That(ag.Files["agents/architect.md"], Does.Not.Contain("\nmodel:"));
         }
     }
@@ -401,7 +402,8 @@ public class ModelRoutingBundleTests
             Assert.That(cc.Files["agents/reviewer.md"], Does.Contain("\nmodel: claude-opus-4-6\n"));
             Assert.That(ag.Files["agents/reviewer.md"], Does.Not.Contain("\nmodel:"));
 
-            Assert.That(ag.Files["agents/designer.md"], Does.Contain("\nmodel: gemini-4-neon\n"));
+            Assert.That(ag.Files["agents/designer.md"], Does.Contain("\nmodel: pro\n"));
+            Assert.That(ag.Files["agents/designer.md"], Does.Not.Contain("gemini-4-neon"));
             Assert.That(cc.Files["agents/designer.md"], Does.Not.Contain("\nmodel:"));
         }
     }
@@ -558,16 +560,52 @@ public class ModelRoutingBundleTests
             Assert.That(ag.Files["agents/architect.md"], Does.Not.Contain("\nmodel:"));
             Assert.That(ag.Files["agents/reviewer.md"], Does.Not.Contain("\nmodel:"));
 
-            Assert.That(ag.Files["agents/runner.md"], Does.Contain("\nmodel: gemini-2.5-pro\n"));
+            Assert.That(ag.Files["agents/runner.md"], Does.Contain("\nmodel: pro\n"));
             Assert.That(ag.Files["agents/runner.md"], Does.Not.Contain("google/gemini-2.5-pro"));
+            Assert.That(ag.Files["agents/runner.md"], Does.Not.Contain("gemini-2.5-pro"));
 
-            Assert.That(ag.Files["agents/artist.md"], Does.Contain("\nmodel: gemini-2.5-pro\n"));
+            Assert.That(ag.Files["agents/artist.md"], Does.Contain("\nmodel: pro\n"));
             Assert.That(ag.Files["agents/artist.md"], Does.Not.Contain("google/gemini-2.5-pro"));
+            Assert.That(ag.Files["agents/artist.md"], Does.Not.Contain("gemini-2.5-pro"));
 
             Assert.That(cc.Files["agents/runner.md"], Does.Not.Contain("\nmodel:"));
             Assert.That(cc.Files["agents/artist.md"], Does.Not.Contain("\nmodel:"));
             Assert.That(t3Cc["subcore-runner.md"], Does.Not.Contain("\nmodel:"));
             Assert.That(t3Cc["subcore-artist.md"], Does.Not.Contain("\nmodel:"));
+        }
+    }
+
+    [Test]
+    public void Antigravity_maps_flash_lite_flash_and_gemini_ids_to_valid_tiers_and_claude_rejects_malformed_stripped_ids()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["architect"] = new() { Provider = "claude", Model = "anthropic/@foo" },
+                ["navigator"] = new() { Provider = "antigravity", Model = "gemini-2.5-flash-lite" },
+                ["researcher"] = new() { Provider = "antigravity", Model = "gemini-2.5-flash" },
+                ["implementer"] = new() { Provider = "antigravity", Model = "gemini-4-hydrogen" },
+                ["triager"] = new() { Provider = "antigravity", Model = "flash_lite" },
+            },
+        };
+
+        var cc = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true, models);
+        var ag = PluginBundle.Antigravity(mcp, models);
+        var t3Cc = PluginBundle.T3CodeClaudeAgentFiles(models);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(cc.Files["agents/architect.md"], Does.Not.Contain("\nmodel:"));
+            Assert.That(cc.Files["agents/architect.md"], Does.Contain("disallowedTools: Write, Edit, MultiEdit, Bash\n"));
+            Assert.That(t3Cc["subcore-architect.md"], Does.Not.Contain("\nmodel:"));
+
+            Assert.That(ag.Files["agents/navigator.md"], Does.Contain("\nmodel: flash_lite\n"));
+            Assert.That(ag.Files["agents/researcher.md"], Does.Contain("\nmodel: flash\n"));
+            Assert.That(ag.Files["agents/implementer.md"], Does.Contain("\nmodel: pro\n"));
+            Assert.That(ag.Files["agents/triager.md"], Does.Contain("\nmodel: flash_lite\n"));
         }
     }
 

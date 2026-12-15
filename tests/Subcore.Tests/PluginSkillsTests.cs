@@ -324,6 +324,34 @@ public class PluginSkillsTests
             Assert.That(exitCode, Is.EqualTo(0), output);
             Assert.That(output, Does.Contain("Validation passed"));
         }
+
+        var routedConfig = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
+                {
+                    ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon" },
+                    ["hydrogen"] = new() { Provider = "antigravity", Model = "gemini-4-hydrogen" },
+                    ["fast_ag"] = new() { Provider = "antigravity", Tier = "fast" },
+                },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "neon", Effort = "xhigh" },
+                    ["implementer"] = new() { Use = "hydrogen", Effort = "medium" },
+                    ["navigator"] = new() { Use = "fast_ag" },
+                    ["publisher"] = new() { Provider = "antigravity", Tier = "inherit" },
+                },
+            },
+        };
+        HostInstaller.InstallAll(Host(), routedConfig, mcp, FakeSystem());
+        var (routedExitCode, routedOutput) = RunCli(agyPath!, ["plugin", "validate", "--strict", pluginDir]);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(routedExitCode, Is.EqualTo(0), routedOutput);
+            Assert.That(routedOutput, Does.Contain("Validation passed"));
+        }
     }
 
     [Test]
@@ -344,6 +372,27 @@ public class PluginSkillsTests
         {
             Assert.That(exitCode, Is.EqualTo(0), output);
             Assert.That(output, Does.Contain("Validation passed"));
+        }
+
+        var routedConfig = new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Model = "anthropic/claude-opus-4-6", Effort = "xhigh" },
+                    ["implementer"] = new() { Provider = "claude", Tier = "balanced", Effort = "medium" },
+                    ["navigator"] = new() { Provider = "claude", Tier = "fast" },
+                },
+            },
+        };
+        HostInstaller.InstallAll(Host(), routedConfig, mcp, FakeSystem());
+        var (routedExitCode, routedOutput) = RunCli(claudePath!, ["plugin", "validate", "--strict", pluginDir]);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(routedExitCode, Is.EqualTo(0), routedOutput);
+            Assert.That(routedOutput, Does.Contain("Validation passed"));
         }
     }
 

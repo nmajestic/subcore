@@ -53,7 +53,20 @@ public static class DoctorChecker
         {
         }
 
-        var hosts = CheckHosts(host, config, detected, expectedMcp, probeMcp);
+        var hostCheckConfig = config;
+        if (config.Models is { Enabled: true })
+        {
+            try
+            {
+                _ = ModelRoutingResolver.Resolve(config);
+            }
+            catch (SubcoreException)
+            {
+                hostCheckConfig = config with { Models = null };
+            }
+        }
+
+        var hosts = CheckHosts(host, hostCheckConfig, detected, expectedMcp, probeMcp);
         var paths = CheckPaths(host, config, overrides);
         var prerequisites = CheckPrerequisites(host, runCommand, hasVulkanLoader, vulkanIcdDirs);
         var link = CheckLink(host, config, overrides);

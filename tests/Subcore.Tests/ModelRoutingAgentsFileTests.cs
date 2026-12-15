@@ -241,9 +241,7 @@ public class ModelRoutingAgentsFileTests
         Assert.That(result.Ok, Is.True, result.Error);
 
         var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
-        var expectedOverflowInspect = mode == AgentsToolMode.Cli
-            ? "more; see subcore config roles show --mod ."
-            : "more; see subcore_config";
+        const string expectedOverflowInspect = "more; see subcore config roles show --mod .";
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));

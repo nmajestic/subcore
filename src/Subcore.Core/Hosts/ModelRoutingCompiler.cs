@@ -212,9 +212,14 @@ public static class ModelRoutingCompiler
             if (model.StartsWith(anthropicPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 var stripped = model[anthropicPrefix.Length..].Trim();
-                if (stripped.Length > 0)
-                    model = stripped;
+                if (stripped.Length == 0 || !char.IsAsciiLetterOrDigit(stripped[0]))
+                    return null;
+
+                model = stripped;
             }
+
+            if (model.Length == 0 || !char.IsAsciiLetterOrDigit(model[0]))
+                return null;
 
             return string.Equals(model, "inherit", StringComparison.OrdinalIgnoreCase)
                 ? null
@@ -243,17 +248,43 @@ public static class ModelRoutingCompiler
             if (model.StartsWith(googlePrefix, StringComparison.OrdinalIgnoreCase))
             {
                 var stripped = model[googlePrefix.Length..].Trim();
-                if (stripped.Length > 0)
-                    model = stripped;
+                if (stripped.Length == 0 || !char.IsAsciiLetterOrDigit(stripped[0]))
+                    return MapAntigravityTier(target.Tier);
+
+                model = stripped;
             }
 
-            return model;
+            var lower = model.ToLowerInvariant();
+            if (lower is "inherit" or "flash_lite" or "flash" or "pro")
+                return lower;
+
+            var fromTier = MapAntigravityTier(target.Tier);
+            if (fromTier is not null)
+                return fromTier;
+
+            if (lower.Contains("flash-lite", StringComparison.Ordinal) || lower.Contains("flash_lite", StringComparison.Ordinal))
+                return "flash_lite";
+            if (lower.Contains("flash", StringComparison.Ordinal))
+                return "flash";
+            if (lower.StartsWith("gemini-", StringComparison.Ordinal)
+                || lower.EndsWith("-pro", StringComparison.Ordinal)
+                || lower.Contains("-pro-", StringComparison.Ordinal))
+            {
+                return "pro";
+            }
+
+            return null;
         }
 
-        if (string.IsNullOrWhiteSpace(target.Tier))
+        return MapAntigravityTier(target.Tier);
+    }
+
+    private static string? MapAntigravityTier(string? tier)
+    {
+        if (string.IsNullOrWhiteSpace(tier))
             return null;
 
-        return target.Tier.Trim().ToLowerInvariant() switch
+        return tier.Trim().ToLowerInvariant() switch
         {
             "fast" => "flash",
             "balanced" => "pro",

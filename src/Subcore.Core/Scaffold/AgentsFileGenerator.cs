@@ -871,7 +871,7 @@ public static class AgentsFileGenerator
             {
                 modConfig = ConfigFile.Load<ModConfig>(subcoreJsonPath);
             }
-            catch (SubcoreException ex)
+            catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
             {
                 error = ex.Message;
                 return false;
@@ -1212,7 +1212,7 @@ public static class AgentsFileGenerator
         var formatted = modOverrides.Select(FormatRoleOverride).ToList();
         var included = new List<string>(formatted.Count);
         var usedBytes = headerBytes;
-        var overflowTarget = mode == AgentsToolMode.Cli ? "subcore config roles show --mod ." : "subcore_config";
+        var overflowTarget = "subcore config roles show --mod .";
 
         for (var i = 0; i < formatted.Count; i++)
         {

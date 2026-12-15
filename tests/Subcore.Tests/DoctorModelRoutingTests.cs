@@ -952,6 +952,44 @@ public class DoctorModelRoutingTests
         }
     }
 
+    [Test]
+    public void Invalid_in_memory_models_config_reports_models_config_fail_without_crashing_check_hosts()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        var invalidConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "missing_alias" },
+                },
+            },
+        };
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+
+        var report = DoctorChecker.Run(
+            Host(),
+            invalidConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.Ok, Is.False);
+            Assert.That(report.ModelRouting, Is.Not.Null);
+            Assert.That(report.ModelRouting!.Any(i => i.Name == "models-config" && i.Status == CheckStatus.Fail), Is.True);
+        }
+    }
+
     private HostEnvironment Host(Dictionary<string, string>? vars = null)
     {
         vars ??= [];
