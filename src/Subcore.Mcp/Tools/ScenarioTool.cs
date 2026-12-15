@@ -57,6 +57,10 @@ public sealed class ScenarioTool(HostEnvironment host)
             {
                 modRepo = await ModPathResolver.ResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
             }
+            else if (!Path.IsPathRooted(trimmedFile) && !File.Exists(host.FullPath(trimmedFile, Environment.CurrentDirectory)))
+            {
+                modRepo = await ModPathResolver.TryResolveModAsync(host, server, mod, cancellationToken).ConfigureAwait(false);
+            }
 
             var fullPath = ResolveScenarioFilePath(trimmedFile, modRepo);
             if (normalized == "validate")

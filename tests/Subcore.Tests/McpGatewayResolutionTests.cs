@@ -314,6 +314,39 @@ public class McpGatewayResolutionTests
     }
 
     [Test]
+    public async Task Scenario_run_with_running_and_socket_resolves_relative_file_via_single_mcp_root()
+    {
+        var modDir = WriteCompleteMod("projects/scenario-running-root-mod");
+        var scenarioDir = Directory.CreateDirectory(Path.Combine(modDir, "Scenarios")).FullName;
+        var scenarioPath = Path.Combine(scenarioDir, "smoke.yaml");
+        await File.WriteAllTextAsync(scenarioPath, "name: smoke-test\n");
+
+        await using var client = await ConnectAsync(
+            _nonModCwd,
+            rootsHandler: (_, _) => ValueTask.FromResult(new ListRootsResult
+            {
+                Roots = [new Root { Uri = new Uri(modDir).AbsoluteUri, Name = "mod" }],
+            }));
+
+        var res = await CallJsonAsync(client, "subcore_scenario", new Dictionary<string, object?>
+        {
+            ["action"] = "run",
+            ["file"] = "Scenarios/smoke.yaml",
+            ["running"] = true,
+            ["socket"] = "/nonexistent/socket",
+        });
+
+        var error = res.TryGetProperty("error", out var errProp) ? errProp.GetString() ?? "" : "";
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(res.GetProperty("ok").GetBoolean(), Is.False, res.ToString());
+            Assert.That(error, Is.Not.Empty);
+            Assert.That(error, Does.Not.Contain("Scenario file not found"));
+            Assert.That(error, Does.Not.Contain("No RimWorld mod repository found"));
+        }
+    }
+
+    [Test]
     public async Task Log_save_file_allows_linked_git_worktree_and_rejects_forged_out_of_root_worktree()
     {
         const string minimalSaveXml = """
@@ -552,7 +585,7 @@ public class McpGatewayResolutionTests
         RunGit(repoDir, "config", "user.email", "test@example.com");
         RunGit(repoDir, "config", "user.name", "Test User");
         RunGit(repoDir, "add", ".");
-        RunGit(repoDir, "commit", "-m", "Initial commit");
+        RunGit(repoDir, "-c", "commit.gpgsign=false", "commit", "-m", "Initial commit");
     }
 
     private static void RunGit(string workingDir, params string[] args)
