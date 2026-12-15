@@ -168,7 +168,7 @@ public static class ProjectsBoundary
         if (string.IsNullOrWhiteSpace(rawGitDir))
             return false;
 
-        var combined = Path.IsPathRooted(rawGitDir)
+        var combined = Path.IsPathFullyQualified(rawGitDir)
             ? rawGitDir
             : Path.Combine(worktreeRoot, rawGitDir);
 
@@ -213,7 +213,7 @@ public static class ProjectsBoundary
             if (IsReparsePoint(commonDirFile) || !TryReadSingleLinePointer(commonDirFile, out var rawCommonDir))
                 return false;
 
-            var resolvedCommon = Path.IsPathRooted(rawCommonDir)
+            var resolvedCommon = Path.IsPathFullyQualified(rawCommonDir)
                 ? rawCommonDir
                 : Path.Combine(worktreeAdminDir, rawCommonDir);
 
@@ -229,7 +229,7 @@ public static class ProjectsBoundary
             return false;
         }
 
-        var resolvedBackPointer = Path.IsPathRooted(rawBackPointer)
+        var resolvedBackPointer = Path.IsPathFullyQualified(rawBackPointer)
             ? rawBackPointer
             : Path.Combine(worktreeAdminDir, rawBackPointer);
 
@@ -318,7 +318,11 @@ public static class ProjectsBoundary
 
     private const int MaxSymlinkHops = 40;
 
-    private static string Canonicalize(string path)
+    /// <summary>
+    /// Canonicalizes <paramref name="path"/> by resolving <c>.</c>, <c>..</c>, and symbolic links
+    /// component-by-component in POSIX order.
+    /// </summary>
+    public static string Canonicalize(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return path;
@@ -334,11 +338,21 @@ public static class ProjectsBoundary
         else if (Path.IsPathRooted(path))
         {
             var rawRoot = Path.GetPathRoot(path)!;
-            var cwdRoot = Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty;
-            currentRoot = rawRoot is "\\" or "/" && cwdRoot.Length >= 2 && cwdRoot[1] == ':'
-                ? string.Concat(cwdRoot.AsSpan(0, 2), "\\")
-                : rawRoot;
-            EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
+            if (IsDriveRelativeRoot(rawRoot))
+            {
+                var driveCwd = Path.GetFullPath(rawRoot);
+                currentRoot = Path.GetPathRoot(driveCwd)!;
+                EnqueueSegmentsBack(queue, driveCwd[currentRoot.Length..]);
+                EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
+            }
+            else
+            {
+                var cwdRoot = Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty;
+                currentRoot = rawRoot is "\\" or "/" && cwdRoot.Length >= 2 && cwdRoot[1] == ':'
+                    ? string.Concat(cwdRoot.AsSpan(0, 2), "\\")
+                    : rawRoot;
+                EnqueueSegmentsBack(queue, path[rawRoot.Length..]);
+            }
         }
         else
         {
@@ -379,13 +393,24 @@ public static class ProjectsBoundary
                 if (Path.IsPathRooted(rawTarget))
                 {
                     var targetRoot = Path.GetPathRoot(rawTarget)!;
-                    if (targetRoot is "\\" or "/" && currentRoot.Length >= 2 && currentRoot[1] == ':')
-                        currentRoot = string.Concat(currentRoot.AsSpan(0, 2), "\\");
+                    if (IsDriveRelativeRoot(targetRoot))
+                    {
+                        var driveCwd = Path.GetFullPath(targetRoot);
+                        currentRoot = Path.GetPathRoot(driveCwd)!;
+                        resolved.Clear();
+                        EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
+                        EnqueueSegmentsFront(queue, driveCwd[currentRoot.Length..]);
+                    }
                     else
-                        currentRoot = targetRoot;
+                    {
+                        if (targetRoot is "\\" or "/" && currentRoot.Length >= 2 && currentRoot[1] == ':')
+                            currentRoot = string.Concat(currentRoot.AsSpan(0, 2), "\\");
+                        else
+                            currentRoot = targetRoot;
 
-                    resolved.Clear();
-                    EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
+                        resolved.Clear();
+                        EnqueueSegmentsFront(queue, rawTarget[targetRoot.Length..]);
+                    }
                 }
                 else
                 {
@@ -400,6 +425,9 @@ public static class ProjectsBoundary
 
         return BuildPath(currentRoot, resolved);
     }
+
+    private static bool IsDriveRelativeRoot(string root) =>
+        root.Length == 2 && root[1] == ':' && char.IsAsciiLetter(root[0]);
 
     private static void EnqueueSegmentsBack(LinkedList<string> queue, string remainder)
     {

@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
@@ -171,7 +173,7 @@ public class SecuritySafetyTests
         RunGit(repoDir, "config", "user.email", "test@example.com");
         RunGit(repoDir, "config", "user.name", "Test");
         RunGit(repoDir, "add", ".");
-        RunGit(repoDir, "commit", "-m", "init");
+        RunGit(repoDir, "-c", "commit.gpgsign=false", "commit", "-m", "init");
 
         var worktreeDir = Path.Combine(_game.Temp, "worktrees", "my-mod", "feat-x");
         Directory.CreateDirectory(Path.GetDirectoryName(worktreeDir)!);
@@ -553,6 +555,90 @@ public class SecuritySafetyTests
             Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(teamIgnoredWt, ancestorIgnorePaths, "build"));
             Assert.Throws<SubcoreException>(() => ProjectsBoundary.RequireInsideProjectsRoot(teamSubWt, ancestorIgnorePaths, "build"));
             Assert.DoesNotThrow(() => ProjectsBoundary.RequireInsideProjectsRoot(team2Wt, ancestorIgnorePaths, "build"));
+        }
+    }
+
+    [Test]
+    public void Canonicalize_resolves_posix_symlink_relative_parent_traversal()
+    {
+        var modDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "mod")).FullName;
+        var subDir = Directory.CreateDirectory(Path.Combine(modDir, "sub")).FullName;
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside", "nested")).FullName;
+
+        var insideLink = Path.Combine(modDir, "link_to_sub");
+        Directory.CreateSymbolicLink(insideLink, subDir);
+
+        var outsideLink = Path.Combine(modDir, "link_to_outside");
+        Directory.CreateSymbolicLink(outsideLink, outsideDir);
+
+        var insideCandidate = Path.Combine(insideLink, "..", "test.rws");
+        var outsideCandidate = Path.Combine(outsideLink, "..", "escape.rws");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                ProjectsBoundary.Canonicalize(insideCandidate),
+                Is.EqualTo(Path.Combine(ProjectsBoundary.Canonicalize(modDir), "test.rws")));
+            Assert.That(ProjectsBoundary.IsInsideRoot(insideCandidate, _projectsDir), Is.True);
+
+            Assert.That(
+                ProjectsBoundary.Canonicalize(outsideCandidate),
+                Is.EqualTo(Path.Combine(ProjectsBoundary.Canonicalize(Path.GetDirectoryName(outsideDir)!), "escape.rws")));
+            Assert.That(ProjectsBoundary.IsInsideRoot(outsideCandidate, _projectsDir), Is.False);
+        }
+    }
+
+    [Test]
+    public void LogTool_save_file_allows_symlink_relative_parent_path_inside_projects_dir()
+    {
+        var mcpHome = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-home")).FullName;
+        var mcpConfig = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-config")).FullName;
+        var mcpCache = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-cache")).FullName;
+
+        var vars = new Dictionary<string, string>
+        {
+            ["XDG_CONFIG_HOME"] = mcpConfig,
+            ["XDG_CACHE_HOME"] = mcpCache,
+            ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
+            ["SUBCORE_GAME_DIR"] = _game.Folder,
+        };
+        var host = new HostEnvironment(mcpHome, name => vars.GetValueOrDefault(name));
+
+        var modDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "mod")).FullName;
+        var subDir = Directory.CreateDirectory(Path.Combine(modDir, "sub")).FullName;
+        var linkToSub = Path.Combine(modDir, "link_to_sub");
+        Directory.CreateSymbolicLink(linkToSub, subDir);
+
+        const string minimalSave = """
+            <savegame>
+              <meta>
+                <gameVersion>1.7.5028 rev893</gameVersion>
+                <modIds><li>ludeon.rimworld</li></modIds>
+                <modNames><li>Core</li></modNames>
+              </meta>
+              <game />
+            </savegame>
+            """;
+
+        var saveFile = Path.Combine(modDir, "test.rws");
+        File.WriteAllText(saveFile, minimalSave, new UTF8Encoding(false));
+
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-parent", "nested")).FullName;
+        var outsideSave = Path.Combine(Path.GetDirectoryName(outsideDir)!, "escape.rws");
+        File.WriteAllText(outsideSave, minimalSave, new UTF8Encoding(false));
+        var linkToOutside = Path.Combine(modDir, "link_to_outside");
+        Directory.CreateSymbolicLink(linkToOutside, outsideDir);
+
+        var tool = new LogTool(host);
+
+        using var allowedDoc = JsonDocument.Parse(tool.Log(save_file: Path.Combine(linkToSub, "..", "test.rws")));
+        using var rejectedDoc = JsonDocument.Parse(tool.Log(save_file: Path.Combine(linkToOutside, "..", "escape.rws")));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(allowedDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True, allowedDoc.RootElement.ToString());
+            Assert.That(rejectedDoc.RootElement.GetProperty("ok").GetBoolean(), Is.False, rejectedDoc.RootElement.ToString());
+            Assert.That(rejectedDoc.RootElement.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
         }
     }
 

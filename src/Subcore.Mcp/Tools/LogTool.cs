@@ -82,10 +82,16 @@ public sealed class LogTool(HostEnvironment host)
 
     private static string ValidateSaveFilePath(string saveFile, HostEnvironment host, PathResolver paths)
     {
-        var fullPath = host.FullPath(saveFile.Trim(), Environment.CurrentDirectory);
-        var canonicalPath = ResolveRealPath(fullPath);
+        var trimmed = saveFile.Trim();
+        var expanded = trimmed == "~"
+            ? host.Home
+            : trimmed.StartsWith("~/", StringComparison.Ordinal)
+                || (host.IsWindows && trimmed.StartsWith("~\\", StringComparison.Ordinal))
+                ? Path.Combine(host.Home, trimmed[2..])
+                : trimmed;
+        var canonicalPath = ProjectsBoundary.Canonicalize(expanded);
 
-        if (!HasSaveExtension(fullPath) || !HasSaveExtension(canonicalPath))
+        if (!HasSaveExtension(trimmed) || !HasSaveExtension(canonicalPath))
             throw new SubcoreException("save_file must point to a .rws or .rws.old RimWorld save file.");
 
         var allowOutside = string.Equals(
@@ -111,7 +117,7 @@ public sealed class LogTool(HostEnvironment host)
             allowedRoots.Add(host.SubcoreCacheDir);
 
             var insideAllowedRoot = allowedRoots.Any(root =>
-                ProjectsBoundary.IsInsideRoot(canonicalPath, ResolveRealPath(root)));
+                ProjectsBoundary.IsInsideRoot(canonicalPath, root));
             if (!insideAllowedRoot && hasProjectsDir)
             {
                 try
@@ -127,7 +133,7 @@ public sealed class LogTool(HostEnvironment host)
             if (!insideAllowedRoot)
             {
                 throw new SubcoreException(
-                    $"Refusing to inspect save_file outside allowed roots ({string.Join(", ", allowedRoots)}): '{fullPath}'. Place the save under your projects folder, RimWorld Saves directory, or Subcore cache, or set SUBCORE_ALLOW_OUTSIDE_PROJECTS=1.");
+                    $"Refusing to inspect save_file outside allowed roots ({string.Join(", ", allowedRoots)}): '{canonicalPath}'. Place the save under your projects folder, RimWorld Saves directory, or Subcore cache, or set SUBCORE_ALLOW_OUTSIDE_PROJECTS=1.");
             }
         }
 
@@ -137,42 +143,4 @@ public sealed class LogTool(HostEnvironment host)
     private static bool HasSaveExtension(string path) =>
         path.EndsWith(".rws", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".rws.old", StringComparison.OrdinalIgnoreCase);
-
-    private static string ResolveRealPath(string path)
-    {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        var root = Path.GetPathRoot(full);
-        if (string.IsNullOrEmpty(root))
-            return full;
-
-        var relative = full[root.Length..];
-        var parts = relative.Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            StringSplitOptions.RemoveEmptyEntries);
-
-        var current = root;
-        foreach (var part in parts)
-        {
-            current = Path.Combine(current, part);
-            if (File.Exists(current))
-            {
-                var target = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-                if (!string.IsNullOrEmpty(target))
-                    current = Path.GetFullPath(target);
-            }
-            else if (Directory.Exists(current))
-            {
-                var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-                if (!string.IsNullOrEmpty(target))
-                    current = Path.GetFullPath(target);
-            }
-            else if (new FileInfo(current).LinkTarget is { Length: > 0 } danglingTarget)
-            {
-                var baseDir = Path.GetDirectoryName(current) ?? root;
-                current = Path.GetFullPath(danglingTarget, baseDir);
-            }
-        }
-
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(current));
-    }
 }
