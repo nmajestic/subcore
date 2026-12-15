@@ -2,6 +2,7 @@ using Hex1b;
 using Hex1b.Automation;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
 using Subcore.Core.Mods;
 
 namespace Subcore.Tests.Tui;
@@ -40,13 +41,18 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         SubcoreConfig? config = null,
         int width = 120,
         int height = 36,
-        IReadOnlyList<IConfigTuiTab>? tabs = null)
+        IReadOnlyList<IConfigTuiTab>? tabs = null,
+        SystemPaths? system = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-test-").FullName;
         var host = CreateIsolatedHost(tempDir);
         var configPath = SubcoreConfig.FilePath(host);
         var initialConfig = config ?? new SubcoreConfig();
-        var state = ConfigTuiState.CreateGlobal(host, configPath, initialConfig);
+        var state = ConfigTuiState.CreateGlobal(
+            host,
+            configPath,
+            initialConfig,
+            system ?? CreateIsolatedSystemPaths(tempDir));
         var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs);
         return new ConfigTuiTestHarness(tempDir, host, state, terminal);
     }
@@ -57,7 +63,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         string modFolderName = "TestMod",
         int width = 120,
         int height = 36,
-        IModConfigTuiView? modView = null)
+        IModConfigTuiView? modView = null,
+        SystemPaths? system = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-mod-test-").FullName;
         var host = CreateIsolatedHost(tempDir);
@@ -71,7 +78,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             globalConfig ?? new SubcoreConfig(),
             modDir,
             modConfigPath,
-            modConfig ?? new ModConfig());
+            modConfig ?? new ModConfig(),
+            system ?? CreateIsolatedSystemPaths(tempDir));
         var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView);
         return new ConfigTuiTestHarness(tempDir, host, state, terminal);
     }
@@ -127,11 +135,30 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             name => name switch
             {
                 "HOME" => home,
+                "USERPROFILE" => home,
                 "XDG_CONFIG_HOME" => xdgConfig,
                 "APPDATA" => appData,
                 "LOCALAPPDATA" => localAppData,
                 "XDG_CACHE_HOME" => xdgCache,
+                "ProgramFiles" => Path.Combine(tempDir, "program-files"),
+                "ProgramFiles(x86)" => Path.Combine(tempDir, "program-files-x86"),
                 _ => null,
             });
+    }
+
+    private static SystemPaths CreateIsolatedSystemPaths(string tempDir)
+    {
+        var sys = Path.Combine(tempDir, "sys");
+        Directory.CreateDirectory(sys);
+        return new SystemPaths(
+            PathDirs: [],
+            ApplicationDirs: [],
+            OptDir: Path.Combine(sys, "opt"),
+            UsrBinDir: Path.Combine(sys, "usr-bin"),
+            UsrLocalBinDir: Path.Combine(sys, "usr-local-bin"),
+            UsrLibDir: Path.Combine(sys, "usr-lib"),
+            UsrShareDocDir: Path.Combine(sys, "usr-share-doc"),
+            UsrShareLicensesDir: Path.Combine(sys, "usr-share-licenses"),
+            EtcDir: Path.Combine(sys, "etc"));
     }
 }

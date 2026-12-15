@@ -28,14 +28,14 @@ Subcore includes a full-screen `Hex1b` terminal UI for inspecting and editing co
   - `subcore config --mod <path>` launches the focused per-mod `subcore.json` TUI on a TTY (or prints a non-interactive mod summary when piped or with `--json`).
 - **4 Global Tabs (strictly scoped to configuration):**
   1. **Model Roles:** Opt-in master `models.enabled` toggle (default `false`), user-triggered AI plan-combo starter templates annotated against detected providers (never auto-applied), Aliases editor with referential-integrity warnings, Roles table for all 11 built-in + custom roles (`architect` enforced read-only), per-role thinking level (`effort`) picker (`none|low|medium|high|xhigh|max|ultrathink` + alias default, even on shared aliases), fallback editor, and live provider/fallback diagnostics.
-  2. **Paths:** Edit `game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, and `ignore_projects`; view resolved sources (`auto-detected`, `env`, `config.json`), reset any path to auto-detect in one key, and check live directory + RimWorld 1.7 `GameInstall.Read` validation badges (version + Steam build).
+  2. **Paths:** Edit `game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, and `ignore_projects`; view resolved sources (`auto-detected`, `env`, `config.json`), reset any path to auto-detect with `r` (or the Reset button), and check live directory + RimWorld 1.7 `GameInstall.Read` validation badges (version + Steam build).
   3. **Test Profiles:** Create, rename, and delete named `profiles` (enforcing lowercase/digit/`-`/`_` naming inline), and edit `mods` package ID lists via an interactive picker scanned from `mods_dir` or manual entry.
   4. **AI Hosts:** Inspect all 9 supported AI hosts with detection and bundle sync/drift status, edit `mcp_command` and per-host overrides (`binary`, `plugin_dir`, `config_file`) with reset-to-default, and run one-key **Save & Sync Hosts** (`S`) directly inside the TUI alongside plain **Save** (`s` / `Ctrl+S`).
 - **Per-mod `subcore.json` mode (`subcore config --mod <path>`):** Edit `folder`, `solution`, `extra_files`, `docs_slug`, `test_profile` (picked from configured global `profiles`), and per-mod `models` overrides (showing inherited global targets, thinking levels, and fallbacks alongside mod overrides), with **Save & Sync** (`S`) updating `AGENTS.md`.
 - **Keybindings & safety:**
   - `Tab` — Move focus
   - Arrow keys — Navigate items and lists
-  - `1`–`4` — Switch between the 4 global tabs
+  - `Alt+Left` / `Alt+Right` or `1`–`4` — Switch between the 4 global tabs
   - `s` / `Ctrl+S` — Save changes atomically
   - `S` (`Shift+S`) — Save & Sync Hosts (global mode) or update `AGENTS.md` (`--mod` mode)
   - `q` / `Ctrl+Q` — Quit (prompts to save or discard if unsaved changes exist)

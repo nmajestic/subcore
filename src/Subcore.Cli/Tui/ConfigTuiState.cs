@@ -1,15 +1,15 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
+using Subcore.Core.Launch;
 using Subcore.Core.Mods;
 
 namespace Subcore.Cli.Tui;
 
-internal sealed partial class ConfigTuiState
+internal sealed class ConfigTuiState
 {
     private static readonly JsonSerializerOptions CanonicalJson = new()
     {
@@ -236,7 +236,7 @@ internal sealed partial class ConfigTuiState
 
             foreach (var profileName in DraftConfig.Profiles.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
-                if (!ValidProfileName().IsMatch(profileName))
+                if (!TestProfile.IsValidName(profileName))
                 {
                     errors.Add(
                         $"'{profileName}' is not a valid profile name. Use only lowercase letters, digits, '-' and '_', and start with a letter or digit.");
@@ -305,7 +305,4 @@ internal sealed partial class ConfigTuiState
 
         return true;
     }
-
-    [GeneratedRegex("^[a-z0-9][a-z0-9_-]*$")]
-    private static partial Regex ValidProfileName();
 }

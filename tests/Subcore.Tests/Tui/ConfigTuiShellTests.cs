@@ -6,6 +6,7 @@ using Subcore.Cli;
 using Subcore.Cli.Commands;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
+using Subcore.Core.Mods;
 
 namespace Subcore.Tests.Tui;
 
@@ -300,6 +301,126 @@ public class ConfigTuiShellTests
         var showResult = InvokeConfigCli("config", "show", "--mods-dir", _tempDir, "--projects-dir", _tempDir);
         Assert.That(tuiCalls, Is.EqualTo(2));
         Assert.That(showResult.Output, Does.Contain("models   disabled (opt-in)"));
+    }
+
+    [Test]
+    public async Task Confirming_discard_ignores_shift_s_and_cancels_on_q()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal();
+
+        var syncCalls = 0;
+        harness.State.SaveAndSyncHandler = _ =>
+        {
+            syncCalls++;
+            return new TuiSyncOutcome(true, "Synced", []);
+        };
+
+        await harness.Automator.WaitUntilTextAsync("Ready");
+
+        harness.State.UpdateGlobal(c => c with { ProjectsDir = "/tmp/dirty-projects" });
+        harness.State.Invalidate?.Invoke();
+        await harness.Automator.WaitUntilTextAsync("[unsaved]");
+
+        await harness.Automator.KeyAsync(Hex1bKey.Q);
+        await harness.Automator.WaitUntilTextAsync("Unsaved Changes");
+
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Unsaved Changes");
+        Assert.That(syncCalls, Is.EqualTo(0));
+        Assert.That(File.Exists(harness.State.GlobalConfigPath), Is.False);
+        Assert.That(harness.State.ShowSyncModal, Is.False);
+
+        await harness.Automator.KeyAsync(Hex1bKey.Q);
+        await harness.Automator.WaitUntilNoTextAsync("Unsaved Changes");
+        Assert.That(harness.RunTask.IsCompleted, Is.False);
+        Assert.That(harness.State.ConfirmingDiscard, Is.False);
+        Assert.That(harness.State.IsDirty, Is.True);
+    }
+
+    [Test]
+    public async Task Sync_modal_ignores_save_and_resync_keys()
+    {
+        await using var harness = ConfigTuiTestHarness.StartGlobal();
+
+        var syncCalls = 0;
+        harness.State.SaveAndSyncHandler = _ =>
+        {
+            syncCalls++;
+            return new TuiSyncOutcome(true, $"Synced #{syncCalls}", ["detail"]);
+        };
+
+        await harness.Automator.WaitUntilTextAsync("Ready");
+
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Host Sync Summary");
+        await harness.Automator.WaitUntilTextAsync("Synced #1");
+        Assert.That(syncCalls, Is.EqualTo(1));
+
+        harness.State.UpdateGlobal(c => c with { ProjectsDir = "/tmp/behind-modal" });
+
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.S);
+        await harness.Automator.KeyAsync(Hex1bKey.S);
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Host Sync Summary");
+
+        Assert.That(syncCalls, Is.EqualTo(1));
+        Assert.That(harness.State.IsDirty, Is.True);
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.ProjectsDir, Is.Null);
+    }
+
+    [Test]
+    public async Task Mod_mode_omits_tab_hints_and_uses_agents_sync_modal_title()
+    {
+        await using var harness = ConfigTuiTestHarness.StartMod();
+
+        harness.State.SaveAndSyncHandler = _ => new TuiSyncOutcome(
+            true,
+            "Updated AGENTS.md in /tmp/mods/TestMod/AGENTS.md",
+            ["Mod AGENTS.md synced successfully"]);
+
+        await harness.Automator.WaitUntilTextAsync("Save & Sync AGENTS.md");
+        var screen = harness.GetScreenText();
+        Assert.That(screen, Does.Not.Contain("1-4: Tabs"));
+
+        await harness.Automator.Shift().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("AGENTS.md Sync Summary");
+        await harness.Automator.WaitUntilTextAsync("Updated AGENTS.md");
+    }
+
+    [Test]
+    public void Config_show_with_mod_prints_mod_config_in_text_and_json()
+    {
+        _tempDir = Directory.CreateTempSubdirectory("subcore-config-show-mod-").FullName;
+        SetEnv("XDG_CONFIG_HOME", _tempDir);
+        SetEnv("XDG_CACHE_HOME", _tempDir);
+        SetEnv("APPDATA", _tempDir);
+        SetEnv("LOCALAPPDATA", _tempDir);
+
+        var modDir = Path.Combine(_tempDir, "MyMod");
+        Directory.CreateDirectory(modDir);
+        new ModConfig
+        {
+            Folder = "MyCustomModFolder",
+            Solution = "MyMod.sln",
+            TestProfile = "harmony",
+        }.Save(Path.Combine(modDir, ModConfig.FileName));
+
+        var textResult = InvokeConfigCli("config", "show", "--mod", modDir);
+        Assert.That(textResult.ExitCode, Is.EqualTo(ExitCodes.Success));
+        Assert.That(textResult.Output, Does.Contain("MyCustomModFolder"));
+        Assert.That(textResult.Output, Does.Contain("MyMod.sln"));
+        Assert.That(textResult.Output, Does.Contain("harmony"));
+        Assert.That(textResult.Output, Does.Not.Contain("projects"));
+
+        var jsonResult = InvokeConfigCli("config", "show", "--mod", modDir, "--json");
+        Assert.That(jsonResult.ExitCode, Is.EqualTo(ExitCodes.Success));
+        var root = JsonDocument.Parse(jsonResult.Output).RootElement;
+        Assert.That(root.GetProperty("ok").GetBoolean(), Is.True);
+        Assert.That(root.GetProperty("folder").GetString(), Is.EqualTo("MyCustomModFolder"));
+        Assert.That(root.GetProperty("solution").GetString(), Is.EqualTo("MyMod.sln"));
+        Assert.That(root.GetProperty("test_profile").GetString(), Is.EqualTo("harmony"));
+        Assert.That(root.GetProperty("mod").GetProperty("path").GetString(), Is.EqualTo(Path.GetFullPath(modDir)));
     }
 
     private void SetEnv(string name, string value)

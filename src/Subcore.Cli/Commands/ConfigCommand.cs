@@ -37,15 +37,15 @@ internal static class ConfigCommand
             "Open the interactive config TUI on a TTY, or show configuration summary when piped or with --json.");
         command.Options.Add(modOpt);
         command.SetAction(args => RunConfigRoot(args, modOpt));
-        command.Subcommands.Add(CreateShow());
+        command.Subcommands.Add(CreateShow(modOpt));
         command.Subcommands.Add(CreateRoles(modOpt));
         return command;
     }
 
-    private static Command CreateShow()
+    private static Command CreateShow(Option<string?> modOpt)
     {
         var command = new Command("show", "Show the folders Subcore uses and where each one comes from.");
-        command.SetAction(RunShow);
+        command.SetAction(args => RunShow(args, modOpt));
         return command;
     }
 
@@ -237,7 +237,7 @@ internal static class ConfigCommand
 
         return modTarget is not null
             ? RunModShow(args, modTarget)
-            : RunShow(args);
+            : RunShow(args, modOpt);
     }
 
     private static int RunModShow(ParseResult args, ModTarget modTarget)
@@ -284,8 +284,12 @@ internal static class ConfigCommand
             });
     }
 
-    private static int RunShow(ParseResult args)
+    private static int RunShow(ParseResult args, Option<string?> modOpt)
     {
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
+        if (modTarget is not null)
+            return RunModShow(args, modTarget);
+
         var paths = GlobalOptions.Paths(args);
         var file = SubcoreConfig.FilePath(HostEnvironment.Current);
         var exists = File.Exists(file);

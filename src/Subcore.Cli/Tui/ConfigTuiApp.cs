@@ -6,8 +6,11 @@ namespace Subcore.Cli.Tui;
 
 internal static class ConfigTuiApp
 {
-    private const string KeybindingHints =
+    private const string GlobalKeybindingHints =
         "Tab: Focus | Arrows: Navigate | 1-4: Tabs | s / Ctrl+S: Save | S: Save & Sync | q / Ctrl+Q: Quit";
+
+    private const string ModKeybindingHints =
+        "Tab: Focus | Arrows: Navigate | s / Ctrl+S: Save | S: Save & Sync AGENTS.md | q / Ctrl+Q: Quit";
 
     public static Func<IReadOnlyList<IConfigTuiTab>> DefaultTabsFactory { get; set; } = CreateDefaultTabs;
 
@@ -86,6 +89,18 @@ internal static class ConfigTuiApp
         {
             bindings.Ctrl().Key(Hex1bKey.S).Global().Action(e =>
             {
+                if (state.ShowSyncModal)
+                    return;
+
+                if (state.ConfirmingDiscard)
+                {
+                    if (state.TrySave(out _))
+                        app.RequestStop();
+                    else
+                        app.Invalidate();
+                    return;
+                }
+
                 state.TrySave(out _);
                 app.Invalidate();
             });
@@ -94,12 +109,18 @@ internal static class ConfigTuiApp
 
             bindings.Shift().Key(Hex1bKey.S).Action(e =>
             {
+                if (state.ShowSyncModal || state.ConfirmingDiscard)
+                    return;
+
                 state.TrySaveAndSync(out _);
                 app.Invalidate();
             });
 
             bindings.Key(Hex1bKey.S).Action(e =>
             {
+                if (state.ShowSyncModal)
+                    return;
+
                 if (state.ConfirmingDiscard)
                 {
                     if (state.TrySave(out _))
@@ -119,6 +140,11 @@ internal static class ConfigTuiApp
                 if (state.ShowSyncModal)
                 {
                     state.ShowSyncModal = false;
+                    app.Invalidate();
+                }
+                else if (state.ConfirmingDiscard)
+                {
+                    state.ConfirmingDiscard = false;
                     app.Invalidate();
                 }
                 else
@@ -273,7 +299,7 @@ internal static class ConfigTuiApp
                         state.ShowSyncModal = false;
                         app.Invalidate();
                     }),
-                ]).Title("Host Sync Summary").ContentHeight(),
+                ]).Title(state.IsModMode ? "AGENTS.md Sync Summary" : "Host Sync Summary").ContentHeight(),
                 row.Text(string.Empty).FillWidth(),
             ]).ContentHeight(),
             outer.Text(string.Empty).FillHeight(),
@@ -302,7 +328,7 @@ internal static class ConfigTuiApp
         return v.Border(b =>
         [
             b.Text(statusLine),
-            b.Text(KeybindingHints),
+            b.Text(state.IsModMode ? ModKeybindingHints : GlobalKeybindingHints),
         ]).ContentHeight();
     }
 
