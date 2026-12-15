@@ -27,7 +27,11 @@ public class McpGatewayResolutionTests
     }
 
     [TearDown]
-    public void TearDown() => _game.Dispose();
+    public void TearDown()
+    {
+        ClearReadOnlyAttributes(_game.Temp);
+        _game.Dispose();
+    }
 
     [Test]
     public async Task Explicit_mod_path_and_linked_git_worktree_work_for_mutating_mcp_operations_and_reject_out_of_root()
@@ -198,6 +202,40 @@ public class McpGatewayResolutionTests
                 [
                     new Root { Uri = new Uri(nonModRoot).AbsoluteUri, Name = "workspace" },
                     new Root { Uri = new Uri(modDir).AbsoluteUri, Name = "mod" },
+                ],
+            }));
+
+        var lint = await CallJsonAsync(client, "subcore_verify", new Dictionary<string, object?>
+        {
+            ["action"] = "lint",
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lint.GetProperty("ok").GetBoolean(), Is.True, lint.ToString());
+            Assert.That(
+                Path.GetFullPath(lint.GetProperty("mod_root").GetString()!),
+                Is.EqualTo(Path.GetFullPath(modDir)));
+        }
+    }
+
+    [Test]
+    public async Task Mcp_roots_decodes_file_uris_with_spaces_trailing_slashes_and_ignores_non_file_uris()
+    {
+        var modDir = WriteCompleteMod("projects/Mod With Spaces");
+        var encodedUriWithTrailingSlash = new Uri(modDir).AbsoluteUri.TrimEnd('/') + "/";
+        Assert.That(encodedUriWithTrailingSlash, Does.Contain("%20"));
+
+        await using var client = await ConnectAsync(
+            _nonModCwd,
+            rootsHandler: (_, _) => ValueTask.FromResult(new ListRootsResult
+            {
+                Roots =
+                [
+                    new Root { Uri = "https://example.com/not-a-file", Name = "http" },
+                    new Root { Uri = "ftp://files.example.com/mod", Name = "ftp" },
+                    new Root { Uri = "not a valid uri", Name = "bad" },
+                    new Root { Uri = encodedUriWithTrailingSlash, Name = "mod-with-spaces" },
                 ],
             }));
 
@@ -577,6 +615,19 @@ public class McpGatewayResolutionTests
             };
 
         return McpClient.CreateAsync(transport, options);
+    }
+
+    private static void ClearReadOnlyAttributes(string rootDir)
+    {
+        if (!Directory.Exists(rootDir))
+            return;
+
+        foreach (var file in Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories))
+        {
+            var attrs = File.GetAttributes(file);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(file, FileAttributes.Normal);
+        }
     }
 
     private static void InitGitRepo(string repoDir)

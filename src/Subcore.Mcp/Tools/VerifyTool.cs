@@ -209,13 +209,17 @@ public sealed class VerifyTool(
                 }
                 else
                 {
-                    var cwdPatchPath = Path.GetFullPath(trimmedPatchFile);
+                    var cwdPatchPath = host.FullPath(trimmedPatchFile, Environment.CurrentDirectory);
                     resolvedPatchFile = File.Exists(cwdPatchPath) ? cwdPatchPath : modPatchPath;
                 }
             }
+            else if (Path.IsPathRooted(trimmedPatchFile))
+            {
+                resolvedPatchFile = Path.GetFullPath(trimmedPatchFile);
+            }
             else
             {
-                resolvedPatchFile = trimmedPatchFile;
+                resolvedPatchFile = host.FullPath(trimmedPatchFile, Environment.CurrentDirectory);
             }
         }
 

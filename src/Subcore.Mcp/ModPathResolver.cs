@@ -133,21 +133,8 @@ internal static class ModPathResolver
 
         foreach (var root in roots)
         {
-            if (string.IsNullOrWhiteSpace(root.Uri))
+            if (!TryConvertFileUriToPath(root.Uri, out var localPath))
                 continue;
-
-            if (!Uri.TryCreate(root.Uri.Trim(), UriKind.Absolute, out var uri) || !uri.IsFile)
-                continue;
-
-            string localPath;
-            try
-            {
-                localPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath));
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                continue;
-            }
 
             if (seenFileRoots.Add(localPath))
                 fileRoots.Add(localPath);
@@ -161,6 +148,30 @@ internal static class ModPathResolver
         }
 
         return (matchingRepos, fileRoots);
+    }
+
+    internal static bool TryConvertFileUriToPath(string? rawUri, out string localPath)
+    {
+        localPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawUri))
+            return false;
+
+        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var uri) || !uri.IsFile)
+            return false;
+
+        try
+        {
+            var rawLocalPath = uri.LocalPath;
+            if (string.IsNullOrWhiteSpace(rawLocalPath) || !Path.IsPathFullyQualified(rawLocalPath))
+                return false;
+
+            localPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawLocalPath));
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     internal static ModRepo? TryFindModRepo(string folder)
