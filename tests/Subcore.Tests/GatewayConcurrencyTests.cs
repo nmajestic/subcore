@@ -220,6 +220,8 @@ public class GatewayConcurrencyTests
         {
             "SUBCORE_GAME_DIR" => game.Folder,
             "SUBCORE_MODS_DIR" => modsDir,
+            "XDG_CACHE_HOME" => game.Temp,
+            "XDG_RUNTIME_DIR" => game.Temp,
             _ => null,
         });
         var store = new RuntimeSessionStore(host);
@@ -662,6 +664,199 @@ public class GatewayConcurrencyTests
         {
             foreach (var profile in TestProfile.Running(host))
                 GameStopper.Stop(profile);
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [SupportedOSPlatform("linux")]
+    public void StartLaunch_restart_rejects_cancelling_active_deploy_launch_while_deploying()
+    {
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        game.WriteMod("game/Mods/test.deployguard.mod", "test.deployguard.mod");
+        var modDir = game.WriteMod("worktree-a/repo", "test.deployguard.mod");
+        var modRepo = ModRepo.Open(modDir);
+
+        var host = new HostEnvironment(game.Temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => game.Folder,
+            "SUBCORE_MODS_DIR" => modsDir,
+            "XDG_CACHE_HOME" => game.Temp,
+            "XDG_RUNTIME_DIR" => game.Temp,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(game.Temp, new ManualResetEventSlim(true)));
+
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_deploy_launch_active",
+            Kind: "deploy_launch",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.deployguard.mod",
+            Mod: "test.deployguard.mod",
+            Profile: TestProfile.DefaultName,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: modDir,
+            ModsDir: modsDir));
+
+        var ex = Assert.Throws<SubcoreException>(() =>
+            ops.StartLaunch(modRepo, TestProfile.DefaultName, noMap: true, strict: false, restart: true, showWindow: false, timeoutSeconds: 10));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("op_deploy_launch_active"));
+            Assert.That(ex.Message, Does.Contain(OperationStates.Deploying));
+            Assert.That(ex.Message, Does.Contain("test.deployguard.mod"));
+            Assert.That(store.GetOperation("op_deploy_launch_active")?.State, Is.EqualTo(OperationStates.Deploying));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public void FindConflictingDeployOp_canonicalizes_symlink_aliases_for_ModsDir_and_ModRoot()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var realModsDir = Directory.CreateDirectory(Path.Combine(_temp, "real-mods")).FullName;
+        var symlinkModsDir = Path.Combine(_temp, "link-mods");
+        Directory.CreateSymbolicLink(symlinkModsDir, realModsDir);
+
+        var wtARealRepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.symlink.mod");
+        var wtASymlinkRepo = Path.Combine(_temp, "wt-a-link");
+        Directory.CreateSymbolicLink(wtASymlinkRepo, wtARealRepo);
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.symlink.mod");
+
+        var host = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => realModsDir,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_deploy_symlink",
+            Kind: "deploy",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.symlink.mod",
+            Mod: "test.symlink.mod",
+            Profile: null,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: wtARealRepo,
+            ModsDir: realModsDir));
+
+        // Symlink alias to the SAME ModRoot must NOT falsely conflict.
+        Assert.DoesNotThrow(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtASymlinkRepo), symlinkModsDir));
+
+        // Different ModRoot targeting a symlink alias to the SAME ModsDir MUST conflict.
+        var ex = Assert.Throws<SubcoreException>(() => ops.EnsureNoConflictingDeploy(ModRepo.Open(wtBRepo), symlinkModsDir));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Does.Contain("op_deploy_symlink"));
+            Assert.That(ex.Message, Does.Contain("test.symlink.mod"));
+        }
+    }
+
+    [Test]
+    public async Task DevTool_sync_fallback_enforces_deploy_reservation_and_live_launch_serialization()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDir = Directory.CreateDirectory(Path.Combine(gameDir, "Mods")).FullName;
+        var wtARepo = WriteMod(Path.Combine(_temp, "wt-a", "repo"), "test.syncfallback.mod");
+        var wtBRepo = WriteMod(Path.Combine(_temp, "wt-b", "repo"), "test.syncfallback.mod");
+
+        var host = new HostEnvironment(_temp, name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDir,
+            "SUBCORE_PROJECTS_DIR" => _temp,
+            "XDG_CACHE_HOME" => _temp,
+            "XDG_RUNTIME_DIR" => _temp,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+        var tool = new DevTool(host, ops);
+
+        // Case 1: Active deploy from another worktree blocks sync fallback via ReserveSyncDeploy.
+        var now = DateTimeOffset.UtcNow;
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_sync_deploy_conflict",
+            Kind: "deploy",
+            State: OperationStates.Deploying,
+            Summary: "deploying test.syncfallback.mod",
+            Mod: "test.syncfallback.mod",
+            Profile: null,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null,
+            ModRoot: wtARepo,
+            ModsDir: modsDir));
+
+        var deployConflictJson = await tool.Dev(action: "sync", mod: wtBRepo, no_build: true, no_test: true);
+        using (var doc = JsonDocument.Parse(deployConflictJson))
+        {
+            var root = doc.RootElement;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(root.GetProperty("ok").GetBoolean(), Is.False);
+                var error = root.GetProperty("error").GetString();
+                Assert.That(error, Does.Contain("op_sync_deploy_conflict"));
+                Assert.That(error, Does.Contain("test.syncfallback.mod"));
+            }
+        }
+
+        // Clear the deploy op and test Case 2: Active live launch blocks sync fallback via EnsureNoLiveLaunch.
+        store.Update(s => s.Operations.Clear());
+        store.UpsertOperation(new OperationRecord(
+            Id: "op_sync_live_launch",
+            Kind: "launch",
+            State: OperationStates.Loading,
+            Summary: "loading test.syncfallback.mod",
+            Mod: "test.syncfallback.mod",
+            Profile: TestProfile.DefaultName,
+            OwnerPid: Environment.ProcessId,
+            GamePid: null,
+            StartedAt: now,
+            UpdatedAt: now,
+            FinishedAt: null,
+            Error: null,
+            Hint: null,
+            Result: null));
+
+        var liveLaunchJson = await tool.Dev(action: "sync", mod: wtBRepo, no_build: true, no_test: true);
+        using (var doc = JsonDocument.Parse(liveLaunchJson))
+        {
+            var root = doc.RootElement;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(root.GetProperty("ok").GetBoolean(), Is.False);
+                var error = root.GetProperty("error").GetString();
+                Assert.That(error, Does.Contain("op_sync_live_launch"));
+                Assert.That(error, Does.Contain("test.syncfallback.mod"));
+            }
         }
     }
 

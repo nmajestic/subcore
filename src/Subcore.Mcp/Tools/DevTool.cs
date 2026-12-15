@@ -171,7 +171,13 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         var paths = new PathResolver(host, config, new PathOverrides());
         var modRepo = await OpenModAsync(server, mod, paths, "sync", cancellationToken).ConfigureAwait(false);
         var profileName = ResolveProfile(profile);
-        var service = new SmartSyncService(host, CSharpHotReloadCoordinator.Shared, config, paths);
+        var service = new SmartSyncService(
+            host,
+            CSharpHotReloadCoordinator.Shared,
+            config,
+            paths,
+            fallbackRunner: (syncMod, syncOpts, _, ct) =>
+                Task.FromResult(RunSyncFallback(syncMod, syncOpts, profileName, config, paths, ct)));
         var options = new SmartSyncOptions(
             Profile: profileName,
             SocketPath: socket,
@@ -207,6 +213,76 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
             Hint = result.Ok ? null : "See the `loop` skill.",
             Mod = McpFormat.Mod(modRepo),
         });
+    }
+
+    private SmartSyncFallbackOutcome RunSyncFallback(
+        ModRepo modRepo,
+        SmartSyncOptions opts,
+        string profileName,
+        SubcoreConfig config,
+        PathResolver paths,
+        CancellationToken ct)
+    {
+        try
+        {
+            ops.EnsureNoLiveLaunch();
+            var modsDir = paths.ModsDir().Path;
+            using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir);
+            var outcomeOk = false;
+            string? outcomeError = null;
+            try
+            {
+                var tasks = CreateTasks(modRepo, paths, opts.GameRefs);
+                foreach (var step in tasks.Deploy(modsDir, build: !opts.NoBuild, test: !opts.NoTest, takeover: opts.Takeover))
+                {
+                    if (step.Failed)
+                    {
+                        var detail = step.Detail ?? step.Output;
+                        outcomeError = detail is null
+                            ? $"Step '{step.Name}' failed."
+                            : McpErrors.OneLine($"Step '{step.Name}' failed: {detail}");
+                        return new SmartSyncFallbackOutcome(
+                            Ok: false,
+                            Pid: null,
+                            SocketPath: null,
+                            Error: outcomeError,
+                            BuildFailureDetails: step.Name == ModTasks.BuildStep ? step.Output : null);
+                    }
+                }
+
+                var deployedModDir = Path.Combine(modsDir, modRepo.FolderName);
+                CSharpHotReloadCoordinator.Shared.CaptureDeployBaselines(host, modRepo, deployedModDir);
+
+                var launcher = new GameLauncher(host, config, paths, _ => { });
+                var launchOptions = new LaunchOptions
+                {
+                    Profile = profileName,
+                    Map = !opts.NoMap,
+                    Strict = opts.Strict,
+                    Restart = true,
+                    ShowWindow = opts.ShowWindow,
+                    Timeout = TimeSpan.FromSeconds(Math.Max(opts.TimeoutSeconds, 10)),
+                };
+
+                var game = launcher.Launch(modRepo, launchOptions, ct);
+                CSharpHotReloadCoordinator.TryCaptureSessionBaselines(host, modRepo, profileName, game.Pid, game.SocketPath, deployedModDir);
+                outcomeOk = true;
+                return new SmartSyncFallbackOutcome(Ok: true, Pid: game.Pid, SocketPath: game.SocketPath, Error: null);
+            }
+            catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                outcomeError = McpErrors.OneLine(ex.Message);
+                return new SmartSyncFallbackOutcome(Ok: false, Pid: null, SocketPath: null, Error: outcomeError);
+            }
+            finally
+            {
+                deployLease.Complete(outcomeOk, outcomeError);
+            }
+        }
+        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return new SmartSyncFallbackOutcome(Ok: false, Pid: null, SocketPath: null, Error: McpErrors.OneLine(ex.Message));
+        }
     }
 
     private async Task<string> LaunchAsync(
