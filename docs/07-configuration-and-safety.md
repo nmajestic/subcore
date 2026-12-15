@@ -164,9 +164,9 @@ Both `config.json` (`models`) and `subcore.json` (`models`) share the same `snak
 
 Each entry under `roles` accepts:
 
-- **Target selection (pick one):** Either `"use": "<alias>"` to reference an alias, **or** an inline target using `provider`, `model`, `tier` (`fast`, `balanced`, `deep`, `inherit`), and/or `effort` (`low`, `medium`, `high`, `xhigh`, `max`).
-  > **Note:** `use` cannot be combined with `provider`, `model`, `tier`, or `effort` on the same object. To run the same model at two different thinking levels, define separate aliases (for example `neon_xhigh` and `neon_high`) or set the target and `effort` inline on the role.
-- **`fallback` (optional):** A string alias name (e.g. `"fallback": "fast_low"`) or an inline target object (`provider`, `model`, `tier`, `effort`) used when the primary provider or model is unavailable.
+- **Target selection (pick one):** Either `"use": "<alias>"` to reference an alias, **or** an inline target using `provider`, `model`, `tier` (`fast`, `balanced`, `deep`, `inherit`), and/or `effort` (`none`, `low`, `medium`, `high`, `xhigh`, `max`, `ultrathink`).
+  > **Note:** `use` cannot be combined with `provider`, `model`, or `tier` on the same object, **but it CAN be combined with `effort`** on roles, aliases, and fallbacks (for example `{ "use": "neon", "effort": "xhigh" }`). That lets you define one shared alias and reuse it across multiple roles at different thinking levels.
+- **`fallback` (optional):** A string alias name (e.g. `"fallback": "fast_low"`), an alias-with-effort object (`{ "use": "<alias>", "effort": "<level>" }`), or an inline target object (`provider`, `model`, `tier`, `effort`) used when the primary provider or model is unavailable.
 - **`read_only` (optional boolean):** Overrides whether a role is read-only. Note that `architect` is **strictly read-only**—Subcore enforces `read_only: true` and rejects `"read_only": false` for `architect`.
 
 #### Per-mod override example (`subcore.json`)
@@ -197,7 +197,7 @@ A graphics-heavy mod can override just `artist` and `designer` locally while inh
 When you run `subcore install` or `subcore config roles ... --sync`, Subcore compiles your resolved routing into each installed host's native format:
 
 - **Claude Code / Claude Desktop / T3 Claude agents:** Writes `model:` frontmatter onto generated specialist agent definitions, mapping tiers (`fast` → `haiku`, `balanced` → `sonnet`, `deep` → `opus`) or explicit Claude models.
-- **T3 Code:** Renders a compact `## Role Routing` table into host and repo instructions so the coordinator passes each role's target, `effort`, fallback, and `ro`/`rw` bounds into `delegate_task`.
+- **T3 Code:** Renders a compact `## Role Routing` table into host and repo instructions so the coordinator passes each role's target, `effort` (mapped to `thought_level` for Antigravity and `effort` for Claude/Codex in `delegate_task` `target.options`), fallback, and `ro`/`rw` bounds into `delegate_task`.
 - **Antigravity:** Maps `fast` → `flash`, `balanced`/`deep` → `pro`, and `inherit` → `inherit` (or passes through explicit Antigravity model IDs).
 - **OpenCode:** Populates `agent.subcore-*` entries in OpenCode's configuration.
 - **Codex CLI:** Renders the routing table into `~/.codex/AGENTS.md`.
@@ -206,15 +206,18 @@ When you run `subcore install` or `subcore config roles ... --sync`, Subcore com
 ### Managing routing via CLI, Doctor, and MCP
 
 - **Inspect resolved config:** Run `subcore config show` (or `subcore config roles show`, adding `--mod <path>` for a specific mod or `--json` for structured output).
-- **Toggle and edit from the terminal:**
+- **Toggle and edit from the terminal** (supports `--thinking` as an alias for `--effort`, `--fallback-thinking` as an alias for `--fallback-effort`, and `--clear-effort` / `--clear-thinking` to remove a per-role thinking override):
   ```bash
   subcore config roles enable --sync
   subcore config roles disable --sync
-  subcore config roles alias fast_low --tier fast --effort low
-  subcore config roles set architect --use opus_xhigh --fallback neon_high --sync
+  subcore config roles alias neon --provider antigravity --model gemini-4-neon
+  subcore config roles set architect --use neon --thinking xhigh --fallback hydrogen --fallback-thinking medium --sync
+  subcore config roles set reviewer --thinking high --sync
+  subcore config roles set reviewer --clear-thinking --sync
   subcore config roles set implementer --provider codex --model gpt-5.4 --effort medium --mod . --sync
   subcore config roles reset implementer --mod . --sync
   ```
+  You can update `--thinking` / `--effort` independently on an existing alias-backed role without re-specifying `--use` or `--provider`.
 - **Verify with Doctor:** Run `subcore doctor` to check for missing providers, invalid fallbacks, or host bundle drift after editing `models`.
 - **Read-only MCP inspection:** AI assistants can inspect resolved role bindings via `subcore_config(action="get")`, but `models` is **intentionally non-mutable via MCP** (`action="set"` cannot modify routing or `read_only` bounds) so an assistant can never escalate its own model tier or relax a read-only boundary.
 
@@ -285,29 +288,28 @@ Uses `opus` at `xhigh`/`max` reasoning for design, review, UI, and art, `sonnet`
 
 #### 3. Antigravity-only
 
-Uses reusable aliases for Neon and Hydrogen with per-role reasoning effort, plus the `fast` tier for quick C# and XML lookups:
+Defines shared aliases (`neon`, `hydrogen`, `agy_fast`) once and overrides `effort` per role so `architect` runs `neon` at `xhigh` while `reviewer`, `designer`, `artist`, and `migrator` reuse `neon` at `high`:
 
 ```json
 {
   "models": {
     "enabled": true,
     "aliases": {
-      "neon_xhigh": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "xhigh" },
-      "neon_high": { "provider": "antigravity", "model": "gemini-4-neon", "effort": "high" },
-      "hydrogen_med": { "provider": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium" },
+      "neon": { "provider": "antigravity", "model": "gemini-4-neon" },
+      "hydrogen": { "provider": "antigravity", "model": "gemini-4-hydrogen" },
       "agy_fast": { "provider": "antigravity", "tier": "fast", "effort": "low" }
     },
     "roles": {
-      "architect": { "use": "neon_xhigh", "fallback": "hydrogen_med" },
-      "reviewer": { "use": "neon_high", "fallback": "hydrogen_med" },
-      "designer": { "use": "neon_high", "fallback": "hydrogen_med" },
-      "artist": { "use": "neon_high", "fallback": "hydrogen_med" },
-      "implementer": { "use": "hydrogen_med", "fallback": "agy_fast" },
-      "runner": { "use": "hydrogen_med", "fallback": "agy_fast" },
-      "migrator": { "use": "neon_high", "fallback": "hydrogen_med" },
+      "architect": { "use": "neon", "effort": "xhigh", "fallback": { "use": "hydrogen", "effort": "medium" } },
+      "reviewer": { "use": "neon", "effort": "high", "fallback": { "use": "hydrogen", "effort": "medium" } },
+      "designer": { "use": "neon", "effort": "high", "fallback": { "use": "hydrogen", "effort": "medium" } },
+      "artist": { "use": "neon", "effort": "high", "fallback": { "use": "hydrogen", "effort": "medium" } },
+      "implementer": { "use": "hydrogen", "effort": "medium", "fallback": "agy_fast" },
+      "runner": { "use": "hydrogen", "effort": "medium", "fallback": "agy_fast" },
+      "migrator": { "use": "neon", "effort": "high", "fallback": { "use": "hydrogen", "effort": "medium" } },
       "navigator": { "use": "agy_fast" },
       "researcher": { "use": "agy_fast" },
-      "triager": { "use": "hydrogen_med", "fallback": "agy_fast" },
+      "triager": { "use": "hydrogen", "effort": "medium", "fallback": "agy_fast" },
       "publisher": { "use": "agy_fast" }
     }
   }

@@ -92,7 +92,7 @@ The installer runs `subcore install` automatically, and you can re-run it any ti
 
 | Host | What gets installed | Where it lives |
 | --- | --- | --- |
-| **Claude Code** | Full modding mode: MCP server, 24 skills, and 7 specialist subagents | `~/.claude/skills/subcore/` |
+| **Claude Code** | Full modding mode: MCP server, 25 skills, and 11 specialist subagents | `~/.claude/skills/subcore/` |
 | **Claude Desktop (Code tab)** | Recommended: full modding mode using the same native plugin as Claude Code | `~/.claude/skills/subcore/` |
 | **Claude Desktop (Chat tab)** | MCP server and prompts for inspecting and launching (pair with a filesystem MCP to edit files) | `~/.config/Claude/claude_desktop_config.json` (Linux) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows) |
 | **Antigravity App & CLI (`agy`)** | Full modding mode: shared native plugin with MCP, skills, and subagents | `~/.gemini/config/plugins/subcore/` |
