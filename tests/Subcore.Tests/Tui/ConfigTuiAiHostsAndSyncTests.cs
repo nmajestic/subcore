@@ -112,6 +112,52 @@ public class ConfigTuiAiHostsAndSyncTests
     }
 
     [Test]
+    public async Task AiHostsTab_typing_binary_updates_draft_immediately_persists_on_ctrl_s_and_preserves_host_selection_across_tabs()
+    {
+        await using var harness = CreateIsolatedGlobalHarness(tabs: [new AiHostsTab(), new PathsTab()]);
+
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+
+        // Tab from TabPanel tab bar to Host List, select Claude Desktop, and verify tab switch preserves selection.
+        for (var i = 0; i < 5; i++)
+            await harness.Automator.TabAsync();
+        await harness.Automator.DownAsync();
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Desktop");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Paths (4)");
+
+        await harness.Automator.KeyAsync(Hex1bKey.D1);
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Desktop");
+
+        // Return to Claude Code and tab to binary TextBox.
+        await harness.Automator.UpAsync();
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+        await harness.Automator.TabAsync(); // binary TextBox
+
+        await harness.Automator.TypeAsync("/usr/bin/my-claude");
+
+        // Live update marks draft dirty and shows [unsaved] without clicking Apply Override.
+        await harness.Automator.WaitUntilTextAsync("[unsaved]");
+        Assert.That(harness.State.IsDirty, Is.True);
+        Assert.That(harness.State.DraftConfig.Hosts?.ClaudeCode?.Binary, Is.EqualTo("/usr/bin/my-claude"));
+
+        // Ctrl+Q prompts for unsaved changes; Esc cancels back to the editor.
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.Q);
+        await harness.Automator.WaitUntilTextAsync("You have unsaved changes. Discard and quit?");
+        await harness.Automator.EscapeAsync();
+        await harness.Automator.WaitUntilNoTextAsync("You have unsaved changes. Discard and quit?");
+
+        // Ctrl+S persists the typed override to disk without clicking Apply Override.
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+        await harness.Automator.WaitUntilNoTextAsync("[unsaved]");
+
+        var saved = SubcoreConfig.Load(harness.State.GlobalConfigPath);
+        Assert.That(saved.Hosts?.ClaudeCode?.Binary, Is.EqualTo("/usr/bin/my-claude"));
+    }
+
+    [Test]
     public async Task SaveAndSyncFlow_in_global_mode_installs_detected_hosts_and_shows_summary_modal()
     {
         var fakeMcp = "custom-subcore-mcp";
@@ -211,13 +257,15 @@ public class ConfigTuiAiHostsAndSyncTests
         }
     }
 
-    private static IsolatedGlobalHarness CreateIsolatedGlobalHarness(SubcoreConfig? config = null)
+    private static IsolatedGlobalHarness CreateIsolatedGlobalHarness(
+        SubcoreConfig? config = null,
+        IReadOnlyList<IConfigTuiTab>? tabs = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-hosts-test-").FullName;
         var (host, system) = CreateIsolatedEnvironment(tempDir);
         var configPath = SubcoreConfig.FilePath(host);
         var state = ConfigTuiState.CreateGlobal(host, configPath, config ?? new SubcoreConfig(), system);
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width: 120, height: 36, tabs: [new AiHostsTab()]);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width: 120, height: 36, tabs: tabs ?? [new AiHostsTab()]);
         return new IsolatedGlobalHarness(tempDir, host, system, state, terminal);
     }
 

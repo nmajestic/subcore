@@ -134,15 +134,8 @@ internal sealed class AiHostsTab : IConfigTuiTab
                 [
                     left.List(rowLabels)
                         .FocusedIndex(_selectedHostIndex)
-                        .OnSelectionChanged(e =>
-                        {
-                            if (e.SelectedIndex >= 0 && e.SelectedIndex < CanonicalHosts.Count && e.SelectedIndex != _selectedHostIndex)
-                            {
-                                _selectedHostIndex = e.SelectedIndex;
-                                LoadHostOverrideInputs(state, CanonicalHosts[_selectedHostIndex]);
-                                invalidate();
-                            }
-                        })
+                        .OnFocusChanged(e => SelectHost(state, e.FocusedIndex, invalidate))
+                        .OnSelectionChanged(e => SelectHost(state, e.SelectedIndex, invalidate))
                         .FillHeight(),
                 ]).Title("AI Hosts (9)").FixedWidth(44).FillHeight(),
 
@@ -184,7 +177,19 @@ internal sealed class AiHostsTab : IConfigTuiTab
         widgets.Add(right.HStack(row =>
         [
             row.Text("binary:      "),
-            row.TextBox().State(_binaryState).FillWidth(),
+            row.TextBox()
+                .State(_binaryState)
+                .OnTextChanged(e =>
+                {
+                    CommitHostOverrideInputs(
+                        state,
+                        spec,
+                        e.NewText,
+                        showPluginDir ? _pluginDirState.Text : null,
+                        showConfigFile ? _configFileState.Text : null);
+                    invalidate();
+                })
+                .FillWidth(),
         ]));
 
         if (showPluginDir)
@@ -192,7 +197,19 @@ internal sealed class AiHostsTab : IConfigTuiTab
             widgets.Add(right.HStack(row =>
             [
                 row.Text("plugin_dir:  "),
-                row.TextBox().State(_pluginDirState).FillWidth(),
+                row.TextBox()
+                    .State(_pluginDirState)
+                    .OnTextChanged(e =>
+                    {
+                        CommitHostOverrideInputs(
+                            state,
+                            spec,
+                            _binaryState.Text,
+                            e.NewText,
+                            showConfigFile ? _configFileState.Text : null);
+                        invalidate();
+                    })
+                    .FillWidth(),
             ]));
         }
 
@@ -201,7 +218,19 @@ internal sealed class AiHostsTab : IConfigTuiTab
             widgets.Add(right.HStack(row =>
             [
                 row.Text("config_file: "),
-                row.TextBox().State(_configFileState).FillWidth(),
+                row.TextBox()
+                    .State(_configFileState)
+                    .OnTextChanged(e =>
+                    {
+                        CommitHostOverrideInputs(
+                            state,
+                            spec,
+                            _binaryState.Text,
+                            showPluginDir ? _pluginDirState.Text : null,
+                            e.NewText);
+                        invalidate();
+                    })
+                    .FillWidth(),
             ]));
         }
 
@@ -210,12 +239,13 @@ internal sealed class AiHostsTab : IConfigTuiTab
         [
             actions.Button("Apply Override").OnClick(_ =>
             {
-                var updated = BuildNormalizedOverride(
+                CommitHostOverrideInputs(
+                    state,
+                    spec,
                     _binaryState.Text,
                     showPluginDir ? _pluginDirState.Text : null,
-                    showConfigFile ? _configFileState.Text : null);
-
-                ApplyHostOverride(state, spec, updated, $"Updated {spec.DisplayName} override");
+                    showConfigFile ? _configFileState.Text : null,
+                    $"Updated {spec.DisplayName} override");
                 invalidate();
             }),
             actions.Text(" "),
@@ -256,6 +286,16 @@ internal sealed class AiHostsTab : IConfigTuiTab
             LoadHostOverrideInputs(state, selectedSpec);
     }
 
+    private void SelectHost(ConfigTuiState state, int index, Action invalidate)
+    {
+        if (index >= 0 && index < CanonicalHosts.Count && index != _selectedHostIndex)
+        {
+            _selectedHostIndex = index;
+            LoadHostOverrideInputs(state, CanonicalHosts[_selectedHostIndex]);
+            invalidate();
+        }
+    }
+
     private void LoadHostOverrideInputs(ConfigTuiState state, HostSpec spec)
     {
         var ovr = state.DraftConfig.Hosts is { } hosts ? spec.GetOverride(hosts) : null;
@@ -266,7 +306,19 @@ internal sealed class AiHostsTab : IConfigTuiTab
         _lastSeenHostOverride = ovr;
     }
 
-    private void ApplyHostOverride(ConfigTuiState state, HostSpec spec, HostOverride? overrideValue, string status)
+    private void CommitHostOverrideInputs(
+        ConfigTuiState state,
+        HostSpec spec,
+        string? binary,
+        string? pluginDir,
+        string? configFile,
+        string? status = null)
+    {
+        var updated = BuildNormalizedOverride(binary, pluginDir, configFile);
+        ApplyHostOverride(state, spec, updated, status);
+    }
+
+    private void ApplyHostOverride(ConfigTuiState state, HostSpec spec, HostOverride? overrideValue, string? status)
     {
         var baseHosts = state.DraftConfig.Hosts ?? new HostOverridesConfig();
         var nextHosts = spec.SetOverride(baseHosts, overrideValue);
