@@ -53,7 +53,7 @@ Subcore ships 8 MCP prompts that appear as slash commands in hosts that support 
 
 ### 25 RimWorld 1.7 skills
 
-Subcore bundles 25 focused RimWorld 1.7 skills: the 8 workflows above plus 17 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, `textures` (sprites, `_north`/`_south`/`_east`/`_west` directional sheets, `_m.png` masks, and `Preview.png`), storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
+Subcore bundles 25 focused RimWorld 1.7 skills: the 8 workflows above plus 17 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, `textures` (a style guide measured from vanilla art, with separate sheets for items and buildings, pawns, icons, and terrain and effects, plus file naming and masks), storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
 
 In skill-aware hosts (such as Claude Code, Antigravity, and T3 Code), skills load **only when relevant to your task**. Tweaking a `ThingDef` will not clutter your context with Waylith shader rules or texture sheet rules; your assistant pulls in just the guide it needs for the work in front of it.
 
@@ -71,7 +71,7 @@ In hosts that support subagents, Subcore installs 11 specialist helpers your mai
 | `publisher` | Read-only | Runs a release pre-flight audit on mod lint, `About.xml`, `Preview.png`, and documentation readiness. |
 | `implementer` | Scoped edits | Writes scoped RimWorld 1.7 C#, Harmony 3.0, and XML def/patch code with preflight verification. |
 | `designer` | Scoped edits | Builds RimWorld IMGUI (`MainTabWindow`, dialogs, `ModSettings`), Starlight docs & custom web pages, and Workshop presentation (verified with `ui_tree`, `capture window`, and `docs_check`). |
-| `artist` | Scoped edits | Creates RimWorld 1.7 2D art, `Textures/` sprites, `_north`/`_south`/`_east`/`_west` sheets, `_m.png` masks, and `Preview.png`, paired with the lazy-loaded `textures` skill and `subcore_capture(action="def")`. |
+| `artist` | Scoped edits | Draws RimWorld 1.7 textures in the vanilla style: items, buildings, pawns, apparel, icons, terrain, masks, and `Preview.png`. It draws SVG, renders it to PNG from the shell (needs `rsvg-convert` or a similar renderer), and checks the result with `subcore_capture(action="def")`. |
 | `runner` | Scoped edits | Authors and runs deterministic seeded test scenarios under `Scenarios/` and reports pass/fail and TPS metrics. |
 | `migrator` | Scoped edits | Runs cross-build RimWorld update impact reports and applies focused migration fixes for a single mod. |
 
@@ -79,7 +79,7 @@ In hosts that support subagents, Subcore installs 11 specialist helpers your mai
 
 By default, every helper inherits your current chat model so there are no surprise token bills. When you opt into **role-based model routing**, you can pair specialized models, providers, and reasoning effort levels per role — for example, running `architect` and `reviewer` on a deep-reasoning model at `high` or `xhigh` effort, `implementer` on a fast coding model at `medium` effort, and `designer` or `artist` on Opus or a strong visual model, with automatic fallbacks if a provider hits a limit.
 
-See [Role-based model routing](07-configuration-and-safety.md#role-based-model-routing) for the schema, CLI commands, and copy-paste starter recipes for Claude, Antigravity, Codex, T3 Code, and OpenCode.
+See [Role-based model routing](07-configuration-and-safety.md#role-based-model-routing) for the schema, the config screen, CLI commands, and built-in templates for Claude, Antigravity, Codex, and OpenCode.
 
 ## How to prompt your AI for great RimWorld mods
 

@@ -5,6 +5,26 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Parallel work option (`subcore config parallel`):** Opt-in setting (`models.parallel`, off by default, `2`–`16` subagents with default `4`) that tells assistants to split independent tasks across subagents without being asked while keeping builds, deploys, launches, and scenario runs one at a time. Works even with model routing off and supports per-mod `--mod` / `inherit` overrides.
+- **Built-in model dropdowns in `subcore config`:** The config screen's model dropdowns use a built-in model list that works without other tools installed, add models found in Codex, OpenCode, and T3 Code files on the same machine, and offer **Type a model ID…** for anything else.
+
+### Changed
+
+- **Rebuilt model plan templates:** Templates now offer a model choice per job from a dropdown, use current model IDs, and include a **Custom** plan that starts with every job empty.
+- **Textures skill redesigned from vanilla art:** Rewrote the `textures` skill from measurements of the Core and DLC textures. It now has a style sheet each for items and buildings, pawns, icons, terrain and effects, and storyteller portraits. Shape sheets give the exact outlines that vanilla reuses, such as the head in ability icons, crates, gun parts, beds, benches, and pawn bodies, so new art fits beside it. Tested SVG recipes and a proof-sheet step complete it.
+- **`artist` helper can use the shell:** It needs `Bash` to render SVG drawings to PNG.
+
+### Fixed
+
+- **`subcore update` crashed after installing the new version:** It replaced its own file and then failed with `Could not load file or assembly 'System.Console'`, so AI tools kept the old skills. It now finishes, and the new version refreshes the AI tools itself. The fix applies to updates started from this version on: if updating from an older version crashes, run `subcore install` once afterwards.
+- **`gemini-4-hydrogen` without a tier on Antigravity:** It now maps to Antigravity's fast tier instead of its pro tier.
+- **Directional mask names in the `textures` skill:** The guide now gives `X_southm.png`. The old `X_south_m.png` form is never loaded by the game.
+- **Test suite touched the real home folder:** CLI tests now run with their own `HOME`, so they no longer uninstall Subcore from the developer's AI hosts.
+
 ## [1.7.0] - 2026-12-15
 
 Interactive `Hex1b` configuration TUI (`subcore config` and `subcore config --mod <path>`) with smart non-interactive fallback for scripts/CI/AI agents, 4 global configuration tabs (`Model Roles`, `Paths`, `Test Profiles`, `AI Hosts`), per-mod `subcore.json` editing, and one-key host/`AGENTS.md` sync.
