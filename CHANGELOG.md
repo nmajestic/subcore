@@ -25,8 +25,8 @@ Model dropdowns that work on any machine, an option to let assistants split work
 ### Fixed
 
 - **`subcore update` crashed after installing the new version:** It replaced its own file and then failed with `Could not load file or assembly 'System.Console'`, so AI tools kept the old skills. It now finishes, and the new version refreshes the AI tools itself. The fix applies to updates started from this version on: if updating from an older version crashes, run `subcore install` once afterwards.
-- **`subcore update` reports manual steps properly:** When one AI tool only needs a manual step, the update now says which step is left instead of reporting that the refresh failed.
-- **Parallel setting and invalid model routing:** A mistake in an alias or role no longer switches off the parallel work setting too. `subcore config parallel` now also says when running assistants need a restart.
+- **`subcore update` reports manual steps properly:** When one AI tool only needs a manual step, the update now says which step is left instead of reporting that the refresh failed. A real failure is now explained in plain words instead of raw JSON.
+- **Parallel setting and invalid model routing:** A mistake in an alias or role no longer makes running assistants ignore the parallel work setting too. `subcore config parallel` now also says when running assistants need a restart.
 - **`AGENTS.md` says when something was left out:** If model routing does not fit in the managed block, `subcore agents sync`, `subcore agents check` and `--sync` now warn about it.
 - **Model list reads more files:** `opencode.jsonc`, comments and trailing commas are accepted, and one repeated key no longer hides a whole file. The config screen says when a file could not be read.
 - **Config screen:** Changing an alias's model no longer clears a name you are typing, template dropdowns are reachable on small terminals, and the screen no longer looks for installed AI tools on every redraw.
