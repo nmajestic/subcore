@@ -53,6 +53,46 @@ public sealed class ParallelOnlyHostTests
         Assert.That(File.ReadAllText(_agentsFile), Does.Contain("## Parallel Work"));
     }
 
+    [Test]
+    public void Doctor_keeps_parallel_setting_when_routing_config_is_invalid()
+    {
+        var installedConfig = Config(routing: false, parallel: true);
+        HostInstaller.InstallAll(_host, installedConfig, Mcp, _system);
+
+        var invalidRoutingConfig = new SubcoreConfig
+        {
+            McpCommand = Mcp.Command,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "missing_alias" },
+                },
+            },
+        };
+
+        var report = DoctorChecker.Run(
+            _host,
+            invalidRoutingConfig,
+            new PathOverrides(),
+            _system,
+            new DoctorProbes(
+                ProbeMcp: _ => new McpProbeResult(true, 10, "ok"),
+                RunCommand: (_, _) => (false, -1, string.Empty),
+                HasVulkanLoader: () => true,
+                VulkanIcdDirs: []));
+
+        var codex = report.Hosts.Single(i => i.Id == "codex-cli");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.ModelRouting!.Any(i => i.Name == "models-config" && i.Status == CheckStatus.Fail), Is.True);
+            Assert.That(codex.UpToDate, Is.True);
+            Assert.That(codex.Status, Is.EqualTo(CheckStatus.Ok));
+        }
+    }
+
     private static SubcoreConfig Config(bool routing, bool parallel) => new()
     {
         Models = new ModelsConfig { Enabled = routing, Parallel = new ParallelConfig { Enabled = parallel, MaxAgents = 6 } },

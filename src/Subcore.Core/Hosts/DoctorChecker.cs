@@ -62,7 +62,7 @@ public static class DoctorChecker
             }
             catch (SubcoreException)
             {
-                hostCheckConfig = config with { Models = null };
+                hostCheckConfig = config with { Models = config.Models with { Enabled = false } };
             }
         }
 
@@ -621,7 +621,7 @@ public static class DoctorChecker
                     items.Add(new DoctorItem(
                         $"models-fallback:{role.Role}",
                         CheckStatus.Warn,
-                        $"role '{role.Role}' fallback targets unavailable provider '{fbProvider}' ({fbReason}); primary '{primaryLabel}' is available, but fallback will degrade to inherit",
+                        $"role '{role.Role}' fallback uses {fbProvider}, which is not available here ({fbReason}); primary '{primaryLabel}' works, so if it falls back this role will use your session's model",
                         fbFix));
                 }
 
@@ -640,19 +640,19 @@ public static class DoctorChecker
             {
                 if (IsProviderAvailable(role.Fallback.Provider, availableProviders))
                 {
-                    detail = $"role '{role.Role}' targets unavailable provider '{canonicalProvider}' ({reason}); fallback '{FormatModelTarget(role.Fallback)}' will take effect";
+                    detail = $"role '{role.Role}' uses {canonicalProvider}, which is not available here ({reason}); it will use fallback '{FormatModelTarget(role.Fallback)}' instead";
                 }
                 else
                 {
                     if (!string.IsNullOrWhiteSpace(role.Fallback.AliasName))
                         reportedAliases.Add(role.Fallback.AliasName);
                     var fbProvider = T3CodeSettings.CanonicalProviderKey(role.Fallback.Provider!);
-                    detail = $"role '{role.Role}' targets unavailable provider '{canonicalProvider}' ({reason}) and fallback provider '{fbProvider}' is also unavailable; will degrade to inherit";
+                    detail = $"role '{role.Role}' uses {canonicalProvider}, which is not available here ({reason}), and its fallback {fbProvider} is also not available, so this role will use your session's model";
                 }
             }
             else
             {
-                detail = $"role '{role.Role}' targets unavailable provider '{canonicalProvider}' ({reason}); will degrade to inherit";
+                detail = $"role '{role.Role}' uses {canonicalProvider}, which is not available here ({reason}), so this role will use your session's model";
             }
 
             var fix = BuildProviderFix(canonicalProvider, role.Role, disabledInT3, disabledInHost, t3Detected);
@@ -671,16 +671,17 @@ public static class DoctorChecker
             items.Add(new DoctorItem(
                 $"models-alias:{aliasName}",
                 CheckStatus.Warn,
-                $"alias '{aliasName}' targets unavailable provider '{canonicalProvider}' ({reason})",
+                $"alias '{aliasName}' uses {canonicalProvider}, which is not available here ({reason})",
                 fix));
         }
 
         if (!hasProviderWarning)
         {
+            var roleWord = configuredRoles.Count == 1 ? "role" : "roles";
             items.Add(new DoctorItem(
                 "models-providers",
                 CheckStatus.Ok,
-                $"enabled ({configuredRoles.Count} roles configured, all target providers available)"));
+                $"enabled ({configuredRoles.Count} {roleWord} configured, all providers available)"));
         }
 
         items.AddRange(CheckModelRoutingSync(host, config, overrides, detected, expectedMcp));
@@ -769,7 +770,7 @@ public static class DoctorChecker
             return "disabled in T3 Code settings.json";
         if (disabledInHost.TryGetValue(canonicalProvider, out var info))
             return info.Reason;
-        return "not installed/detected";
+        return "not installed";
     }
 
     private static string BuildProviderFix(
@@ -781,10 +782,10 @@ public static class DoctorChecker
     {
         var roleGuidance = $"subcore config roles set {roleName} ... or subcore config roles reset {roleName}";
         if (disabledInT3.Contains(canonicalProvider) && t3Detected is not null)
-            return $"Enable '{canonicalProvider}' in {t3Detected.TargetPath}, or run {roleGuidance}";
+            return $"Enable {canonicalProvider} in {t3Detected.TargetPath}, or run: {roleGuidance}";
         if (disabledInHost.TryGetValue(canonicalProvider, out var info))
-            return $"{info.FixPrefix}, or run {roleGuidance}";
-        return $"Install/enable '{canonicalProvider}' host, or run {roleGuidance}";
+            return $"{info.FixPrefix}, or run: {roleGuidance}";
+        return $"Install {canonicalProvider}, or run: {roleGuidance}";
     }
 
     private static string BuildAliasFix(
@@ -796,10 +797,10 @@ public static class DoctorChecker
     {
         var aliasGuidance = $"update or remove alias '{aliasName}' in ~/.config/subcore/config.json";
         if (disabledInT3.Contains(canonicalProvider) && t3Detected is not null)
-            return $"Enable '{canonicalProvider}' in {t3Detected.TargetPath}, or {aliasGuidance}";
+            return $"Enable {canonicalProvider} in {t3Detected.TargetPath}, or {aliasGuidance}";
         if (disabledInHost.TryGetValue(canonicalProvider, out var info))
             return $"{info.FixPrefix}, or {aliasGuidance}";
-        return $"Install/enable '{canonicalProvider}' host, or {aliasGuidance}";
+        return $"Install {canonicalProvider}, or {aliasGuidance}";
     }
 
     private static IReadOnlyList<DoctorItem> CheckModelRoutingSync(
@@ -981,8 +982,8 @@ public static class DoctorChecker
                         modErrorItems.Add(new DoctorItem(
                             $"models-mod:{modName}",
                             CheckStatus.Warn,
-                            $"invalid models config in {modName}/subcore.json: {checkError}",
-                            $"Fix invalid alias/role references in {modConfigPath}"));
+                            $"invalid model settings in {modName}/subcore.json: {checkError}",
+                            $"Fix the models section in {modConfigPath}"));
                     }
                     else
                     {
@@ -996,8 +997,8 @@ public static class DoctorChecker
                     modErrorItems.Add(new DoctorItem(
                         $"models-mod:{modName}",
                         CheckStatus.Warn,
-                        $"invalid models config in {modName}/subcore.json: {ex.Message}",
-                        $"Fix invalid alias/role references in {modConfigPath}"));
+                        $"invalid model settings in {modName}/subcore.json: {ex.Message}",
+                        $"Fix the models section in {modConfigPath}"));
                 }
             }
         }
@@ -1006,15 +1007,24 @@ public static class DoctorChecker
         syncItems.AddRange(modErrorItems);
         if (driftedTargets.Count > 0)
         {
+            var hasHostDrift = driftedTargets.Any(t => !t.StartsWith("mod:", StringComparison.Ordinal));
+            var hasModDrift = driftedTargets.Any(t => t.StartsWith("mod:", StringComparison.Ordinal));
+            var syncFix = (hasHostDrift, hasModDrift) switch
+            {
+                (true, true) => "Run: subcore install, and subcore agents sync in the listed mod folders",
+                (true, false) => "Run: subcore install",
+                (false, true) => "Run: subcore agents sync in the listed mod folders",
+                _ => "Run: subcore install",
+            };
             syncItems.Add(new DoctorItem(
                 "models-sync",
                 CheckStatus.Warn,
-                $"role routing config out of sync with {string.Join(", ", driftedTargets)}",
-                "Run: subcore install (and subcore agents sync for repos with subcore.json overrides)"));
+                $"these still have old model settings: {string.Join(", ", driftedTargets)}",
+                syncFix));
         }
         else if (checkedCount > 0)
         {
-            syncItems.Add(new DoctorItem("models-sync", CheckStatus.Ok, "host bundles in sync with config.json role routing"));
+            syncItems.Add(new DoctorItem("models-sync", CheckStatus.Ok, "all assistants match your model settings"));
         }
 
         return syncItems;

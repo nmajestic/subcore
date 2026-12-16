@@ -304,6 +304,42 @@ public class ConfigMcpRoleRoutingTests
         }
     }
 
+    [Test]
+    public async Task Live_mcp_config_get_reads_updated_parallel_without_restart_when_routing_is_off()
+    {
+        await using var client = await ConnectAsync();
+
+        var beforeResult = await client.CallToolAsync("subcore_config", new Dictionary<string, object?> { ["action"] = "get" });
+        using var beforeDoc = JsonDocument.Parse(beforeResult.Content.OfType<TextContentBlock>().Single().Text);
+        var beforeModels = beforeDoc.RootElement.GetProperty("models");
+        Assert.That(beforeModels.GetProperty("enabled").GetBoolean(), Is.False);
+        Assert.That(beforeModels.GetProperty("parallel").GetProperty("enabled").GetBoolean(), Is.False);
+
+        var configFile = SubcoreConfig.FilePath(_host);
+        new SubcoreConfig
+        {
+            GameDir = _game.Folder,
+            ModsDir = _modsDir,
+            ProjectsDir = _projectsDir,
+            Models = new ModelsConfig
+            {
+                Enabled = false,
+                Parallel = new ParallelConfig { Enabled = true, MaxAgents = 7 },
+            },
+        }.Save(configFile);
+
+        var afterResult = await client.CallToolAsync("subcore_config", new Dictionary<string, object?> { ["action"] = "get" });
+        using var afterDoc = JsonDocument.Parse(afterResult.Content.OfType<TextContentBlock>().Single().Text);
+        var afterModels = afterDoc.RootElement.GetProperty("models");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(afterDoc.RootElement.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(afterModels.GetProperty("enabled").GetBoolean(), Is.False);
+            Assert.That(afterModels.GetProperty("parallel").GetProperty("enabled").GetBoolean(), Is.True);
+            Assert.That(afterModels.GetProperty("parallel").GetProperty("max_agents").GetInt32(), Is.EqualTo(7));
+        }
+    }
+
     private ConfigTool CreateConfigTool() => new(_host);
 
     private Task<McpClient> ConnectAsync()

@@ -34,7 +34,7 @@ public static class SubcoreServer
         ParallelConfig? parallel;
         try
         {
-            parallel = SubcoreConfig.Load(SubcoreConfig.FilePath(host)).Models?.Parallel;
+            parallel = SubcoreConfig.LoadParallel(SubcoreConfig.FilePath(host));
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {

@@ -264,6 +264,46 @@ public class ParallelWorkTests
     }
 
     [Test]
+    public void Server_instructions_keep_valid_parallel_when_routing_is_invalid_and_fall_back_on_bad_parallel_or_json()
+    {
+        var host = CreateHost();
+        var configPath = SubcoreConfig.FilePath(host);
+        Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
+
+        File.WriteAllText(configPath, """
+            {
+              "models": {
+                "enabled": true,
+                "parallel": { "enabled": true, "max_agents": 6 },
+                "roles": {
+                  "architect": { "use": "missing_alias" }
+                }
+              }
+            }
+            """);
+        var withInvalidRouting = ReadServerInstructions(host);
+
+        File.WriteAllText(configPath, """
+            {
+              "models": {
+                "parallel": { "enabled": true, "max_agents": 99 }
+              }
+            }
+            """);
+        var withInvalidParallel = ReadServerInstructions(host);
+
+        File.WriteAllText(configPath, "{ not valid json");
+        var withBrokenJson = ReadServerInstructions(host);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(withInvalidRouting, Does.Contain("Parallel work: on").And.Contain("up to 6 subagents"));
+            Assert.That(withInvalidParallel, Is.EqualTo(SubcoreServer.Instructions));
+            Assert.That(withBrokenJson, Is.EqualTo(SubcoreServer.Instructions));
+        }
+    }
+
+    [Test]
     public void Mod_agents_file_includes_parallel_line_only_when_mod_sets_it()
     {
         var globalOn = new ModelsConfig { Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 } };

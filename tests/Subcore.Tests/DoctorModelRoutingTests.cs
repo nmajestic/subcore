@@ -212,7 +212,7 @@ public class DoctorModelRoutingTests
             Assert.That(roleWarn.Status, Is.EqualTo(CheckStatus.Warn));
             Assert.That(roleWarn.Detail, Does.Contain("codex"));
             Assert.That(roleWarn.Detail, Does.Contain("disabled in T3 Code settings.json"));
-            Assert.That(roleWarn.Detail, Does.Contain("fallback 'claude/balanced' will take effect"));
+            Assert.That(roleWarn.Detail, Does.Contain("it will use fallback 'claude/balanced' instead"));
             Assert.That(roleWarn.Fix, Does.Contain(settingsPath));
             Assert.That(roleWarn.Fix, Does.Contain("subcore config roles"));
         }
@@ -265,12 +265,12 @@ public class DoctorModelRoutingTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(arch.Status, Is.EqualTo(CheckStatus.Warn));
-            Assert.That(arch.Detail, Does.Contain("not installed/detected"));
-            Assert.That(arch.Detail, Does.Contain("will degrade to inherit"));
+            Assert.That(arch.Detail, Does.Contain("not installed"));
+            Assert.That(arch.Detail, Does.Contain("so this role will use your session's model"));
 
             Assert.That(rev.Status, Is.EqualTo(CheckStatus.Warn));
-            Assert.That(rev.Detail, Does.Contain("fallback provider 'opencode' is also unavailable"));
-            Assert.That(rev.Detail, Does.Contain("will degrade to inherit"));
+            Assert.That(rev.Detail, Does.Contain("fallback opencode is also not available"));
+            Assert.That(rev.Detail, Does.Contain("so this role will use your session's model"));
 
             Assert.That(alias.Status, Is.EqualTo(CheckStatus.Warn));
             Assert.That(alias.Detail, Does.Contain("alias 'unused-cursor'"));
@@ -335,12 +335,13 @@ public class DoctorModelRoutingTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(syncWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(syncWarn.Detail, Does.Contain("these still have old model settings:"));
             Assert.That(syncWarn.Detail, Does.Contain("t3-code"));
             Assert.That(syncWarn.Detail, Does.Contain("claude-code"));
             Assert.That(syncWarn.Detail, Does.Contain("antigravity-cli"));
             Assert.That(syncWarn.Detail, Does.Contain("codex-cli"));
             Assert.That(syncWarn.Detail, Does.Contain("opencode"));
-            Assert.That(syncWarn.Fix, Does.Contain("subcore install"));
+            Assert.That(syncWarn.Fix, Is.EqualTo("Run: subcore install"));
 
             Assert.That(driftedReport.Hosts.Single(h => h.Id == "t3-code").UpToDate, Is.False);
             Assert.That(driftedReport.Hosts.Single(h => h.Id == "claude-code").UpToDate, Is.False);
@@ -450,7 +451,7 @@ public class DoctorModelRoutingTests
         {
             Assert.That(syncWarn.Status, Is.EqualTo(CheckStatus.Warn));
             Assert.That(syncWarn.Detail, Does.Contain("mod:CoolMod"));
-            Assert.That(syncWarn.Fix, Does.Contain("subcore agents sync"));
+            Assert.That(syncWarn.Fix, Does.Contain("subcore agents sync").And.Not.Contain("subcore install"));
         }
     }
 
@@ -694,7 +695,7 @@ public class DoctorModelRoutingTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(modWarn.Status, Is.EqualTo(CheckStatus.Warn));
-            Assert.That(modWarn.Detail, Does.Contain("invalid models config in CoolMod/subcore.json"));
+            Assert.That(modWarn.Detail, Does.Contain("invalid model settings in CoolMod/subcore.json"));
             Assert.That(modWarn.Fix, Does.Contain(modConfigPath));
             Assert.That(report.ModelRouting!.Any(m => m.Name == "models-sync" && m.Status == CheckStatus.Ok), Is.False);
         }
@@ -788,8 +789,8 @@ public class DoctorModelRoutingTests
         {
             Assert.That(fbWarn.Status, Is.EqualTo(CheckStatus.Warn));
             Assert.That(fbWarn.Detail, Does.Contain("codex"));
-            Assert.That(fbWarn.Detail, Does.Contain("primary 'claude/deep' is available"));
-            Assert.That(fbWarn.Detail, Does.Contain("fallback will degrade to inherit"));
+            Assert.That(fbWarn.Detail, Does.Contain("primary 'claude/deep' works"));
+            Assert.That(fbWarn.Detail, Does.Contain("so if it falls back this role will use your session's model"));
             Assert.That(report.ModelRouting!.Any(m => m.Name == "models-providers"), Is.False);
         }
     }
@@ -987,6 +988,94 @@ public class DoctorModelRoutingTests
             Assert.That(report.Ok, Is.False);
             Assert.That(report.ModelRouting, Is.Not.Null);
             Assert.That(report.ModelRouting!.Any(i => i.Name == "models-config" && i.Status == CheckStatus.Fail), Is.True);
+        }
+    }
+
+    [Test]
+    public void Sync_drift_with_both_host_and_mod_names_both_fix_commands()
+    {
+        TouchFile(Path.Combine(_home, ".local", "bin", "claude"));
+        var mcpDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(_home, "Projects")).FullName;
+        var modDir = Directory.CreateDirectory(Path.Combine(projectsDir, "BothDriftMod")).FullName;
+        TouchFile(Path.Combine(modDir, "About", "About.xml"), """
+            <ModMetaData>
+              <name>Both Drift Mod</name>
+              <author>Tester</author>
+              <packageId>tester.bothdriftmod</packageId>
+              <supportedVersions><li>1.7</li></supportedVersions>
+            </ModMetaData>
+            """);
+
+        var initialConfig = new SubcoreConfig
+        {
+            McpCommand = mcpDll,
+            ProjectsDir = projectsDir,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Tier = "deep" },
+                },
+            },
+        };
+
+        var modConfigPath = Path.Combine(modDir, ModConfig.FileName);
+        new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Provider = "claude", Tier = "balanced" },
+                },
+            },
+        }.Save(modConfigPath);
+
+        var mcp = McpServerLocator.Resolve(Host(), initialConfig, system: FakeSystem());
+        HostInstaller.InstallAll(Host(), initialConfig, mcp, FakeSystem());
+        AgentsFileGenerator.Sync(new AgentsRequest(modDir, Shims: [], GlobalModels: initialConfig.Models));
+
+        // Drift both the host config and the mod config.
+        var mutatedConfig = initialConfig with
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Provider = "claude", Tier = "balanced" },
+                },
+            },
+        };
+        new ModConfig
+        {
+            Models = new ModModelsConfig
+            {
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new() { Provider = "claude", Tier = "deep" },
+                },
+            },
+        }.Save(modConfigPath);
+
+        var report = DoctorChecker.Run(
+            Host(),
+            mutatedConfig,
+            new PathOverrides(projectsDir, game.Folder, modsDir),
+            FakeSystem(),
+            OkProbes());
+
+        var syncWarn = report.ModelRouting!.Single(m => m.Name == "models-sync");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(syncWarn.Status, Is.EqualTo(CheckStatus.Warn));
+            Assert.That(syncWarn.Detail, Does.Contain("claude-code").And.Contain("mod:BothDriftMod"));
+            Assert.That(syncWarn.Fix, Does.Contain("subcore install").And.Contain("subcore agents sync"));
         }
     }
 

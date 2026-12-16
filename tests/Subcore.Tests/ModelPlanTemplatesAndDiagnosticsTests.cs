@@ -303,8 +303,8 @@ public class ModelPlanTemplatesAndDiagnosticsTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(archItem!.Status, Is.EqualTo(CheckStatus.Warn));
-            Assert.That(archItem.Detail, Does.Contain("unavailable provider 'claude'"));
-            Assert.That(archItem.Detail, Does.Contain("fallback 'codex/gpt-5.4' will take effect"));
+            Assert.That(archItem.Detail, Does.Contain("uses claude, which is not available here"));
+            Assert.That(archItem.Detail, Does.Contain("it will use fallback 'codex/gpt-5.4' instead"));
         }
     }
 

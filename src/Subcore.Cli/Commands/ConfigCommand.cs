@@ -484,6 +484,8 @@ internal static class ConfigCommand
                 : (mod, false));
         var sync = RunSync(host, args.GetValue(syncOpt), state.Global, modTarget);
 
+        var restartRequired = modTarget is null && state.Changed;
+
         var lines = new List<string> { $"{DescribeParallel(state.Resolved.Parallel)} in {state.Scope} config ({state.ConfigPath})" };
         if (sync.Text is not null)
             lines.Add(sync.Text);
@@ -494,6 +496,9 @@ internal static class ConfigCommand
                 : "Pass --sync, or run `subcore agents sync`, so your assistants pick it up.");
         }
 
+        if (restartRequired)
+            lines.Add("Restart any assistants already running so they pick up the change.");
+
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
             new
@@ -502,6 +507,7 @@ internal static class ConfigCommand
                 state.ConfigPath,
                 state.Resolved.Parallel,
                 state.Changed,
+                RestartRequired = restartRequired,
                 Sync = sync.Json,
             });
     }
@@ -1062,8 +1068,10 @@ internal static class ConfigCommand
                 AgentsCheckStatus.Missing => "missing",
                 _ => "unknown",
             };
+            var syncLines = new List<string> { $"sync: AGENTS.md {statusText} ({result.AgentsPath})" };
+            syncLines.AddRange(result.Warnings.Select(warning => $"warning: {warning}"));
             return new SyncResult(
-                $"sync: AGENTS.md {statusText} ({result.AgentsPath})",
+                string.Join('\n', syncLines),
                 new
                 {
                     Performed = true,
@@ -1072,6 +1080,7 @@ internal static class ConfigCommand
                     Status = statusText,
                     result.Changed,
                     result.AgentsPath,
+                    result.Warnings,
                 });
         }
 

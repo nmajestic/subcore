@@ -359,6 +359,72 @@ public class ConfigParallelCliTests
         }
     }
 
+    [Test]
+    public void Global_change_reports_restart_required_in_text_and_json_only_when_global_changed()
+    {
+        var modDir = CreateModDir("NoticeMod");
+
+        var initialShow = Run("config", "parallel");
+        var initialShowJson = Run("config", "parallel", "--json");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(initialShow.Output, Does.Not.Contain("Restart any assistants"));
+            Assert.That(JsonDocument.Parse(initialShowJson.Output).RootElement.GetProperty("restart_required").GetBoolean(), Is.False);
+        }
+
+        var changedText = Run("config", "parallel", "on", "--max", "6");
+        var changedJson = Run("config", "parallel", "on", "--max", "7", "--json");
+        var unchangedText = Run("config", "parallel", "on", "--max", "7");
+        var unchangedJson = Run("config", "parallel", "on", "--max", "7", "--json");
+        var modChangedText = Run("config", "parallel", "off", "--mod", modDir);
+        var modChangedJson = Run("config", "parallel", "on", "--mod", modDir, "--json");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changedText.Output, Does.Contain("Restart any assistants already running"));
+            Assert.That(JsonDocument.Parse(changedJson.Output).RootElement.GetProperty("restart_required").GetBoolean(), Is.True);
+
+            Assert.That(unchangedText.Output, Does.Not.Contain("Restart any assistants"));
+            Assert.That(JsonDocument.Parse(unchangedJson.Output).RootElement.GetProperty("restart_required").GetBoolean(), Is.False);
+
+            Assert.That(modChangedText.Output, Does.Not.Contain("Restart any assistants"));
+            Assert.That(JsonDocument.Parse(modChangedJson.Output).RootElement.GetProperty("restart_required").GetBoolean(), Is.False);
+        }
+    }
+
+    [Test]
+    public void Mod_sync_surfaces_agents_md_warnings_in_text_and_json()
+    {
+        var modDir = CreateModDir("WarningMod", withAboutXml: false);
+        var aboutDir = Path.Combine(modDir, "About");
+        Directory.CreateDirectory(aboutDir);
+        var longName = new string('A', 3000);
+        File.WriteAllText(
+            Path.Combine(aboutDir, "About.xml"),
+            $"<ModMetaData><name>{longName}</name><packageId>test.warningmod</packageId><supportedVersions><li>1.7</li></supportedVersions></ModMetaData>");
+
+        var parallelText = Run("config", "parallel", "on", "--max", "6", "--mod", modDir, "--sync");
+        var parallelJson = Run("config", "parallel", "on", "--max", "7", "--mod", modDir, "--sync", "--json");
+        var rolesText = Run("config", "roles", "enable", "--mod", modDir, "--sync");
+        var rolesJson = Run("config", "roles", "disable", "--mod", modDir, "--sync", "--json");
+
+        var parallelWarnings = JsonDocument.Parse(parallelJson.Output).RootElement
+            .GetProperty("sync").GetProperty("warnings").EnumerateArray().Select(w => w.GetString()).ToArray();
+        var rolesWarnings = JsonDocument.Parse(rolesJson.Output).RootElement
+            .GetProperty("sync").GetProperty("warnings").EnumerateArray().Select(w => w.GetString()).ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(parallelText.ExitCode, Is.Zero, parallelText.Output);
+            Assert.That(parallelText.Output, Does.Contain("warning: "));
+            Assert.That(parallelWarnings, Is.Not.Empty);
+
+            Assert.That(rolesText.ExitCode, Is.Zero, rolesText.Output);
+            Assert.That(rolesText.Output, Does.Contain("warning: "));
+            Assert.That(rolesWarnings, Is.Not.Empty);
+        }
+    }
+
     private string GlobalConfigPath() =>
         SubcoreConfig.FilePath(new HostEnvironment(_temp, k => k is "XDG_CONFIG_HOME" or "APPDATA" ? _temp : null));
 
