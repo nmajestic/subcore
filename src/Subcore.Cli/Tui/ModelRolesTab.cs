@@ -15,6 +15,8 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         Aliases,
     }
 
+    private const int CompactTerminalHeightThreshold = 31;
+
     private readonly RoleEditor _roleEditor = new();
     private readonly TextBoxState _newRoleName = new();
     private int _selectedRole;
@@ -46,7 +48,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         var models = state.DraftConfig.Models ?? new ModelsConfig();
         _catalog ??= ModelCatalog.Load(state.Host);
         _view ??= models.Aliases.Count + models.Roles.Count == 0 ? SubView.Templates : SubView.Roles;
-        var menu = new ModelMenu(_catalog, InspectProvidersSafe(state), models.Aliases);
+        var menu = new ModelMenu(_catalog, state.GetProviders(), models.Aliases);
 
         return ctx.VStack(v =>
         [
@@ -60,22 +62,6 @@ internal sealed class ModelRolesTab : IConfigTuiTab
             },
             BuildStatusLine(v, models, menu),
         ]).FillHeight();
-    }
-
-    internal static ProviderAvailabilitySnapshot InspectProvidersSafe(ConfigTuiState state)
-    {
-        try
-        {
-            return ModelRoutingDiagnostics.InspectProviders(state.Host, state.DraftConfig, state.System);
-        }
-        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return new ProviderAvailabilitySnapshot(
-                new HashSet<string>(StringComparer.Ordinal),
-                new HashSet<string>(StringComparer.Ordinal),
-                new Dictionary<string, string>(StringComparer.Ordinal),
-                []);
-        }
     }
 
     private static Hex1bWidget BuildTopRow(
@@ -151,6 +137,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
     {
         var template = _template ??= SuggestTemplate(menu.Providers);
         var compatibility = template.EvaluateCompatibility(menu.Providers.AvailableProviders);
+        var compact = state.TerminalHeight < CompactTerminalHeightThreshold;
 
         return v.Border(b =>
         [
@@ -173,9 +160,10 @@ internal sealed class ModelRolesTab : IConfigTuiTab
                 if (!compatibility.AllProvidersAvailable)
                     rows.Add(TuiStyle.Warning(inner, $"Not set up here: {Labels(compatibility.MissingProviders)}. Pick other models below, or set it up first."));
 
-                rows.Add(inner.Text(string.Empty));
+                if (!compact)
+                    rows.Add(inner.Text(string.Empty));
                 foreach (var slot in template.Slots)
-                    rows.AddRange(BuildSlot(inner, template, slot, menu, invalidate));
+                    rows.AddRange(BuildSlot(inner, template, slot, menu, compact, invalidate));
 
                 return [.. rows];
             }).FillHeight(),
@@ -193,6 +181,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         ModelPlanTemplate template,
         ModelPlanSlot slot,
         ModelMenu menu,
+        bool compact,
         Action invalidate)
     {
         if (!_slotFields.TryGetValue(slot.Alias, out var field))
@@ -206,7 +195,8 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         var slotMenu = new ModelMenu(menu.Catalog, menu.Providers, new Dictionary<string, ModelTargetConfig>());
         yield return FormRow.Build(v, slot.Label, h => field.Button(
             h, slotMenu, current, (ModelMenu.SessionModel, "these roles follow your session"), Pick, invalidate));
-        yield return TuiStyle.HintLine(v, $"  for {string.Join(", ", template.RolesUsing(slot.Alias))}");
+        if (!compact)
+            yield return TuiStyle.HintLine(v, $"  for {string.Join(", ", template.RolesUsing(slot.Alias))}");
         foreach (var row in field.TypingRows(v, slotMenu, Pick, invalidate))
             yield return row;
     }
@@ -407,7 +397,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
             if (_addingAlias)
                 _newAliasTarget = next;
             else
-                SaveAlias(state, models, _editedAlias!, _editedAlias!, next ?? new ModelTargetConfig { Tier = "inherit" });
+                SaveAlias(state, models, _editedAlias!, _editedAlias!, next ?? new ModelTargetConfig { Tier = "inherit" }, keepTypedName: true);
         }
 
         void PickModel(ModelTargetConfig? picked) =>
@@ -465,7 +455,13 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         FormRow.SetText(_aliasName, name ?? string.Empty);
     }
 
-    private void SaveAlias(ConfigTuiState state, ModelsConfig models, string? oldName, string name, ModelTargetConfig target)
+    private void SaveAlias(
+        ConfigTuiState state,
+        ModelsConfig models,
+        string? oldName,
+        string name,
+        ModelTargetConfig target,
+        bool keepTypedName = false)
     {
         if (!ModelRoutingValidator.IsValidIdentifier(name))
         {
@@ -494,7 +490,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
             : oldName != name ? $"Renamed alias '{oldName}' -> '{name}'"
             : $"Updated alias '{name}'";
         _aliasError = TryUpdate(state, models with { Aliases = aliases, Roles = roles }, status);
-        if (_aliasError is null)
+        if (_aliasError is null && !keepTypedName)
             EditAlias(name);
     }
 

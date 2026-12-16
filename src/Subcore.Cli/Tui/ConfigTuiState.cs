@@ -76,9 +76,17 @@ internal sealed class ConfigTuiState
 
     public TuiSyncOutcome? LastSyncOutcome { get; private set; }
 
+    private ProviderAvailabilitySnapshot? _providerSnapshot;
+    private HostOverridesConfig? _providerSnapshotHosts;
+
     public Func<ConfigTuiState, TuiSyncOutcome>? SaveAndSyncHandler { get; set; }
 
+    internal Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot> ProviderInspector { get; set; } =
+        ModelRoutingDiagnostics.InspectProviders;
+
     internal Action? Invalidate { get; set; }
+
+    internal int TerminalHeight { get; set; } = 36;
 
     public bool IsDirty => IsModMode
         ? !string.Equals(
@@ -189,6 +197,39 @@ internal sealed class ConfigTuiState
         StatusIsError = isError;
     }
 
+    public ProviderAvailabilitySnapshot GetProviders()
+    {
+        var hosts = DraftConfig.Hosts;
+        if (_providerSnapshot is not null && Equals(_providerSnapshotHosts, hosts))
+            return _providerSnapshot;
+
+        _providerSnapshot = InspectProvidersSafe();
+        _providerSnapshotHosts = hosts;
+        return _providerSnapshot;
+    }
+
+    public void InvalidateProviders()
+    {
+        _providerSnapshot = null;
+        _providerSnapshotHosts = null;
+    }
+
+    private ProviderAvailabilitySnapshot InspectProvidersSafe()
+    {
+        try
+        {
+            return ProviderInspector(Host, DraftConfig, System);
+        }
+        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return new ProviderAvailabilitySnapshot(
+                new HashSet<string>(StringComparer.Ordinal),
+                new HashSet<string>(StringComparer.Ordinal),
+                new Dictionary<string, string>(StringComparer.Ordinal),
+                []);
+        }
+    }
+
     public IReadOnlyList<string> ValidateDraft()
     {
         var errors = new List<string>();
@@ -281,6 +322,7 @@ internal sealed class ConfigTuiState
         }
 
         ConfirmingDiscard = false;
+        InvalidateProviders();
         error = null;
         SetStatus($"Saved {Path.GetFileName(targetPath)}", isError: false);
         return true;
@@ -294,6 +336,7 @@ internal sealed class ConfigTuiState
         if (SaveAndSyncHandler is not null)
         {
             var outcome = SaveAndSyncHandler(this);
+            InvalidateProviders();
             LastSyncOutcome = outcome;
             ShowSyncModal = true;
             SetStatus(outcome.Summary, isError: !outcome.Ok);

@@ -3,6 +3,7 @@ using Hex1b.Input;
 using NUnit.Framework;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
 using Subcore.Core.Mods;
 
 namespace Subcore.Tests.Tui;
@@ -246,6 +247,43 @@ public class ConfigTuiModViewTests
 
         foreach (var text in new[] { "Set by", "publisher", "File access", "Follows the global settings.", "only." })
             Assert.That(harness.GetScreenText(), Does.Contain(text));
+    }
+
+    [Test]
+    public async Task Mod_model_overrides_do_not_reinspect_providers_on_redraw()
+    {
+        var inspectCount = 0;
+        await using var harness = ConfigTuiTestHarness.StartMod(
+            modConfig: new ModConfig(),
+            globalConfig: new SubcoreConfig { Models = GlobalModels },
+            width: 120,
+            height: 38,
+            modView: new ModConfigTuiView(),
+            providerInspector: (host, config, system) =>
+            {
+                Interlocked.Increment(ref inspectCount);
+                return ModelRoutingDiagnostics.InspectProviders(host, config, system);
+            });
+
+        await harness.ClickAsync("Model Overrides");
+        await harness.Automator.WaitUntilTextAsync("● Model Overrides");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
+
+        await harness.ChooseAsync("Thinking", "xhigh");
+        await harness.Automator.WaitUntilTextAsync("xhigh ▼");
+        await harness.ChooseAsync("Model routing:", "Off");
+        await harness.Automator.WaitUntilTextAsync("Routing is off for this mod");
+
+        await harness.ClickAsync("Mod Settings");
+        await harness.Automator.WaitUntilTextAsync("Mod Settings (subcore.json)");
+        await harness.ClickAsync("Model Overrides");
+        await harness.Automator.WaitUntilTextAsync("● Model Overrides");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved subcore.json");
+        await harness.Automator.WaitAsync(80);
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
     }
 
     private static ModelsConfig GlobalModels { get; } = new()

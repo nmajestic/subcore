@@ -35,6 +35,9 @@ internal static class ConfigTuiApp
         var resolvedTabs = tabs ?? DefaultTabsFactory();
         var resolvedModView = modView ?? DefaultModViewFactory();
 
+        if (TryGetConsoleHeight() is { } consoleHeight)
+            state.TerminalHeight = consoleHeight;
+
         await using var terminal = Hex1bTerminal.CreateBuilder()
             .WithHex1bApp(
                 options => { options.EnableDefaultCtrlCExit = true; },
@@ -55,6 +58,8 @@ internal static class ConfigTuiApp
         var resolvedTabs = tabs ?? DefaultTabsFactory();
         var resolvedModView = modView ?? DefaultModViewFactory();
 
+        state.TerminalHeight = height;
+
         return Hex1bTerminal.CreateBuilder()
             .WithHex1bApp(
                 options => { options.EnableDefaultCtrlCExit = true; },
@@ -72,6 +77,8 @@ internal static class ConfigTuiApp
         IModConfigTuiView modView)
     {
         state.Invalidate = app.Invalidate;
+        if (TryGetRootHeight(app) is { } rootHeight)
+            state.TerminalHeight = rootHeight;
 
         var title = state.IsModMode
             ? $"Subcore Mod Config — {state.ModName}"
@@ -369,4 +376,29 @@ internal static class ConfigTuiApp
     ];
 
     public static IModConfigTuiView CreateDefaultModView() => new ModConfigTuiView();
+
+    private static int? TryGetConsoleHeight()
+    {
+        try
+        {
+            var height = Console.WindowHeight;
+            return height > 0 ? height : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static int? TryGetRootHeight(Hex1bApp app)
+    {
+        var node = app.FocusedNode ?? app.Focusables.FirstOrDefault();
+        if (node is null)
+            return null;
+
+        while (node.Parent is { } parent)
+            node = parent;
+
+        return node.Bounds.Height > 0 ? node.Bounds.Height : null;
+    }
 }

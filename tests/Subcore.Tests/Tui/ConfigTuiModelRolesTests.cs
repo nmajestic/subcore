@@ -1,7 +1,9 @@
+using System.Text.RegularExpressions;
 using Hex1b.Input;
 using NUnit.Framework;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
 
 namespace Subcore.Tests.Tui;
 
@@ -308,6 +310,223 @@ public class ConfigTuiModelRolesTests
         }
     }
 
+    [Test]
+    public async Task Changing_alias_model_or_thinking_keeps_typed_name_until_rename()
+    {
+        await using var harness = Start(Config());
+
+        await harness.ClickAsync("Aliases (2)");
+        await harness.Automator.WaitUntilTextAsync("Alias: big");
+
+        await RetypeNameAsync(harness, "big", "large");
+        await harness.Automator.WaitUntilAsync(_ => harness.LineWith("Name").Contains("large", StringComparison.Ordinal));
+
+        await harness.ChooseAsync("Model", "claude-fable-5-2");
+        await harness.Automator.WaitUntilTextAsync("Claude Fable 5.2 ▼");
+        Assert.That(harness.LineWith("Name"), Does.Contain("large"));
+
+        await harness.ChooseAsync("Thinking", "xhigh");
+        await harness.Automator.WaitUntilTextAsync("xhigh ▼");
+        Assert.That(harness.LineWith("Name"), Does.Contain("large"));
+
+        await harness.ClickAsync("Rename");
+        await harness.Automator.WaitUntilTextAsync("Renamed alias 'big' -> 'large'");
+
+        var saved = await SaveAsync(harness);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(saved.Aliases, Does.Not.ContainKey("big"));
+            Assert.That(saved.Aliases["large"].Model, Is.EqualTo("claude-fable-5-2"));
+            Assert.That(saved.Aliases["large"].Effort, Is.EqualTo("xhigh"));
+        }
+
+        // Selecting another alias still resets the Name box to that alias.
+        await harness.ClickAsync("!small");
+        await harness.Automator.WaitUntilTextAsync("Alias: small");
+        var nameLine = harness.LineWith("Name");
+        var nameField = nameLine[nameLine.IndexOf("Name", StringComparison.Ordinal)..];
+        Assert.That(nameField, Does.Contain("small").And.Not.Contain("large"));
+    }
+
+    [Test]
+    public async Task New_alias_flow_keeps_typed_name_when_changing_model_and_thinking()
+    {
+        await using var harness = Start(Config());
+
+        await harness.ClickAsync("Aliases (2)");
+        await harness.ClickAsync("New alias");
+        await harness.Automator.WaitUntilTextAsync("Create alias");
+
+        await ClickNextToAsync(harness, "Name", FormRow.LabelWidth);
+        await harness.Automator.TypeAsync("middle");
+        await harness.Automator.WaitUntilAsync(_ => harness.LineWith("Name").Contains("middle", StringComparison.Ordinal));
+
+        await harness.ChooseAsync("Model", "gemini-4-carbon");
+        await harness.Automator.WaitUntilTextAsync("Gemini 4 Carbon ▼");
+        Assert.That(harness.LineWith("Name"), Does.Contain("middle"));
+
+        await harness.ChooseAsync("Thinking", "medium");
+        await harness.Automator.WaitUntilTextAsync("medium ▼");
+        Assert.That(harness.LineWith("Name"), Does.Contain("middle"));
+
+        await harness.ClickAsync("Create alias");
+        await harness.Automator.WaitUntilTextAsync("Created alias 'middle'");
+
+        var alias = (await SaveAsync(harness)).Aliases["middle"];
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(alias.Provider, Is.EqualTo("antigravity"));
+            Assert.That(alias.Model, Is.EqualTo("gemini-4-carbon"));
+            Assert.That(alias.Effort, Is.EqualTo("medium"));
+        }
+    }
+
+    [Test]
+    public async Task Every_template_fits_at_80x24_with_all_job_dropdowns_and_apply_button_visible()
+    {
+        await using var harness = Start(new SubcoreConfig(), width: 80, height: 24);
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+
+        foreach (var template in ModelPlanTemplates.All)
+        {
+            await SelectTemplateAsync(harness, template.Name);
+            var screen = harness.GetScreenText();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(screen, Does.Contain("Use this template"), $"Apply button missing for '{template.Name}'.");
+                Assert.That(screen, Does.Not.Contain("  for "), $"Compact mode should omit role hints for '{template.Name}'.");
+                foreach (var slot in template.Slots)
+                {
+                    var pattern = new Regex($@"{Regex.Escape(slot.Label)}\s+[^│▼]*▼");
+                    Assert.That(
+                        pattern.IsMatch(screen),
+                        Is.True,
+                        $"Slot '{slot.Label}' dropdown not visible at 80x24 for '{template.Name}':\n{screen}");
+                }
+            }
+        }
+    }
+
+    [Test]
+    public async Task Large_terminal_keeps_template_role_hints()
+    {
+        await using var harness = Start(new SubcoreConfig(), width: 120, height: 38);
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+        await harness.Automator.WaitUntilTextAsync("  for ");
+    }
+
+    [Test]
+    public async Task Templates_at_80x20_scroll_every_job_dropdown_into_view_on_tab()
+    {
+        await using var harness = Start(new SubcoreConfig(), width: 80, height: 20);
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+
+        var template = ModelPlanTemplates.Find("claude-codex")!;
+        await SelectTemplateAsync(harness, template.Name);
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void RecordVisibleSlots(string screen)
+        {
+            Assert.That(screen, Does.Contain("Use this template"));
+            foreach (var slot in template.Slots)
+            {
+                if (Regex.IsMatch(screen, $@"{Regex.Escape(slot.Label)}\s+[^│▼]*▼"))
+                    seen.Add(slot.Label);
+            }
+        }
+
+        RecordVisibleSlots(harness.GetScreenText());
+        for (var i = 0; i < 20 && seen.Count < template.Slots.Count; i++)
+        {
+            await harness.Automator.TabAsync();
+            await harness.Automator.WaitAsync(40);
+            RecordVisibleSlots(harness.GetScreenText());
+        }
+
+        Assert.That(seen, Is.EquivalentTo(template.Slots.Select(s => s.Label)));
+    }
+
+    [Test]
+    public async Task Providers_are_not_reinspected_on_redraw_or_model_edits()
+    {
+        var inspectCount = 0;
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            Config(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab()],
+            providerInspector: (host, config, system) =>
+            {
+                Interlocked.Increment(ref inspectCount);
+                return ModelRoutingDiagnostics.InspectProviders(host, config, system);
+            });
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
+
+        await harness.ChooseAsync("Model", "claude-opus-5-5");
+        await harness.Automator.WaitUntilTextAsync("Updated role 'architect'");
+        await harness.ChooseAsync("Thinking", "xhigh");
+        await harness.Automator.WaitUntilTextAsync("xhigh ▼");
+
+        await harness.ClickAsync("Aliases (2)");
+        await harness.Automator.WaitUntilTextAsync("Alias: big");
+        await harness.ClickAsync("!small");
+        await harness.Automator.WaitUntilTextAsync("Alias: small");
+
+        await harness.ClickAsync("Templates");
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+        await SelectTemplateAsync(harness, "Custom");
+
+        await harness.ClickAsync("  Roles");
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        harness.State.Invalidate?.Invoke();
+        await harness.Automator.WaitAsync(80);
+
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
+
+        await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
+        await harness.Automator.WaitUntilTextAsync("Saved config.json");
+        await harness.Automator.WaitAsync(80);
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task Providers_are_reinspected_when_host_override_changes_in_ai_hosts_tab()
+    {
+        var inspectCount = 0;
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            Config(),
+            width: 120,
+            height: 38,
+            tabs: [new ModelRolesTab(), new AiHostsTab()],
+            providerInspector: (host, config, system) =>
+            {
+                Interlocked.Increment(ref inspectCount);
+                return ModelRoutingDiagnostics.InspectProviders(host, config, system);
+            });
+
+        await harness.Automator.WaitUntilTextAsync("No AI assistant found here yet.");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
+
+        // Switch to AI Hosts tab and set a Claude Code binary override.
+        await harness.Automator.KeyAsync(Hex1bKey.D2);
+        await harness.Automator.WaitUntilTextAsync("Host Details: Claude Code");
+        await ClickNextToAsync(harness, "binary:", offset: 14);
+        await harness.Automator.TypeAsync("/fake/claude");
+        await harness.Automator.WaitUntilAsync(_ => harness.State.DraftConfig.Hosts?.ClaudeCode?.Binary == "/fake/claude");
+
+        // Switch back to Model Roles tab: provider cache must refresh for the new host override.
+        await harness.Automator.KeyAsync(Hex1bKey.D1);
+        await harness.Automator.WaitUntilTextAsync("Set up here: Claude.");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
+
+        // Subsequent model edits still reuse the refreshed cache.
+        await harness.ChooseAsync("Thinking", "xhigh");
+        await harness.Automator.WaitUntilTextAsync("xhigh ▼");
+        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
+    }
+
     private static ConfigTuiTestHarness Start(SubcoreConfig config, int width = 120, int height = 38) =>
         ConfigTuiTestHarness.StartGlobal(config, width, height, tabs: [new ModelRolesTab()]);
 
@@ -328,6 +547,7 @@ public class ConfigTuiModelRolesTests
     private static async Task AddClaudeAsync(ConfigTuiTestHarness harness)
     {
         await File.WriteAllTextAsync(Path.Combine(harness.Host.Home, ".claude.json"), "{}");
+        harness.State.InvalidateProviders();
         harness.State.Invalidate?.Invoke();
         await harness.Automator.WaitUntilTextAsync("Set up here: Claude.");
     }
@@ -345,6 +565,17 @@ public class ConfigTuiModelRolesTests
         var lines = harness.GetScreenText().Split('\n').ToList();
         var y = lines.FindIndex(l => l.Contains(label, StringComparison.Ordinal));
         await harness.Automator.ClickAtAsync(lines[y].LastIndexOf(label, StringComparison.Ordinal) + offset, y);
+    }
+
+    private static async Task SelectTemplateAsync(ConfigTuiTestHarness harness, string templateName)
+    {
+        if (harness.LineWith("Template").Contains($"{templateName} ▼", StringComparison.Ordinal))
+            return;
+
+        // "Claude + Codex" is a prefix of "Claude + Codex + Antigravity", so match the trailing padding.
+        var optionText = templateName == "Claude + Codex" ? "Claude + Codex  " : templateName;
+        await harness.ChooseAsync("Template", optionText);
+        await harness.Automator.WaitUntilTextAsync($"{templateName} ▼");
     }
 
     private static async Task RetypeNameAsync(ConfigTuiTestHarness harness, string current, string next)

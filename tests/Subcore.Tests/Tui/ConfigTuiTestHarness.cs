@@ -44,7 +44,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int width = 120,
         int height = 36,
         IReadOnlyList<IConfigTuiTab>? tabs = null,
-        SystemPaths? system = null)
+        SystemPaths? system = null,
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-test-").FullName;
         var host = CreateIsolatedHost(tempDir);
@@ -55,6 +56,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             configPath,
             initialConfig,
             system ?? CreateIsolatedSystemPaths(tempDir));
+        if (providerInspector is not null)
+            state.ProviderInspector = providerInspector;
         var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs);
         return new ConfigTuiTestHarness(tempDir, host, state, terminal);
     }
@@ -66,7 +69,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int width = 120,
         int height = 36,
         IModConfigTuiView? modView = null,
-        SystemPaths? system = null)
+        SystemPaths? system = null,
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-mod-test-").FullName;
         var host = CreateIsolatedHost(tempDir);
@@ -82,6 +86,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             modConfigPath,
             modConfig ?? new ModConfig(),
             system ?? CreateIsolatedSystemPaths(tempDir));
+        if (providerInspector is not null)
+            state.ProviderInspector = providerInspector;
         var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView);
         return new ConfigTuiTestHarness(tempDir, host, state, terminal);
     }

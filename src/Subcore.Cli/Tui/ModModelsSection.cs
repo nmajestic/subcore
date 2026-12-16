@@ -29,7 +29,7 @@ internal sealed class ModModelsSection
             aliases[name] = target;
 
         _catalog ??= ModelCatalog.Load(state.Host);
-        var menu = new ModelMenu(_catalog, ModelRolesTab.InspectProvidersSafe(state), aliases);
+        var menu = new ModelMenu(_catalog, state.GetProviders(), aliases);
 
         return ctx.VStack(v =>
         [
