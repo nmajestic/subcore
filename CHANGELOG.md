@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Rebuilt model plan templates:** Templates now offer a model choice per job from a dropdown, use current model IDs, and include a **Custom** plan that starts with every job empty.
-- **Textures skill redesigned from vanilla art:** Rewrote the `textures` skill from measurements of the Core and DLC textures. It now has a style sheet each for items and buildings, pawns, icons, terrain and effects, and storyteller portraits. Shape sheets give the exact outlines that vanilla reuses, such as the head in ability icons, crates, gun parts, beds, benches, and pawn bodies, so new art fits beside it. Tested SVG recipes and a proof-sheet step complete it.
+- **Textures skill redesigned from vanilla art:** Rewrote the `textures` skill from measurements of the Core and DLC textures. It now has a style sheet each for items and buildings, pawns, icons, terrain and effects, and storyteller portraits. Shape sheets give the exact outlines that vanilla reuses, such as the head in ability icons, crates, gun parts, beds, benches, and pawn bodies, so new art fits beside it. Storyteller portraits come with a small renderer for body, arms and hands, so a raised arm has a real shoulder, elbow, and wrist and smooth shading. Tested SVG recipes and a proof-sheet step complete it.
 - **`artist` helper can use the shell:** It needs `Bash` to render SVG drawings to PNG.
 
 ### Fixed

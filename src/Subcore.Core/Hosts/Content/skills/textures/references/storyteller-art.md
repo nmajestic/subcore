@@ -13,18 +13,21 @@ Both fields are needed. Without `portraitTiny` the large one is not loaded eithe
 
 ## Pose and framing
 
-- The top of the hair is at y 5-20. Face centre x 270-340, eyes near y 175, chin y 285-300, shoulders y 330-350. The figure is 460-560 px wide, and some margin stays free at the sides.
+- The top of the hair is at y 5-25. Face centre x 270-340, eyes near y 180, chin y 285-300, shoulders y 330-400. The figure is 460-560 px wide. Elbows may come close to the sides, never past them.
 - The face is straight or turned a little, and tilted by 3-15 degrees. The look goes to the player. Calm and sure of themselves: closed mouth, at most half a smile.
 - The shoulders are **not** symmetrical: one is nearer, higher or carries something. Both arms hanging down does not occur.
 - **One raised hand near the face shows the idea of the storyteller:** Cassandra's floating metal ball, Phoebe's small animal, Randy's cigarette in a metal hand. Choose an object that explains how your storyteller plays.
+- **A raised hand needs its whole arm.** Shoulder, elbow and wrist are all on the canvas, and the upper arm and forearm are about equally long. A hand or fist that comes in from the edge, or out of the chest, looks like it belongs to somebody else.
+- **The hand is as long as the face,** about 170-210 px from wrist to fingertips. Too small is the most common mistake.
 - Clothes mix two periods: old-fashioned cut, worn future parts. One odd accent, such as a spiked shoulder, a patch or a visor. Three main colours at most, one of them strong.
 
 ## Rendering
 
-- **Silhouette:** black, 4 px, round all of the figure, with loose hair breaking through it.
-- **Pen lines:** 1-2 px, black, thick in the middle and thin at the ends. Never an even stroke. Many of them: creases, seams drawn double, single hairs, small fields of parallel hatching.
-- **Cel shading:** each material has a middle tone over about 60% of it, a light tone over 25-30% on the side of the light, and a dark tone in the creases. The steps are hard. Only cheeks, nose and metal get a soft glow on top.
-- **The edge of a light area is torn**, like a dry brush, with thin slanted teeth. Smooth ovals look foreign.
+- **Silhouette:** black, 3-4 px, round all of the figure, with thin pointed locks of hair breaking through it.
+- **Pen lines:** 1-2 px, black, thick in the middle and thin at the ends. Never an even stroke. Creases, seams drawn double, locks of hair, a few small fields of parallel hatching.
+- **Smooth cel shading:** each material has a middle tone, a light tone on the side of the light over 25-40% of it, and a dark tone in the creases and in shadows. The steps between tones are narrow and their edges are clean, flowing curves. **No torn edges, dry-brush teeth, noise or dithering:** they make the picture look rough.
+- **Tones follow the form.** The light area of a sleeve runs along the arm and bends with each fold. An oval in the middle of an area looks like a sticker. Only cheeks, nose and metal get a soft glow on top.
+- **Parts throw shadows** on what lies behind them: the arm on the coat, the chin on the neck, the lapel on the shirt. These shadows are what makes the figure look solid.
 - Light comes from the upper right. The left half of the face lies in shadow, with one lit patch on the cheekbone, one on the forehead and one on the chin.
 
 | Material | Middle | Light | Dark | Spark |
@@ -47,14 +50,27 @@ Both fields are needed. Without `portraitTiny` the large one is not loaded eithe
 | Brass | `#8a6424` | `#d9ac4c` | `#4f3810` | |
 | Bare metal | `#5d5a62` | `#909090` | `#1c1b1e` | `#dfdfdf` |
 
+## How it is built
+
+Arms, hands and folds drawn freely as 2D paths go wrong, so they come from a small 3D figure. The rest is drawn with a pen.
+
+| Made by | What |
+| --- | --- |
+| [storyteller-figure.md](./storyteller-figure.md) | Trunk, arms, hands, clothes and armour, with light, shadows, folds and contours. |
+| The pen, below | Head, hair, neck, collar, stitching, buttons, scratches and the held object. |
+
+It needs Python with `numpy` and `Pillow`, and `rsvg-convert`. With another SVG renderer, change the last line of `layer()`; it must render at `S` times the canvas size. Put all code blocks in **one script**: first both blocks of storyteller-figure.md, then the blocks below in order. It runs in about 20 seconds. Set `S` to 2 while you try things out.
+
+The script draws one complete example: a woman with plum hair and a chess king. **It shows the method and is not a character to ship.** Change the person, hair, clothes, object and colours until nothing of hers is left.
+
 ## The pen
 
-Use these helpers for every line and area. Paths may use `M L H V C Q Z`, absolute.
+Paths may use `M L H V C Q Z`, absolute.
 
 ```python
-import math, random, re
+import math, random, re, subprocess
 
-def curve(path, n=14):
+def curve(path, n=16):
     t, p, i, c = re.findall(r"[MLHVCQZ]|-?[\d.]+", path), [], 0, "M"
     while i < len(t):
         if t[i].isalpha(): c = t[i]; i += 1
@@ -84,170 +100,185 @@ def ink(path, w=1.6, start=0, end=0, color="#000"):
     L, R = sides(p, lambda u: max(w/2 * math.sin(math.pi*u)**.6 if 0 < u < 1 else 0, w/2 * (start if u < .5 else end), .3))
     return f'<path fill="{color}" d="{d(L + R[::-1])} Z"/>'
 
-def rough(path, size=5, seed=1):
-    """Torn, brushed edge for a light or dark tone."""
-    r, p, q = random.Random(seed), curve(path), []
-    for a, b in zip(p, p[1:] + p[:1]):
-        m = max(1, int(math.dist(a, b) / 4)); q += [(a[0]+(b[0]-a[0])*i/m, a[1]+(b[1]-a[1])*i/m) for i in range(m)]
-    cx, cy = (sum(v) / len(q) for v in zip(*q)); out, i = [], 0
-    while i < len(q):
-        run, teeth = r.randint(4, 9), r.random() < .45
-        for j in range(i, min(i+run, len(q))):
-            x, y = q[j]
-            if teeth and (j-i) % 2:
-                a, b = q[j-1], q[(j+1) % len(q)]; l = math.dist(a, b) or 1; tx, ty = (b[0]-a[0])/l, (b[1]-a[1])/l
-                nx, ny = (ty, -tx) if (x-cx)*ty - (y-cy)*tx > 0 else (-ty, tx)
-                h = r.uniform(.4, 1) * size; x += nx*h + tx*h*1.2; y += ny*h + ty*h*1.2
-            out.append((x, y))
-        i += run
-    return d(out) + " Z"
-
-shapes = []                                   # everything that belongs to the silhouette
 clips = [0]
-def part(outline, base, tones=(), lines=(), edge=1.6):
+def part(outline, base, tones=(), lines=(), edge=1.4):
     """One area: middle tone, tone shapes (path, colour) or finished SVG, pen lines, all clipped to it; then its contour."""
-    clips[0] += 1; k = f"clip{clips[0]}"; shapes.append(outline)
+    clips[0] += 1; k = f"clip{clips[0]}"
     tones = "".join(t if isinstance(t, str) else f'<path d="{t[0]}" fill="{t[1]}"/>' for t in tones)
     return (f'<clipPath id="{k}"><path d="{outline}"/></clipPath><path d="{outline}" fill="{base}"/><g clip-path="url(#{k})">{tones}{"".join(lines)}</g>'
             f'<path d="{outline}" fill="none" stroke="#000" stroke-width="{edge}" stroke-linejoin="round"/>')
 
-def fold(path, w, dark, light=None):
-    """A crease: dark wedge, pen line, lit edge."""
-    p = curve(path); dx, dy = p[-1][0]-p[0][0], p[-1][1]-p[0][1]; l = math.hypot(dx, dy)
-    move = lambda k: d([(x - dy/l*k, y + dx/l*k) for x, y in p])
-    return ink(move(w*.45), w, color=dark) + (ink(move(-w*.35), w*.6, color=light) if light else "") + ink(path, 1.8)
-
-def strands(a, b, n, w=1.1, seed=1):
-    """n single hairs between two guide lines, root to tip, each with its own start and end."""
-    r, A, B, s = random.Random(seed), curve(a, 24), curve(b, 24), ""
-    m = min(len(A), len(B))
-    for i in range(n):
-        t = (i + .5 + r.uniform(-.3, .3)) / n; u = int(r.uniform(0, .35) * m); v = max(u+4, int(r.uniform(.6, 1) * m))
-        s += ink(d([(A[j][0]+(B[j][0]-A[j][0])*t, A[j][1]+(B[j][1]-A[j][1])*t) for j in range(u, min(v, m))]), w * r.uniform(.7, 1.3))
-    return s
-
-def wisp(path, color, w=7):
-    """A loose lock outside the outline. Draw it before the hair."""
-    L, R = sides(curve(path), lambda u: w/2*(1-u) + .1)
-    return f'<path fill="{color}" stroke="#000" stroke-width="2" d="{d(L + R[::-1])} Z"/>'
+def glow(cx, cy, rx, ry, color, opacity=.5):
+    return f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{color}" opacity="{opacity}" filter="url(#soft)"/>'
 
 def hatch(x, y, n=5, length=12, angle=-60, gap=4):
     a = math.radians(angle)
     return "".join(ink(d([(x+i*gap, y), (x+i*gap + math.cos(a)*length*(1-.1*i), y + math.sin(a)*length*(1-.1*i))]), 1, .6) for i in range(n))
 
-def glow(cx, cy, rx, ry, color, opacity=.5):
-    return f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{color}" opacity="{opacity}" filter="url(#soft)"/>'
+def wisp(path, color, w=9):
+    """A loose lock outside the outline. Draw it before the hair."""
+    L, R = sides(curve(path), lambda u: w/2*(1-u) + .1)
+    return f'<path fill="{color}" stroke="#000" stroke-width="2" d="{d(L + R[::-1])} Z"/>'
 
-def turned(draw, angle, cx, cy):
-    """Turn a finished group, such as a head or a raised arm. draw() returns its parts."""
-    k, body = len(shapes), "".join(draw()); t = f"rotate({angle} {cx} {cy})"
-    shapes[k:] = [(s, t) for s in shapes[k:]]
-    return f'<g transform="{t}">{body}</g>'
+def lock(path, w, tones, seed=0, wave=4):
+    """One lock of hair (or one fall of soft cloth) from root to tip: wavy, pointed, lit on the side of the light."""
+    base, light, dark = tones; r = random.Random(seed); q = curve(path, 20); n = len(q); phase = r.uniform(0, 6)
+    push = [wave*math.sin(phase + i/n*9)*min(1, i/n*3) for i in range(n)]; c = iter(push)
+    L, R = sides(q, lambda u: next(c)); q = L
+    L, R = sides(q, lambda u: w/2*min(1, .06+u*4)**.8*(1-max(0, u-.45)/.55)**.75 + .15); i = n//2
+    lit, shade = (L, R) if (L[i][0]-R[i][0]) - (L[i][1]-R[i][1]) > 0 else (R, L)
+    def band(a, b, t0, t1, k):                # a sickle along edge a
+        i = int(n*t0); j = max(i+3, int(n*t1)); a, b = a[i:j], b[i:j]; m = len(a)-1
+        return d(a + [(p[0]+(o[0]-p[0])*k*math.sin(math.pi*x/m)**.7, p[1]+(o[1]-p[1])*k*math.sin(math.pi*x/m)**.7) for x, (p, o) in enumerate(zip(a, b))][::-1]) + " Z"
+    s = r.uniform(.3, .7); line = [(a[0]+(b[0]-a[0])*s, a[1]+(b[1]-a[1])*s) for a, b in zip(L, R)][int(n*.12):int(n*r.uniform(.5, .9))]
+    return part(d(L + R[::-1]) + " Z", base, [(band(lit, shade, r.uniform(.08, .3), r.uniform(.62, .85), r.uniform(.5, .75)), light),
+        (band(shade, lit, r.uniform(.2, .4), 1, r.uniform(.2, .36)), dark)], [ink(d(line), .8)] if w > 9 else [], .85)
 
-def portrait(parts):
-    black = "".join(f'<path d="{s}"/>' if isinstance(s, str) else f'<path d="{s[0]}" transform="{s[1]}"/>' for s in shapes)
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="580" height="620"><filter id="soft" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="7"/></filter>'
-            f'<g stroke="#000" stroke-width="9" stroke-linejoin="round">{black}</g>{"".join(parts)}</svg>')
+def locks(a, b, n, w, tones, seed=1, wave=5, other={}):
+    """n overlapping locks between two guide lines, the last one on top. other={index: tones} colours single locks."""
+    r, A, B, out = random.Random(seed), curve(a, 24), curve(b, 24), ""; m = min(len(A), len(B))
+    A, B = ([p[int(i*(len(p)-1)/(m-1))] for i in range(m)] for p in (A, B))
+    for i in range(n):
+        t = min(1, max(0, (i+.5+r.uniform(-.25, .25))/n))
+        p = [(A[j][0]+(B[j][0]-A[j][0])*t, A[j][1]+(B[j][1]-A[j][1])*t) for j in range(int(m*r.uniform(.86, 1)))]
+        out += lock(d(p), w*r.uniform(.8, 1.25), other.get(i, tones), seed*50+i, wave)
+    return out
+
+def layer(body, name):
+    """Write one SVG layer and render it at the working size."""
+    open(f"{name}.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" width="580" height="620"><filter id="soft" x="-1" y="-1" width="3" height="3">'
+        f'<feGaussianBlur stdDeviation="5"/></filter>{body}</svg>')
+    subprocess.run(["rsvg-convert", "-z", str(S), f"{name}.svg", "-o", f"{name}.png"], check=True)
 ```
 
 ## The face
 
-A neutral adult face, seen from the front, in position on the canvas. Start here, then make it a person: jaw, brows, nose, age lines, stubble, scar, glasses.
+An adult face from the front, in position on the canvas. Start here, then make it a person: jaw, brows, nose, age lines, stubble, scar, glasses.
 
 ```python
 def at(path, cx, cy, m=1):                    # place a small shape; m=-1 mirrors it
     return re.sub(r"(-?[\d.]+),(-?[\d.]+)", lambda q: f"{cx + m*float(q[1]):.1f},{cy + float(q[2]):.1f}", path)
 
-def eye(cx, cy, m, iris, iris_light, lid="#b98a63"):
-    white, k = at("M-17,3 C-11,-7 6,-10 16,-2 C13,6 -2,10 -17,3 Z", cx, cy, m), f"eye{cx}"
-    return (f'<path d="{at("M-20,2 C-14,-13 8,-17 20,-4 L16,0 C6,-10 -10,-8 -20,2 Z", cx, cy, m)}" fill="{lid}"/><clipPath id="{k}"><path d="{white}"/></clipPath>'
-        f'<path d="{white}" fill="#f4f1ee"/><g clip-path="url(#{k})"><path d="{at("M-18,-10 L18,-10 L18,-3 C6,-6 -8,-5 -18,4 Z", cx, cy, m)}" fill="#a8a4a6"/>'
-        f'<circle cx="{cx}" cy="{cy-1}" r="8.2" fill="{iris}" stroke="#11131c" stroke-width="1.3"/><circle cx="{cx+1.5}" cy="{cy+2}" r="5.2" fill="{iris_light}"/>'
-        f'<circle cx="{cx}" cy="{cy-1}" r="3.4" fill="#0a0a12"/><circle cx="{cx+3.5}" cy="{cy-4.5}" r="1.7" fill="#fff"/></g>'
-        + "".join(ink(at(p, cx, cy, m), *w) for p, *w in (("M-18,4 C-11,-8 6,-11 19,-3", 3.6, .3, .5), ("M-14,4 C-4,9 8,8 15,0", 1.5), ("M-17,-4 C-10,-14 6,-16 17,-8", 1.3), ("M-9,12 C-2,15 6,14 12,10", 1))))
+def eye(cx, cy, m, iris=("#9a6a1c", "#e0ac42"), lid=("#6b3f35", "#a66a4f")):
+    white, k = at("M-17,3 C-11,-6 5,-9 16,-2 C13,5 -2,9 -17,3 Z", cx, cy, m), f"eye{cx}"
+    return (f'<path d="{at("M-21,2 C-16,-13 8,-18 22,-6 L16,-1 C6,-9 -10,-7 -20,3 Z", cx, cy, m)}" fill="{lid[0]}"/><path d="{at("M-14,-7 C-4,-14 8,-13 17,-7 C8,-11 -4,-11 -14,-7 Z", cx, cy, m)}" fill="{lid[1]}"/>'
+        f'<clipPath id="{k}"><path d="{white}"/></clipPath><path d="{white}" fill="#efe9e4"/><g clip-path="url(#{k})"><path d="{at("M-18,-10 L18,-10 L18,-2 C6,-5 -8,-4 -18,5 Z", cx, cy, m)}" fill="#a19a9c"/>'
+        f'<circle cx="{cx}" cy="{cy-1}" r="7.9" fill="{iris[0]}" stroke="#1a1208" stroke-width="1.3"/><path d="M{cx-5.5},{cy+1} A6,6 0 0 0 {cx+6},{cy} L{cx},{cy-1} Z" fill="{iris[1]}"/>'
+        f'<circle cx="{cx}" cy="{cy-1}" r="3.3" fill="#0a0a12"/><circle cx="{cx+3.2}" cy="{cy-4.2}" r="1.7" fill="#fff"/></g>'
+        + "".join(ink(at(p, cx, cy, m), *w) for p, *w in (("M-18,4 C-11,-7.5 6,-10.5 20,-3.5", 3, .3, .4), ("M-13,4.5 C-4,8.5 8,7.5 15,0", 1.1), ("M-16,-5 C-9,-14 6,-16 18,-8", 1),
+            ("M-9,11 C-2,14 6,13 12,9", .8), ("M15,-4 C18,-6 21,-9 23,-12", 1.3), ("M11,-7 C14,-9 16,-11 17,-14", 1))))
 
-def brow(cx, cy, m, base, light):
-    return (f'<path d="{at("M-20,7 C-12,0 2,-9 14,-8 C20,-6 24,-2 26,4 C16,-2 4,-1 -18,13 Z", cx, cy, m)}" fill="{base}" stroke="#000" stroke-width="1.1"/>'
-            f'<path d="{at("M-14,6 C-4,0 6,-6 14,-6 C8,-3 -2,1 -14,8 Z", cx, cy, m)}" fill="{light}"/>')
+def brow(cx, cy, m, dark="#2a2236", hair="#5a4d70"):
+    s = f'<path d="{at("M-20,6 C-12,0 2,-8 14,-8 C20,-7 25,-3 28,3 C17,-3 4,-2 -19,12 Z", cx, cy, m)}" fill="{dark}"/>'
+    return s + "".join(ink(at(f"M{x:.1f},{y:.1f} L{x+7:.1f},{y-6+k/4:.1f}", cx, cy, m), 1, .5, 0, hair if k % 4 == 1 else "#17121f")
+                       for k in range(13) for x, y in [(-19+3.5*k, 11-13*math.sin(min(1, k/9.6)*math.pi/2) + max(0, k-9))])
 
-def face(mid="#d0925f", light="#fccf9f", dark="#b47548", spark="#fde8d0", iris=("#5d7a4e", "#93b276"), brows=("#2b2a30", "#55535c"), lips=("#b25e46", "#cf7a5c", "#f3a48b")):
-    ear = "M216,178 C204,170 200,186 204,200 C207,214 212,224 222,222 Z"
-    out = [part(ear, mid, [("M209,184 C207,196 212,208 217,210 L219,190 Z", dark)], [ink("M208,184 C214,180 218,190 214,202", 1.4)]),
-           part("M360,178 C372,170 376,186 372,200 C369,214 364,224 354,222 Z", light, [("M367,184 C369,196 364,208 359,210 L357,190 Z", mid)], [ink("M368,184 C362,180 358,190 362,202", 1.4)])]
-    skull = "M216,150 C214,172 215,196 221,220 C226,240 246,268 268,286 C280,294 296,294 308,286 C330,268 350,240 355,220 C361,196 362,172 360,150 C356,110 330,92 288,92 C246,92 220,110 216,150 Z"
-    out.append(part(skull, mid, [
-        ("M302,90 C300,120 312,140 306,152 C300,166 300,196 304,214 L312,226 C330,236 330,262 312,276 L300,300 H370 V90 Z", light),
-        ("M262,118 L284,108 L300,124 L306,150 C292,140 270,140 246,150 Z", light),
-        ("M226,196 C236,190 252,194 264,200 C262,214 252,226 244,230 C234,222 228,210 226,196 Z", light),
-        ("M272,268 C282,260 300,260 306,268 C302,280 278,282 272,268 Z", light),
-        ("M300,160 C306,150 338,146 352,158 L350,178 C336,168 316,168 304,182 Z", mid),
-        ("M270,232 C280,238 296,238 306,232 L300,240 H276 Z", dark),
-        glow(285, 190, 7, 24, light, .5), glow(342, 208, 10, 16, spark, .9), glow(236, 232, 14, 30, dark, .5)],
-        [ink("M271,218 C266,224 270,231 277,230 C282,234 292,234 297,230 C304,231 308,224 303,218", 1.7), ink("M273,229 C276,226 280,227 282,230", 2.6), ink("M301,229 C298,226 294,227 292,230", 2.6),
-         ink("M278,266 C284,269 292,269 298,266", 1.8), ink("M229,214 C232,224 236,230 240,234", 1.2)], edge=1.8))
-    out += [eye(253, 176, -1, *iris), eye(323, 176, 1, *iris), brow(252, 157, -1, *brows), brow(324, 157, 1, *brows)]
-    out.append(f'<path d="M262,250 C272,245 281,242 288,245 C295,242 304,245 314,250 C304,262 294,266 288,266 C281,266 272,262 262,250 Z" fill="{lips[0]}"/>'
-        f'<path d="M268,252 C280,254 298,254 310,251 C303,262 294,265 288,265 C280,264 273,260 268,252 Z" fill="{lips[1]}"/><path d="M291,256 C298,256 304,255 306,254 C302,260 296,262 290,261 Z" fill="{lips[2]}"/>'
-        + ink("M260,249 C272,252 280,254 288,252 C296,254 304,252 316,249", 2.6, .2, .2) + ink("M262,250 C272,245 281,242 288,245 C295,242 304,245 314,250", 1.2) + ink("M276,265 C284,269 294,268 300,264", 1.6))
-    return out
+def face(mid="#b87a4e", light="#dba06f", dark="#8a5738", spark="#f3c79a", lips=("#9a4d43", "#c27062", "#e59c88"), iris=("#9a6a1c", "#e0ac42")):
+    out = part("M216,178 C204,170 200,186 204,200 C207,214 212,224 222,222 Z", mid, [("M209,184 C207,196 212,208 217,210 L219,190 Z", dark)], [ink("M208,184 C214,180 218,190 214,202", 1.1)], 1.2)
+    out += part("M360,178 C372,170 376,186 372,200 C369,214 364,224 354,222 Z", light, [("M367,184 C369,196 364,208 359,210 L357,190 Z", mid)], [ink("M368,184 C362,180 358,190 362,202", 1.1)], 1.2)
+    out += part("M217,150 C214,172 215,196 220,218 C223,232 232,246 246,262 C256,273 268,283 277,288 C284,291 293,291 300,288 C310,283 322,272 331,261 C344,246 353,232 356,218 C361,196 362,172 359,150 C356,110 330,92 288,92 C246,92 220,110 217,150 Z", mid, [
+        ("M300,90 C296,118 310,138 305,152 C300,164 299,190 303,208 C305,216 312,222 316,230 C324,240 322,256 312,266 C304,274 306,284 298,296 H372 V90 Z", light),     # the lit half
+        ("M256,122 C264,110 284,102 296,112 C300,124 301,138 303,147 C292,139 268,140 244,150 C246,140 250,130 256,122 Z", light),                                       # forehead
+        ("M227,200 C236,193 250,195 262,202 C262,214 254,228 246,236 C236,226 229,214 227,200 Z", light),                                                               # shaded cheek
+        ("M274,272 C281,265 297,264 303,271 C300,281 281,283 274,272 Z", light),                                                                                        # chin
+        ("M300,158 C306,148 338,145 353,157 L350,176 C336,167 318,167 306,180 C300,176 298,166 300,158 Z", mid), ("M230,158 C240,148 264,150 276,160 C278,172 272,180 268,184 C256,168 240,168 228,176 Z", dark),
+        ("M272,232 C280,238 296,238 304,232 L298,241 C292,244 284,244 279,241 Z", dark), ("M216,150 C222,196 226,232 262,276 L250,276 C226,250 212,220 212,150 Z", dark),
+        glow(286, 196, 6, 20, light, .75), glow(290, 218, 6, 5, spark, .9), glow(341, 206, 12, 13, spark, .8), glow(330, 122, 14, 12, spark), glow(346, 240, 10, 16, mid, .8), glow(290, 279, 8, 4, spark, .6)],
+        [ink("M272,217 C267,223 270,230 277,229 C282,234 292,234 297,229 C304,230 307,223 302,217", 1.3), ink("M273,228 C276,225 280,226 282,229", 2.4), ink("M301,228 C298,225 294,226 292,229", 2.4),
+         ink("M279,268 C284,271 292,271 297,268", 1.4), ink("M280,160 C276,172 277,184 280,192", 1), ink("M300,162 C302,168 302,172 300,178", .9), 
+         ink("M245,190 C252,194 260,194 266,191", .8), ink("M312,191 C320,194 328,194 334,190", .8)], 1.5)
+    out += eye(253, 176, -1, iris) + eye(323, 176, 1, iris) + brow(252, 157, -1) + brow(324, 157, 1)
+    return out + (f'<path d="M261,251 C270,246 280,242 288,245.5 C296,242 305,246 315,251 C305,262 296,267 288,267 C280,267 271,262 261,251 Z" fill="{lips[0]}"/>'
+        f'<path d="M269,254 C280,255 298,255 309,253 C303,262 295,266 288,266 C281,265 274,261 269,254 Z" fill="{lips[1]}"/><path d="M289,258 C296,257 303,256 305,256 C301,261 296,263 291,262 Z" fill="{lips[2]}"/>'
+        + ink("M258,250 C270,253 280,254.5 288,252.5 C296,254.5 305,253 319,248.5", 2.2, .2, .3) + ink("M262,250 C271,245 281,242 288,245.5 C295,242 304,245 314,250", .9) + ink("M275,265 C284,269.5 294,268.5 301,264", 1.3))
 
-def neck(mid="#d0925f", light="#fccf9f", dark="#b47548"):
-    return part("M252,262 C252,300 248,318 226,334 L288,372 L352,334 C332,320 326,300 326,258 Z", mid,
-        [("M326,262 L352,334 L312,350 C318,320 312,300 306,296 Z", light), ("M246,262 H330 V284 C318,304 270,306 246,284 Z", dark)],
-        [ink("M262,300 C266,322 274,338 284,350", 1.8), ink("M318,298 C314,320 306,336 294,350", 1.6)])
+def neck(mid="#b87a4e", light="#dba06f", dark="#8a5738"):
+    return part("M250,250 C252,292 248,318 218,344 L288,400 L362,344 C332,322 326,296 328,250 Z", mid, [("M318,262 L364,346 L306,366 C316,330 314,306 306,296 Z", light), ("M244,250 H332 V284 C322,306 274,314 248,290 Z", dark)],
+        [ink("M262,304 C266,326 274,342 284,356", 1.4), ink("M318,300 C314,322 306,338 294,352", 1.2), ink("M284,356 C288,362 292,360 295,354", 1.2)])
 ```
 
 - **Man:** jaw wider, corners near (232,256) and (346,256), chin 34 px wide; thicker brows 4 px lower; mouth flatter, one lip tone, no light on it. Stubble is 60-100 hairs of 3-4 px in a dark skin tone.
 - **Older:** lines from nose to mouth corner, two under each eye, two across the forehead, hollow cheeks in the dark tone.
 - **Turned head:** move the features 8-14 px toward the far side, make the far eye 20% narrower, hide the far ear, and let the nose overlap the far cheek.
 
-## Hair, cloth, hand
+## Hair
 
-- **Hair is three or four big masses**, not a row of tubes: back, left, right, fringe. Each mass is one `part` that ends in two or three sharp points, with one `rough` light band, a dark band where it turns away, and 6-11 `strands`. Add five to seven `wisp`s at the outside.
-- **Cloth:** `rough` light areas along the lit side of each arm and the chest. Folds radiate from elbow and armpit and differ in length, angle and width. Equal, parallel folds look like a ladder. Draw seams as two lines 4-8 px apart.
-- **Order:** back hair, neck, coat, shirt, collar, shoulder pieces, head, raised arm. The collar covers the shoulder line, the head covers the collar, the hand comes last.
-- **A hand around an upright object** is the simplest one that reads well. Draw the object first, then four fingers, then the thumb across them:
+Hair is **overlapping locks that all start at the parting or crown**, follow the skull and end in points at different heights. Build it from back to front: dark back mass, roots above the forehead, one mass per side, fringe. Each mass is a plain `part` with `locks` over it, so no gap shows. Every lock has its own light and dark side and one pen line. Short hair uses the same calls with shorter guide lines; tied-up hair runs from the hairline to the knot.
 
 ```python
-def fist(mid, light, dark):                   # right at x 96-202, y 310-422; the object stands at x 112-180
-    out = [part("M100,348 C94,380 98,408 106,422 H190 C202,396 202,366 192,342 Z", mid)]
-    for i, (y, a, b) in enumerate(((330, 108, 196), (351, 104, 200), (372, 103, 199), (392, 106, 193))):
-        finger = f"M{a+9},{y} C{a+30},{y-3} {b-40},{y-2} {b-11},{y+1} C{b+4},{y+3} {b+3},{y+22} {b-11},{y+21} C{b-40},{y+23} {a+30},{y+23} {a+9},{y+21} C{a-5},{y+19} {a-5},{y+2} {a+9},{y} Z"
-        lit = f"M{a+46},{y+1} C{b-30},{y} {b-12},{y+2} {b-8},{y+4} C{b},{y+7} {b-2},{y+12} {b-10},{y+12} C{b-30},{y+10} {a+60},{y+12} {a+50},{y+9} Z"
-        out.append(part(finger, mid, [(rough(lit, 2.5, i+2), light), (f"M{a-4},{y+15} C{a+30},{y+19} {b-30},{y+18} {b+4},{y+14} V{y+26} H{a-4} Z", dark)],
-            [ink(f"M{x},{y} C{x+4},{y+7} {x+4},{y+13} {x},{y+19}", 1.2) for x in (a+34, b-30)], edge=1.5))
-    out.append(part("M98,372 C92,346 102,324 120,312 C132,306 140,316 134,328 C126,342 126,358 130,376 C126,396 104,394 98,372 Z", mid,
-        [(rough("M120,316 C130,312 134,320 128,330 C118,344 118,358 120,370 C110,352 108,330 120,316 Z", 3, 4), light)], [ink("M102,350 C110,344 118,346 124,352", 1.2)]))
-    return out
+HAIR, DEEP, SILVER = ("#463c5c", "#7a6c99", "#211b30"), ("#2b2438", "#4a4163", "#15111e"), ("#a6a2ae", "#eceaee", "#6a6776")
+
+def wisps():
+    return "".join(wisp(w, HAIR[0]) for w in ("M316,48 C340,24 368,18 392,28", "M390,112 C408,126 422,128 438,122", "M394,206 C408,224 420,228 436,224", "M180,236 C166,250 152,254 138,250", "M390,274 C398,300 412,306 426,302"))
+
+def hair_back():
+    return (part("M222,110 C190,160 180,220 186,300 C206,322 232,326 250,320 V120 Z M356,110 C390,160 398,220 392,296 C372,318 346,326 326,320 V120 Z", DEEP[2])
+        + locks("M230,130 C190,170 190,240 176,306", "M250,140 C232,190 238,250 250,326", 5, 32, DEEP, 3) + locks("M350,130 C392,170 388,240 404,300", "M330,140 C344,190 340,250 326,326", 5, 32, DEEP, 4))
+
+def hair():
+    return (part("M216,150 C214,104 246,78 290,78 C336,78 362,104 360,150 C352,122 334,106 312,98 C300,94 290,96 282,102 C254,112 232,126 216,150 Z", HAIR[2], edge=.8)      # roots above the forehead
+        + part("M312,44 C356,24 398,64 396,124 C400,160 396,190 388,214 C366,180 366,130 340,100 C326,86 312,84 300,92 Z", HAIR[0], edge=1)                                   # right mass
+        + locks("M310,46 C372,18 410,88 398,144 C392,194 412,232 398,286", "M306,74 C344,82 356,116 364,150 C368,190 376,220 366,268", 6, 36, HAIR, 11)
+        + part("M316,44 C248,12 186,62 186,130 C184,150 186,168 194,200 C216,170 226,132 256,108 C276,94 296,92 308,96 Z", HAIR[0], edge=1)                                   # left mass
+        + locks("M314,46 C232,8 176,74 184,146 C188,196 166,236 172,296", "M312,76 C268,84 228,116 224,158 C220,196 206,230 216,276", 7, 38, HAIR, 12, other={5: SILVER})
+        + lock("M316,50 C276,58 246,90 238,124 C234,150 226,176 204,200", 30, HAIR, 21) + lock("M316,52 C284,66 258,94 250,124 C244,150 236,166 220,182", 20, SILVER, 5)      # fringe, parted
+        + lock("M308,52 C336,62 356,92 358,124 C360,150 370,166 378,186", 26, HAIR, 8) + lock("M310,58 C324,74 318,94 328,110 C338,124 334,138 346,152", 9, HAIR, 9))
 ```
 
 ## Put it together
 
-```python
-coat = part("M226,338 C186,350 140,352 110,378 C84,410 76,480 64,560 L54,640 H520 C524,600 512,560 520,520 C522,480 516,430 500,396 C474,362 404,350 356,336 L290,430 Z", "#4a2230",
-    [(rough("M366,344 C420,352 466,366 490,400 C508,440 512,500 508,560 L496,640 H474 C478,580 470,520 456,470 L446,512 C442,470 432,440 418,420 L410,470 C404,420 388,384 358,366 Z", 6), "#7c3a44")],
-    [fold("M470,410 C450,470 434,540 442,640", 9, "#2a1019"), fold("M446,520 C470,532 492,528 508,510", 8, "#2a1019", "#a9606a")])
-head = turned(lambda: face() + [], -4, 288, 300)                          # add the hair parts to the list
-hand = turned(lambda: fist("#5a3a22", "#946137", "#30200f"), -7, 150, 460)
-open("Teller.svg", "w").write(portrait([neck(), coat, head, hand]))
-```
-
-Then render, and cut the small portrait out of the large one, from just above the brows to just below the mouth:
+Order, from back to front: loose locks, back hair, neck, body, trim, head, raised arm, object, and the thumb once more where it crosses the object. The black outline goes round everything at the end.
 
 ```python
-from PIL import Image
-large = Image.open("Teller.png").convert("RGBA")
-tiny = Image.new("RGBA", large.size, "#000")
-tiny.alpha_composite(large)
-tiny.crop((225, 130, 351, 264)).resize((116, 124), Image.LANCZOS).save("TellerTiny.png")      # 126 px wide, the face fills it
+def trim():                                   # what lies on the clothes: collar, scarf, stitching, buttons, rivets
+    m, l, k = "#a9a394", "#e6e0d0", "#6a655a"; stud = lambda x, y, r, c: f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}" stroke="#000" stroke-width="1.2"/>'
+    out = "".join(lock(p, 34, (m, l, k), s, 3) for p, s in (("M322,352 C306,390 302,420 300,452", 1), ("M330,352 C346,390 350,420 350,446", 2), ("M326,352 C322,392 328,430 324,470", 3)))
+    out += part("M268,312 C280,338 300,346 326,346 C352,346 374,336 388,308 L392,334 C380,360 352,370 326,370 C300,370 274,362 264,340 Z", m, [("M330,346 C352,346 374,336 388,308 L392,334 C382,354 358,366 338,369 C342,360 338,352 330,346 Z", l),
+        ("M268,312 C276,332 290,342 304,345 L300,367 C284,364 270,354 264,340 Z", k)], [ink("M270,324 C288,350 366,350 388,320", 1.1), ink("M276,346 C296,360 354,360 382,342", .9)])
+    out += stud(327, 361, 14, "#c99a3f") + stud(327, 361, 8.5, "#1d5560") + '<circle cx="330" cy="357.5" r="2" fill="#d6f3f5"/>'
+    for p in ("M214,356 L206,428 L246,447 L233,473 L288,588", "M436,356 L446,426 L403,447 L417,473 L362,588", "M458,312 C500,318 540,348 556,414", "M470,380 L538,418 L562,418", "M490,406 L498,436 L546,466"): out += ink(p, 1.1, .6, .6)
+    for p in ("M492,330 L504,344", "M520,360 L538,372", "M512,352 L518,366", "M530,392 L546,396", "M510,440 L522,446"): out += ink(p, 1.3)                         # scratches in the metal
+    out += "".join(stud(326+i, 512+44*i, 6.5, "#a9792c") for i in range(3)) + "".join(stud(x, y, 3, "#d9ac4c") for x, y in ((470, 374), (498, 388), (526, 402), (506, 432), (536, 450)))
+    return out + hatch(404, 520, 6, 14, -65)
+
+def king(x, y, angle):                        # the object in the hand, drawn upright round 0,0
+    b, l, k = "#8a6424", "#d9ac4c", "#4f3810"; p = lambda o, light, dark="", lines=(): part(o, b, [(light, l)] + ([(dark, k)] if dark else []), lines, 1.2)
+    return (f'<g transform="translate({x:.0f} {y:.0f}) rotate({angle})">' + p("M-3,-104 H3 V-97 H9 V-91 H3 V-82 H-3 V-91 H-9 V-97 H-3 Z", "M0,-104 H3 V-97 H9 V-94 H0 Z")
+        + p("M-14,-72 C-12,-80 -6,-84 0,-84 C6,-84 12,-80 14,-72 L9,-48 H-9 Z", "M0,-84 C6,-84 12,-80 14,-72 L9,-48 H2 C5,-60 4,-74 0,-84 Z", "M-14,-72 L-9,-48 H-5 C-8,-60 -9,-70 -8,-80 Z", [ink("M-14,-72 C-6,-68 6,-68 14,-72", 1)])
+        + p("M-13,-48 H13 C16,-46 16,-42 13,-41 H-13 C-16,-42 -16,-46 -13,-48 Z", "M2,-48 H13 C16,-46 16,-44 14,-43 H2 Z") + p("M-9,-41 H9 L11,-36 H-11 Z", "M2,-41 H9 L11,-36 H2 Z")
+        + p("M-8,-36 H8 C8,-8 12,10 19,24 H-19 C-12,10 -8,-8 -8,-36 Z", "M1,-36 H8 C8,-8 12,10 19,24 H6 C3,6 1,-14 1,-36 Z", "M-8,-36 H-5 C-5,-8 -9,10 -14,24 H-19 C-12,10 -8,-8 -8,-36 Z")
+        + p("M-19,24 H19 C24,26 24,32 21,34 H-21 C-24,32 -24,26 -19,24 Z", "M4,24 H19 C24,26 24,29 22,31 H4 Z")
+        + p("M-21,34 H21 C27,38 28,46 25,50 C12,55 -12,55 -25,50 C-28,46 -27,38 -21,34 Z", "M6,34 H21 C27,38 28,44 26,48 C20,51 12,52 8,52 Z", "M-21,34 L-12,34 C-16,40 -16,48 -14,53 L-25,50 C-28,46 -27,38 -21,34 Z") + "</g>")
+
+scene, grip = body()
+head = lambda svg: f'<g transform="translate(38 4) rotate(-4 288 300)">{svg}</g>'                  # tilt the head here
+slim = lambda svg: f'<g transform="translate(20 0) scale(.93 1)">{svg}</g>'                        # hair volume
+layer(head(slim(wisps())), "0-wisps"); layer(head(slim(hair_back())), "1-back"); layer(f'<g transform="translate(38 2)">{neck()}</g>', "2-neck"); layer(trim(), "3-trim")
+layer(head(face() + slim(hair())), "4-head"); layer(king(grip[0]+8, grip[1]-4, 8), "5-object")
+png = lambda name: Image.open(f"{name}.png").convert("RGBA")
+
+art = Image.new("RGBA", (W*S, H*S))
+for im in (png("1-back"), png("2-neck"), scene.full, png("3-trim"), png("4-head"), outline(scene.layer("sleeve", "cuff", "linen", "palm", "little", "ring", "middle", "index", "thumb"), 1.6), outline(png("5-object"), 1.2)):
+    art.alpha_composite(im)
+thumb = scene.layer("thumb"); rim = outline(thumb, 1.6)                                           # the thumb closes over the object
+rim.putalpha(ImageChops.multiply(rim.getchannel("A"), png("5-object").getchannel("A"))); art.alpha_composite(rim); art.alpha_composite(thumb)
+full = png("0-wisps"); full.alpha_composite(outline(art)); large = full.resize((W, H), Image.LANCZOS); large.save("Teller.png")
+
+tiny = Image.new("RGBA", large.size, "#000"); tiny.alpha_composite(large)
+tiny.crop((258, 142, 386, 279)).convert("RGB").resize((116, 124), Image.LANCZOS).save("TellerTiny.png")      # the face fills it
 ```
+
+The small portrait is cut from just above the brows to just below the mouth. Move the box when you move the head.
 
 ## Check it
 
-Look at the large portrait at full size on `#2a2b2c`, the colour of the window, and the small one at 116 px.
+Look at the large portrait at full size on `#2a2b2c`, the colour of the window, then at 3x, and at the small one at 116 px. Put it next to a vanilla portrait.
 
-- Are there lines of even width, smooth oval lights, or large areas without one pen line? Add work there. Vanilla has no empty area larger than about 60 px.
+- **Follow each arm with your finger from shoulder to fingertips.** Is every joint where it should be, and is the hand as long as the face?
+- Are all edges between tones smooth, also at 3x? Is there a light oval that does not follow the form, or a smudge on the skin?
+- Are there lines of even width, or large areas without a fold, seam or line? Vanilla has no empty area larger than about 60 px.
+- Does the thumb close over the object, and do the fingers reach it?
 - Does the pose say something, and can you name the object in the hand?
-- Is the figure cut off by the bottom edge, not by the sides? Is the face in the small one clear, with both eyes and the mouth in it?
+- Is the figure cut off by the bottom edge, not by the sides? Does the small portrait show both eyes and the mouth?
 
-A finished portrait takes five or more passes. If it still looks plain next to these rules, say so and suggest an illustrator; do not present a weak portrait as finished.
+A finished portrait takes five or more passes. If it still looks plain next to vanilla, say so and suggest an illustrator; do not present a weak portrait as finished.

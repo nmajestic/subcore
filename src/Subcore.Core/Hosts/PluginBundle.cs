@@ -93,7 +93,7 @@ public static class PluginBundle
             "textures",
             "Use when drawing or reviewing any RimWorld 1.7 art under Textures/: items, weapons, buildings, walls, terrain, plants, pawns, apparel, hair, animals, mechs, icons, filth, projectiles, effects, storyteller portraits, color masks, or Preview.png.",
             SkillMode.AgentOnly,
-            ["vanilla-style.md", "item-shapes.md", "building-shapes.md", "pawn-style.md", "pawn-shapes.md", "icon-style.md", "icon-shapes.md", "map-style.md", "effect-shapes.md", "storyteller-art.md", "svg-recipes.md", "rimworld-textures.md"]),
+            ["vanilla-style.md", "item-shapes.md", "building-shapes.md", "pawn-style.md", "pawn-shapes.md", "icon-style.md", "icon-shapes.md", "map-style.md", "effect-shapes.md", "storyteller-art.md", "storyteller-figure.md", "svg-recipes.md", "rimworld-textures.md"]),
         new(
             "storyteller",
             "Use when creating or tuning RimWorld 1.7 StorytellerDef, StorytellerCompProperties, IncidentDef, IncidentWorker, threat points, or colony event pacing.",

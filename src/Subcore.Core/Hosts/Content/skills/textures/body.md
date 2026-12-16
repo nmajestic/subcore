@@ -23,7 +23,7 @@ Every texture must look like it shipped with the game. The rules here were measu
    | Furniture, benches, machines, turrets, doors | [vanilla-style.md](./references/vanilla-style.md), then [building-shapes.md](./references/building-shapes.md) |
    | Bodies, hair, apparel, headgear, gene parts, animals, mechs | [pawn-style.md](./references/pawn-style.md), then [pawn-shapes.md](./references/pawn-shapes.md) |
    | Commands, abilities, genes, ideoligion and faction icons, UI buttons | [icon-style.md](./references/icon-style.md), then [icon-shapes.md](./references/icon-shapes.md) |
-   | Storyteller portraits | [storyteller-art.md](./references/storyteller-art.md) only |
+   | Storyteller portraits | [storyteller-art.md](./references/storyteller-art.md), then [storyteller-figure.md](./references/storyteller-figure.md), no others |
    | Terrain, floors, walls, fences, filth, projectiles, fire, smoke, world map | [map-style.md](./references/map-style.md), then [effect-shapes.md](./references/effect-shapes.md) |
 
 3. **Draw it as SVG at 1:1 canvas pixels** and render to PNG, starting from [svg-recipes.md](./references/svg-recipes.md). Keep the SVG outside `Textures/`.

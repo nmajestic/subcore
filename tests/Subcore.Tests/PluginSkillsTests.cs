@@ -57,6 +57,7 @@ public class PluginSkillsTests
         "skills/textures/references/building-shapes.md",
         "skills/textures/references/effect-shapes.md",
         "skills/textures/references/storyteller-art.md",
+        "skills/textures/references/storyteller-figure.md",
         "skills/textures/references/icon-shapes.md",
         "skills/textures/references/pawn-shapes.md",
         "skills/textures/references/icon-style.md",
