@@ -258,21 +258,26 @@ internal static class UpdateCommand
     }
 
     /// <summary>Runs the new binary, because this process still carries the old version's skills and agents.</summary>
-    private static HostRefreshResult RefreshHosts(string newSubcore)
-    {
-        var result = new ToolRunner(capture: true).Run(newSubcore, ["install", "--json"], Environment.CurrentDirectory);
+    private static HostRefreshResult RefreshHosts(string newSubcore) =>
+        ParseHostRefresh(new ToolRunner(capture: true).Run(newSubcore, ["install", "--json"], Environment.CurrentDirectory));
 
+    internal static HostRefreshResult ParseHostRefresh(ToolResult result)
+    {
+        JsonElement? root = null;
         JsonElement[]? hosts = null;
         if (!string.IsNullOrWhiteSpace(result.StandardOutput))
         {
             try
             {
                 using var json = JsonDocument.Parse(result.StandardOutput);
-                if (json.RootElement.ValueKind == JsonValueKind.Object
-                    && json.RootElement.TryGetProperty("hosts", out var list)
-                    && list.ValueKind == JsonValueKind.Array)
+                if (json.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    hosts = [.. list.Clone().EnumerateArray()];
+                    root = json.RootElement.Clone();
+                    if (root.Value.TryGetProperty("hosts", out var list)
+                        && list.ValueKind == JsonValueKind.Array)
+                    {
+                        hosts = [.. list.EnumerateArray()];
+                    }
                 }
             }
             catch (JsonException)
@@ -283,28 +288,67 @@ internal static class UpdateCommand
         if (hosts is null)
         {
             if (result.Failed)
-                throw Failure(result);
-            return new HostRefreshResult(Refreshed: false, ManualSteps: []);
+                throw Failure(result, root, failed: null);
+            throw new SubcoreException("could not read host refresh result (run 'subcore install' to try again)");
         }
 
         var manualSteps = hosts
             .Where(h => Text(h, "status") == "manual")
             .Select(h => new ManualHostStep(Text(h, "id") ?? "unknown", Text(h, "detail") ?? string.Empty))
             .ToList();
-        bool hasOtherFailure = hosts.Any(h => Text(h, "status") is not ("installed" or "up_to_date" or "skipped" or "manual"));
+        var failedHosts = hosts
+            .Where(h => Text(h, "status") is not ("installed" or "up_to_date" or "skipped" or "manual"))
+            .ToList();
 
-        if (result.Failed && (manualSteps.Count == 0 || hasOtherFailure))
-            throw Failure(result);
+        if (failedHosts.Count > 0 || (result.Failed && manualSteps.Count == 0))
+            throw Failure(result, root, failedHosts);
 
         bool refreshed = hosts.Any(h => Text(h, "status") is "installed" or "up_to_date");
         return new HostRefreshResult(refreshed, manualSteps);
 
-        static string? Text(JsonElement host, string name) =>
-            host.TryGetProperty(name, out var value) ? value.ToString() : null;
+        static string? Text(JsonElement element, string name) =>
+            element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
 
-        static SubcoreException Failure(ToolResult r)
+        static string TrimTrailingPeriod(string text)
         {
-            string detail = string.IsNullOrWhiteSpace(r.Output) ? $"exit code {r.ExitCode}" : r.Output;
+            string trimmed = text.Trim();
+            string withoutDot = trimmed.TrimEnd('.');
+            return string.IsNullOrWhiteSpace(withoutDot) ? trimmed : withoutDot;
+        }
+
+        static string FormatFailedHost(JsonElement host)
+        {
+            string id = Text(host, "id") ?? Text(host, "name") ?? "unknown";
+            string? detail = Text(host, "detail");
+            if (!string.IsNullOrWhiteSpace(detail))
+                return $"{id}: {TrimTrailingPeriod(detail)}";
+
+            string? status = Text(host, "status");
+            return !string.IsNullOrWhiteSpace(status)
+                ? $"{id}: {status.Trim()}"
+                : $"{id}: failed";
+        }
+
+        static SubcoreException Failure(ToolResult r, JsonElement? jsonRoot, IReadOnlyList<JsonElement>? failed)
+        {
+            string detail;
+            if (failed is { Count: > 0 })
+            {
+                detail = string.Join("; ", failed.Select(FormatFailedHost));
+            }
+            else if (jsonRoot is { } obj && Text(obj, "error") is { } error && !string.IsNullOrWhiteSpace(error))
+            {
+                detail = TrimTrailingPeriod(error);
+            }
+            else
+            {
+                detail = string.IsNullOrWhiteSpace(r.Output) ? $"exit code {r.ExitCode}" : r.Output;
+            }
+
             return new SubcoreException($"{detail} (run 'subcore install' to try again)");
         }
     }
@@ -366,7 +410,7 @@ internal static class UpdateCommand
         ManualSteps = manualSteps,
     };
 
-    private sealed record ManualHostStep(string Id, string Detail);
+    internal sealed record ManualHostStep(string Id, string Detail);
 
-    private sealed record HostRefreshResult(bool Refreshed, IReadOnlyList<ManualHostStep> ManualSteps);
+    internal sealed record HostRefreshResult(bool Refreshed, IReadOnlyList<ManualHostStep> ManualSteps);
 }

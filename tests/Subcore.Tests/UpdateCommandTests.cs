@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NUnit.Framework;
+using Subcore.Cli.Commands;
+using Subcore.Core;
 using Subcore.Core.Build;
 
 namespace Subcore.Tests;
@@ -248,6 +250,217 @@ public class UpdateCommandTests
             Assert.That(
                 json.GetProperty("warnings")[0].GetString(),
                 Does.Contain("stderr detail").And.Contain("run 'subcore install' to try again"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshFailsWithJsonErrorObject_WarnsWithErrorTextNotRawJson()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo '{"ok":false,"error":"Role bad"}'
+            exit 1
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            string warning = json.GetProperty("warnings")[0].GetString()!;
+            Assert.That(warning, Is.EqualTo("Host refresh failed: Role bad (run 'subcore install' to try again)"));
+            Assert.That(warning, Does.Not.Contain("{\"ok\""));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshFailsWithFailedHostInHostsArray_WarnsWithHostNameAndDetail()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo '{"ok":false,"error":"One or more hosts failed.","hosts":[{"id":"claude-code","status":"installed"},{"id":"cursor","status":"failed","detail":"Permission denied."},{"id":"opencode","status":"error","detail":"config unreadable"}]}'
+            exit 1
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            string warning = json.GetProperty("warnings")[0].GetString()!;
+            Assert.That(
+                warning,
+                Is.EqualTo("Host refresh failed: cursor: Permission denied; opencode: config unreadable (run 'subcore install' to try again)"));
+            Assert.That(warning, Does.Not.Contain("{"));
+            Assert.That(warning, Does.Not.Contain(".."));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshExitsZeroWithEmptyOutput_WarnsUnreadableResult()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("exit 0");
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            string warning = json.GetProperty("warnings")[0].GetString()!;
+            Assert.That(warning, Does.Contain("could not read").And.Contain("subcore install"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshExitsZeroWithNonJsonOutput_WarnsUnreadableResult()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo 'installed everything probably'
+            exit 0
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            string warning = json.GetProperty("warnings")[0].GetString()!;
+            Assert.That(warning, Does.Contain("could not read").And.Contain("subcore install"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshFailsWithPlainTextOutput_WarnsWithPlainText()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo 'plain text failure'
+            exit 1
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(
+                json.GetProperty("warnings")[0].GetString(),
+                Is.EqualTo("Host refresh failed: plain text failure (run 'subcore install' to try again)"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshExitsZeroWithOnlySkippedHosts_StaysSilent()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo '{"ok":true,"hosts":[{"id":"cursor","status":"skipped"}]}'
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+        }
+    }
+
+    [TestCase("{\"ok\":false,\"error\":\"Role bad\"}", "Role bad (run 'subcore install' to try again)")]
+    [TestCase("{\"ok\":false,\"error\":\"Role bad.\"}", "Role bad (run 'subcore install' to try again)")]
+    public void ParseHostRefresh_FailsWithJsonErrorObject_UsesErrorText(string stdout, string expectedMessage)
+    {
+        var ex = Assert.Throws<SubcoreException>(() =>
+            UpdateCommand.ParseHostRefresh(new ToolResult(1, stdout, stdout)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex!.Message, Is.EqualTo(expectedMessage));
+            Assert.That(ex.Message, Does.Not.Contain(".."));
+        }
+    }
+
+    [Test]
+    public void ParseHostRefresh_FailsWithFailedHosts_NamesEachFailedHostAndDetail()
+    {
+        const string stdout = """
+            {"ok":false,"hosts":[{"id":"claude-code","status":"installed"},{"id":"cursor","status":"failed","detail":"Permission denied."},{"id":"opencode","status":"error"}]}
+            """;
+
+        var ex = Assert.Throws<SubcoreException>(() =>
+            UpdateCommand.ParseHostRefresh(new ToolResult(1, stdout, stdout)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                ex!.Message,
+                Is.EqualTo("cursor: Permission denied; opencode: error (run 'subcore install' to try again)"));
+            Assert.That(ex.Message, Does.Not.Contain("{"));
+            Assert.That(ex.Message, Does.Not.Contain(".."));
+        }
+    }
+
+    [TestCase("")]
+    [TestCase("not json output")]
+    [TestCase("{\"ok\":true}")]
+    public void ParseHostRefresh_ExitsZeroWithoutReadableHosts_ThrowsUnreadableWarning(string stdout)
+    {
+        var ex = Assert.Throws<SubcoreException>(() =>
+            UpdateCommand.ParseHostRefresh(new ToolResult(0, stdout, stdout)));
+
+        Assert.That(ex!.Message, Does.Contain("could not read").And.Contain("subcore install"));
+    }
+
+    [Test]
+    public void ParseHostRefresh_FailsWithPlainTextOrEmptyOutput_UsesOutputOrExitCode()
+    {
+        var plain = Assert.Throws<SubcoreException>(() =>
+            UpdateCommand.ParseHostRefresh(new ToolResult(1, "plain text failure", "plain text failure")));
+        var empty = Assert.Throws<SubcoreException>(() =>
+            UpdateCommand.ParseHostRefresh(new ToolResult(2, string.Empty, string.Empty)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(plain!.Message, Is.EqualTo("plain text failure (run 'subcore install' to try again)"));
+            Assert.That(empty!.Message, Is.EqualTo("exit code 2 (run 'subcore install' to try again)"));
+        }
+    }
+
+    [Test]
+    public void ParseHostRefresh_ExitsZeroWithOnlySkippedHosts_ReturnsNotRefreshedWithoutThrowing()
+    {
+        const string stdout = """{"ok":true,"hosts":[{"id":"cursor","status":"skipped"}]}""";
+        var result = UpdateCommand.ParseHostRefresh(new ToolResult(0, stdout, stdout));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Refreshed, Is.False);
+            Assert.That(result.ManualSteps, Is.Empty);
         }
     }
 
