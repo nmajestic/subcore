@@ -8,7 +8,8 @@ namespace Subcore.Tests;
 [TestFixture]
 public sealed class ParallelOnlyHostTests
 {
-    private static readonly McpServerCommand Mcp = new("/usr/local/bin/subcore-mcp", []);
+    // Doctor resolves mcp_command to a full path, which adds a drive letter on Windows.
+    private static readonly McpServerCommand Mcp = new(Path.GetFullPath("/usr/local/bin/subcore-mcp"), []);
 
     private string _home = null!;
     private string _agentsFile = null!;
