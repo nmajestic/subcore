@@ -38,18 +38,28 @@ public sealed class ModelCatalog
 
     private static readonly string[] FastMarkers = ["haiku", "hydrogen", "luna", "flash", "-mini", "nano", "lite", "spark"];
     private static readonly string[] BalancedMarkers = ["sonnet", "carbon", "-sol", "terra"];
+    private static readonly string[] OpenCodeConfigFiles = ["opencode.json", "opencode.jsonc"];
+    private static readonly JsonDocumentOptions ReadJsonOptions = new()
+    {
+        AllowDuplicateProperties = true,
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip,
+    };
 
-    public static ModelCatalog BuiltIn { get; } = new(BuiltInModels);
+    public static ModelCatalog BuiltIn { get; } = new(BuiltInModels, []);
 
-    private ModelCatalog(IReadOnlyList<CatalogModel> models)
+    private ModelCatalog(IReadOnlyList<CatalogModel> models, IReadOnlyList<string> problems)
     {
         Models = models;
         Providers = models.Select(m => m.Provider).Distinct(StringComparer.Ordinal).ToArray();
+        Problems = problems;
     }
 
     public IReadOnlyList<CatalogModel> Models { get; }
 
     public IReadOnlyList<string> Providers { get; }
+
+    public IReadOnlyList<string> Problems { get; }
 
     public CatalogModel? Find(string? provider, string? id)
     {
@@ -67,15 +77,16 @@ public sealed class ModelCatalog
         ArgumentNullException.ThrowIfNull(host);
 
         var found = new List<CatalogModel>(BuiltInModels);
-        AddCodexCache(host, found);
-        AddOpenCodeConfig(host, found);
-        AddT3Caches(host, found);
-        AddT3Manifest(host, found);
+        var problems = new List<string>();
+        AddCodexCache(host, found, problems);
+        AddOpenCodeConfig(host, found, problems);
+        AddT3Caches(host, found, problems);
+        AddT3Manifest(host, found, problems);
 
         var seen = new HashSet<(string, string)>();
         var unique = found.Where(m => seen.Add((m.Provider, m.Id.ToLowerInvariant()))).ToList();
         var providerOrder = unique.Select(m => m.Provider).Distinct(StringComparer.Ordinal).ToList();
-        return new ModelCatalog([.. unique.OrderBy(m => providerOrder.IndexOf(m.Provider))]);
+        return new ModelCatalog([.. unique.OrderBy(m => providerOrder.IndexOf(m.Provider))], problems);
     }
 
     public static string ProviderLabel(string? provider) =>
@@ -101,10 +112,10 @@ public sealed class ModelCatalog
         return BalancedMarkers.Any(marker => id.Contains(marker, StringComparison.Ordinal)) ? "balanced" : "deep";
     }
 
-    private static void AddCodexCache(HostEnvironment host, List<CatalogModel> found)
+    private static void AddCodexCache(HostEnvironment host, List<CatalogModel> found, List<string> problems)
     {
         var codexHome = host.Variable("CODEX_HOME") is { } dir ? host.FullPath(dir, host.Home) : Path.Combine(host.Home, ".codex");
-        if (ReadObject(Path.Combine(codexHome, "models_cache.json"))?["models"] is not JsonArray models)
+        if (ReadObject(Path.Combine(codexHome, "models_cache.json"), problems)?["models"] is not JsonArray models)
             return;
 
         foreach (var model in models.OfType<JsonObject>())
@@ -114,22 +125,29 @@ public sealed class ModelCatalog
         }
     }
 
-    private static void AddOpenCodeConfig(HostEnvironment host, List<CatalogModel> found)
+    private static void AddOpenCodeConfig(HostEnvironment host, List<CatalogModel> found, List<string> problems)
     {
-        if (ReadObject(Path.Combine(host.ConfigHome, "opencode", "opencode.json"))?["provider"] is not JsonObject providers)
-            return;
-
-        foreach (var (providerId, node) in providers)
+        var dir = Path.Combine(host.ConfigHome, "opencode");
+        foreach (var fileName in OpenCodeConfigFiles)
         {
-            if ((node as JsonObject)?["models"] is not JsonObject models)
+            if (ReadObject(Path.Combine(dir, fileName), problems)?["provider"] is not JsonObject providers)
                 continue;
 
-            foreach (var (modelId, details) in models)
-                Add(found, "opencode", $"{providerId}/{modelId}", details is JsonObject model ? Text(model, "name") : null);
+            foreach (var (providerId, node) in providers)
+            {
+                if ((node as JsonObject)?["models"] is not JsonObject models)
+                    continue;
+
+                foreach (var (modelId, details) in models)
+                {
+                    if (details is JsonObject model)
+                        Add(found, "opencode", $"{providerId}/{modelId}", Text(model, "name"));
+                }
+            }
         }
     }
 
-    private static void AddT3Caches(HostEnvironment host, List<CatalogModel> found)
+    private static void AddT3Caches(HostEnvironment host, List<CatalogModel> found, List<string> problems)
     {
         var dir = Path.Combine(T3CodeSettings.ResolveBaseDir(host), "caches");
         if (!Directory.Exists(dir))
@@ -140,22 +158,28 @@ public sealed class ModelCatalog
         {
             files = Directory.GetFiles(dir, "*.json");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (UnauthorizedAccessException)
         {
+            problems.Add($"Skipped {dir}: permission denied.");
+            return;
+        }
+        catch (IOException)
+        {
+            problems.Add($"Skipped {dir}: could not read directory.");
             return;
         }
 
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
-            if (ReadObject(file) is { } root && Text(root, "driver") is { } driver && root["models"] is JsonArray models)
+            if (ReadObject(file, problems) is { } root && Text(root, "driver") is { } driver && root["models"] is JsonArray models)
                 AddSlugs(found, driver, models);
         }
     }
 
-    private static void AddT3Manifest(HostEnvironment host, List<CatalogModel> found)
+    private static void AddT3Manifest(HostEnvironment host, List<CatalogModel> found, List<string> problems)
     {
         var path = Path.Combine(T3CodeSettings.ResolveBaseDir(host), "userdata", "model-manifest.json");
-        if ((ReadObject(path)?["manifest"] as JsonObject)?["providers"] is not JsonObject providers)
+        if ((ReadObject(path, problems)?["manifest"] as JsonObject)?["providers"] is not JsonObject providers)
             return;
 
         foreach (var (driver, node) in providers)
@@ -197,15 +221,75 @@ public sealed class ModelCatalog
         }
     }
 
-    private static JsonObject? ReadObject(string path)
+    private static JsonObject? ReadObject(string path, List<string> problems)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path), ReadJsonOptions);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? MaterializeObject(document.RootElement)
+                : null;
+        }
+        catch (JsonException e)
+        {
+            var location = e.LineNumber is long line ? $" (line {line + 1})" : string.Empty;
+            problems.Add($"Skipped {path}: not valid JSON{location}.");
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            problems.Add($"Skipped {path}: not valid JSON.");
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            problems.Add($"Skipped {path}: permission denied.");
+            return null;
+        }
+        catch (IOException)
+        {
+            problems.Add($"Skipped {path}: could not read file.");
+            return null;
+        }
+    }
+
+    private static JsonNode? Materialize(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => MaterializeObject(element),
+        JsonValueKind.Array => MaterializeArray(element),
+        JsonValueKind.String => TryGetString(element) is { } text ? JsonValue.Create(text) : null,
+        JsonValueKind.Number => element.TryGetDouble(out var number) ? JsonValue.Create(number) : JsonValue.Create(0),
+        JsonValueKind.True => JsonValue.Create(true),
+        JsonValueKind.False => JsonValue.Create(false),
+        _ => null,
+    };
+
+    private static JsonObject MaterializeObject(JsonElement element)
+    {
+        var obj = new JsonObject();
+        foreach (var prop in element.EnumerateObject())
+            obj[prop.Name] = Materialize(prop.Value);
+        return obj;
+    }
+
+    private static JsonArray MaterializeArray(JsonElement element)
+    {
+        var arr = new JsonArray();
+        foreach (var item in element.EnumerateArray())
+            arr.Add(Materialize(item));
+        return arr;
+    }
+
+    private static string? TryGetString(JsonElement element)
     {
         try
         {
-            return File.Exists(path)
-                ? JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
-                : null;
+            return element.GetString();
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        catch (InvalidOperationException)
         {
             return null;
         }

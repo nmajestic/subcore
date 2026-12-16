@@ -37,6 +37,7 @@ public class ModelCatalogTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ModelCatalog.BuiltIn.Providers, Is.SupersetOf(new[] { "claude", "codex", "antigravity", "opencode" }));
+            Assert.That(ModelCatalog.BuiltIn.Problems, Is.Empty);
 
             foreach (var model in ModelCatalog.BuiltIn.Models)
             {
@@ -62,6 +63,7 @@ public class ModelCatalogTests
             }
 
             Assert.That(catalog.Models, Has.Count.EqualTo(ModelCatalog.BuiltIn.Models.Count));
+            Assert.That(catalog.Problems, Is.Empty);
         }
     }
 
@@ -167,7 +169,8 @@ public class ModelCatalogTests
     [Test]
     public void Load_ignores_broken_json_and_wrong_shapes()
     {
-        WriteFile(Path.Combine(_home, ".codex", "models_cache.json"), "{ not json");
+        var codexPath = Path.Combine(_home, ".codex", "models_cache.json");
+        WriteFile(codexPath, "{ not json");
         WriteFile(Path.Combine(_configHome, "opencode", "opencode.json"), """{ "provider": [1, 2, 3] }""");
         WriteFile(Path.Combine(_home, ".t3", "caches", "broken.json"), """[1, 2, 3]""");
         WriteFile(Path.Combine(_home, ".t3", "caches", "shape.json"), """{ "driver": 42, "models": "nope" }""");
@@ -175,66 +178,384 @@ public class ModelCatalogTests
 
         var catalog = ModelCatalog.Load(CreateHost());
 
-        Assert.That(catalog.Models, Has.Count.EqualTo(ModelCatalog.BuiltIn.Models.Count));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Models, Has.Count.EqualTo(ModelCatalog.BuiltIn.Models.Count));
+            Assert.That(catalog.Problems, Has.Count.EqualTo(1));
+            Assert.That(catalog.Problems[0], Does.Contain(codexPath));
+            Assert.That(catalog.Problems[0], Does.Contain("not valid JSON"));
+        }
+    }
+
+    [TestCase("codex")]
+    [TestCase("opencode-json")]
+    [TestCase("opencode-jsonc")]
+    [TestCase("t3-cache")]
+    [TestCase("t3-manifest")]
+    public void Load_records_problem_for_invalid_json_in_any_source_and_loads_other_sources(string brokenSource)
+    {
+        var invalidJson = "{\n  \"ok\": true,\n  broken\n}";
+        var brokenPath = brokenSource switch
+        {
+            "codex" => Path.Combine(_home, ".codex", "models_cache.json"),
+            "opencode-json" => Path.Combine(_configHome, "opencode", "opencode.json"),
+            "opencode-jsonc" => Path.Combine(_configHome, "opencode", "opencode.jsonc"),
+            "t3-cache" => Path.Combine(_home, ".t3", "caches", "broken.json"),
+            "t3-manifest" => Path.Combine(_home, ".t3", "userdata", "model-manifest.json"),
+            _ => throw new ArgumentOutOfRangeException(nameof(brokenSource)),
+        };
+
+        WriteFile(brokenPath, invalidJson);
+
+        if (brokenSource != "codex")
+        {
+            WriteFile(
+                Path.Combine(_home, ".codex", "models_cache.json"),
+                """{ "models": [{ "slug": "codex-survivor", "display_name": "Codex Survivor" }] }""");
+        }
+        else
+        {
+            WriteFile(
+                Path.Combine(_configHome, "opencode", "opencode.json"),
+                """{ "provider": { "anthropic": { "models": { "opencode-survivor": { "name": "OpenCode Survivor" } } } } }""");
+        }
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Has.Count.EqualTo(1));
+            Assert.That(catalog.Problems[0], Is.EqualTo($"Skipped {brokenPath}: not valid JSON (line 3)."));
+
+            if (brokenSource != "codex")
+                Assert.That(catalog.Find("codex", "codex-survivor")?.Name, Is.EqualTo("Codex Survivor"));
+            else
+                Assert.That(catalog.Find("opencode", "anthropic/opencode-survivor")?.Name, Is.EqualTo("OpenCode Survivor"));
+        }
     }
 
     [Test]
-    public void Load_ignores_opencode_config_with_top_level_duplicate_keys()
+    public void Load_uses_last_value_for_opencode_top_level_and_nested_duplicate_keys()
     {
         WriteFile(
             Path.Combine(_configHome, "opencode", "opencode.json"),
             """
             {
-              "provider": { "openrouter": { "models": { "a/b": {} } } },
-              "provider": { "openrouter": { "models": { "c/d": {} } } }
+              "provider": {
+                "openrouter": {
+                  "models": {
+                    "a/b": { "name": "Ignored Top" }
+                  }
+                }
+              },
+              "provider": {
+                "openrouter": {
+                  "models": {
+                    "stale/one": { "name": "Ignored Provider" }
+                  }
+                },
+                "openrouter": {
+                  "models": {
+                    "c/d": { "name": "First Model" },
+                    "c/d": { "name": "First Name", "name": "Last Name" }
+                  }
+                }
+              }
             }
             """);
 
         var catalog = ModelCatalog.Load(CreateHost());
 
-        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("opencode", "openrouter/a/b"), Is.Null);
+            Assert.That(catalog.Find("opencode", "openrouter/stale/one"), Is.Null);
+            Assert.That(catalog.Find("opencode", "openrouter/c/d")?.Name, Is.EqualTo("Last Name"));
+        }
     }
 
     [Test]
-    public void Load_ignores_opencode_config_with_nested_duplicate_keys()
-    {
-        WriteFile(
-            Path.Combine(_configHome, "opencode", "opencode.json"),
-            """{"provider":{"openrouter":{"models":{"a/b":{},"a/b":{}}}}}""");
-
-        var catalog = ModelCatalog.Load(CreateHost());
-
-        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
-    }
-
-    [Test]
-    public void Load_ignores_codex_cache_with_duplicate_keys()
+    public void Load_uses_last_value_for_codex_cache_duplicate_keys()
     {
         WriteFile(
             Path.Combine(_home, ".codex", "models_cache.json"),
             """
             {
               "models": [
-                { "slug": "gpt-6.4-custom", "display_name": "First", "display_name": "Second" }
+                { "slug": "gpt-ignored", "display_name": "Ignored" }
+              ],
+              "models": [
+                { "slug": "gpt-6.4-custom", "display_name": "First", "display_name": "Second", "visibility": "hide", "visibility": "list" },
+                { "slug": "gpt-hidden-last", "display_name": "Hidden", "visibility": "list", "visibility": "hide" }
               ]
             }
             """);
 
         var catalog = ModelCatalog.Load(CreateHost());
 
-        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("codex", "gpt-ignored"), Is.Null);
+            Assert.That(catalog.Find("codex", "gpt-6.4-custom")?.Name, Is.EqualTo("Second"));
+            Assert.That(catalog.Find("codex", "gpt-hidden-last"), Is.Null);
+        }
+    }
+
+    [Test]
+    public void Load_uses_last_value_for_t3_cache_duplicate_keys()
+    {
+        WriteFile(
+            Path.Combine(_home, ".t3", "caches", "claude.json"),
+            """
+            {
+              "driver": "codex",
+              "driver": "claudeAgent",
+              "models": [
+                { "slug": "ignored-model", "name": "Ignored" }
+              ],
+              "models": [
+                { "slug": "claude-sonnet-6", "name": "First", "name": "Last" }
+              ]
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("codex", "ignored-model"), Is.Null);
+            Assert.That(catalog.Find("claude", "ignored-model"), Is.Null);
+            Assert.That(catalog.Find("claude", "claude-sonnet-6")?.Name, Is.EqualTo("Last"));
+        }
+    }
+
+    [Test]
+    public void Load_uses_last_value_for_t3_manifest_duplicate_keys()
+    {
+        WriteFile(
+            Path.Combine(_home, ".t3", "userdata", "model-manifest.json"),
+            """
+            {
+              "manifest": {
+                "providers": {
+                  "antigravity": {
+                    "models": [{ "slug": "ignored-top", "name": "Ignored", "status": "active" }]
+                  }
+                }
+              },
+              "manifest": {
+                "providers": {
+                  "antigravity": {
+                    "models": [{ "slug": "ignored-provider", "name": "Ignored", "status": "active" }]
+                  },
+                  "antigravity": {
+                    "models": [
+                      { "slug": "gemini-5-flash", "name": "First", "name": "Last", "status": "legacy", "status": "active" },
+                      { "slug": "gemini-old", "name": "Old", "status": "active", "status": "legacy" }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("antigravity", "ignored-top"), Is.Null);
+            Assert.That(catalog.Find("antigravity", "ignored-provider"), Is.Null);
+            Assert.That(catalog.Find("antigravity", "gemini-5-flash")?.Name, Is.EqualTo("Last"));
+            Assert.That(catalog.Find("antigravity", "gemini-old"), Is.Null);
+        }
+    }
+
+    [Test]
+    public void Load_skips_only_wrongly_typed_entries_across_all_sources()
+    {
+        WriteFile(
+            Path.Combine(_home, ".codex", "models_cache.json"),
+            """
+            {
+              "models": [
+                { "slug": "codex-before", "display_name": "Codex Before" },
+                42,
+                "not-an-object",
+                { "slug": 123, "display_name": "Bad Slug" },
+                { "slug": "codex-after", "display_name": "Codex After" }
+              ]
+            }
+            """);
+
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """
+            {
+              "provider": {
+                "broken-provider": "not-an-object",
+                "anthropic": {
+                  "models": {
+                    "good-before": { "name": "Good Before" },
+                    "bad-number": 42,
+                    "bad-string": "nope",
+                    "bad-null": null,
+                    "good-after": { "name": "Good After" }
+                  }
+                }
+              }
+            }
+            """);
+
+        WriteFile(
+            Path.Combine(_home, ".t3", "caches", "claude.json"),
+            """
+            {
+              "driver": "claudeAgent",
+              "models": [
+                { "slug": "cache-before", "name": "Cache Before" },
+                null,
+                "bad",
+                { "slug": 99, "name": "Bad Slug" },
+                { "slug": "cache-after", "name": "Cache After" }
+              ]
+            }
+            """);
+
+        WriteFile(
+            Path.Combine(_home, ".t3", "userdata", "model-manifest.json"),
+            """
+            {
+              "manifest": {
+                "providers": {
+                  "broken-provider": 42,
+                  "antigravity": {
+                    "models": [
+                      { "slug": "manifest-before", "name": "Manifest Before", "status": "active" },
+                      "not-an-object",
+                      { "slug": 77, "name": "Bad Slug", "status": "active" },
+                      { "slug": "manifest-after", "name": "Manifest After", "status": "active" }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("codex", "codex-before")?.Name, Is.EqualTo("Codex Before"));
+            Assert.That(catalog.Find("codex", "codex-after")?.Name, Is.EqualTo("Codex After"));
+            Assert.That(catalog.Find("opencode", "anthropic/good-before")?.Name, Is.EqualTo("Good Before"));
+            Assert.That(catalog.Find("opencode", "anthropic/bad-number"), Is.Null);
+            Assert.That(catalog.Find("opencode", "anthropic/bad-string"), Is.Null);
+            Assert.That(catalog.Find("opencode", "anthropic/bad-null"), Is.Null);
+            Assert.That(catalog.Find("opencode", "anthropic/good-after")?.Name, Is.EqualTo("Good After"));
+            Assert.That(catalog.Find("claude", "cache-before")?.Name, Is.EqualTo("Cache Before"));
+            Assert.That(catalog.Find("claude", "cache-after")?.Name, Is.EqualTo("Cache After"));
+            Assert.That(catalog.Find("antigravity", "manifest-before")?.Name, Is.EqualTo("Manifest Before"));
+            Assert.That(catalog.Find("antigravity", "manifest-after")?.Name, Is.EqualTo("Manifest After"));
+        }
+    }
+
+    [Test]
+    public void Load_reads_opencode_jsonc_with_comments_and_trailing_commas()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.jsonc"),
+            """
+            {
+              // Line comment
+              "provider": {
+                /* Block comment */
+                "anthropic": {
+                  "models": {
+                    "claude-jsonc-fast": {
+                      "name": "Claude JSONC Fast",
+                    },
+                  },
+                },
+              },
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("opencode", "anthropic/claude-jsonc-fast")?.Name, Is.EqualTo("Claude JSONC Fast"));
+        }
+    }
+
+    [Test]
+    public void Load_merges_opencode_json_and_jsonc_without_duplicates()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """
+            {
+              "provider": {
+                "anthropic": {
+                  "models": {
+                    "shared-model": { "name": "Shared From Json" },
+                    "only-json": { "name": "Only Json" }
+                  }
+                }
+              }
+            }
+            """);
+
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.jsonc"),
+            """
+            {
+              // Comments and trailing commas in .jsonc
+              "provider": {
+                "anthropic": {
+                  "models": {
+                    "shared-model": { "name": "Shared From Jsonc", },
+                    "only-jsonc": { "name": "Only Jsonc", },
+                  },
+                },
+              },
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Problems, Is.Empty);
+            Assert.That(catalog.Find("opencode", "anthropic/only-json")?.Name, Is.EqualTo("Only Json"));
+            Assert.That(catalog.Find("opencode", "anthropic/only-jsonc")?.Name, Is.EqualTo("Only Jsonc"));
+            Assert.That(
+                catalog.Models.Count(m => m.Provider == "opencode" && m.Id == "anthropic/shared-model"),
+                Is.EqualTo(1));
+        }
     }
 
     [Test]
     public void Load_ignores_opencode_config_with_unpaired_surrogate_key()
     {
+        var path = Path.Combine(_configHome, "opencode", "opencode.json");
         WriteFile(
-            Path.Combine(_configHome, "opencode", "opencode.json"),
+            path,
             """{"x":{"\ud800":1},"provider":{"openrouter":{"models":{"a/b":{}}}}}""");
 
         var catalog = ModelCatalog.Load(CreateHost());
 
-        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+            Assert.That(catalog.Problems, Is.EqualTo(new[] { $"Skipped {path}: not valid JSON." }));
+        }
     }
 
     [Test]
