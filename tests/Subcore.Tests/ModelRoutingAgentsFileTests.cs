@@ -305,6 +305,140 @@ public class ModelRoutingAgentsFileTests
     }
 
     [Test]
+    public void Large_mod_keeps_routing_and_warns_when_parallel_line_does_not_fit_budget()
+    {
+        var modDir = CreateMod("LargeHarmonyMod", "author.large.harmony.medieval.overhaul.expanded", "Large Harmony Medieval Overhaul Expanded Edition", ModTemplateKind.Harmony);
+        Directory.CreateDirectory(Path.Combine(modDir, "Scenarios"));
+        Directory.CreateDirectory(Path.Combine(modDir, "Tests", "LargeHarmonyTests"));
+        File.WriteAllText(Path.Combine(modDir, "Tests", "LargeHarmonyTests", "LargeHarmonyTests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+
+        Directory.Delete(Path.Combine(modDir, "Source"), recursive: true);
+        var moduleACsproj = Path.Combine(modDir, "Source", "1.7", "Modules", "CoreFrameworkRuntime", "LargeHarmonyMedievalOverhaulCoreFramework.csproj");
+        var moduleBCsproj = Path.Combine(modDir, "Source", "1.7", "Modules", "CombatExtendedCompat", "LargeHarmonyMedievalOverhaulCombatCompat.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(moduleACsproj)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(moduleBCsproj)!);
+        const string csprojTemplate = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <AssemblyName>{0}</AssemblyName>
+                <OutputPath>../../../../1.7/Assemblies/</OutputPath>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.5028" ExcludeAssets="runtime" />
+                <PackageReference Include="Lib.Harmony.Ref" Version="3.0.0-rc.11" PrivateAssets="all" />
+              </ItemGroup>
+            </Project>
+            """;
+        File.WriteAllText(moduleACsproj, string.Format(csprojTemplate, "LargeHarmonyMedievalOverhaulCoreFramework"));
+        File.WriteAllText(moduleBCsproj, string.Format(csprojTemplate, "LargeHarmonyMedievalOverhaulCombatCompat"));
+
+        File.WriteAllText(Path.Combine(modDir, "About", "About.xml"), """
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModMetaData>
+              <packageId>author.large.harmony.medieval.overhaul.expanded</packageId>
+              <name>Large Harmony Medieval Overhaul Expanded Edition</name>
+              <author>RimWorldModdingCollectiveAndContributors</author>
+              <supportedVersions>
+                <li>1.6</li>
+                <li>1.7</li>
+              </supportedVersions>
+              <description>Large mod near AGENTS.md byte budget.</description>
+              <modDependencies>
+                <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName></li>
+                <li><packageId>rimworld.overhaul.shared.framework.core.library</packageId><displayName>Core Library</displayName></li>
+                <li><packageId>rimworld.overhaul.medieval.factions.expansion</packageId><displayName>Medieval Factions</displayName></li>
+                <li><packageId>rimworld.overhaul.biotech.genetics.integration</packageId><displayName>Biotech Genetics</displayName></li>
+                <li><packageId>ceteam.combatextended.ballistics.compat.layer</packageId><displayName>Combat Extended</displayName></li>
+              </modDependencies>
+            </ModMetaData>
+            """);
+
+        File.WriteAllText(Path.Combine(modDir, "LoadFolders.xml"), """
+            <?xml version="1.0" encoding="utf-8"?>
+            <loadFolders>
+              <v1.7>
+                <li>/</li>
+                <li>1.7/CoreOverhaulContent</li>
+                <li>1.7/Compat/CombatExtendedIntegration</li>
+              </v1.7>
+            </loadFolders>
+            """);
+
+        const string modelsBody = """
+                "enabled": true,
+                "aliases": {
+                  "deep": { "provider": "claude", "model": "opus", "tier": "deep", "effort": "high" },
+                  "code": { "provider": "codex", "model": "gpt-6.1-sol", "tier": "balanced", "effort": "medium" },
+                  "design": { "provider": "antigravity", "model": "gemini-4-neon", "tier": "deep", "effort": "high" },
+                  "fast": { "provider": "antigravity", "model": "gemini-4-hydrogen", "tier": "fast", "effort": "low" }
+                },
+                "roles": {
+                  "architect": { "use": "deep", "effort": "xhigh", "fallback": "design" },
+                  "reviewer": { "use": "deep", "effort": "high", "fallback": "code" },
+                  "implementer": { "use": "code", "effort": "medium", "fallback": "fast" },
+                  "migrator": { "use": "code", "effort": "high", "fallback": "design" },
+                  "runner": { "use": "code", "effort": "low", "fallback": "fast" },
+                  "artist": { "use": "design", "effort": "high", "fallback": "deep" },
+                  "designer": { "use": "design", "effort": "high", "fallback": "deep" },
+                  "navigator": { "use": "fast", "effort": "low", "fallback": "code" },
+                  "researcher": { "use": "fast", "effort": "low", "fallback": "code" },
+                  "triager": { "use": "fast", "effort": "medium", "fallback": "code" },
+                  "publisher": { "use": "fast", "effort": "low", "fallback": "code" }
+                }
+            """;
+
+        var subcoreJsonPath = Path.Combine(modDir, "subcore.json");
+        File.WriteAllText(subcoreJsonPath, $$"""
+            {
+              "docs_slug": "large-harmony-overhaul",
+              "test_profile": "medieval-with-combat-extended",
+              "models": {
+            {{modelsBody}}
+              }
+            }
+            """);
+
+        var withoutParallel = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: AgentsToolMode.Both, Overwrite: true));
+        Assert.That(withoutParallel.Ok, Is.True, withoutParallel.Error);
+        var contentWithoutParallel = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        var hasRoutingWithoutParallel = contentWithoutParallel.Contains("Model routing:", StringComparison.Ordinal)
+            || contentWithoutParallel.Contains("## Model Routing", StringComparison.Ordinal);
+        Assert.That(hasRoutingWithoutParallel, Is.True, "Precondition: the same mod without parallel must include model routing.");
+        Assert.That(withoutParallel.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+
+        File.WriteAllText(subcoreJsonPath, $$"""
+            {
+              "docs_slug": "large-harmony-overhaul",
+              "test_profile": "medieval-with-combat-extended",
+              "models": {
+                "parallel": {
+                  "enabled": true,
+                  "max_agents": 6
+                },
+            {{modelsBody}}
+              }
+            }
+            """);
+
+        var withParallel = AgentsFileGenerator.Sync(new AgentsRequest(modDir, Mode: AgentsToolMode.Both));
+        Assert.That(withParallel.Ok, Is.True, withParallel.Error);
+        var contentWithParallel = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+
+        var checkResult = AgentsFileGenerator.Check(new AgentsRequest(modDir, Mode: AgentsToolMode.Both));
+        Assert.That(checkResult.Ok, Is.True, checkResult.Error);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(withParallel.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(Encoding.UTF8.GetByteCount(contentWithParallel), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(contentWithParallel, Does.Not.Contain("Parallel work:"), "Precondition: parallel line should not fit in this block.");
+            Assert.That(contentWithParallel, Is.EqualTo(contentWithoutParallel));
+            Assert.That(withParallel.Warnings, Has.Some.Contains("parallel work"));
+            Assert.That(checkResult.Warnings, Has.Some.Contains("parallel work"));
+        }
+    }
+
+    [Test]
     public void SyncAll_and_CheckAll_isolate_broken_mod_while_healthy_sibling_succeeds()
     {
         var projectsDir = Path.Combine(_temp, "Projects");

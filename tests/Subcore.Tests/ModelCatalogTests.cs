@@ -226,6 +226,61 @@ public class ModelCatalogTests
     }
 
     [Test]
+    public void Load_ignores_opencode_config_with_unpaired_surrogate_key()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """{"x":{"\ud800":1},"provider":{"openrouter":{"models":{"a/b":{}}}}}""");
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+    }
+
+    [Test]
+    public void Load_skips_unpaired_surrogate_name_in_opencode_config()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """{"provider":{"openrouter":{"models":{"a/b":{"name":"\ud800"}}}}}""");
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var builtIn in ModelCatalog.BuiltIn.Models)
+                Assert.That(catalog.Find(builtIn.Provider, builtIn.Id), Is.Not.Null);
+
+            Assert.That(catalog.Find("opencode", "openrouter/a/b")?.Name, Is.EqualTo("openrouter/a/b"));
+        }
+    }
+
+    [Test]
+    public void Load_skips_unpaired_surrogate_values_in_codex_cache()
+    {
+        WriteFile(
+            Path.Combine(_home, ".codex", "models_cache.json"),
+            """
+            {
+              "models": [
+                { "slug": "\ud800", "display_name": "Bad Slug" },
+                { "slug": "gpt-6.4-custom", "display_name": "\ud800" }
+              ]
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var builtIn in ModelCatalog.BuiltIn.Models)
+                Assert.That(catalog.Find(builtIn.Provider, builtIn.Id), Is.Not.Null);
+
+            Assert.That(catalog.Find("codex", "gpt-6.4-custom")?.Name, Is.EqualTo("gpt-6.4-custom"));
+        }
+    }
+
+    [Test]
     public void Find_matches_canonical_provider_and_case_insensitive_id()
     {
         using (Assert.EnterMultipleScope())

@@ -180,10 +180,22 @@ public sealed class ModelCatalog
         found.Add(new CatalogModel(provider, id, string.IsNullOrWhiteSpace(name) ? id : name.Trim(), GuessTier(id)));
     }
 
-    private static string? Text(JsonObject node, string key) =>
-        node[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text)
-            ? text.Trim()
-            : null;
+    private static string? Text(JsonObject node, string key)
+    {
+        if (node[key] is not JsonValue value)
+            return null;
+
+        try
+        {
+            return value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text)
+                ? text.Trim()
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static JsonObject? ReadObject(string path)
     {
@@ -193,7 +205,7 @@ public sealed class ModelCatalog
                 ? JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
                 : null;
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
