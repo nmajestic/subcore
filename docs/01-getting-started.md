@@ -82,9 +82,9 @@ subcore doctor
 - **Build tools:** the .NET 10 SDK (for C# mods), `git`, and optional shader tools.
 - **Vulkan readiness:** whether RimWorld 1.7 can initialize graphics for test launches and captures.
 - **`Subcore.Link`:** the bundled in-game bridge mod that powers live inspection, hot reload, and scenarios.
-- **Detected AI hosts:** every supported assistant on your machine, including a quick startup check to confirm its Subcore MCP connection responds cleanly.
+- **Detected AI hosts:** every supported assistant on your machine, including a quick startup check to confirm its Subcore MCP connection responds cleanly, plus provider, fallback, and sync-drift checks whenever role-based model routing is enabled.
 
-If `subcore doctor` flags a missing RimWorld folder or host issue, follow the suggested fix right in the output. You can also run `subcore config` to open the interactive terminal UI (TUI) for editing paths, test profiles, AI hosts, and optional role-based model routing (while `subcore config show` and `--json` stay non-interactive), or check [Configuration and safety](07-configuration-and-safety.md) and [Troubleshooting](09-troubleshooting.md) for common fixes.
+If `subcore doctor` flags a missing RimWorld folder or host issue, follow the suggested fix right in the output. You can also run `subcore config` in a terminal to open the interactive configuration screen for editing paths, test profiles, AI hosts, and optional role-based model routing (`subcore config show` and `--json` always print plain output), or check [Configuration and safety](07-configuration-and-safety.md) and [Troubleshooting](09-troubleshooting.md) for common fixes.
 
 ## Connect your AI assistant
 

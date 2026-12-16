@@ -366,6 +366,8 @@ Keep this table handy whenever you want to jump straight to the right command or
 | Start a brand-new 1.7 mod | `subcore new "<name>" --template xml\|csharp\|harmony` | [Build your first mod](04-your-first-mod.md) |
 | Bring an existing mod into Subcore | `subcore adopt <mod> --dry-run` then `subcore adopt <mod>` | [Configuration and safety](07-configuration-and-safety.md) |
 | Set up AI assistant instructions | `subcore agents init .` / `subcore agents sync .` | [Working with AI assistants](03-working-with-ai-assistants.md) |
+| Edit paths, test profiles, AI hosts, or model routing | `subcore config` / `subcore config --mod .` | [Configuration and safety](07-configuration-and-safety.md) |
+| Let AI assistants split independent tasks across subagents | `subcore config parallel on --sync` | [Configuration and safety](07-configuration-and-safety.md#parallel-work) |
 | Look up a vanilla Def or C# method | `subcore def show <defName>` / `subcore src source <target>` | [Command cheat sheet](08-command-cheat-sheet.md) |
 | Catch XML, patch, Harmony, and C# issues fast | `subcore check --preflight` / `subcore lint --fix` | [Command cheat sheet](08-command-cheat-sheet.md) |
 | Launch a clean, isolated test game | `subcore deploy --launch` | [Live testing and debugging](05-live-testing-and-debugging.md) |

@@ -6,7 +6,7 @@ sidebar:
   label: Working with AI assistants
 ---
 
-This guide explains what Subcore installs into your AI coding assistant, how to prompt it for clean RimWorld 1.7 mods on the first try, and how to configure repo-level `AGENTS.md` instructions and parallel git worktrees. If you have not connected your AI host yet, start with [Getting started](01-getting-started.md).
+This guide explains what Subcore installs into your AI coding assistant, how to prompt it for clean RimWorld 1.7 mods on the first try, and how to set up repo-level `AGENTS.md` instructions, role-based model routing, and safe parallel work. If you have not connected your AI host yet, start with [Getting started](01-getting-started.md).
 
 ## Why AI assistants struggle with RimWorld (and how Subcore fixes it)
 
@@ -53,7 +53,7 @@ Subcore ships 8 MCP prompts that appear as slash commands in hosts that support 
 
 ### 25 RimWorld 1.7 skills
 
-Subcore bundles 25 focused RimWorld 1.7 skills: the 8 workflows above plus 17 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, `textures` (a style guide measured from vanilla art, with separate sheets for items and buildings, pawns, icons, and terrain and effects, plus file naming and masks), storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
+Subcore bundles 25 focused RimWorld 1.7 skills: the 8 workflows above plus 17 topic guides covering the dev loop, C# source exploration, XML defs, XPath patches, Harmony 3.0, live inspection, UI, Waylith rendering, `textures` (a style guide measured from vanilla art, with separate sheets for items and buildings, pawns, icons, terrain and effects, and storyteller portraits, plus file naming and masks), storytellers, world generation, quests, comps, jobs, localization, saving, and performance.
 
 In skill-aware hosts (such as Claude Code, Antigravity, and T3 Code), skills load **only when relevant to your task**. Tweaking a `ThingDef` will not clutter your context with Waylith shader rules or texture sheet rules; your assistant pulls in just the guide it needs for the work in front of it.
 
@@ -75,9 +75,9 @@ In hosts that support subagents, Subcore installs 11 specialist helpers your mai
 | `runner` | Scoped edits | Authors and runs deterministic seeded test scenarios under `Scenarios/` and reports pass/fail and TPS metrics. |
 | `migrator` | Scoped edits | Runs cross-build RimWorld update impact reports and applies focused migration fixes for a single mod. |
 
-#### Multi-model orchestration & per-role thinking levels
+#### Multi-model orchestration and per-role thinking levels
 
-By default, every helper inherits your current chat model so there are no surprise token bills. When you opt into **role-based model routing**, you can pair specialized models, providers, and reasoning effort levels per role — for example, running `architect` and `reviewer` on a deep-reasoning model at `high` or `xhigh` effort, `implementer` on a fast coding model at `medium` effort, and `designer` or `artist` on Opus or a strong visual model, with automatic fallbacks if a provider hits a limit.
+By default, every helper inherits your current chat model so there are no surprise token bills. When you opt into **role-based model routing**, you can pair specialized models, providers, and reasoning effort levels per role. For example, you can run `architect` and `reviewer` on a deep-reasoning model at `high` or `xhigh` effort, `implementer` on a fast coding model at `medium` effort, and `designer` or `artist` on Opus or a strong visual model, with automatic fallbacks if a provider hits a limit.
 
 See [Role-based model routing](07-configuration-and-safety.md#role-based-model-routing) for the schema, the config screen, CLI commands, and built-in templates for Claude, Antigravity, Codex, and OpenCode.
 
@@ -166,5 +166,6 @@ Subcore keeps those tasks cleanly separated:
 
 - **Linked git worktrees work out of the box.** Subcore resolves paths relative to the worktree you are in, so an assistant inside a linked worktree builds, lints, and deploys *that* branch's files rather than your main checkout.
 - **Isolated test profiles protect your real game.** Every test launch runs in a sandboxed Subcore profile (`default`, or custom profiles like `harmony` defined in `config.json`), leaving your personal RimWorld saves, Workshop subscriptions, and everyday mod list untouched.
+- **Optional automatic parallel work (`subcore config parallel`).** Off by default. Turn it on (`subcore config parallel on --sync`) to tell assistants to split independent tasks across up to `2` to `16` subagents, with each writing subagent editing only its own files while builds, deploys, launches, and scenario runs stay one at a time. It works even with model routing off and can be overridden per mod; see [Parallel work](07-configuration-and-safety.md#parallel-work).
 
 To configure profiles, host overrides, and safety boundaries, read [Configuration and safety](07-configuration-and-safety.md). If your AI host does not pick up Subcore's tools after setup, check [Troubleshooting](09-troubleshooting.md).

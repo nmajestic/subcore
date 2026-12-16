@@ -16,7 +16,7 @@ Whenever something looks wrong, run `subcore doctor` first:
 subcore doctor
 ```
 
-It checks your detected AI hosts, RimWorld and mod folders, .NET 10 SDK, `git`, Vulkan, and the bundled `Subcore.Link` mod in one pass. Every line reports `ok`, `warn`, `fail`, or `not_found`, and prints the exact fix beside anything that needs attention.
+It checks your detected AI hosts, enabled model-routing providers and sync status, RimWorld and mod folders, .NET 10 SDK, `git`, Vulkan, and the bundled `Subcore.Link` mod in one pass. Every line reports `ok`, `warn`, `fail`, or `not_found`, and prints the exact fix beside anything that needs attention.
 
 ## `subcore` command not found after installing
 
@@ -45,7 +45,7 @@ Subcore auto-detects standard Steam libraries. If RimWorld 1.7 lives in a custom
 }
 ```
 
-You can also override it for a single shell or invocation with `SUBCORE_GAME_DIR` or `--game-dir <folder>`. Run `subcore config` afterward to confirm every resolved folder and where it came from. See [Configuration and safety](07-configuration-and-safety.md) for all keys and path precedence rules.
+You can also override it for a single shell or invocation with `SUBCORE_GAME_DIR` or `--game-dir <folder>`. Run `subcore config` afterward to review or edit every resolved folder interactively, or `subcore config show` to print each path and where it came from. See [Configuration and safety](07-configuration-and-safety.md) for all keys and path precedence rules.
 
 ## My AI assistant does not see Subcore tools
 
@@ -62,6 +62,7 @@ If tools are still missing or duplicated, check these host-specific details:
 - **Claude Desktop:** Use the **Code** tab for full modding. The **Chat** tab can inspect and launch through Subcore's MCP tools, but it cannot edit your local mod files on its own. **Cowork** runs inside a VM away from your local RimWorld install and GPU and is not supported.
 - **T3 Code + Claude Code installed together:** Subcore lets T3 Code own `mcpServers.subcore` in `userdata/settings.json` and omits `~/.claude/skills/subcore/.mcp.json` so `claudeAgent` does not load every Subcore tool twice. Run `subcore doctor` if you see duplicate tools or blocked calls; it flags stray manual `subcore` entries in `~/.claude.json` or `~/.claude/skills/subcore/.mcp.json`, or `"subcore"` listed under `disabledAgentMcpServers` in T3 Code's `settings.json`.
 - **GUI apps missing `~/.local/bin` on `PATH`:** Desktop apps often launch without your shell's `PATH` customizations. `subcore install` writes the absolute path to `subcore-mcp` to prevent this, so if you move the binary later, set `mcp_command` in `config.json` to the new absolute path and re-run `subcore install`.
+- **Upgrading from `v1.7.0` or older:** Older versions of `subcore update` could exit early right after replacing the binary, leaving AI hosts on older skills and rules. If that happens during an upgrade, run `subcore install` once to finish refreshing your AI hosts.
 
 See [Working with AI assistants](03-working-with-ai-assistants.md) for full host setup details.
 
