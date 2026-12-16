@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-16
+
+A second template for people with both Claude and Antigravity plans, made for a larger Claude plan.
+
+### Added
+
+- **Claude Max + Antigravity template:** Fable plans and reviews, Neon writes and migrates code, Opus handles design and art, and Hydrogen looks things up at `medium` thinking. Every role has a backup from the other plan, and `reviewer` never shares a model with `implementer`, even when both are on their backups. **Claude + Antigravity** is still the suggested default.
+
 ## [1.8.1] - 2026-12-16
 
 Assistants now use the model you chose for each role, parallel work covers small tasks too, and there is a new template for Claude and Antigravity plans.

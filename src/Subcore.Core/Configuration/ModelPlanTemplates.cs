@@ -121,6 +121,33 @@ public static class ModelPlanTemplates
                 ("navigator", "fast", "low", "backup_fast"),
                 ("researcher", "fast", "low", "backup_fast"))),
         new(
+            Id: "claude-max-antigravity",
+            Name: "Claude Max + Antigravity",
+            Description: "Fable plans and reviews, Neon codes, Opus designs, Hydrogen looks up.",
+            RequiredProviders: ["claude", "antigravity"],
+            Slots:
+            [
+                Slot("deep", "Deep", "claude", "fable", "deep", "medium"),
+                Slot("code", "Code", "antigravity", "gemini-4-neon", "deep", "high"),
+                Slot("design", "Design", "claude", "opus", "deep", "high"),
+                Slot("fast", "Fast", "antigravity", "gemini-4-hydrogen", "fast", "medium"),
+                Slot("backup", "Backup", "claude", "sonnet", "balanced", "high"),
+            ],
+            // Every backup comes from the other plan. The reviewer never shares a model with the
+            // implementer, even when both are on their backups.
+            Roles: Roles(
+                ("architect", "deep", "high", "code", "xhigh"),
+                ("reviewer", "deep", "medium", "fast", "high"),
+                ("implementer", "code", "high", "design", "high"),
+                ("migrator", "code", "high", "design", "high"),
+                ("triager", "code", "medium", "backup", "high"),
+                ("designer", "design", "medium", "code", "high"),
+                ("artist", "design", "high", "code", "high"),
+                ("runner", "fast", "medium", "backup", "high"),
+                ("publisher", "fast", "medium", "backup", "high"),
+                ("navigator", "fast", "medium", "backup", "high"),
+                ("researcher", "fast", "medium", "backup", "high"))),
+        new(
             Id: "claude-pro",
             Name: "Claude Only (Pro)",
             Description: "Saves usage: Sonnet thinks and writes code, Haiku does the lookups.",
@@ -284,13 +311,18 @@ public static class ModelPlanTemplates
 
     private static Dictionary<string, RoleBindingConfig> Roles(
         params (string Role, string Use, string Effort, string? Fallback)[] plan) =>
+        Roles([.. plan.Select(p => (p.Role, p.Use, p.Effort, p.Fallback, (string?)null))]);
+
+    /// <summary>A null fallback effort keeps the effort of the fallback's own slot.</summary>
+    private static Dictionary<string, RoleBindingConfig> Roles(
+        params (string Role, string Use, string Effort, string? Fallback, string? FallbackEffort)[] plan) =>
         plan.ToDictionary(
             p => p.Role,
             p => new RoleBindingConfig
             {
                 Use = p.Use,
                 Effort = p.Effort,
-                Fallback = p.Fallback is null ? null : new RoleFallbackConfig { Use = p.Fallback },
+                Fallback = p.Fallback is null ? null : new RoleFallbackConfig { Use = p.Fallback, Effort = p.FallbackEffort },
             },
             StringComparer.Ordinal);
 }

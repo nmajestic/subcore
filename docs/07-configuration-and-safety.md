@@ -278,6 +278,7 @@ The easiest way to start is `subcore config` → **Model Roles** → **Templates
 | Template | What each job uses |
 | --- | --- |
 | **Claude + Antigravity** | Deep: `opus`. Code: `gemini-4-neon`. Fast: `gemini-4-hydrogen`. Backup: `sonnet`. Backup, fast: `haiku`. |
+| **Claude Max + Antigravity** | Deep: `fable`. Code: `gemini-4-neon`. Design: `opus`. Fast: `gemini-4-hydrogen`. Backup: `sonnet`. |
 | **Claude Only (Pro)** | Main: `sonnet`. Fast: `haiku`. Saves usage. |
 | **Claude Only (Max)** | Deep: `opus`. Balanced: `sonnet`. Fast: `haiku`. Quality first. |
 | **Antigravity Only** | Deep: `gemini-4-neon`. Fast: `gemini-4-hydrogen`. |
@@ -287,6 +288,8 @@ The easiest way to start is `subcore config` → **Model Roles** → **Templates
 | **Custom** | Deep, Balanced, and Fast start empty. Fill in the ones you want. |
 
 **Claude + Antigravity** is the suggested default whenever both providers are set up, even if Codex is too. Every role has a backup from the other plan, so a used-up plan does not stop the work. The exception is `reviewer`: its backup is `sonnet`, so the model that wrote the code does not review it.
+
+**Claude Max + Antigravity** uses more of a larger Claude plan. `fable` plans and reviews, `gemini-4-neon` writes and migrates code, and lookups think at `medium` instead of `low`. Every role has a backup from the other plan, and `reviewer` never shares a model with `implementer`, even when both are on their backups. If your Claude plan limits Fable separately and you reach that limit, lower `architect` to `medium`.
 
 The template screen lists which roles belong to each job. A job left on the session model gets no alias, and its roles keep using the model your assistant is running.
 
