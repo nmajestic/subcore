@@ -73,7 +73,18 @@
     <EmbeddedResource Include="Hosts/Content/skills/storyteller/references/storyteller-comps.md" LogicalName="Subcore.Plugin.skills.storyteller.references.storyteller-comps.md" />
     <EmbeddedResource Include="Hosts/Content/skills/test/SKILL.md" LogicalName="Subcore.Plugin.skills.test.SKILL.md" />
     <EmbeddedResource Include="Hosts/Content/skills/textures/body.md" LogicalName="Subcore.Plugin.skills.textures.body.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/building-shapes.md" LogicalName="Subcore.Plugin.skills.textures.references.building-shapes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/effect-shapes.md" LogicalName="Subcore.Plugin.skills.textures.references.effect-shapes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/icon-shapes.md" LogicalName="Subcore.Plugin.skills.textures.references.icon-shapes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/icon-style.md" LogicalName="Subcore.Plugin.skills.textures.references.icon-style.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/item-shapes.md" LogicalName="Subcore.Plugin.skills.textures.references.item-shapes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/map-style.md" LogicalName="Subcore.Plugin.skills.textures.references.map-style.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/pawn-shapes.md" LogicalName="Subcore.Plugin.skills.textures.references.pawn-shapes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/pawn-style.md" LogicalName="Subcore.Plugin.skills.textures.references.pawn-style.md" />
     <EmbeddedResource Include="Hosts/Content/skills/textures/references/rimworld-textures.md" LogicalName="Subcore.Plugin.skills.textures.references.rimworld-textures.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/storyteller-art.md" LogicalName="Subcore.Plugin.skills.textures.references.storyteller-art.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/svg-recipes.md" LogicalName="Subcore.Plugin.skills.textures.references.svg-recipes.md" />
+    <EmbeddedResource Include="Hosts/Content/skills/textures/references/vanilla-style.md" LogicalName="Subcore.Plugin.skills.textures.references.vanilla-style.md" />
     <EmbeddedResource Include="Hosts/Content/skills/tutorial/body.md" LogicalName="Subcore.Plugin.skills.tutorial.body.md" />
     <EmbeddedResource Include="Hosts/Content/skills/tutorial/references/first-mod-walkthrough.md" LogicalName="Subcore.Plugin.skills.tutorial.references.first-mod-walkthrough.md" />
     <EmbeddedResource Include="Hosts/Content/skills/ui/body.md" LogicalName="Subcore.Plugin.skills.ui.body.md" />

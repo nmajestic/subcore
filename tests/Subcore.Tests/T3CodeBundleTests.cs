@@ -112,7 +112,7 @@ public class T3CodeBundleTests
             Assert.That(agSkills["subcore-harmony"].Files.ContainsKey("references/transpilers-and-perf.md"), Is.True);
             Assert.That(
                 portable.Files.Keys.Count(k => k.Contains("/references/", StringComparison.Ordinal)),
-                Is.EqualTo(13));
+                Is.EqualTo(24));
 
             foreach (var (fileName, content) in claudeAgents)
             {

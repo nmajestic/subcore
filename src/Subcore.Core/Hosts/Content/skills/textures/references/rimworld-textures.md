@@ -1,44 +1,94 @@
-# RimWorld 1.7 Texture & Sprite Reference
+# Texture Files, Names, Masks and Shaders
 
-## Vanilla RimWorld Art-Style Guidelines
+## Files
 
-- **Outlines:** Use bold dark-charcoal outlines (e.g., `#1E1E1E`–`#2B2B2B`) rather than pure `#000000` so sprites blend naturally with terrain and lighting.
-- **Shading & Detail:** Favor painterly flat/soft shading with consistent top-left/overhead lighting and low-noise interior detail; avoid photorealistic micro-textures that turn muddy when zoomed out.
-- **Silhouette & Perspective:** Design for top-down 3/4 readability at colony zoom so items and buildings remain distinct at a glance.
-- **Transparency:** Export as `RGBA32` PNG with a clean transparent background and no stray semi-transparent border pixels.
+- Save as `RGBA32` PNG under `Textures/`. `<texPath>` is relative to `Textures/` and has no extension.
+- Background must be fully transparent, with only the antialiased outline edge semi-transparent.
 
-## Canvas Sizing & Atlas Guidelines
+## Graphic classes
 
-- **Per-Tile Resolution:** Target `128x128` or `256x256` per `1x1` cell for crisp zoom without bloating VRAM (e.g., a `2x1` workbench at `256x128` or `512x256`).
-- **Match `drawSize`:** Set `<drawSize>(W, H)</drawSize>` in `graphicData` to match your tile footprint and aspect ratio.
-- **Power-of-Two & Atlas Efficiency:** Prefer power-of-two dimensions (`64`, `128`, `256`, `512`) and trim excessive transparent padding; oversized non-POT textures waste atlas space and GPU memory.
+| `graphicClass` | Files for `texPath` `X` | Behaviour |
+| --- | --- | --- |
+| `Graphic_Single` | `X.png` | One sprite |
+| `Graphic_Multi` | `X_south.png`, `X_east.png`, `X_north.png` | `_west` is the flipped `_east` unless supplied |
+| `Graphic_StackCount` | folder `X/` with `_a`, `_b`, `_c` | `_a` at 1, `_c` at a full stack, `_b` between |
+| `Graphic_Random` | folder `X/` with any names | One sprite per thing |
+| `Graphic_Cluster` | folder `X/` with any names | Several sprites per cell, for filth |
+| `Graphic_Appearances` | folder `X/`, files ending `_Bricks`, `_Planks`, `_Smooth` | Sheet chosen by stuff, for walls |
 
-## Directional & Mask Naming Table
+Animals use `Graphic_Multi` as well, with a separate `Dessicated_X` set named in `dessicatedBodyGraphicData`.
 
-| Variant | Base Texture | `CutoutComplex` Mask (`_m`) | Notes |
-| --- | --- | --- | --- |
-| Single (`Graphic_Single`) | `MyThing.png` | `MyThing_m.png` | Red = `color`, Green = `colorTwo` |
-| North (`Graphic_Multi`) | `MyThing_north.png` | `MyThing_north_m.png` | Back-facing view |
-| South (`Graphic_Multi`) | `MyThing_south.png` | `MyThing_south_m.png` | Front-facing view |
-| East (`Graphic_Multi`) | `MyThing_east.png` | `MyThing_east_m.png` | Side view |
-| West (`Graphic_Multi`) | `MyThing_west.png` *(optional)* | `MyThing_west_m.png` *(optional)* | Auto-flipped from `_east` if omitted |
+Anything with a `linkType` uses one 4x4 sheet instead of facings. See [map-style.md](./map-style.md).
 
-## Apparel & Pawn Body-Type Suffixes
+Terrain uses `<texturePath>` and `<color>` directly in the `TerrainDef`, with no `graphicData`.
 
-Apparel and body-fitted graphics append the pawn's `BodyTypeDef` name before the directional suffix (`<texPath>_<BodyType>_<dir>.png`):
+With two stack files, the first is used at 1 and the second for everything else.
 
-- **Standard Body Types:** `_Male`, `_Female`, `_Thin`, `_Hulk`, `_Fat` (e.g., `MyJacket_Thin_south.png`, `MyJacket_Hulk_east.png`, plus `_m.png` if using `CutoutComplex`).
-- **Headgear & Attachments:** Headwear and dynamic pawn attachments are driven by `PawnRenderTree` / `PawnRenderNode` (`subcore_src(action="subtypes", target="Verse.PawnRenderNode")`). Inspect vanilla `ApparelGraphicRecordGetter` or `PawnRenderNodeWorker` via `subcore_src` when adding custom body layers.
+## Mask names
 
-## Waylith 1.7 `OnDemand` Residency & Vulkan Filtering
+The suffix depends on the graphic class. A wrong name fails silently and the whole sprite is tinted.
 
-- **Respect `OnDemand` Streaming:** RimWorld 1.7 uses `OnDemand` texture residency for large or infrequently displayed UI/preview art (`subcore_src(action="find", query="OnDemand")`). Do not force eager loads of large textures at startup.
-- **Clean Alpha Fringes:** Keep RGB color values clean in `alpha == 0` pixels (or premultiply cleanly) to prevent dark border halos under Vulkan bilinear filtering.
-- **Workshop `About/Preview.png`:** Use a 16:9 PNG (e.g., `640x360`) strictly under `1 MB`.
+| Class | Sprite | Mask |
+| --- | --- | --- |
+| `Graphic_Single`, `Graphic_StackCount`, `Graphic_Random` | `X.png` | `X_m.png` |
+| `Graphic_Multi` | `X_south.png` | `X_southm.png` |
+| `Graphic_Multi` | `X_east.png` | `X_eastm.png` |
+| `Graphic_Multi` | `X_north.png` | `X_northm.png` |
 
-## Verification Checklist
+Directional masks have **no underscore before the `m`**. `X_south_m.png` is never loaded.
 
-1. **Def & Path Check:** Run `subcore_def(action="check")` to confirm every `<texPath>` resolves and `<graphicClass>` matches the file layout.
-2. **Asset Hygiene Lint:** Run `subcore_verify(action="lint")` to validate `About/Preview.png` dimensions/size and mod structure.
-3. **In-Game Visual QA:** Deploy with `subcore_dev(action="deploy", launch=true)` (never `-Headless` for visual checks) and capture the rendered asset with `subcore_capture(action="def", ...)`.
-4. **Log Diagnostics:** Inspect `subcore_log()` for `[Vulkan]`, `[GraphicsDevice]`, or `[TextureResidency]` warnings.
+## Mask colours
+
+Masks need `<shaderType>CutoutComplex</shaderType>` and the same canvas size as the sprite.
+
+| Mask colour | Effect |
+| --- | --- |
+| `#ff0000` | Multiply by `color` (the stuff colour) |
+| `#00ff00` | Multiply by `colorTwo` |
+| `#000000` | Keep the sprite's own colour |
+| `#700000` | Partial tint, for neutral props that should sit with the stuff |
+
+- Fill the mask background red and paint exceptions black. Reuse the same shape as the sprite, corner radius included, or a bright seam appears.
+- Everything made of the stuff is red: the body, legs, top and front face. Parts with their own fixed colour are black. `#700000` is for papers, pale metal and similar grey props, never for wood.
+- Soft shadows stay in the red area.
+- Extend a black area under the prop's own outline, about 1 px past its fill.
+
+## Shaders
+
+| Subject | `shaderType` |
+| --- | --- |
+| Most things, untinted or tinted whole | `Cutout` (default) |
+| Tinted with untinted parts | `CutoutComplex` |
+| Plants | `CutoutPlant` |
+| Filth, soft-edged overlays, glass | `Transparent` |
+| Bullets and shells | `TransparentPostLight` |
+| Glows, drawn on black | `MoteGlow` |
+| Smoke and dust | `Mote` |
+
+## Worn apparel
+
+- Files are `<wornGraphicPath>_<BodyType>_<dir>.png` for `Male`, `Female`, `Thin`, `Fat` and `Hulk`. That is 15 files.
+- Gear whose last layer is `Overhead` or `EyeCover`, and packs, drop the body type: `<wornGraphicPath>_<dir>.png`.
+- Worn gear is tinted whole by default. To use a mask, set `<useWornGraphicMask>true</useWornGraphicMask>` in `<apparel>` and add `_southm`, `_eastm` and `_northm`.
+- The dropped item is a separate 64 px `Graphic_Single`. Its mask is `_m` and needs `CutoutComplex` in the item's `graphicData`.
+
+## Canvas sizes
+
+| Subject | Canvas | `drawSize` |
+| --- | --- | --- |
+| Stackable item, dropped apparel | 64x64 | 1 |
+| Weapon | 128x128 | 1 or more |
+| 1x1 building | 64x64 or 128x128 | 1 |
+| 2x2 building | 128x128 or 256x256 | 2 |
+| 3x1 workbench | 224x96, east 96x224 | (3.5,1.5) |
+| Plant | 128x128 | set by `visualSizeRange` |
+| Pawn body, head, hair, apparel | 128x128 | 1.5, set by the game |
+| Animal | 128x128, large ones 256x256 | per life stage |
+| Icon | 128x128 or 64x64 | n/a |
+| Wall or fence sheet | 320x320 | n/a |
+| Terrain | 1024x1024 | n/a |
+| Filth, projectile | 64x64 | 1 |
+
+Vanilla works at about 64 px per cell. Going beyond twice that makes a mod sprite look sharper than everything beside it.
+
+`About/Preview.png` is 16:9, such as 640x360, and under 1 MB.
