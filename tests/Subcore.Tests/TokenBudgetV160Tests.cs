@@ -52,12 +52,12 @@ public class TokenBudgetV160Tests
     }
 
     [Test]
-    public void Version_markers_are_aligned_to_1_7_0()
+    public void Version_markers_are_aligned_to_1_8_0()
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(SubcoreVersion.Current, Is.EqualTo("1.7.0"));
-            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo("1.7.0"));
+            Assert.That(SubcoreVersion.Current, Is.EqualTo("1.8.0"));
+            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo("1.8.0"));
         }
     }
 

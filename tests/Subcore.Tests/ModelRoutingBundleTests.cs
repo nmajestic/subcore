@@ -589,6 +589,7 @@ public class ModelRoutingBundleTests
                 ["researcher"] = new() { Provider = "antigravity", Model = "gemini-2.5-flash" },
                 ["implementer"] = new() { Provider = "antigravity", Model = "gemini-4-hydrogen" },
                 ["triager"] = new() { Provider = "antigravity", Model = "flash_lite" },
+                ["designer"] = new() { Provider = "antigravity", Model = "gemini-4-neon" },
             },
         };
 
@@ -604,8 +605,9 @@ public class ModelRoutingBundleTests
 
             Assert.That(ag.Files["agents/navigator.md"], Does.Contain("\nmodel: flash_lite\n"));
             Assert.That(ag.Files["agents/researcher.md"], Does.Contain("\nmodel: flash\n"));
-            Assert.That(ag.Files["agents/implementer.md"], Does.Contain("\nmodel: pro\n"));
+            Assert.That(ag.Files["agents/implementer.md"], Does.Contain("\nmodel: flash\n"));
             Assert.That(ag.Files["agents/triager.md"], Does.Contain("\nmodel: flash_lite\n"));
+            Assert.That(ag.Files["agents/designer.md"], Does.Contain("\nmodel: pro\n"));
         }
     }
 

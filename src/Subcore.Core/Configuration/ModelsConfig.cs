@@ -10,6 +10,9 @@ public sealed record ModelsConfig
 {
     public bool Enabled { get; init; }
 
+    /// <summary>Works on its own: it does not need model routing to be enabled.</summary>
+    public ParallelConfig? Parallel { get; init; }
+
     public IReadOnlyDictionary<string, ModelTargetConfig> Aliases { get; init => field = value ?? field; } = new Dictionary<string, ModelTargetConfig>();
 
     public IReadOnlyDictionary<string, RoleBindingConfig> Roles { get; init => field = value ?? field; } = new Dictionary<string, RoleBindingConfig>();
@@ -170,9 +173,15 @@ public sealed record ModModelsConfig
 {
     public bool? Enabled { get; init; }
 
+    public ParallelConfig? Parallel { get; init; }
+
     public IReadOnlyDictionary<string, ModelTargetConfig> Aliases { get; init => field = value ?? field; } = new Dictionary<string, ModelTargetConfig>();
 
     public IReadOnlyDictionary<string, RoleBindingConfig> Roles { get; init => field = value ?? field; } = new Dictionary<string, RoleBindingConfig>();
+
+    /// <summary>Null when nothing is set, so a mod that overrides nothing keeps no "models" object in its file.</summary>
+    public ModModelsConfig? NullIfEmpty() =>
+        Enabled is null && Parallel is null && Aliases.Count == 0 && Roles.Count == 0 ? null : this;
 }
 
 public sealed record RoleDefinition(string Name, bool DefaultReadOnly, bool EnforceReadOnly, string Summary);
@@ -234,6 +243,7 @@ public static partial class ModelRoutingValidator
             config.Models.Roles,
             requireLocalAliases: true,
             sourceLabel: path is null ? "config.json" : path);
+        ParallelWork.Validate(config.Models.Parallel, path ?? "config.json");
     }
 
     public static void ValidateMod(ModConfig config, string? path = null)
@@ -247,7 +257,14 @@ public static partial class ModelRoutingValidator
             config.Models.Roles,
             requireLocalAliases: false,
             sourceLabel: path is null ? ModConfig.FileName : path);
+        ParallelWork.Validate(config.Models.Parallel, path ?? ModConfig.FileName);
     }
+
+    public static bool IsValidIdentifier(string? value) => value is not null && IdentifierRegex().IsMatch(value);
+
+    public static bool IsValidModelId(string? value) => value is not null && ModelIdRegex().IsMatch(value);
+
+    public static bool IsValidProvider(string? value) => value is not null && ProviderRegex().IsMatch(value);
 
     private static void ValidateSection(
         IReadOnlyDictionary<string, ModelTargetConfig> aliases,

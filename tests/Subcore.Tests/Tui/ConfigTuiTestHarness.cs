@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using Hex1b;
 using Hex1b.Automation;
+using NUnit.Framework;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
@@ -15,12 +17,14 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         string tempDir,
         HostEnvironment host,
         ConfigTuiState state,
-        Hex1bTerminal terminal)
+        Hex1bTerminal terminal,
+        HeadlessPresentationAdapter presentation)
     {
         TempDir = tempDir;
         Host = host;
         State = state;
         Terminal = terminal;
+        Presentation = presentation;
         Automator = new Hex1bTerminalAutomator(terminal, defaultTimeout: TimeSpan.FromSeconds(5));
         RunTask = terminal.RunAsync(_cts.Token);
     }
@@ -33,6 +37,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
 
     public Hex1bTerminal Terminal { get; }
 
+    public HeadlessPresentationAdapter Presentation { get; }
+
     public Hex1bTerminalAutomator Automator { get; }
 
     public Task RunTask { get; }
@@ -42,10 +48,14 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int width = 120,
         int height = 36,
         IReadOnlyList<IConfigTuiTab>? tabs = null,
-        SystemPaths? system = null)
+        SystemPaths? system = null,
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null,
+        Action<HostEnvironment>? prepareHost = null,
+        IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-test-").FullName;
-        var host = CreateIsolatedHost(tempDir);
+        var host = CreateIsolatedHost(tempDir, extraEnvVars);
+        prepareHost?.Invoke(host);
         var configPath = SubcoreConfig.FilePath(host);
         var initialConfig = config ?? new SubcoreConfig();
         var state = ConfigTuiState.CreateGlobal(
@@ -53,8 +63,11 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             configPath,
             initialConfig,
             system ?? CreateIsolatedSystemPaths(tempDir));
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs);
-        return new ConfigTuiTestHarness(tempDir, host, state, terminal);
+        if (providerInspector is not null)
+            state.ProviderInspector = providerInspector;
+        var presentation = new HeadlessPresentationAdapter(width, height);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs, presentation: presentation);
+        return new ConfigTuiTestHarness(tempDir, host, state, terminal, presentation);
     }
 
     public static ConfigTuiTestHarness StartMod(
@@ -64,10 +77,14 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int width = 120,
         int height = 36,
         IModConfigTuiView? modView = null,
-        SystemPaths? system = null)
+        SystemPaths? system = null,
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null,
+        Action<HostEnvironment>? prepareHost = null,
+        IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-mod-test-").FullName;
-        var host = CreateIsolatedHost(tempDir);
+        var host = CreateIsolatedHost(tempDir, extraEnvVars);
+        prepareHost?.Invoke(host);
         var globalPath = SubcoreConfig.FilePath(host);
         var modDir = Path.Combine(tempDir, "mods", modFolderName);
         Directory.CreateDirectory(modDir);
@@ -80,11 +97,66 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             modConfigPath,
             modConfig ?? new ModConfig(),
             system ?? CreateIsolatedSystemPaths(tempDir));
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView);
-        return new ConfigTuiTestHarness(tempDir, host, state, terminal);
+        if (providerInspector is not null)
+            state.ProviderInspector = providerInspector;
+        var presentation = new HeadlessPresentationAdapter(width, height);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView, presentation: presentation);
+        return new ConfigTuiTestHarness(tempDir, host, state, terminal, presentation);
     }
 
+    public void Resize(int width, int height) => Presentation.TriggerResize(width, height);
+
     public string GetScreenText() => Automator.CreateSnapshot().GetScreenText();
+
+    /// <summary>Clicks the last place on screen that shows <paramref name="text"/>.</summary>
+    public async Task ClickAsync(string text)
+    {
+        await Automator.WaitUntilTextAsync(text);
+        var (x, y) = Find(new Regex(Regex.Escape(text)));
+        await Automator.ClickAtAsync(x, y);
+    }
+
+    /// <summary>Opens the dropdown next to <paramref name="label"/> and picks the option found by <paramref name="option"/>.</summary>
+    public async Task ChooseAsync(string label, string option)
+    {
+        await OpenDropdownAsync(label);
+        if (GetScreenText().Contains("Find:", StringComparison.Ordinal))
+        {
+            await Automator.TypeAsync(option);
+            await Automator.WaitUntilTextAsync($"Find: {option}");
+            await Automator.EnterAsync();
+            await Automator.WaitUntilNoTextAsync("Find:");
+            return;
+        }
+
+        await ClickAsync(option);
+        await Automator.WaitAsync(50);
+    }
+
+    public async Task OpenDropdownAsync(string label)
+    {
+        // Same row, same panel: the text between the label and the arrow may not cross a border.
+        var pattern = new Regex($@"{Regex.Escape(label)}\s+[^│▼]*▼");
+        await Automator.WaitUntilAsync(s => pattern.IsMatch(s.GetScreenText()), description: $"dropdown '{label}'");
+        var (x, y) = Find(pattern, atEnd: true);
+        await Automator.ClickAtAsync(x, y);
+        await Automator.WaitAsync(100);
+    }
+
+    public string LineWith(string text) =>
+        GetScreenText().Split('\n').FirstOrDefault(l => l.Contains(text, StringComparison.Ordinal)) ?? string.Empty;
+
+    private (int X, int Y) Find(Regex pattern, bool atEnd = false)
+    {
+        var lines = GetScreenText().Split('\n');
+        for (var y = lines.Length - 1; y >= 0; y--)
+        {
+            if (pattern.Matches(lines[y]).LastOrDefault() is { } match)
+                return (atEnd ? match.Index + match.Length - 1 : match.Index, y);
+        }
+
+        throw new AssertionException($"'{pattern}' is not on screen:\n{GetScreenText()}");
+    }
 
     public Task WaitForExitAsync(TimeSpan? timeout = null) =>
         RunTask.WaitAsync(timeout ?? TimeSpan.FromSeconds(5));
@@ -116,7 +188,7 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         }
     }
 
-    private static HostEnvironment CreateIsolatedHost(string tempDir)
+    private static HostEnvironment CreateIsolatedHost(string tempDir, IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var home = Path.Combine(tempDir, "home");
         var xdgConfig = Path.Combine(tempDir, "xdg-config");
@@ -132,17 +204,23 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
 
         return new HostEnvironment(
             home,
-            name => name switch
+            name =>
             {
-                "HOME" => home,
-                "USERPROFILE" => home,
-                "XDG_CONFIG_HOME" => xdgConfig,
-                "APPDATA" => appData,
-                "LOCALAPPDATA" => localAppData,
-                "XDG_CACHE_HOME" => xdgCache,
-                "ProgramFiles" => Path.Combine(tempDir, "program-files"),
-                "ProgramFiles(x86)" => Path.Combine(tempDir, "program-files-x86"),
-                _ => null,
+                if (extraEnvVars is not null && extraEnvVars.TryGetValue(name, out var value))
+                    return value;
+
+                return name switch
+                {
+                    "HOME" => home,
+                    "USERPROFILE" => home,
+                    "XDG_CONFIG_HOME" => xdgConfig,
+                    "APPDATA" => appData,
+                    "LOCALAPPDATA" => localAppData,
+                    "XDG_CACHE_HOME" => xdgCache,
+                    "ProgramFiles" => Path.Combine(tempDir, "program-files"),
+                    "ProgramFiles(x86)" => Path.Combine(tempDir, "program-files-x86"),
+                    _ => null,
+                };
             });
     }
 

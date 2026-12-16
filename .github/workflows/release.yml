@@ -65,6 +65,10 @@ jobs:
             test -f "$STAGE_DIR/subcore-mcp"
           fi
           test -d "$STAGE_DIR/link"
+      - name: Check that the published binary survives replacing itself
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: bash scripts/check-self-update.sh "${RUNNER_TEMP}/release-stage/subcore"
       - name: Package linux-x64 tarball
         if: matrix.rid == 'linux-x64'
         shell: bash

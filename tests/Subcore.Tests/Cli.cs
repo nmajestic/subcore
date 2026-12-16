@@ -10,6 +10,9 @@ internal static class Cli
         {
             RedirectStandardOutput = true,
         };
+        // Host registration lives under the user's home, so install/uninstall must never see the real one.
+        start.Environment["HOME"] = home;
+        start.Environment["USERPROFILE"] = home;
         start.Environment["XDG_CONFIG_HOME"] = home;
         start.Environment["XDG_CACHE_HOME"] = home;
         start.Environment["XDG_RUNTIME_DIR"] = home;

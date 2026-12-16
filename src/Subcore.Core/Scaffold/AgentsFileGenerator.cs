@@ -168,12 +168,12 @@ public static class AgentsFileGenerator
         var agentsPath = Path.Combine(targetDir, "AGENTS.md");
         var requestedShims = request.Shims ?? DefaultShims;
 
-        if (!TryBuildManagedBlock(request, targetDir, out var managedBlock, out var packageId, out var kind, out var buildError))
+        if (!TryBuildManagedBlock(request, targetDir, out var managedBlock, out var packageId, out var kind, out var buildWarnings, out var buildError))
             return Fail("check", targetDir, request, agentsPath, buildError!);
 
         var managedBytes = Utf8NoBom.GetByteCount(managedBlock + "\n");
         var reasons = new List<string>();
-        var warnings = new List<string>();
+        var warnings = new List<string>(buildWarnings);
         string? diffSummary = null;
         AgentsCheckStatus status;
         int totalBytes = 0;
@@ -343,7 +343,14 @@ public static class AgentsFileGenerator
     public static string RenderManagedBlock(
         ModRepoProfile profile,
         AgentsToolMode mode = AgentsToolMode.Mcp,
-        ModelsConfig? globalModels = null)
+        ModelsConfig? globalModels = null) =>
+        RenderManagedBlock(profile, mode, globalModels, warnings: null);
+
+    private static string RenderManagedBlock(
+        ModRepoProfile profile,
+        AgentsToolMode mode,
+        ModelsConfig? globalModels,
+        List<string>? warnings)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -373,7 +380,15 @@ public static class AgentsFileGenerator
             sb.AppendLine(BuildCliFallbackLine(profile));
         }
 
-        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode);
+        var parallelLine = BuildModParallelLine(profile.ModModels, globalModels);
+        var parallelBytes = parallelLine is null ? 0 : Utf8NoBom.GetByteCount(parallelLine);
+        var reservedForParallel = parallelLine is not null && parallelBytes <= RemainingBudgetBytes(sb)
+            ? parallelBytes + 1
+            : 0;
+
+        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode, reservedForParallel, warnings);
+        if (!AppendModParallelSection(sb, parallelLine))
+            warnings?.Add("AGENTS.md has no room for this mod's parallel work setting.");
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -382,7 +397,14 @@ public static class AgentsFileGenerator
     public static string RenderWorkspaceManagedBlock(
         WorkspaceProfile profile,
         AgentsToolMode mode = AgentsToolMode.Mcp,
-        ModelsConfig? globalModels = null)
+        ModelsConfig? globalModels = null) =>
+        RenderWorkspaceManagedBlock(profile, mode, globalModels, warnings: null);
+
+    private static string RenderWorkspaceManagedBlock(
+        WorkspaceProfile profile,
+        AgentsToolMode mode,
+        ModelsConfig? globalModels,
+        List<string>? warnings)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -486,7 +508,7 @@ public static class AgentsFileGenerator
 
         sb.AppendLine("5. **Specialist Subagents**: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
 
-        AppendWorkspaceModelRoutingSection(sb, globalModels, mode);
+        AppendWorkspaceModelRoutingSection(sb, globalModels, mode, warnings);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -561,7 +583,7 @@ public static class AgentsFileGenerator
         var agentsPath = Path.Combine(targetDir, "AGENTS.md");
         var requestedShims = request.Shims ?? DefaultShims;
 
-        if (!TryBuildManagedBlock(request, targetDir, out var managedBlock, out var packageId, out var kind, out var buildError))
+        if (!TryBuildManagedBlock(request, targetDir, out var managedBlock, out var packageId, out var kind, out var buildWarnings, out var buildError))
             return Fail(operation, targetDir, request, agentsPath, buildError!);
 
         string? existingContent = File.Exists(agentsPath) ? NormalizeLf(File.ReadAllText(agentsPath)) : null;
@@ -585,7 +607,7 @@ public static class AgentsFileGenerator
         if (agentsChanged)
             WriteFileAtomic(agentsPath, merged);
 
-        var warnings = new List<string>();
+        var warnings = new List<string>(buildWarnings);
         var shimResults = new List<AgentsShimResult>(requestedShims.Count);
         var anyShimChanged = false;
 
@@ -743,11 +765,13 @@ public static class AgentsFileGenerator
         out string managedBlock,
         out string? packageId,
         out string? kind,
+        out List<string> warnings,
         out string? error)
     {
         managedBlock = string.Empty;
         packageId = null;
         kind = null;
+        warnings = [];
         error = null;
 
         try
@@ -761,7 +785,7 @@ public static class AgentsFileGenerator
                 }
 
                 var ws = InspectWorkspace(targetDir, request.IgnoreProjects);
-                managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels);
+                managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels, warnings);
                 kind = "workspace";
                 return true;
             }
@@ -769,7 +793,7 @@ public static class AgentsFileGenerator
             if (!TryInspectMod(targetDir, out var profile, out error))
                 return false;
 
-            managedBlock = RenderManagedBlock(profile!, request.Mode, request.GlobalModels);
+            managedBlock = RenderManagedBlock(profile!, request.Mode, request.GlobalModels, warnings);
             packageId = profile!.PackageId;
             kind = profile.Kind.ToString().ToLowerInvariant();
             return true;
@@ -1174,7 +1198,9 @@ public static class AgentsFileGenerator
         StringBuilder sb,
         ModModelsConfig? modModels,
         ModelsConfig? globalModels,
-        AgentsToolMode mode)
+        AgentsToolMode mode,
+        int reservedBytes = 0,
+        List<string>? warnings = null)
     {
         if (globalModels is null && modModels is null)
             return;
@@ -1184,7 +1210,7 @@ public static class AgentsFileGenerator
         if (!resolved.Enabled)
             return;
 
-        var remaining = RemainingBudgetBytes(sb);
+        var remaining = Math.Max(0, RemainingBudgetBytes(sb) - reservedBytes);
         var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
         var modOnly = modModels?.Enabled == true && globalModels?.Enabled != true;
         var notice = modOnly
@@ -1193,10 +1219,23 @@ public static class AgentsFileGenerator
                 ? "\nModel routing: enabled via global config (inspect with `subcore config roles show`; `architect` is strictly read-only)."
                 : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
 
-        if (modOverrides.Count == 0)
+        void AppendNoticeOrWarn(bool hadOverrides)
         {
             if (Utf8NoBom.GetByteCount(notice) <= remaining)
+            {
                 sb.AppendLine(notice);
+                if (hadOverrides)
+                    warnings?.Add("AGENTS.md has no room to list this mod's model routing overrides.");
+            }
+            else
+            {
+                warnings?.Add("AGENTS.md has no room for this mod's model routing.");
+            }
+        }
+
+        if (modOverrides.Count == 0)
+        {
+            AppendNoticeOrWarn(hadOverrides: false);
             return;
         }
 
@@ -1204,8 +1243,7 @@ public static class AgentsFileGenerator
         var headerBytes = Utf8NoBom.GetByteCount(header);
         if (headerBytes >= remaining)
         {
-            if (Utf8NoBom.GetByteCount(notice) <= remaining)
-                sb.AppendLine(notice);
+            AppendNoticeOrWarn(hadOverrides: true);
             return;
         }
 
@@ -1236,8 +1274,7 @@ public static class AgentsFileGenerator
 
         if (included.Count == 0)
         {
-            if (Utf8NoBom.GetByteCount(notice) <= remaining)
-                sb.AppendLine(notice);
+            AppendNoticeOrWarn(hadOverrides: true);
             return;
         }
 
@@ -1246,7 +1283,34 @@ public static class AgentsFileGenerator
         sb.AppendLine(line);
     }
 
-    private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels, AgentsToolMode mode)
+    private static string? BuildModParallelLine(ModModelsConfig? modModels, ModelsConfig? globalModels)
+    {
+        if (modModels?.Parallel is not { } modParallel || (modParallel.Enabled is null && modParallel.MaxAgents is null))
+            return null;
+
+        return "\n" + ParallelWork.Summary(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
+    }
+
+    // The global setting already reaches every host through its own rules, so a repo only states its own choice.
+    private static bool AppendModParallelSection(StringBuilder sb, string? parallelLine)
+    {
+        if (parallelLine is null)
+            return true;
+
+        if (Utf8NoBom.GetByteCount(parallelLine) <= RemainingBudgetBytes(sb))
+        {
+            sb.AppendLine(parallelLine);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void AppendWorkspaceModelRoutingSection(
+        StringBuilder sb,
+        ModelsConfig? globalModels,
+        AgentsToolMode mode,
+        List<string>? warnings = null)
     {
         if (globalModels is null)
             return;
@@ -1261,6 +1325,8 @@ public static class AgentsFileGenerator
         var notice = $"\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `{inspectCmd}`).";
         if (Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
             sb.AppendLine(notice);
+        else
+            warnings?.Add("AGENTS.md has no room for the model routing note.");
     }
 
     private static int RemainingBudgetBytes(StringBuilder sb)

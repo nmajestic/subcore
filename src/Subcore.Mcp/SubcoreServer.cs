@@ -28,6 +28,23 @@ public static class SubcoreServer
         Rules: Read `subcore_log` summary first; pass `entry_id` only when needed. Use `subcore_src` queries instead of reading decompiled files. Poll long ops with `subcore_status(op_id, wait_seconds=15)`.
         """;
 
+    // The server instructions reach every MCP host, including those with no Subcore rules file.
+    internal static string InstructionsFor(HostEnvironment host)
+    {
+        ParallelConfig? parallel;
+        try
+        {
+            parallel = SubcoreConfig.LoadParallel(SubcoreConfig.FilePath(host));
+        }
+        catch (Exception e) when (McpErrors.IsExpected(e))
+        {
+            return Instructions;
+        }
+
+        var resolved = ParallelWork.Resolve(parallel);
+        return resolved.Enabled ? Instructions + "\n" + ParallelWork.Summary(resolved) : Instructions;
+    }
+
     public static HostApplicationBuilder CreateBuilder(string[] args, HostEnvironment? host = null)
     {
         var env = host ?? HostEnvironment.Current;
@@ -55,7 +72,7 @@ public static class SubcoreServer
                     Name = "subcore",
                     Version = SubcoreVersion.Current,
                 };
-                options.ServerInstructions = Instructions;
+                options.ServerInstructions = InstructionsFor(env);
             })
             .WithStdioServerTransport()
             .WithToolsFromAssembly(typeof(SubcoreServer).Assembly)

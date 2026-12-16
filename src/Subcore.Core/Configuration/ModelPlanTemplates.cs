@@ -7,13 +7,51 @@ public sealed record ModelPlanTemplateCompatibility(
     IReadOnlyList<string> MissingProviders,
     string Badge);
 
+/// <summary>A model choice in a template. Slots are named after the job, so any model can fill them.</summary>
+public sealed record ModelPlanSlot(string Alias, string Label, ModelTargetConfig? Default);
+
 public sealed record ModelPlanTemplate(
     string Id,
     string Name,
     string Description,
     IReadOnlyList<string> RequiredProviders,
-    Func<ModelsConfig> BuildConfig)
+    IReadOnlyList<ModelPlanSlot> Slots,
+    IReadOnlyDictionary<string, RoleBindingConfig> Roles)
 {
+    public ModelsConfig BuildConfig() => BuildConfig(new Dictionary<string, ModelTargetConfig?>());
+
+    /// <summary>
+    /// Builds the config with some slots refilled. A slot set to null means "use the session's own model":
+    /// its alias is left out and the roles that rely on it inherit.
+    /// </summary>
+    public ModelsConfig BuildConfig(IReadOnlyDictionary<string, ModelTargetConfig?> choices)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+
+        var aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal);
+        foreach (var slot in Slots)
+        {
+            if ((choices.TryGetValue(slot.Alias, out var choice) ? choice : slot.Default) is { } target)
+                aliases[slot.Alias] = target;
+        }
+
+        var roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal);
+        foreach (var (role, binding) in Roles)
+        {
+            if (binding.Use is null || !aliases.ContainsKey(binding.Use))
+                continue;
+
+            roles[role] = binding.Fallback?.Use is { } fallback && !aliases.ContainsKey(fallback)
+                ? binding with { Fallback = null }
+                : binding;
+        }
+
+        return new ModelsConfig { Enabled = true, Aliases = aliases, Roles = roles };
+    }
+
+    public IReadOnlyList<string> RolesUsing(string alias) =>
+        [.. Roles.Where(r => string.Equals(r.Value.Use, alias, StringComparison.Ordinal)).Select(r => r.Key)];
+
     public ModelPlanTemplateCompatibility EvaluateCompatibility(IReadOnlySet<string> availableProviders)
     {
         ArgumentNullException.ThrowIfNull(availableProviders);
@@ -37,50 +75,150 @@ public sealed record ModelPlanTemplate(
 
 public static class ModelPlanTemplates
 {
+    private static readonly IReadOnlyDictionary<string, RoleBindingConfig> ThreeTierRoles = Roles(
+        ("architect", "deep", "xhigh", "balanced"),
+        ("reviewer", "deep", "high", "balanced"),
+        ("designer", "deep", "high", "balanced"),
+        ("artist", "deep", "high", "balanced"),
+        ("migrator", "deep", "high", "balanced"),
+        ("implementer", "balanced", "high", "fast"),
+        ("runner", "balanced", "medium", "fast"),
+        ("triager", "balanced", "medium", "fast"),
+        ("publisher", "balanced", "medium", "fast"),
+        ("navigator", "fast", "low", null),
+        ("researcher", "fast", "low", null));
+
     private static readonly IReadOnlyList<ModelPlanTemplate> Templates =
     [
         new(
             Id: "claude-pro",
             Name: "Claude Only (Pro)",
-            Description: "Budget-conscious Claude Pro setup using Sonnet for reasoning/coding and Haiku for fast lookups.",
+            Description: "Saves usage: Sonnet thinks and writes code, Haiku does the lookups.",
             RequiredProviders: ["claude"],
-            BuildConfig: BuildClaudePro),
+            Slots:
+            [
+                Slot("main", "Main", "claude", "sonnet", "balanced", "medium"),
+                Slot("fast", "Fast", "claude", "haiku", "fast", "low"),
+            ],
+            Roles: Roles(
+                ("architect", "main", "high", "fast"),
+                ("reviewer", "main", "high", "fast"),
+                ("implementer", "main", "medium", "fast"),
+                ("designer", "main", "medium", "fast"),
+                ("artist", "main", "medium", "fast"),
+                ("migrator", "main", "medium", "fast"),
+                ("navigator", "fast", "low", null),
+                ("researcher", "fast", "low", null),
+                ("triager", "fast", "low", null),
+                ("runner", "fast", "low", null),
+                ("publisher", "fast", "low", null))),
         new(
             Id: "claude-max",
             Name: "Claude Only (Max)",
-            Description: "Quality-first Claude Max setup using Opus for design/review/migration with Sonnet and Haiku fallbacks.",
+            Description: "Quality first: Opus designs, reviews, and migrates; Sonnet writes the code.",
             RequiredProviders: ["claude"],
-            BuildConfig: BuildClaudeMax),
+            Slots:
+            [
+                Slot("deep", "Deep", "claude", "opus", "deep", "high"),
+                Slot("balanced", "Balanced", "claude", "sonnet", "balanced", "medium"),
+                Slot("fast", "Fast", "claude", "haiku", "fast", "low"),
+            ],
+            Roles: ThreeTierRoles),
         new(
             Id: "antigravity-only",
             Name: "Antigravity Only",
-            Description: "Antigravity setup sharing Neon and Hydrogen aliases with per-role thinking effort overrides.",
+            Description: "Neon for design, code, and review; Hydrogen for lookups and test runs.",
             RequiredProviders: ["antigravity"],
-            BuildConfig: BuildAntigravityOnly),
+            Slots:
+            [
+                Slot("deep", "Deep", "antigravity", "gemini-4-neon", "deep", "high"),
+                Slot("fast", "Fast", "antigravity", "gemini-4-hydrogen", "fast", "low"),
+            ],
+            Roles: Roles(
+                ("architect", "deep", "xhigh", "fast"),
+                ("reviewer", "deep", "xhigh", "fast"),
+                ("implementer", "deep", "high", "fast"),
+                ("designer", "deep", "high", "fast"),
+                ("artist", "deep", "high", "fast"),
+                ("triager", "deep", "medium", "fast"),
+                ("migrator", "deep", "medium", "fast"),
+                ("navigator", "fast", "low", null),
+                ("researcher", "fast", "low", null),
+                ("runner", "fast", "low", null),
+                ("publisher", "fast", "low", null))),
         new(
             Id: "claude-codex",
             Name: "Claude + Codex",
-            Description: "Pairs Claude for architecture, review, design, and research with Codex for implementation, testing, and migration.",
+            Description: "Claude designs and reviews; Codex writes, tests, and migrates the code.",
             RequiredProviders: ["claude", "codex"],
-            BuildConfig: BuildClaudeCodex),
+            Slots:
+            [
+                Slot("deep", "Deep", "claude", "opus", "deep", "high"),
+                Slot("balanced", "Balanced", "claude", "sonnet", "balanced", "medium"),
+                Slot("fast", "Fast", "claude", "haiku", "fast", "low"),
+                Slot("code", "Code", "codex", "gpt-6.1-sol", "balanced", "medium"),
+                Slot("code_fast", "Code, fast", "codex", "gpt-6-luna", "fast", "low"),
+            ],
+            Roles: Roles(
+                ("architect", "deep", "xhigh", "code"),
+                ("reviewer", "deep", "high", "code"),
+                ("artist", "deep", "high", "balanced"),
+                ("designer", "balanced", "high", "code"),
+                ("publisher", "balanced", "low", "code_fast"),
+                ("navigator", "fast", "low", "code_fast"),
+                ("researcher", "fast", "low", "code_fast"),
+                ("implementer", "code", "medium", "balanced"),
+                ("migrator", "code", "high", "balanced"),
+                ("runner", "code_fast", "low", "fast"),
+                ("triager", "code_fast", "medium", "balanced"))),
         new(
             Id: "claude-codex-antigravity",
             Name: "Claude + Codex + Antigravity",
-            Description: "Full multi-provider T3 Code setup combining Claude, Codex, and Antigravity with cross-provider fallbacks.",
+            Description: "One provider per job, each with a backup from another provider.",
             RequiredProviders: ["claude", "codex", "antigravity"],
-            BuildConfig: BuildClaudeCodexAntigravity),
+            Slots:
+            [
+                Slot("deep", "Deep", "claude", "opus", "deep", "high"),
+                Slot("code", "Code", "codex", "gpt-6.1-sol", "balanced", "medium"),
+                Slot("design", "Design", "antigravity", "gemini-4-neon", "deep", "high"),
+                Slot("fast", "Fast", "antigravity", "gemini-4-hydrogen", "fast", "low"),
+            ],
+            Roles: Roles(
+                ("architect", "deep", "xhigh", "design"),
+                ("reviewer", "deep", "high", "code"),
+                ("implementer", "code", "medium", "fast"),
+                ("migrator", "code", "high", "design"),
+                ("runner", "code", "low", "fast"),
+                ("artist", "design", "high", "deep"),
+                ("designer", "design", "high", "deep"),
+                ("navigator", "fast", "low", "code"),
+                ("researcher", "fast", "low", "code"),
+                ("triager", "fast", "medium", "code"),
+                ("publisher", "fast", "low", "code"))),
         new(
             Id: "opencode-byok",
             Name: "OpenCode / BYOK",
-            Description: "OpenCode provider/model routing with deep, balanced, and fast aliases and fallbacks.",
+            Description: "Your own API keys through OpenCode, as provider/model IDs.",
             RequiredProviders: ["opencode"],
-            BuildConfig: BuildOpenCodeByok),
+            Slots:
+            [
+                Slot("deep", "Deep", "opencode", "anthropic/claude-opus-5-5", "deep", "high"),
+                Slot("balanced", "Balanced", "opencode", "openai/gpt-6.1-sol", "balanced", "medium"),
+                Slot("fast", "Fast", "opencode", "openai/gpt-6-luna", "fast", "low"),
+            ],
+            Roles: ThreeTierRoles),
         new(
             Id: "custom-blank",
-            Name: "Custom (Blank / Inherit All)",
-            Description: "Enables role routing with empty aliases and roles so every helper inherits the active session model.",
+            Name: "Custom",
+            Description: "Pick your own model for each job. Jobs left on the session model inherit it.",
             RequiredProviders: [],
-            BuildConfig: static () => new ModelsConfig { Enabled = true }),
+            Slots:
+            [
+                new("deep", "Deep", null),
+                new("balanced", "Balanced", null),
+                new("fast", "Fast", null),
+            ],
+            Roles: ThreeTierRoles),
     ];
 
     public static IReadOnlyList<ModelPlanTemplate> All => Templates;
@@ -99,154 +237,18 @@ public static class ModelPlanTemplates
         return null;
     }
 
-    private static ModelsConfig BuildClaudePro() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["sonnet"] = new() { Provider = "claude", Model = "sonnet", Tier = "balanced", Effort = "medium" },
-            ["haiku"] = new() { Provider = "claude", Model = "haiku", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "sonnet", Effort = "high", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["reviewer"] = new() { Use = "sonnet", Effort = "high", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["implementer"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["designer"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["artist"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["migrator"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["navigator"] = new() { Use = "haiku", Effort = "low" },
-            ["researcher"] = new() { Use = "haiku", Effort = "low" },
-            ["triager"] = new() { Use = "haiku", Effort = "low" },
-            ["runner"] = new() { Use = "haiku", Effort = "low" },
-            ["publisher"] = new() { Use = "haiku", Effort = "low" },
-        },
-    };
+    private static ModelPlanSlot Slot(string alias, string label, string provider, string model, string tier, string effort) =>
+        new(alias, label, new ModelTargetConfig { Provider = provider, Model = model, Tier = tier, Effort = effort });
 
-    private static ModelsConfig BuildClaudeMax() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["opus"] = new() { Provider = "claude", Model = "opus", Tier = "deep", Effort = "high" },
-            ["sonnet"] = new() { Provider = "claude", Model = "sonnet", Tier = "balanced", Effort = "medium" },
-            ["haiku"] = new() { Provider = "claude", Model = "haiku", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "opus", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["reviewer"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["designer"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["artist"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["migrator"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["implementer"] = new() { Use = "sonnet", Effort = "high", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["runner"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["triager"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["publisher"] = new() { Use = "sonnet", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["navigator"] = new() { Use = "haiku", Effort = "low" },
-            ["researcher"] = new() { Use = "haiku", Effort = "low" },
-        },
-    };
-
-    private static ModelsConfig BuildAntigravityOnly() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
-            ["hydrogen"] = new() { Provider = "antigravity", Model = "gemini-4-hydrogen", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "neon", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["reviewer"] = new() { Use = "neon", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["implementer"] = new() { Use = "neon", Effort = "high", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["designer"] = new() { Use = "neon", Effort = "high", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["artist"] = new() { Use = "neon", Effort = "high", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["triager"] = new() { Use = "neon", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["migrator"] = new() { Use = "neon", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["navigator"] = new() { Use = "hydrogen", Effort = "low" },
-            ["researcher"] = new() { Use = "hydrogen", Effort = "low" },
-            ["runner"] = new() { Use = "hydrogen", Effort = "low" },
-            ["publisher"] = new() { Use = "hydrogen", Effort = "low" },
-        },
-    };
-
-    private static ModelsConfig BuildClaudeCodex() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["opus"] = new() { Provider = "claude", Model = "opus", Tier = "deep", Effort = "high" },
-            ["sonnet"] = new() { Provider = "claude", Model = "sonnet", Tier = "balanced", Effort = "medium" },
-            ["haiku"] = new() { Provider = "claude", Model = "haiku", Tier = "fast", Effort = "low" },
-            ["codex_main"] = new() { Provider = "codex", Model = "gpt-5.4", Tier = "deep", Effort = "medium" },
-            ["codex_fast"] = new() { Provider = "codex", Model = "gpt-5-mini", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "opus", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "codex_main", Effort = "high" } },
-            ["reviewer"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "codex_main", Effort = "high" } },
-            ["designer"] = new() { Use = "sonnet", Effort = "high", Fallback = new RoleFallbackConfig { Use = "codex_main" } },
-            ["artist"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["researcher"] = new() { Use = "haiku", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_fast" } },
-            ["navigator"] = new() { Use = "haiku", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_fast" } },
-            ["implementer"] = new() { Use = "codex_main", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["runner"] = new() { Use = "codex_fast", Effort = "low", Fallback = new RoleFallbackConfig { Use = "haiku" } },
-            ["migrator"] = new() { Use = "codex_main", Effort = "high", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["triager"] = new() { Use = "codex_fast", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "sonnet" } },
-            ["publisher"] = new() { Use = "sonnet", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_fast" } },
-        },
-    };
-
-    private static ModelsConfig BuildClaudeCodexAntigravity() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["opus"] = new() { Provider = "claude", Model = "opus", Tier = "deep", Effort = "high" },
-            ["codex_main"] = new() { Provider = "codex", Model = "gpt-5.4", Tier = "deep", Effort = "medium" },
-            ["neon"] = new() { Provider = "antigravity", Model = "gemini-4-neon", Tier = "deep", Effort = "high" },
-            ["hydrogen"] = new() { Provider = "antigravity", Model = "gemini-4-hydrogen", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "opus", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "neon" } },
-            ["reviewer"] = new() { Use = "opus", Effort = "high", Fallback = new RoleFallbackConfig { Use = "codex_main", Effort = "high" } },
-            ["implementer"] = new() { Use = "codex_main", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "hydrogen", Effort = "medium" } },
-            ["migrator"] = new() { Use = "codex_main", Effort = "high", Fallback = new RoleFallbackConfig { Use = "neon" } },
-            ["runner"] = new() { Use = "codex_main", Effort = "low", Fallback = new RoleFallbackConfig { Use = "hydrogen" } },
-            ["artist"] = new() { Use = "neon", Effort = "high", Fallback = new RoleFallbackConfig { Use = "opus" } },
-            ["designer"] = new() { Use = "neon", Effort = "high", Fallback = new RoleFallbackConfig { Use = "opus" } },
-            ["navigator"] = new() { Use = "hydrogen", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_main" } },
-            ["researcher"] = new() { Use = "hydrogen", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_main" } },
-            ["triager"] = new() { Use = "hydrogen", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "codex_main" } },
-            ["publisher"] = new() { Use = "hydrogen", Effort = "low", Fallback = new RoleFallbackConfig { Use = "codex_main" } },
-        },
-    };
-
-    private static ModelsConfig BuildOpenCodeByok() => new()
-    {
-        Enabled = true,
-        Aliases = new Dictionary<string, ModelTargetConfig>(StringComparer.Ordinal)
-        {
-            ["deep"] = new() { Provider = "opencode", Model = "anthropic/claude-opus-4-6", Tier = "deep", Effort = "high" },
-            ["balanced"] = new() { Provider = "opencode", Model = "openai/gpt-5.4", Tier = "balanced", Effort = "medium" },
-            ["fast"] = new() { Provider = "opencode", Model = "openrouter/google/gemini-2.5-flash", Tier = "fast", Effort = "low" },
-        },
-        Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
-        {
-            ["architect"] = new() { Use = "deep", Effort = "xhigh", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["reviewer"] = new() { Use = "deep", Effort = "high", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["designer"] = new() { Use = "deep", Effort = "high", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["artist"] = new() { Use = "deep", Effort = "high", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["implementer"] = new() { Use = "balanced", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "fast" } },
-            ["migrator"] = new() { Use = "balanced", Effort = "high", Fallback = new RoleFallbackConfig { Use = "deep" } },
-            ["runner"] = new() { Use = "balanced", Effort = "low", Fallback = new RoleFallbackConfig { Use = "fast" } },
-            ["navigator"] = new() { Use = "fast", Effort = "low", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["researcher"] = new() { Use = "fast", Effort = "low", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["triager"] = new() { Use = "fast", Effort = "medium", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-            ["publisher"] = new() { Use = "fast", Effort = "low", Fallback = new RoleFallbackConfig { Use = "balanced" } },
-        },
-    };
+    private static Dictionary<string, RoleBindingConfig> Roles(
+        params (string Role, string Use, string Effort, string? Fallback)[] plan) =>
+        plan.ToDictionary(
+            p => p.Role,
+            p => new RoleBindingConfig
+            {
+                Use = p.Use,
+                Effort = p.Effort,
+                Fallback = p.Fallback is null ? null : new RoleFallbackConfig { Use = p.Fallback },
+            },
+            StringComparer.Ordinal);
 }

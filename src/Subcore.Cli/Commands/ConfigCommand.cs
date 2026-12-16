@@ -39,6 +39,31 @@ internal static class ConfigCommand
         command.SetAction(args => RunConfigRoot(args, modOpt));
         command.Subcommands.Add(CreateShow(modOpt));
         command.Subcommands.Add(CreateRoles(modOpt));
+        command.Subcommands.Add(CreateParallel(modOpt));
+        return command;
+    }
+
+    private static Command CreateParallel(Option<string?> modOpt)
+    {
+        var stateArg = new Argument<string?>("state")
+        {
+            Description = "on, off, or (with --mod) inherit. Leave out to show the current setting.",
+            Arity = ArgumentArity.ZeroOrOne,
+        };
+        stateArg.AcceptOnlyFromAmong("on", "off", "inherit");
+        var maxOpt = new Option<int?>("--max")
+        {
+            Description = $"Most subagents to run at once ({ParallelWork.MinAgents}-{ParallelWork.MaxAgentsLimit}, default {ParallelWork.DefaultMaxAgents}).",
+            HelpName = "count",
+        };
+        var syncOpt = CreateSyncOption();
+        var command = new Command("parallel", "Let assistants split work across subagents without being asked.")
+        {
+            stateArg,
+            maxOpt,
+            syncOpt,
+        };
+        command.SetAction(args => RunParallel(args, modOpt, syncOpt, stateArg, maxOpt));
         return command;
     }
 
@@ -262,6 +287,7 @@ internal static class ConfigCommand
             Line("solution", mod.Solution ?? "(auto)"),
             Line("profile", mod.TestProfile ?? "(default)"),
             Line("models", modelsStatus),
+            DescribeParallel(resolved.Parallel),
         ];
 
         return Reporter.For(args).Finish(
@@ -280,6 +306,7 @@ internal static class ConfigCommand
                     Enabled = resolved.Enabled,
                     ConfiguredAliases = mod.Models?.Aliases.Count ?? 0,
                     ConfiguredRoles = configuredRoles,
+                    resolved.Parallel,
                 },
             });
     }
@@ -317,6 +344,8 @@ internal static class ConfigCommand
             ? $"enabled ({configuredRoles} {(configuredRoles == 1 ? "role" : "roles")} configured)"
             : "disabled (opt-in)";
         lines.Add(Line("models", modelsStatus));
+        var parallel = ParallelWork.Resolve(models?.Parallel);
+        lines.Add(DescribeParallel(parallel));
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
@@ -334,6 +363,7 @@ internal static class ConfigCommand
                     Enabled = models?.Enabled ?? false,
                     ConfiguredAliases = models?.Aliases.Count ?? 0,
                     ConfiguredRoles = configuredRoles,
+                    Parallel = parallel,
                 },
             },
             problems.Count == 0 ? ExitCodes.Success : ExitCodes.Failure,
@@ -418,6 +448,72 @@ internal static class ConfigCommand
 
         return Reporter.For(args).Finish(string.Join('\n', lines), payload);
     }
+
+    private static int RunParallel(
+        ParseResult args,
+        Option<string?> modOpt,
+        Option<bool> syncOpt,
+        Argument<string?> stateArg,
+        Option<int?> maxOpt)
+    {
+        var host = HostEnvironment.Current;
+        var modTarget = ResolveModTarget(args.GetValue(modOpt));
+        var requested = args.GetValue(stateArg);
+        var max = args.GetValue(maxOpt);
+        if (requested == "inherit" && modTarget is null)
+            throw new SubcoreException("'inherit' only works with --mod; use on or off for the global setting.");
+        if (requested == "inherit" && max is not null)
+            throw new SubcoreException("Cannot combine 'inherit' with --max.");
+
+        // Asking for a limit means wanting the feature, so --max alone also switches it on.
+        ParallelConfig? Apply(ParallelConfig? current) => requested switch
+        {
+            "inherit" => null,
+            null when max is null => current,
+            _ => new ParallelConfig { Enabled = requested != "off", MaxAgents = max ?? current?.MaxAgents },
+        };
+
+        var state = MutateModels(
+            host,
+            modTarget,
+            global => Apply(global.Parallel) is var next && next != global.Parallel
+                ? (global with { Parallel = next }, true)
+                : (global, false),
+            mod => Apply(mod.Parallel) is var next && next != mod.Parallel
+                ? ((mod with { Parallel = next }).NullIfEmpty(), true)
+                : (mod, false));
+        var sync = RunSync(host, args.GetValue(syncOpt), state.Global, modTarget);
+
+        var restartRequired = modTarget is null && state.Changed;
+
+        var lines = new List<string> { $"{DescribeParallel(state.Resolved.Parallel)} in {state.Scope} config ({state.ConfigPath})" };
+        if (sync.Text is not null)
+            lines.Add(sync.Text);
+        else if (state.Changed)
+        {
+            lines.Add(modTarget is null
+                ? "Pass --sync, or run `subcore install`, so your assistants pick it up."
+                : "Pass --sync, or run `subcore agents sync`, so your assistants pick it up.");
+        }
+
+        if (restartRequired)
+            lines.Add("Restart any assistants already running so they pick up the change.");
+
+        return Reporter.For(args).Finish(
+            string.Join('\n', lines),
+            new
+            {
+                state.Scope,
+                state.ConfigPath,
+                state.Resolved.Parallel,
+                state.Changed,
+                RestartRequired = restartRequired,
+                Sync = sync.Json,
+            });
+    }
+
+    private static string DescribeParallel(ResolvedParallelWork parallel) =>
+        parallel.Enabled ? $"parallel work: on, up to {parallel.MaxAgents} subagents" : "parallel work: off";
 
     private static int RunRolesToggle(ParseResult args, Option<string?> modOpt, Option<bool> syncOpt, bool enable)
     {
@@ -790,8 +886,13 @@ internal static class ConfigCommand
             modTarget,
             global =>
             {
+                // Parallel work is its own setting, so resetting the routing leaves it alone.
                 if (all)
-                    return (null, true);
+                {
+                    return global.Parallel is null
+                        ? (null, true)
+                        : (new ModelsConfig { Parallel = global.Parallel }, global.Enabled || global.Aliases.Count + global.Roles.Count > 0);
+                }
 
                 var roles = new Dictionary<string, RoleBindingConfig>(global.Roles, StringComparer.Ordinal);
                 var changed = roles.Remove(role!);
@@ -800,7 +901,11 @@ internal static class ConfigCommand
             mod =>
             {
                 if (all)
-                    return (null, true);
+                {
+                    return mod.Parallel is null
+                        ? (null, true)
+                        : (new ModModelsConfig { Parallel = mod.Parallel }, mod.Enabled is not null || mod.Aliases.Count + mod.Roles.Count > 0);
+                }
 
                 var roles = new Dictionary<string, RoleBindingConfig>(mod.Roles, StringComparer.Ordinal);
                 var changed = roles.Remove(role!);
@@ -963,8 +1068,10 @@ internal static class ConfigCommand
                 AgentsCheckStatus.Missing => "missing",
                 _ => "unknown",
             };
+            var syncLines = new List<string> { $"sync: AGENTS.md {statusText} ({result.AgentsPath})" };
+            syncLines.AddRange(result.Warnings.Select(warning => $"warning: {warning}"));
             return new SyncResult(
-                $"sync: AGENTS.md {statusText} ({result.AgentsPath})",
+                string.Join('\n', syncLines),
                 new
                 {
                     Performed = true,
@@ -973,6 +1080,7 @@ internal static class ConfigCommand
                     Status = statusText,
                     result.Changed,
                     result.AgentsPath,
+                    result.Warnings,
                 });
         }
 

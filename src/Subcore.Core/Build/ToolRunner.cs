@@ -4,7 +4,7 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Build;
 
-public sealed record ToolResult(int ExitCode, string Output)
+public sealed record ToolResult(int ExitCode, string Output, string StandardOutput = "")
 {
     public bool Failed => ExitCode != 0;
 }
@@ -31,22 +31,30 @@ public sealed class ToolRunner(bool capture)
             start.Environment.Remove(variable);
 
         var output = new StringBuilder();
+        var stdout = new StringBuilder();
         using var process = Process.Start(start)!;
         if (redirect)
         {
-            process.OutputDataReceived += Collect;
-            process.ErrorDataReceived += Collect;
+            process.OutputDataReceived += (_, e) => Collect(e.Data, isStdout: true);
+            process.ErrorDataReceived += (_, e) => Collect(e.Data, isStdout: false);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
         }
 
         process.WaitForExit();
-        return new ToolResult(process.ExitCode, output.ToString().Trim());
+        return new ToolResult(process.ExitCode, output.ToString().Trim(), stdout.ToString().Trim());
 
-        void Collect(object sender, DataReceivedEventArgs e)
+        void Collect(string? line, bool isStdout)
         {
+            if (line is null)
+                return;
+
             lock (output)
-                output.AppendLine(e.Data);
+            {
+                output.AppendLine(line);
+                if (isStdout)
+                    stdout.AppendLine(line);
+            }
         }
     }
 

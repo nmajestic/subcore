@@ -28,6 +28,12 @@ internal static class ConfigFile
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly JsonDocumentOptions ReadDoc = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     public static T Load<T>(string path) where T : new()
@@ -49,6 +55,35 @@ internal static class ConfigFile
             validatable.Validate(path);
 
         return loaded;
+    }
+
+    public static ParallelConfig? LoadParallel(string path)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        ParallelConfig? parallel;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path), ReadDoc);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("models", out var models)
+                || models.ValueKind != JsonValueKind.Object
+                || !models.TryGetProperty("parallel", out var parallelElement)
+                || parallelElement.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            parallel = parallelElement.Deserialize<ParallelConfig>(Json);
+        }
+        catch (JsonException e)
+        {
+            throw new SubcoreException($"The config file {path} is not valid: {e.Message}");
+        }
+
+        ParallelWork.Validate(parallel, path);
+        return parallel;
     }
 
     public static void Save<T>(string path, T value)

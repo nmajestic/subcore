@@ -16,4 +16,6 @@ Storytellers schedule colony events through `StorytellerDef` -> `StorytellerComp
 - Run multi-seed fast-sim scenarios using `subcore_scenario` with `storyteller_only_mode: true` or `fast_mode: true` to measure real incident frequency, threat-point curves, and `minRefireDays` behavior.
 - Inspect live storyteller state and queued/recent incidents with `subcore_link_read(action="storyteller")`.
 
+`portraitLarge` and `portraitTiny` need their own art. Use the `textures` skill to draw them; it has a style sheet for storyteller portraits.
+
 For storyteller comp types, incident worker checks, and fast-sim verification steps, read [references/storyteller-comps.md](./references/storyteller-comps.md).

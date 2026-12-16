@@ -29,7 +29,7 @@ public sealed record ProviderAvailabilitySnapshot(
             return "disabled in T3 Code settings.json";
         if (DisabledInHost.TryGetValue(canonical, out var reason))
             return reason;
-        return "not installed/detected";
+        return "not installed";
     }
 }
 
@@ -78,18 +78,7 @@ public static class ModelRoutingDiagnostics
         var detected = HostDetector.DetectAll(host, config, sys);
         var expectedMcp = TryResolveMcp(host, config, sys);
 
-        var hostCheckConfig = config;
-        if (config.Models is { Enabled: true })
-        {
-            try
-            {
-                _ = ModelRoutingResolver.Resolve(config);
-            }
-            catch (SubcoreException)
-            {
-                hostCheckConfig = config with { Models = null };
-            }
-        }
+        var hostCheckConfig = DoctorChecker.ConfigForHostCheck(config);
 
         return DoctorChecker.CheckHosts(
             host,

@@ -5,6 +5,36 @@ All notable changes to Subcore are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.8.0] - 2026-12-16
+
+Model dropdowns that work on any machine, an option to let assistants split work on their own, a `textures` skill rebuilt from vanilla art, and a fix for the `subcore update` crash.
+
+### Added
+
+- **Parallel work option (`subcore config parallel`):** Opt-in setting (`models.parallel`, off by default, `2`–`16` subagents with default `4`) that tells assistants to split independent tasks across subagents without being asked while keeping builds, deploys, launches, and scenario runs one at a time. Works even with model routing off and supports per-mod `--mod` / `inherit` overrides.
+- **Built-in model dropdowns in `subcore config`:** The config screen's model dropdowns use a built-in model list that works without other tools installed, add models found in Codex, OpenCode, and T3 Code files on the same machine, and offer **Type a model ID…** for anything else.
+
+### Changed
+
+- **Rebuilt model plan templates:** Templates now offer a model choice per job from a dropdown, use current model IDs, and include a **Custom** plan that starts with every job empty.
+- **Textures skill redesigned from vanilla art:** Rewrote the `textures` skill from measurements of the Core and DLC textures. It now has a style sheet each for items and buildings, pawns, icons, terrain and effects, and storyteller portraits. Shape sheets give the exact outlines that vanilla reuses, such as the head in ability icons, crates, gun parts, beds, benches, and pawn bodies, so new art fits beside it. Storyteller portraits come with a small renderer for body, arms and hands, so a raised arm has a real shoulder, elbow, and wrist and smooth shading. Tested SVG recipes and a proof-sheet step complete it.
+- **`artist` helper can use the shell:** It needs `Bash` to render SVG drawings to PNG.
+
+### Fixed
+
+- **`subcore update` crashed after installing the new version:** It replaced its own file and then failed with `Could not load file or assembly 'System.Console'`, so AI tools kept the old skills. It now finishes, and the new version refreshes the AI tools itself. The fix applies to updates started from this version on: if updating from an older version crashes, run `subcore install` once afterwards.
+- **`subcore update` reports manual steps properly:** When one AI tool only needs a manual step, the update now says which step is left instead of reporting that the refresh failed. A real failure is now explained in plain words instead of raw JSON.
+- **Parallel setting and invalid model routing:** A mistake in an alias or role no longer makes running assistants ignore the parallel work setting too. `subcore config parallel` now also says when running assistants need a restart.
+- **`AGENTS.md` says when something was left out:** If model routing does not fit in the managed block, `subcore agents sync`, `subcore agents check` and `--sync` now warn about it.
+- **Model list reads more files:** `opencode.jsonc`, comments and trailing commas are accepted, and one repeated key no longer hides a whole file. The config screen says when a file could not be read.
+- **Config screen:** Changing an alias's model no longer clears a name you are typing, template dropdowns are reachable on small terminals, and the screen no longer looks for installed AI tools on every redraw.
+- **Clearer `subcore doctor` messages for model settings:** They now say what is wrong, what happens because of it, and which command fixes it.
+- **`gemini-4-hydrogen` without a tier on Antigravity:** It now maps to Antigravity's fast tier instead of its pro tier.
+- **Directional mask names in the `textures` skill:** The guide now gives `X_southm.png`. The old `X_south_m.png` form is never loaded by the game.
+- **Test suite touched the real home folder:** CLI tests now run with their own `HOME`, so they no longer uninstall Subcore from the developer's AI hosts.
+
 ## [1.7.0] - 2026-12-15
 
 Interactive `Hex1b` configuration TUI (`subcore config` and `subcore config --mod <path>`) with smart non-interactive fallback for scripts/CI/AI agents, 4 global configuration tabs (`Model Roles`, `Paths`, `Test Profiles`, `AI Hosts`), per-mod `subcore.json` editing, and one-key host/`AGENTS.md` sync.

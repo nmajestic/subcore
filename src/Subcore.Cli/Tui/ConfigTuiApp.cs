@@ -1,5 +1,6 @@
 using Hex1b;
 using Hex1b.Input;
+using Hex1b.Tokens;
 using Hex1b.Widgets;
 
 namespace Subcore.Cli.Tui;
@@ -35,10 +36,18 @@ internal static class ConfigTuiApp
         var resolvedTabs = tabs ?? DefaultTabsFactory();
         var resolvedModView = modView ?? DefaultModViewFactory();
 
+        if (TryGetConsoleHeight() is { } consoleHeight)
+            state.TerminalHeight = consoleHeight;
+
         await using var terminal = Hex1bTerminal.CreateBuilder()
+            .AddWorkloadFilter(new TerminalResizeFilter(state))
             .WithHex1bApp(
                 options => { options.EnableDefaultCtrlCExit = true; },
-                app => ctx => BuildRoot(ctx, state, app, resolvedTabs, resolvedModView))
+                app =>
+                {
+                    state.Invalidate = app.Invalidate;
+                    return ctx => BuildRoot(ctx, state, app, resolvedTabs, resolvedModView);
+                })
             .Build();
 
         await terminal.RunAsync(cancellationToken);
@@ -49,19 +58,31 @@ internal static class ConfigTuiApp
         int width = 120,
         int height = 36,
         IReadOnlyList<IConfigTuiTab>? tabs = null,
-        IModConfigTuiView? modView = null)
+        IModConfigTuiView? modView = null,
+        HeadlessPresentationAdapter? presentation = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         var resolvedTabs = tabs ?? DefaultTabsFactory();
         var resolvedModView = modView ?? DefaultModViewFactory();
 
-        return Hex1bTerminal.CreateBuilder()
+        state.TerminalHeight = presentation?.Height ?? height;
+
+        var builder = Hex1bTerminal.CreateBuilder()
+            .AddWorkloadFilter(new TerminalResizeFilter(state))
             .WithHex1bApp(
                 options => { options.EnableDefaultCtrlCExit = true; },
-                app => ctx => BuildRoot(ctx, state, app, resolvedTabs, resolvedModView))
-            .WithHeadless()
-            .WithDimensions(width, height)
-            .Build();
+                app =>
+                {
+                    state.Invalidate = app.Invalidate;
+                    return ctx => BuildRoot(ctx, state, app, resolvedTabs, resolvedModView);
+                });
+
+        if (presentation is not null)
+            builder = builder.WithPresentation(presentation);
+        else
+            builder = builder.WithHeadless().WithDimensions(width, height);
+
+        return builder.Build();
     }
 
     internal static Hex1bWidget BuildRoot(
@@ -369,4 +390,53 @@ internal static class ConfigTuiApp
     ];
 
     public static IModConfigTuiView CreateDefaultModView() => new ModConfigTuiView();
+
+    private static int? TryGetConsoleHeight()
+    {
+        try
+        {
+            var height = Console.WindowHeight;
+            return height > 0 ? height : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private sealed class TerminalResizeFilter(ConfigTuiState state) : IHex1bTerminalWorkloadFilter
+    {
+        public ValueTask OnSessionStartAsync(int width, int height, DateTimeOffset timestamp, CancellationToken ct)
+        {
+            UpdateHeight(height);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnOutputAsync(IReadOnlyList<AnsiToken> tokens, TimeSpan elapsed, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask OnFrameCompleteAsync(TimeSpan elapsed, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask OnInputAsync(IReadOnlyList<AnsiToken> tokens, TimeSpan elapsed, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask OnResizeAsync(int width, int height, TimeSpan elapsed, CancellationToken ct)
+        {
+            UpdateHeight(height);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnSessionEndAsync(TimeSpan elapsed, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+
+        private void UpdateHeight(int height)
+        {
+            if (height <= 0 || state.TerminalHeight == height)
+                return;
+
+            state.TerminalHeight = height;
+            state.Invalidate?.Invoke();
+        }
+    }
 }

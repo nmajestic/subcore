@@ -91,9 +91,9 @@ public static class PluginBundle
             ["waylith-rendering.md"]),
         new(
             "textures",
-            "Use when authoring RimWorld 1.7 item, building, or apparel sprites under Textures/, directional sheets (_north/_south/_east/_west), _m.png color masks, Preview.png, or checking textures via subcore_capture.",
+            "Use when drawing or reviewing any RimWorld 1.7 art under Textures/: items, weapons, buildings, walls, terrain, plants, pawns, apparel, hair, animals, mechs, icons, filth, projectiles, effects, storyteller portraits, color masks, or Preview.png.",
             SkillMode.AgentOnly,
-            ["rimworld-textures.md"]),
+            ["vanilla-style.md", "item-shapes.md", "building-shapes.md", "pawn-style.md", "pawn-shapes.md", "icon-style.md", "icon-shapes.md", "map-style.md", "effect-shapes.md", "storyteller-art.md", "storyteller-figure.md", "svg-recipes.md", "rimworld-textures.md"]),
         new(
             "storyteller",
             "Use when creating or tuning RimWorld 1.7 StorytellerDef, StorytellerCompProperties, IncidentDef, IncidentWorker, threat points, or colony event pacing.",
@@ -197,9 +197,9 @@ public static class PluginBundle
             ReadOnly: false),
         new(
             "artist",
-            "RimWorld 1.7 2D art and texture specialist. Use for Textures/ sprites, directional sheets, _m.png color masks, and Preview.png QA.",
+            "RimWorld 1.7 2D art and texture specialist. Use to draw vanilla-style sprites, pawn parts, icons, terrain, and wall sheets with their color masks, and to check Preview.png.",
             ["subcore_def", "subcore_capture", "subcore_verify", "subcore_log"],
-            ["Read", "Write", "Edit"],
+            ["Read", "Write", "Edit", "Bash"],
             ReadOnly: false),
         new(
             "navigator",
@@ -308,6 +308,14 @@ public static class PluginBundle
     public static string RulesAgentsMarkdown(ModelsConfig? models = null)
     {
         var baseRules = ReadResource("Subcore.Plugin.rules.AGENTS.md");
+        // Outside the routing byte budget: it is opt-in and must never push roles out of the table.
+        var parallelSection = ParallelWork.RulesSection(ParallelWork.Resolve(models?.Parallel));
+        var rules = RulesWithRouting(baseRules, models);
+        return parallelSection.Length > 0 ? rules.TrimEnd('\n') + "\n" + parallelSection : rules;
+    }
+
+    private static string RulesWithRouting(string baseRules, ModelsConfig? models)
+    {
         if (models is not { Enabled: true })
             return baseRules;
 
@@ -331,7 +339,7 @@ public static class PluginBundle
             ["agents"] = new JsonArray(Agents.Select(a => JsonValue.Create(a.Name)).ToArray<JsonNode?>()),
         };
 
-        if (models is { Enabled: true })
+        if (ModelRoutingCompiler.HasManagedOutput(models))
             manifestObj["models_fingerprint"] = ModelRoutingCompiler.ComputeConfigFingerprint(models);
 
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
