@@ -70,7 +70,7 @@ Run `subcore install` any time you add a new editor or assistant, then restart i
 - **OpenCode**
 - **VS Code**
 
-Subcore ships **25 RimWorld 1.7 skills** (including `textures`) and **11 specialist subagents**. Run `subcore config` in a terminal to open the interactive configuration TUI (with automatic non-interactive fallback for scripts and CI) to manage paths, test profiles, AI hosts, and opt-in **role-based model routing** with per-role thinking levels (or use `subcore config roles` for scriptable CLI edits).
+Subcore ships **25 RimWorld 1.7 skills** (including a vanilla-measured `textures` guide) and **11 specialist subagents**. Run `subcore config` in a terminal to open the interactive configuration screen (with automatic plain-text fallback for scripts and CI) to manage paths, test profiles, AI hosts, and opt-in **role-based model routing** with built-in model dropdowns and per-role thinking levels. You can also manage routing and opt-in **parallel work** directly from the CLI with `subcore config roles` and `subcore config parallel`.
 
 See [Getting started](docs/01-getting-started.md) for what each host installs, and [Working with AI assistants](docs/03-working-with-ai-assistants.md) for copy-paste prompts, skills, specialist helpers, and `AGENTS.md` setup.
 

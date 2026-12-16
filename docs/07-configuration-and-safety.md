@@ -1,12 +1,12 @@
 ---
 title: "Configuration and safety"
-description: "Configure Subcore's global and per-mod settings, environment variables, and understand the safety boundaries that protect your saves, mods, and Workshop."
+description: "Configure Subcore's paths, test profiles, AI hosts, role-based model routing, and parallel work, and understand the safety boundaries that protect your saves, mods, and Workshop."
 sidebar:
   order: 7
   label: Configuration and safety
 ---
 
-This guide explains how to customize Subcore's paths, test profiles, and AI host overrides using plain JSON files or environment variables, and walks through the safety boundaries that keep your personal saves, installed mods, git repos, and Steam Workshop releases protected.
+This guide explains how to customize Subcore's paths, test profiles, AI host overrides, role-based model routing, and parallel work using the interactive configuration screen, plain JSON files, or environment variables, and walks through the safety boundaries that keep your personal saves, installed mods, git repos, and Steam Workshop releases protected.
 
 ## Global configuration (`config.json`)
 
@@ -17,29 +17,33 @@ Subcore reads its optional global configuration from:
 
 Every field is optional. If `config.json` does not exist, Subcore behaves the same as with an empty file. All keys use `snake_case`, JSON comments and trailing commas are accepted, and unknown keys raise an error so typos fail loudly instead of being silently ignored.
 
-### Interactive configuration TUI (`subcore config`)
+### Interactive configuration screen (`subcore config`)
 
-Subcore includes a full-screen `Hex1b` terminal UI for inspecting and editing configuration without hand-editing JSON:
+Subcore includes a full-screen interactive terminal interface for inspecting and editing your settings without hand-editing JSON.
 
-- **Smart TTY dispatch:**
-  - On an interactive terminal (TTY with stdin and stdout not redirected, and without `--json`), `subcore config` launches the interactive TUI.
-  - In non-interactive or piped contexts, or when `--json` is passed, `subcore config` automatically falls back to `subcore config show` output so scripts, CI, and AI agents never hang.
-  - `subcore config show` **always** prints the non-interactive summary, even on a TTY.
-  - `subcore config --mod <path>` launches the focused per-mod `subcore.json` TUI on a TTY (or prints a non-interactive mod summary when piped or with `--json`).
-- **4 Global Tabs (strictly scoped to configuration):**
-  1. **Model Roles:** Opt-in `models.enabled` toggle (default `false`) with three views — **Templates** (pick a plan, choose a model for each job from a dropdown, then press **Use this template**; **Custom** starts with every job empty), **Roles** (model, thinking level, fallback when unavailable, and file access for each role; changes apply to the draft at once and write when you save), and **Aliases** (short names for models that roles point at). Model dropdowns use a list built into Subcore, add models found in Codex, OpenCode, or T3 Code files on the same machine, and offer **Type a model ID…** for anything else.
-  2. **Paths:** Edit `game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, and `ignore_projects`; view resolved sources (`auto-detected`, `env`, `config.json`), reset any path to auto-detect with `r` (or the Reset button), and check live directory + RimWorld 1.7 `GameInstall.Read` validation badges (version + Steam build).
-  3. **Test Profiles:** Create, rename, and delete named `profiles` (enforcing lowercase/digit/`-`/`_` naming inline), and edit `mods` package ID lists via an interactive picker scanned from `mods_dir` or manual entry.
-  4. **AI Hosts:** Inspect all 9 supported AI hosts with detection and bundle sync/drift status, edit `mcp_command` and per-host overrides (`binary`, `plugin_dir`, `config_file`) with reset-to-default, and run one-key **Save & Sync Hosts** (`S`) directly inside the TUI alongside plain **Save** (`s` / `Ctrl+S`).
-- **Per-mod `subcore.json` mode (`subcore config --mod <path>`):** Edit `folder`, `solution`, `extra_files`, `docs_slug`, `test_profile` (picked from configured global `profiles`), and per-mod `models` overrides using the same model dropdowns (showing inherited global targets, thinking levels, and fallbacks alongside mod overrides), with **Save & Sync** (`S`) updating `AGENTS.md`.
-- **Keybindings & safety:**
-  - `Tab` — Move focus
-  - Arrow keys — Navigate items and lists
-  - `Alt+Left` / `Alt+Right` or `1`–`4` — Switch between the 4 global tabs
-  - `s` / `Ctrl+S` — Save changes atomically
-  - `S` (`Shift+S`) — Save & Sync Hosts (global mode) or update `AGENTS.md` (`--mod` mode)
-  - `q` / `Ctrl+Q` — Quit (prompts to save or discard if unsaved changes exist)
-  - `Ctrl+C` — Exit with clean terminal restoration
+- **Interactive in a terminal, plain text in scripts:** Running `subcore config` in an interactive terminal opens the configuration screen. When stdout or stdin is piped, or when you pass `--json`, it automatically falls back to `subcore config show` output so scripts, CI, and AI assistants never hang. `subcore config show` always prints plain output, even in a terminal.
+- **Global and per-mod modes:** Run `subcore config` to edit global `config.json`, or `subcore config --mod <path>` to open the focused editor for one mod's `subcore.json` (folder, solution, `extra_files`, `docs_slug`, `test_profile`, and per-mod `models` overrides alongside inherited global values).
+
+#### Global tabs
+
+| Tab | What you can configure |
+| --- | --- |
+| **Model Roles** | Toggle opt-in `models.enabled` (default `false`) across three views: **Templates** (pick a plan, choose a model for each job from a dropdown, then press **Use this template**; **Custom** starts with every job empty), **Roles** (model, thinking level, fallback, and file access for each role), and **Aliases** (reusable model names). Model dropdowns use a built-in list, add models found in Codex, OpenCode, or T3 Code files on the same computer, and offer **Type a model ID…** for anything else. |
+| **Paths** | Edit `game_dir`, `mods_dir`, `projects_dir`, `docs_site_path`, and `ignore_projects`; see where each resolved path came from (`auto-detected`, `env`, or `config.json`), press `r` (or **Reset**) to fall back to auto-detect, and check live RimWorld 1.7 install badges (version and Steam build). |
+| **Test Profiles** | Create, rename, and delete named `profiles` with inline name validation, and manage each profile's `mods` package ID list using a picker scanned from `mods_dir` or manual entry. |
+| **AI Hosts** | Check detection and sync status across all 9 supported AI hosts, edit `mcp_command` and per-host overrides (`binary`, `plugin_dir`, `config_file`) with reset-to-default, and sync updated host configs directly from the screen. |
+
+#### Keybindings
+
+| Key | What it does |
+| --- | --- |
+| `Tab` | Move focus between controls. |
+| Arrow keys | Navigate items and lists. |
+| `Alt+Left` / `Alt+Right` or `1` to `4` | Switch between the 4 global tabs. |
+| `s` / `Ctrl+S` | Save changes atomically. |
+| `S` (`Shift+S`) | Save and sync AI hosts (global mode) or update `AGENTS.md` (`--mod` mode). |
+| `q` / `Ctrl+Q` | Quit (prompts to save or discard if you have unsaved changes). |
+| `Ctrl+C` | Exit immediately and restore the terminal cleanly. |
 
 ### Global settings reference
 
@@ -121,7 +125,7 @@ For `game_dir`, `mods_dir`, and `projects_dir`, Subcore checks four sources in o
 
 ### Checking and editing configuration
 
-- **From your terminal:** Run `subcore config` on a TTY to open the interactive configuration TUI (or `subcore config --mod <path>` for a specific mod), or run `subcore config show` to print the resolved path for each folder and which source provided it (add `--json` for structured output).
+- **From your terminal:** Run `subcore config` in a terminal to open the interactive configuration screen (or `subcore config --mod <path>` for a specific mod), or run `subcore config show` to print the resolved path for each folder and which source provided it (add `--json` for structured output).
 - **From an AI assistant:** Call the `subcore_config` MCP tool with `action="get"` to inspect resolved paths and profiles, or `action="set"` to update `game_dir`, `mods_dir`, `projects_dir`, or add and remove entries in `profiles`. Passing an empty string (`""`) for a path clears its saved override so auto-detection takes over again.
 
 See the [Command cheat sheet](08-command-cheat-sheet.md) for the full list of CLI flags and MCP tools.
@@ -173,7 +177,7 @@ When `t3.json` already exists, Subcore merges non-destructively: your existing t
 
 Subcore's `models` section lets you route each of the [11 specialist helpers](03-working-with-ai-assistants.md#11-specialist-helpers-subagents) to a specific provider, model, reasoning effort level, and fallback target.
 
-- **Opt-in by default (`"enabled": false`):** Until you set `"enabled": true` (or run `subcore config roles enable`), Subcore adds zero extra prompt tokens, zero `model:` frontmatter overrides, and zero routing tables—every helper simply inherits your active chat model with no surprise spend.
+- **Opt-in by default (`"enabled": false`):** Until you set `"enabled": true` (or run `subcore config roles enable`), Subcore adds zero extra prompt tokens, zero `model:` frontmatter overrides, and zero routing tables. Every helper simply inherits your active chat model with no surprise spend.
 - **Layered precedence (`mod > global > inherit`):** Per-mod settings in `subcore.json` override global `config.json` settings for that repository, while any unconfigured role inherits your current session model.
 
 ### Configuration schema (`models`)
@@ -192,7 +196,7 @@ Each entry under `roles` accepts:
 - **Target selection (pick one):** Either `"use": "<alias>"` to reference an alias, **or** an inline target using `provider`, `model`, `tier` (`fast`, `balanced`, `deep`, `inherit`), and/or `effort` (`none`, `low`, `medium`, `high`, `xhigh`, `max`, `ultrathink`).
   > **Note:** `use` cannot be combined with `provider`, `model`, or `tier` on the same object, **but it CAN be combined with `effort`** on roles, aliases, and fallbacks (for example `{ "use": "neon", "effort": "xhigh" }`). That lets you define one shared alias and reuse it across multiple roles at different thinking levels.
 - **`fallback` (optional):** A string alias name (e.g. `"fallback": "fast_low"`), an alias-with-effort object (`{ "use": "<alias>", "effort": "<level>" }`), or an inline target object (`provider`, `model`, `tier`, `effort`) used when the primary provider or model is unavailable.
-- **`read_only` (optional boolean):** Overrides whether a role is read-only. Note that `architect` is **strictly read-only**—Subcore enforces `read_only: true` and rejects `"read_only": false` for `architect`.
+- **`read_only` (optional boolean):** Overrides whether a role is read-only. Note that `architect` is **strictly read-only**: Subcore enforces `read_only: true` and rejects `"read_only": false` for `architect`.
 
 #### Per-mod override example (`subcore.json`)
 
