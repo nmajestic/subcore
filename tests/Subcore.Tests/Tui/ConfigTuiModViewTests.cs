@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Hex1b.Automation;
 using Hex1b.Input;
 using NUnit.Framework;
@@ -286,6 +287,76 @@ public class ConfigTuiModViewTests
         Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
     }
 
+    [Test]
+    public async Task Mod_model_overrides_shows_no_file_problem_when_catalog_files_are_valid()
+    {
+        await using var harness = await StartOnModelsAsync(width: 80, height: 24);
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var normalized = CollapseWhitespace(harness.GetScreenText());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normalized, Does.Contain("This mod follows the global settings for every role."));
+            Assert.That(normalized, Does.Not.Contain("Skipped "));
+        }
+    }
+
+    [Test]
+    public async Task Mod_model_overrides_shows_single_catalog_problem_and_keeps_routing_off_status_at_80x24()
+    {
+        await using var harness = await StartOnModelsAsync(
+            new ModConfig { Models = new ModModelsConfig { Enabled = false } },
+            width: 80,
+            height: 24,
+            prepareHost: host => WriteFile(
+                Path.Combine(host.Home, ".codex", "models_cache.json"),
+                "{\n  \"ok\": true,\n  broken\n}"));
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var screen = harness.GetScreenText();
+        var normalized = CollapseWhitespace(screen);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normalized, Does.Contain("models_cache.json: not valid JSON (line 3)."));
+            Assert.That(normalized, Does.Not.Contain("more)"));
+            Assert.That(normalized, Does.Contain("Routing is off for this mod, so these choices wait until you turn it on."));
+            foreach (var text in new[] { "Model routing:", "Parallel work:", "File access", "Tab: Focus" })
+                Assert.That(screen, Does.Contain(text));
+        }
+    }
+
+    [Test]
+    public async Task Mod_model_overrides_shows_multiple_catalog_problems_with_long_path_at_80x24()
+    {
+        const string longCodexDir = "very/deeply/nested/workspace/directory/for/long/path/testing/.codex";
+        await using var harness = await StartOnModelsAsync(
+            width: 80,
+            height: 24,
+            extraEnvVars: new Dictionary<string, string>(StringComparer.Ordinal) { ["CODEX_HOME"] = longCodexDir },
+            prepareHost: host =>
+            {
+                WriteFile(
+                    Path.Combine(host.Home, longCodexDir, "models_cache.json"),
+                    "{\n  \"ok\": true,\n  broken\n}");
+                WriteFile(
+                    Path.Combine(host.Home, ".t3", "userdata", "model-manifest.json"),
+                    "{ not json");
+            });
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var screen = harness.GetScreenText();
+        var normalized = CollapseWhitespace(screen);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normalized, Does.Contain("models_cache.json: not valid JSON (line 3). (+1 more)"));
+            Assert.That(normalized, Does.Contain("This mod follows the global settings for every role."));
+            foreach (var text in new[] { "Model routing:", "Parallel work:", "File access", "Tab: Focus" })
+                Assert.That(screen, Does.Contain(text));
+        }
+    }
+
     private static ModelsConfig GlobalModels { get; } = new()
     {
         Enabled = true,
@@ -301,10 +372,21 @@ public class ConfigTuiModViewTests
         },
     };
 
-    private static async Task<ConfigTuiTestHarness> StartOnModelsAsync(ModConfig? mod = null, int width = 120, int height = 38)
+    private static async Task<ConfigTuiTestHarness> StartOnModelsAsync(
+        ModConfig? mod = null,
+        int width = 120,
+        int height = 38,
+        Action<HostEnvironment>? prepareHost = null,
+        IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var harness = ConfigTuiTestHarness.StartMod(
-            mod, new SubcoreConfig { Models = GlobalModels }, width: width, height: height, modView: new ModConfigTuiView());
+            mod,
+            new SubcoreConfig { Models = GlobalModels },
+            width: width,
+            height: height,
+            modView: new ModConfigTuiView(),
+            prepareHost: prepareHost,
+            extraEnvVars: extraEnvVars);
         await harness.ClickAsync("Model Overrides");
         await harness.Automator.WaitUntilTextAsync("● Model Overrides");
         return harness;
@@ -335,5 +417,14 @@ public class ConfigTuiModViewTests
 
         await automator.EnterAsync();
         await automator.WaitAsync(100);
+    }
+
+    private static string CollapseWhitespace(string text) =>
+        Regex.Replace(text, @"\s+", " ").Trim();
+
+    private static void WriteFile(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
     }
 }

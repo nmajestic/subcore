@@ -27,6 +27,52 @@ internal sealed class ModelMenu(
     public static bool IsSessionModel(ModelTargetConfig? target) =>
         target is null or { Use: null, Provider: null, Model: null, Tier: null or "inherit" };
 
+    /// <summary>Summarizes unreadable model-list files for a status warning, shortening long paths so the file name and reason stay visible.</summary>
+    public static string? FormatCatalogProblems(IReadOnlyList<string> problems, int maxLength = 78)
+    {
+        if (problems.Count == 0)
+            return null;
+
+        var first = problems[0];
+        var suffix = problems.Count > 1 ? $" (+{problems.Count - 1} more)" : string.Empty;
+        if (first.Length + suffix.Length <= maxLength)
+            return first + suffix;
+
+        const string prefix = "Skipped ";
+        var colonIndex = first.LastIndexOf(": ", StringComparison.Ordinal);
+        if (!first.StartsWith(prefix, StringComparison.Ordinal) || colonIndex <= prefix.Length)
+            return first + suffix;
+
+        var path = first[prefix.Length..colonIndex];
+        var reason = first[colonIndex..];
+        var trimmedPath = path.TrimEnd('/', '\\');
+        var lastSep = trimmedPath.LastIndexOfAny(['/', '\\']);
+        if (lastSep < 0)
+            return first + suffix;
+
+        var sep = trimmedPath[lastSep];
+        var tail = trimmedPath[(lastSep + 1)..];
+        var pathBudget = maxLength - prefix.Length - reason.Length - suffix.Length;
+        var searchEnd = lastSep - 1;
+        while (searchEnd >= 0)
+        {
+            var prevSep = trimmedPath.LastIndexOfAny(['/', '\\'], searchEnd);
+            if (prevSep < 0)
+                break;
+
+            var candidate = trimmedPath[(prevSep + 1)..];
+            if (2 + candidate.Length > pathBudget)
+                break;
+
+            tail = candidate;
+            searchEnd = prevSep - 1;
+        }
+
+        var shortened = $"…{sep}{tail}";
+        var displayPath = shortened.Length < path.Length ? shortened : path;
+        return $"{prefix}{displayPath}{reason}{suffix}";
+    }
+
     public static bool SameModel(ModelTargetConfig? left, ModelTargetConfig? right)
     {
         if (IsSessionModel(left) || IsSessionModel(right))

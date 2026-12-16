@@ -35,7 +35,7 @@ internal sealed class ModModelsSection
         [
             BuildTopRow(v, state, global, mod, invalidate),
             BuildRoles(v, state, global, mod, menu, invalidate),
-            BuildStatusLine(v, state, global, mod),
+            .. BuildStatusLine(v, state, global, mod, menu.Catalog),
         ]).FillHeight();
     }
 
@@ -125,22 +125,33 @@ internal sealed class ModModelsSection
         ]).FillHeight();
     }
 
-    private static Hex1bWidget BuildStatusLine(
+    private static Hex1bWidget[] BuildStatusLine(
         WidgetContext<VStackWidget> v,
         ConfigTuiState state,
         ModelsConfig global,
-        ModModelsConfig mod)
+        ModModelsConfig mod,
+        ModelCatalog catalog)
     {
+        Hex1bWidget status;
         // A global alias can disappear after the mod file was written, which leaves the mod pointing at nothing.
         if (Check(state, mod) is { } problem)
-            return TuiStyle.Warning(v, problem);
+        {
+            status = TuiStyle.Warning(v, problem);
+        }
+        else if (!(mod.Enabled ?? global.Enabled) && global.Roles.Count + mod.Roles.Count > 0)
+        {
+            status = TuiStyle.Warning(v, "Routing is off for this mod, so these choices wait until you turn it on.");
+        }
+        else
+        {
+            status = TuiStyle.HintLine(v, mod.Roles.Count == 0
+                ? "This mod follows the global settings for every role."
+                : $"Set by this mod: {string.Join(", ", mod.Roles.Keys.Order(StringComparer.Ordinal))}.");
+        }
 
-        if (!(mod.Enabled ?? global.Enabled) && global.Roles.Count + mod.Roles.Count > 0)
-            return TuiStyle.Warning(v, "Routing is off for this mod, so these choices wait until you turn it on.");
-
-        return TuiStyle.HintLine(v, mod.Roles.Count == 0
-            ? "This mod follows the global settings for every role."
-            : $"Set by this mod: {string.Join(", ", mod.Roles.Keys.Order(StringComparer.Ordinal))}.");
+        return ModelMenu.FormatCatalogProblems(catalog.Problems) is { } catalogProblem
+            ? [status, TuiStyle.Warning(v, catalogProblem)]
+            : [status];
     }
 
     private void SetRole(ConfigTuiState state, ModelsConfig global, ModModelsConfig mod, string role, RoleBindingConfig? binding)

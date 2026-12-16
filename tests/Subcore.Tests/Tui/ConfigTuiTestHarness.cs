@@ -45,10 +45,13 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int height = 36,
         IReadOnlyList<IConfigTuiTab>? tabs = null,
         SystemPaths? system = null,
-        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null)
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null,
+        Action<HostEnvironment>? prepareHost = null,
+        IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-test-").FullName;
-        var host = CreateIsolatedHost(tempDir);
+        var host = CreateIsolatedHost(tempDir, extraEnvVars);
+        prepareHost?.Invoke(host);
         var configPath = SubcoreConfig.FilePath(host);
         var initialConfig = config ?? new SubcoreConfig();
         var state = ConfigTuiState.CreateGlobal(
@@ -70,10 +73,13 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         int height = 36,
         IModConfigTuiView? modView = null,
         SystemPaths? system = null,
-        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null)
+        Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot>? providerInspector = null,
+        Action<HostEnvironment>? prepareHost = null,
+        IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var tempDir = Directory.CreateTempSubdirectory("subcore-tui-mod-test-").FullName;
-        var host = CreateIsolatedHost(tempDir);
+        var host = CreateIsolatedHost(tempDir, extraEnvVars);
+        prepareHost?.Invoke(host);
         var globalPath = SubcoreConfig.FilePath(host);
         var modDir = Path.Combine(tempDir, "mods", modFolderName);
         Directory.CreateDirectory(modDir);
@@ -174,7 +180,7 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         }
     }
 
-    private static HostEnvironment CreateIsolatedHost(string tempDir)
+    private static HostEnvironment CreateIsolatedHost(string tempDir, IReadOnlyDictionary<string, string>? extraEnvVars = null)
     {
         var home = Path.Combine(tempDir, "home");
         var xdgConfig = Path.Combine(tempDir, "xdg-config");
@@ -190,17 +196,23 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
 
         return new HostEnvironment(
             home,
-            name => name switch
+            name =>
             {
-                "HOME" => home,
-                "USERPROFILE" => home,
-                "XDG_CONFIG_HOME" => xdgConfig,
-                "APPDATA" => appData,
-                "LOCALAPPDATA" => localAppData,
-                "XDG_CACHE_HOME" => xdgCache,
-                "ProgramFiles" => Path.Combine(tempDir, "program-files"),
-                "ProgramFiles(x86)" => Path.Combine(tempDir, "program-files-x86"),
-                _ => null,
+                if (extraEnvVars is not null && extraEnvVars.TryGetValue(name, out var value))
+                    return value;
+
+                return name switch
+                {
+                    "HOME" => home,
+                    "USERPROFILE" => home,
+                    "XDG_CONFIG_HOME" => xdgConfig,
+                    "APPDATA" => appData,
+                    "LOCALAPPDATA" => localAppData,
+                    "XDG_CACHE_HOME" => xdgCache,
+                    "ProgramFiles" => Path.Combine(tempDir, "program-files"),
+                    "ProgramFiles(x86)" => Path.Combine(tempDir, "program-files-x86"),
+                    _ => null,
+                };
             });
     }
 

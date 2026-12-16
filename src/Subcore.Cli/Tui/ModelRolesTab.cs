@@ -60,7 +60,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
                 SubView.Aliases => BuildAliasesView(v, state, models, menu, invalidate),
                 _ => BuildRolesView(v, state, models, menu, invalidate),
             },
-            BuildStatusLine(v, models, menu),
+            .. BuildStatusLine(v, models, menu),
         ]).FillHeight();
     }
 
@@ -115,18 +115,27 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         ]).ContentHeight();
     }
 
-    private static Hex1bWidget BuildStatusLine(WidgetContext<VStackWidget> v, ModelsConfig models, ModelMenu menu)
+    private static Hex1bWidget[] BuildStatusLine(WidgetContext<VStackWidget> v, ModelsConfig models, ModelMenu menu)
     {
         var found = menu.Catalog.Providers.Append("cursor")
             .Where(menu.Providers.AvailableProviders.Contains).Select(ModelCatalog.ProviderLabel).ToList();
         var foundText = found.Count == 0 ? "No AI assistant found here yet." : $"Set up here: {string.Join(", ", found)}.";
+        Hex1bWidget status;
         if (models is { Enabled: false } && models.Roles.Count > 0)
-            return TuiStyle.Warning(v, $"{foundText} Routing is off, so these choices wait until you turn it on.");
+        {
+            status = TuiStyle.Warning(v, $"{foundText} Routing is off, so these choices wait until you turn it on.");
+        }
+        else
+        {
+            var waiting = models.Roles.Count(r => !menu.IsAvailable(RoleEditor.TargetOf(r.Value)));
+            status = waiting == 0
+                ? TuiStyle.HintLine(v, foundText)
+                : TuiStyle.Warning(v, $"{foundText} Roles marked ! use a provider that is not ({waiting}).");
+        }
 
-        var waiting = models.Roles.Count(r => !menu.IsAvailable(RoleEditor.TargetOf(r.Value)));
-        return waiting == 0
-            ? TuiStyle.HintLine(v, foundText)
-            : TuiStyle.Warning(v, $"{foundText} Roles marked ! use a provider that is not ({waiting}).");
+        return ModelMenu.FormatCatalogProblems(menu.Catalog.Problems) is { } problem
+            ? [status, TuiStyle.Warning(v, problem)]
+            : [status];
     }
 
     private Hex1bWidget BuildTemplatesView(

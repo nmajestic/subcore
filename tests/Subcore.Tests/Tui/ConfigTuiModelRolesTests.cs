@@ -300,13 +300,18 @@ public class ConfigTuiModelRolesTests
             height: 24);
 
         await harness.Automator.WaitUntilTextAsync("Role: architect");
-        foreach (var text in new[]
-                 {
-                     "Parallel work:", "Aliases (2)", "If unavailable", "its thinking", "File access", "Reset role", "New role:",
-                     "session", "model instead.",
-                 })
+        var screen = harness.GetScreenText();
+        using (Assert.EnterMultipleScope())
         {
-            Assert.That(harness.GetScreenText(), Does.Contain(text));
+            foreach (var text in new[]
+                     {
+                         "Parallel work:", "Aliases (2)", "If unavailable", "its thinking", "File access", "Reset role", "New role:",
+                     })
+            {
+                Assert.That(screen, Does.Contain(text));
+            }
+
+            Assert.That(RightPanelText(screen, "Role: architect"), Does.Contain("Uses the session model instead."));
         }
     }
 
@@ -527,6 +532,119 @@ public class ConfigTuiModelRolesTests
         Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
     }
 
+    [Test]
+    public void FormatCatalogProblems_handles_empty_single_multiple_and_long_unix_and_windows_paths()
+    {
+        const string longUnix = "Skipped /home/example/very/deeply/nested/workspace/config/.codex/models_cache.json: not valid JSON (line 3).";
+        const string longWindows = @"Skipped C:\Users\ExampleUser\AppData\Roaming\Very\Deeply\Nested\.codex\models_cache.json: not valid JSON (line 3).";
+
+        var unixResult = ModelMenu.FormatCatalogProblems([longUnix]);
+        var windowsResult = ModelMenu.FormatCatalogProblems([longWindows, "Skipped other.json: permission denied.", "Skipped third.json: could not read file."]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModelMenu.FormatCatalogProblems([]), Is.Null);
+            Assert.That(
+                ModelMenu.FormatCatalogProblems(["Skipped /a/b.json: not valid JSON."]),
+                Is.EqualTo("Skipped /a/b.json: not valid JSON."));
+            Assert.That(
+                ModelMenu.FormatCatalogProblems(["Skipped /a/b.json: not valid JSON.", "Skipped /c/d.json: permission denied."]),
+                Is.EqualTo("Skipped /a/b.json: not valid JSON. (+1 more)"));
+
+            Assert.That(unixResult, Is.Not.Null);
+            Assert.That(unixResult!.Length, Is.LessThanOrEqualTo(78));
+            Assert.That(unixResult, Does.StartWith("Skipped …/"));
+            Assert.That(unixResult, Does.Contain("models_cache.json: not valid JSON (line 3)."));
+
+            Assert.That(windowsResult, Is.Not.Null);
+            Assert.That(windowsResult!.Length, Is.LessThanOrEqualTo(78));
+            Assert.That(windowsResult, Does.StartWith(@"Skipped …\"));
+            Assert.That(windowsResult, Does.Contain("models_cache.json: not valid JSON (line 3). (+2 more)"));
+        }
+    }
+
+    [Test]
+    public async Task Model_roles_tab_shows_no_file_problem_when_catalog_files_are_valid()
+    {
+        await using var harness = Start(Config(), width: 80, height: 24);
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var screen = CollapseWhitespace(harness.GetScreenText());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(screen, Does.Contain("No AI assistant found here yet."));
+            Assert.That(screen, Does.Not.Contain("Skipped "));
+        }
+    }
+
+    [Test]
+    public async Task Model_roles_tab_shows_single_catalog_problem_and_keeps_routing_off_status_at_80x24()
+    {
+        var config = Config(roles: new() { ["architect"] = new() { Use = "big" } });
+        config = config with { Models = config.Models! with { Enabled = false } };
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            config,
+            width: 80,
+            height: 24,
+            tabs: [new ModelRolesTab()],
+            prepareHost: host => WriteFile(
+                Path.Combine(host.Home, ".codex", "models_cache.json"),
+                "{\n  \"ok\": true,\n  broken\n}"));
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var screen = harness.GetScreenText();
+        var normalized = CollapseWhitespace(screen);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normalized, Does.Contain("models_cache.json: not valid JSON (line 3)."));
+            Assert.That(normalized, Does.Not.Contain("more)"));
+            Assert.That(normalized, Does.Contain("Routing is off, so these choices wait until you turn it on."));
+            foreach (var text in new[] { "Parallel work:", "Aliases (2)", "If unavailable", "File access", "Reset role", "New role:", "Tab: Focus" })
+                Assert.That(screen, Does.Contain(text));
+        }
+    }
+
+    [Test]
+    public async Task Model_roles_tab_shows_multiple_catalog_problems_with_long_path_and_keeps_missing_provider_status_at_80x24()
+    {
+        const string longCodexDir = "very/deeply/nested/workspace/directory/for/long/path/testing/.codex";
+        var config = Config(roles: new() { ["architect"] = new() { Use = "big" } });
+
+        await using var harness = ConfigTuiTestHarness.StartGlobal(
+            config,
+            width: 80,
+            height: 24,
+            tabs: [new ModelRolesTab()],
+            extraEnvVars: new Dictionary<string, string>(StringComparer.Ordinal) { ["CODEX_HOME"] = longCodexDir },
+            prepareHost: host =>
+            {
+                WriteFile(
+                    Path.Combine(host.Home, longCodexDir, "models_cache.json"),
+                    "{\n  \"ok\": true,\n  broken\n}");
+                WriteFile(
+                    Path.Combine(host.Home, ".t3", "caches", "broken.json"),
+                    "{ not json");
+                WriteFile(
+                    Path.Combine(host.Home, ".t3", "userdata", "model-manifest.json"),
+                    "{ not json");
+            });
+
+        await harness.Automator.WaitUntilTextAsync("Role: architect");
+        var screen = harness.GetScreenText();
+        var normalized = CollapseWhitespace(screen);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(normalized, Does.Contain("models_cache.json: not valid JSON (line 3). (+2 more)"));
+            Assert.That(normalized, Does.Contain("Roles marked ! use a provider that is not (1)."));
+            foreach (var text in new[] { "Parallel work:", "Aliases (2)", "If unavailable", "File access", "Reset role", "New role:", "Tab: Focus" })
+                Assert.That(screen, Does.Contain(text));
+        }
+    }
+
     private static ConfigTuiTestHarness Start(SubcoreConfig config, int width = 120, int height = 38) =>
         ConfigTuiTestHarness.StartGlobal(config, width, height, tabs: [new ModelRolesTab()]);
 
@@ -585,5 +703,41 @@ public class ConfigTuiModelRolesTests
         for (var i = 0; i < current.Length; i++)
             await harness.Automator.BackspaceAsync();
         await harness.Automator.TypeAsync(next);
+    }
+
+    private static string CollapseWhitespace(string text) =>
+        Regex.Replace(text, @"\s+", " ").Trim();
+
+    private static string RightPanelText(string screen, string title)
+    {
+        var lines = screen.Split('\n');
+        var start = Array.FindIndex(lines, l => l.Contains(title, StringComparison.Ordinal));
+        if (start < 0)
+            return string.Empty;
+
+        var col = lines[start].LastIndexOf('┌');
+        if (col < 0)
+            return string.Empty;
+
+        var parts = new List<string>();
+        for (var i = start + 1; i < lines.Length; i++)
+        {
+            if (col >= lines[i].Length)
+                break;
+
+            var slice = lines[i][col..];
+            if (slice.StartsWith('└'))
+                break;
+
+            parts.Add(slice.Trim('│', ' '));
+        }
+
+        return CollapseWhitespace(string.Join(' ', parts));
+    }
+
+    private static void WriteFile(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
     }
 }
