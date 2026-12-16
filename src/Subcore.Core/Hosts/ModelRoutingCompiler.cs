@@ -18,31 +18,41 @@ public static class ModelRoutingCompiler
     public static string? ResolveClaudeModel(ResolvedRoleBinding role)
     {
         ArgumentNullException.ThrowIfNull(role);
-        if (role.Source == RoleBindingSource.Inherit || role.Target is null)
-            return null;
-
-        if (IsClaudeCompatible(role.Target))
-            return MapClaudeTarget(role.Target);
-
-        if (role.Fallback is not null && IsClaudeCompatible(role.Fallback))
-            return MapClaudeTarget(role.Fallback);
-
-        return null;
+        return NativeTarget(role, IsClaudeCompatible) is { } target ? MapClaudeTarget(target) : null;
     }
 
-    public static string? ResolveAntigravityModel(ResolvedRoleBinding role)
+    /// <summary>The thinking level for a Claude agent file, taken from the same target as its model.</summary>
+    public static string? ResolveClaudeEffort(ResolvedRoleBinding role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        return NativeTarget(role, IsClaudeCompatible)?.Effort?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "none" => null,
+            "ultrathink" => "max",
+            var effort => effort,
+        };
+    }
+
+    /// <summary>
+    /// What an agent file says when its role is set to another provider: the file can only hold a model
+    /// of its own host, so without this the host would quietly run the role on the wrong model.
+    /// </summary>
+    public static string? DescribeOtherProviderTarget(ResolvedRoleBinding role, bool isAntigravity)
     {
         ArgumentNullException.ThrowIfNull(role);
         if (role.Source == RoleBindingSource.Inherit || role.Target is null)
             return null;
 
-        if (IsAntigravityCompatible(role.Target))
-            return MapAntigravityTarget(role.Target);
+        var isNative = isAntigravity ? IsAntigravityCompatible(role.Target) : IsClaudeCompatible(role.Target);
+        return isNative
+            ? null
+            : $"The user set this role to run on {FormatTarget(role.Target)}: start it there with `delegate_task`, and use this agent only when that is unavailable.";
+    }
 
-        if (role.Fallback is not null && IsAntigravityCompatible(role.Fallback))
-            return MapAntigravityTarget(role.Fallback);
-
-        return null;
+    public static string? ResolveAntigravityModel(ResolvedRoleBinding role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        return NativeTarget(role, IsAntigravityCompatible) is { } target ? MapAntigravityTarget(target) : null;
     }
 
     public static string? ResolveOpenCodeModel(ResolvedRoleBinding role)
@@ -74,7 +84,7 @@ public static class ModelRoutingCompiler
         sb.Append('\n');
         sb.Append("## Role Routing\n");
         sb.Append('\n');
-        sb.Append("Delegate via `delegate_task` using each role's target, thinking level (`thought_level` for Antigravity, `effort` for Claude/Codex), and fallback; `architect` is strictly read-only and never writes production code.\n");
+        sb.Append("Run each role on its target, never your own model or a generic agent: its native agent if the provider is yours, else `delegate_task` with the model and level (`thought_level` for Antigravity, `effort` for Claude/Codex). Fallback only if unavailable. `architect` is strictly read-only.\n");
         sb.Append('\n');
         sb.Append("| Role | Target | Fallback | Bounds |\n");
         sb.Append("| --- | --- | --- | --- |\n");
@@ -120,6 +130,46 @@ public static class ModelRoutingCompiler
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// The role choices for the MCP server instructions, the one text every host gives its assistant.
+    /// Returns an empty string when no role has a model, or when there is no room for even one.
+    /// </summary>
+    public static string RoutingSummary(ResolvedModelsConfig resolved, int maxLength)
+    {
+        ArgumentNullException.ThrowIfNull(resolved);
+        if (!resolved.Enabled)
+            return string.Empty;
+
+        var entries = resolved.Roles
+            .Where(r => r.Source != RoleBindingSource.Inherit && r.Target is not null)
+            .Select(r => r.Fallback is null
+                ? $"`{r.Role}` {FormatTarget(r.Target!)}"
+                : $"`{r.Role}` {FormatTarget(r.Target!)}, else {FormatTarget(r.Fallback)}")
+            .ToList();
+        if (entries.Count == 0)
+            return string.Empty;
+
+        const string intro = """
+            Model routing: on. The user chose a model for each role. Give each part to the role that fits, on its set model and thinking level; never use a generic agent or your own model when a role fits.
+            - Role on your own provider: start the native Subcore agent for that role.
+            - Role on another provider: `delegate_task` with that provider, model, and thinking level (`thought_level` for Antigravity, `effort` for Claude/Codex).
+            - Use the "else" model only when the first is unavailable, and say so. A mod's own `AGENTS.md` overrides this list.
+            Roles:
+            """;
+        var text = intro.ReplaceLineEndings("\n") + " ";
+
+        for (var shown = entries.Count; shown > 0; shown--)
+        {
+            var hidden = entries.Count - shown;
+            var candidate = text + string.Join("; ", entries.Take(shown))
+                + (hidden > 0 ? $"; +{hidden} more, run `subcore_config(action=\"get\")`." : ".");
+            if (candidate.Length <= maxLength)
+                return candidate;
+        }
+
+        return string.Empty;
     }
 
     public static string ComputeConfigFingerprint(ModelsConfig? models)
@@ -179,6 +229,17 @@ public static class ModelRoutingCompiler
     /// <summary>Whether the models section changes anything in the installed host bundles.</summary>
     public static bool HasManagedOutput([NotNullWhen(true)] ModelsConfig? models) =>
         models is { Enabled: true } || models?.Parallel?.Enabled == true;
+
+    private static ResolvedModelTarget? NativeTarget(ResolvedRoleBinding role, Func<ResolvedModelTarget, bool> isNative)
+    {
+        if (role.Source == RoleBindingSource.Inherit || role.Target is null)
+            return null;
+
+        if (isNative(role.Target))
+            return role.Target;
+
+        return role.Fallback is not null && isNative(role.Fallback) ? role.Fallback : null;
+    }
 
     private static bool IsClaudeCompatible(ResolvedModelTarget target)
     {

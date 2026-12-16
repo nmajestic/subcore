@@ -31,9 +31,10 @@ public class ModelPlanTemplatesAndDiagnosticsTests
     [Test]
     public void All_templates_validate_resolve_compile_and_stay_under_3200_bytes()
     {
-        Assert.That(ModelPlanTemplates.All, Has.Count.EqualTo(7));
+        Assert.That(ModelPlanTemplates.All, Has.Count.EqualTo(8));
         var expectedIds = new[]
         {
+            "claude-antigravity",
             "claude-pro",
             "claude-max",
             "antigravity-only",
@@ -200,6 +201,45 @@ public class ModelPlanTemplatesAndDiagnosticsTests
             Assert.That(blankCompat.AllProvidersAvailable, Is.True);
             Assert.That(blankCompat.MissingProviders, Is.Empty);
             Assert.That(blankCompat.Badge, Is.EqualTo("[any host]"));
+        }
+    }
+
+    [Test]
+    public void Suggest_picks_expected_template_for_available_providers()
+    {
+        static HashSet<string> Providers(params string[] names) => new(names, StringComparer.Ordinal);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModelPlanTemplates.Suggest(Providers("claude", "antigravity")).Id, Is.EqualTo("claude-antigravity"));
+            Assert.That(ModelPlanTemplates.Suggest(Providers("claude", "antigravity", "codex")).Id, Is.EqualTo("claude-antigravity"));
+            Assert.That(ModelPlanTemplates.Suggest(Providers("claude", "codex")).Id, Is.EqualTo("claude-codex"));
+            Assert.That(ModelPlanTemplates.Suggest(Providers("antigravity")).Id, Is.EqualTo("antigravity-only"));
+            Assert.That(ModelPlanTemplates.Suggest(Providers()).Id, Is.EqualTo("custom-blank"));
+        }
+    }
+
+    [Test]
+    public void Claude_antigravity_gives_every_builtin_role_a_fallback_and_keeps_reviewer_off_implementer_model()
+    {
+        var template = ModelPlanTemplates.Find("claude-antigravity")!;
+        var resolved = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = template.BuildConfig() });
+        var implementer = resolved.GetRole("implementer")!;
+        var reviewer = resolved.GetRole("reviewer")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ModelPlanTemplates.Default, Is.SameAs(template));
+            foreach (var role in BuiltInRoles.All)
+            {
+                var binding = resolved.GetRole(role.Name);
+                Assert.That(binding, Is.Not.Null, $"Missing built-in role '{role.Name}'.");
+                Assert.That(binding!.Target, Is.Not.Null, $"Role '{role.Name}' must have a target.");
+                Assert.That(binding.Fallback, Is.Not.Null, $"Role '{role.Name}' must have a fallback.");
+            }
+
+            Assert.That(reviewer.Target!.Model, Is.Not.EqualTo(implementer.Target!.Model));
+            Assert.That(reviewer.Fallback!.Model, Is.Not.EqualTo(implementer.Target.Model));
         }
     }
 

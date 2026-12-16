@@ -506,7 +506,7 @@ public static class AgentsFileGenerator
             sb.AppendLine("4. **Live Verify / Hot Reload**: Deploy via `subcore_dev(action=\"deploy\", launch=true)`, poll `subcore_status(op_id, wait_seconds=15)`, read `subcore_log` summary first, hot-reload XML via `subcore_link_act(action=\"reload_xml\")`.");
         }
 
-        sb.AppendLine("5. **Specialist Subagents**: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
+        sb.AppendLine("5. **Specialist Subagents**: Use the role that fits, never a generic agent: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
 
         AppendWorkspaceModelRoutingSection(sb, globalModels, mode, warnings);
 
@@ -1191,8 +1191,11 @@ public static class AgentsFileGenerator
     private static string BuildSubagentsStep(ModRepoProfile profile)
     {
         var navDesc = profile.Kind == ModTemplateKind.Harmony ? "vanilla C#/IL" : "C#/IL";
-        return $"Delegate heavy work; do quick lookups directly: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` ({navDesc}), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).";
+        return $"Use the role that fits, never a generic agent: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` ({navDesc}), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).";
     }
+
+    // Left out of the routing note when a repo's AGENTS.md is nearly full; the server instructions say it too.
+    private const string UseSetModels = "; run each role on its set model, never your own";
 
     private static void AppendModModelRoutingSection(
         StringBuilder sb,
@@ -1214,10 +1217,13 @@ public static class AgentsFileGenerator
         var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
         var modOnly = modModels?.Enabled == true && globalModels?.Enabled != true;
         var notice = modOnly
-            ? "\nModel routing: enabled in `subcore.json` (inspect with `subcore config roles show --mod .`; `architect` is strictly read-only)."
+            ? "\nModel routing: enabled in `subcore.json`; run each role on its set model, never your own (inspect with `subcore config roles show --mod .`; `architect` is strictly read-only)."
             : mode == AgentsToolMode.Cli
-                ? "\nModel routing: enabled via global config (inspect with `subcore config roles show`; `architect` is strictly read-only)."
-                : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
+                ? "\nModel routing: enabled via global config; run each role on its set model, never your own (inspect with `subcore config roles show`; `architect` is strictly read-only)."
+                : "\nModel routing: enabled via global config; run each role on its set model, never your own (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
+
+        if (Utf8NoBom.GetByteCount(notice) > remaining)
+            notice = notice.Replace(UseSetModels, string.Empty, StringComparison.Ordinal);
 
         void AppendNoticeOrWarn(bool hadOverrides)
         {
@@ -1288,7 +1294,7 @@ public static class AgentsFileGenerator
         if (modModels?.Parallel is not { } modParallel || (modParallel.Enabled is null && modParallel.MaxAgents is null))
             return null;
 
-        return "\n" + ParallelWork.Summary(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
+        return "\n" + ParallelWork.RepoLine(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
     }
 
     // The global setting already reaches every host through its own rules, so a repo only states its own choice.
@@ -1322,7 +1328,10 @@ public static class AgentsFileGenerator
         var inspectCmd = mode == AgentsToolMode.Cli
             ? "subcore config roles show"
             : "subcore_config(action=\"get\")";
-        var notice = $"\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `{inspectCmd}`).";
+        var notice = $"\nModel routing: enabled via global config; run each role on its set model, never your own (`architect` strictly read-only; inspect via `{inspectCmd}`).";
+        if (Utf8NoBom.GetByteCount(notice) > RemainingBudgetBytes(sb))
+            notice = notice.Replace(UseSetModels, string.Empty, StringComparison.Ordinal);
+
         if (Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
             sb.AppendLine(notice);
         else

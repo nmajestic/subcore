@@ -57,7 +57,7 @@ internal static class ConfigCommand
             HelpName = "count",
         };
         var syncOpt = CreateSyncOption();
-        var command = new Command("parallel", "Let assistants split work across subagents without being asked.")
+        var command = new Command("parallel", "Tell assistants to always split work across subagents.")
         {
             stateArg,
             maxOpt,
@@ -497,7 +497,7 @@ internal static class ConfigCommand
         }
 
         if (restartRequired)
-            lines.Add("Restart any assistants already running so they pick up the change.");
+            lines.Add(RestartHint);
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
@@ -511,6 +511,9 @@ internal static class ConfigCommand
                 Sync = sync.Json,
             });
     }
+
+    // Assistants read the global setting from the MCP server once, when it starts.
+    private const string RestartHint = "Restart any assistants already running so they pick up the change.";
 
     private static string DescribeParallel(ResolvedParallelWork parallel) =>
         parallel.Enabled ? $"parallel work: on, up to {parallel.MaxAgents} subagents" : "parallel work: off";
@@ -543,6 +546,8 @@ internal static class ConfigCommand
         };
         if (sync.Text is not null)
             lines.Add(sync.Text);
+        if (modTarget is null && state.Changed)
+            lines.Add(RestartHint);
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
@@ -713,6 +718,8 @@ internal static class ConfigCommand
         };
         if (sync.Text is not null)
             lines.Add(sync.Text);
+        if (modTarget is null && state.Changed)
+            lines.Add(RestartHint);
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
@@ -853,6 +860,8 @@ internal static class ConfigCommand
         };
         if (sync.Text is not null)
             lines.Add(sync.Text);
+        if (modTarget is null && state.Changed)
+            lines.Add(RestartHint);
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),
@@ -932,6 +941,8 @@ internal static class ConfigCommand
         var lines = new List<string> { message };
         if (sync.Text is not null)
             lines.Add(sync.Text);
+        if (modTarget is null && state.Changed)
+            lines.Add(RestartHint);
 
         return Reporter.For(args).Finish(
             string.Join('\n', lines),

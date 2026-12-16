@@ -223,14 +223,22 @@ A graphics-heavy mod can override just `artist` and `designer` locally while inh
 
 ### How routing compiles across AI hosts
 
-When you run `subcore install` or `subcore config roles ... --sync`, Subcore compiles your resolved routing into each installed host's native format:
+Every assistant gets your role list from the MCP server instructions. When `subcore-mcp` starts, it reads your global routing and tells the assistant each role's model, thinking level, and fallback. Restart assistants that are already running after you change a role.
 
-- **Claude Code / Claude Desktop / T3 Claude agents:** Writes `model:` frontmatter onto generated specialist agent definitions, mapping tiers (`fast` → `haiku`, `balanced` → `sonnet`, `deep` → `opus`) or explicit Claude models.
-- **T3 Code:** Renders a compact `## Role Routing` table into host and repo instructions so the coordinator passes each role's target, `effort` (mapped to `thought_level` for Antigravity and `effort` for Claude/Codex in `delegate_task` `target.options`), fallback, and `ro`/`rw` bounds into `delegate_task`.
+When you run `subcore install` or `subcore config roles ... --sync`, Subcore also compiles your resolved routing into each installed host's native format:
+
+- **Claude Code / Claude Desktop / T3 Claude agents:** Writes `model:` and `effort:` frontmatter onto generated specialist agent definitions, mapping tiers (`fast` → `haiku`, `balanced` → `sonnet`, `deep` → `opus`) or explicit Claude models. The thinking level `ultrathink` becomes `max`, and `none` is left out.
+- **T3 Code:** Renders a compact `## Role Routing` table into the rules it syncs to each provider so the coordinator passes each role's target, `effort` (mapped to `thought_level` for Antigravity and `effort` for Claude/Codex in `delegate_task` `target.options`), fallback, and `ro`/`rw` bounds into `delegate_task`.
 - **Antigravity:** Maps `fast` → `flash`, `balanced`/`deep` → `pro`, `inherit` → `inherit`, and normalizes explicit Gemini/Antigravity model IDs to Antigravity's native agent tiers (`flash_lite`, `flash`, `pro`, `inherit`) while T3 Code's `## Role Routing` table keeps full model IDs for `delegate_task`.
 - **OpenCode:** Populates `agent.subcore-*` entries in OpenCode's configuration.
 - **Codex CLI:** Renders the routing table into `~/.codex/AGENTS.md`.
-- **Repo `AGENTS.md`:** Includes compact per-mod overrides in the Subcore-managed block whenever `subcore.json` defines `models`.
+- **Repo `AGENTS.md`:** Includes compact per-mod overrides in the Subcore-managed block whenever `subcore.json` defines `models`. These override the global role list for that mod.
+
+#### Roles set to another provider
+
+An agent file can only hold a model from its own provider. When a role is set to another one, the Claude and Antigravity agent files name the real target and tell the assistant to start it with `delegate_task`, T3 Code's tool for starting another provider's model.
+
+Without `delegate_task`, an assistant can only use its own provider, so the fallback applies. With the **Claude + Antigravity** template in Claude Code on its own, for example, `implementer` runs on its backup, `sonnet`. If the fallback is from another provider too, the role runs on your session's model.
 
 ### Editing model roles in the config screen
 
@@ -269,6 +277,7 @@ The easiest way to start is `subcore config` → **Model Roles** → **Templates
 
 | Template | What each job uses |
 | --- | --- |
+| **Claude + Antigravity** | Deep: `opus`. Code: `gemini-4-neon`. Fast: `gemini-4-hydrogen`. Backup: `sonnet`. Backup, fast: `haiku`. |
 | **Claude Only (Pro)** | Main: `sonnet`. Fast: `haiku`. Saves usage. |
 | **Claude Only (Max)** | Deep: `opus`. Balanced: `sonnet`. Fast: `haiku`. Quality first. |
 | **Antigravity Only** | Deep: `gemini-4-neon`. Fast: `gemini-4-hydrogen`. |
@@ -277,13 +286,45 @@ The easiest way to start is `subcore config` → **Model Roles** → **Templates
 | **OpenCode / BYOK** | Deep: `anthropic/claude-opus-5-5`. Balanced: `openai/gpt-6.1-sol`. Fast: `openai/gpt-6-luna`. |
 | **Custom** | Deep, Balanced, and Fast start empty. Fill in the ones you want. |
 
+**Claude + Antigravity** is the suggested default whenever both providers are set up, even if Codex is too. Every role has a backup from the other plan, so a used-up plan does not stop the work. The exception is `reviewer`: its backup is `sonnet`, so the model that wrote the code does not review it.
+
 The template screen lists which roles belong to each job. A job left on the session model gets no alias, and its roles keep using the model your assistant is running.
 
 OpenCode model IDs are `provider/model`, so OpenRouter and local models work too, for example `openrouter/google/gemini-2.5-flash` or `ollama/qwen3-coder:30b`.
 
 ### Starter JSON
 
-You can also put a `"models"` block in `~/.config/subcore/config.json` (or `%APPDATA%\subcore\config.json` on Windows) yourself, then run `subcore install`. These two are what the templates write.
+You can also put a `"models"` block in `~/.config/subcore/config.json` (or `%APPDATA%\subcore\config.json` on Windows) yourself, then run `subcore install`. These three are what the templates write.
+
+#### Claude + Antigravity
+
+```json
+{
+  "models": {
+    "enabled": true,
+    "aliases": {
+      "deep": { "provider": "claude", "model": "opus", "tier": "deep", "effort": "high" },
+      "code": { "provider": "antigravity", "model": "gemini-4-neon", "tier": "deep", "effort": "high" },
+      "fast": { "provider": "antigravity", "model": "gemini-4-hydrogen", "tier": "fast", "effort": "low" },
+      "backup": { "provider": "claude", "model": "sonnet", "tier": "balanced", "effort": "medium" },
+      "backup_fast": { "provider": "claude", "model": "haiku", "tier": "fast", "effort": "low" }
+    },
+    "roles": {
+      "architect": { "use": "deep", "effort": "xhigh", "fallback": "code" },
+      "reviewer": { "use": "deep", "effort": "high", "fallback": "backup" },
+      "designer": { "use": "deep", "effort": "medium", "fallback": "code" },
+      "artist": { "use": "deep", "effort": "high", "fallback": "code" },
+      "migrator": { "use": "deep", "effort": "high", "fallback": "code" },
+      "implementer": { "use": "code", "effort": "high", "fallback": "backup" },
+      "triager": { "use": "code", "effort": "medium", "fallback": "backup" },
+      "runner": { "use": "fast", "effort": "medium", "fallback": "backup_fast" },
+      "publisher": { "use": "fast", "effort": "low", "fallback": "backup_fast" },
+      "navigator": { "use": "fast", "effort": "low", "fallback": "backup_fast" },
+      "researcher": { "use": "fast", "effort": "low", "fallback": "backup_fast" }
+    }
+  }
+}
+```
 
 #### Claude Only (Max)
 
@@ -346,7 +387,7 @@ You can also put a `"models"` block in `~/.config/subcore/config.json` (or `%APP
 
 ## Parallel work
 
-Parallel work tells your AI assistants to split independent tasks across multiple subagents without being asked. Each writing subagent works only on its own files, while `build`, `deploy`, `launch`, and `scenario` runs still happen one at a time so test games and builds do not collide.
+Parallel work tells your AI assistants to always split work across multiple subagents without being asked, for small tasks as well as big ones. The assistant does only single steps itself. Each writing subagent works only on its own files, while `build`, `deploy`, `launch`, and `scenario` runs still happen one at a time so test games and builds do not collide.
 
 - **Off by default:** Parallel work is disabled until you turn it on. Running more subagents at once uses more tokens.
 - **Works with model routing off:** You do not need `models.enabled: true` to use parallel work.

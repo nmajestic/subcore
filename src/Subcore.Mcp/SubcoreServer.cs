@@ -5,6 +5,7 @@ using ModelContextProtocol.Protocol;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
+using Subcore.Core.Hosts;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
 
@@ -28,21 +29,41 @@ public static class SubcoreServer
         Rules: Read `subcore_log` summary first; pass `entry_id` only when needed. Use `subcore_src` queries instead of reading decompiled files. Poll long ops with `subcore_status(op_id, wait_seconds=15)`.
         """;
 
-    // The server instructions reach every MCP host, including those with no Subcore rules file.
+    // Claude Code cuts server instructions off at 4096 characters.
+    internal const int MaxInstructionsLength = 4000;
+
+    // The server instructions reach every MCP host, including those with no Subcore rules file, so they
+    // carry the parallel setting and the role models. Each is read on its own: a mistake in one keeps the other.
     internal static string InstructionsFor(HostEnvironment host)
     {
-        ParallelConfig? parallel;
+        var path = SubcoreConfig.FilePath(host);
+        var text = Instructions;
+
+        var parallel = ReadOrNull(() => ParallelWork.Resolve(SubcoreConfig.LoadParallel(path)));
+        if (parallel is { Enabled: true })
+            text += "\n" + ParallelWork.Summary(parallel);
+
+        var routing = ReadOrNull(() => ModelRoutingResolver.Resolve(SubcoreConfig.Load(path)));
+        if (routing is not null
+            && ModelRoutingCompiler.RoutingSummary(routing, MaxInstructionsLength - text.Length - 1) is { Length: > 0 } roles)
+        {
+            text += "\n" + roles;
+        }
+
+        return text;
+    }
+
+    private static T? ReadOrNull<T>(Func<T> read)
+        where T : class
+    {
         try
         {
-            parallel = SubcoreConfig.LoadParallel(SubcoreConfig.FilePath(host));
+            return read();
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return Instructions;
+            return null;
         }
-
-        var resolved = ParallelWork.Resolve(parallel);
-        return resolved.Enabled ? Instructions + "\n" + ParallelWork.Summary(resolved) : Instructions;
     }
 
     public static HostApplicationBuilder CreateBuilder(string[] args, HostEnvironment? host = null)
