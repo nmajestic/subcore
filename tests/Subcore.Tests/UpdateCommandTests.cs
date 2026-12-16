@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NUnit.Framework;
+using Subcore.Core.Build;
 
 namespace Subcore.Tests;
 
@@ -118,10 +119,121 @@ public class UpdateCommandTests
 
     [Test]
     [Platform("Linux")]
-    public async Task Update_WhenAHostNeedsAManualStep_StillSucceedsAndSaysWhich()
+    public async Task Update_WhenRefreshWritesStderrNoise_StillParsesStdoutJson()
     {
         var (exitCode, output) = await UpdateToScriptAsync("""
+            echo 'warning: noisy stderr line' >&2
+            echo '{"ok":true,"hosts":[{"id":"claude-code","status":"up_to_date"}]}'
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenOneManualHostAmongRefreshedHosts_ReportsRefreshedAndManualStep()
+    {
+        const string script = """
+            echo '{"ok":false,"hosts":[{"id":"claude-code","status":"installed"},{"id":"opencode","status":"manual","detail":"add subcore to opencode.json"}]}'
+            exit 1
+            """;
+
+        var (jsonCode, jsonOutput) = await UpdateToScriptAsync(script, json: true);
+        JsonElement json = JsonDocument.Parse(jsonOutput).RootElement;
+
+        var (textCode, textOutput) = await UpdateToScriptAsync(script, json: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(jsonCode, Is.EqualTo(0), jsonOutput);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.Zero);
+            JsonElement manualSteps = json.GetProperty("manual_steps");
+            Assert.That(manualSteps.GetArrayLength(), Is.EqualTo(1));
+            Assert.That(manualSteps[0].GetProperty("id").GetString(), Is.EqualTo("opencode"));
+            Assert.That(manualSteps[0].GetProperty("detail").GetString(), Is.EqualTo("add subcore to opencode.json"));
+
+            Assert.That(textCode, Is.EqualTo(0), textOutput);
+            Assert.That(textOutput, Does.Contain("Host plugins/MCP configs refreshed."));
+            Assert.That(textOutput, Does.Contain("One step left for opencode: add subcore to opencode.json"));
+            Assert.That(textOutput, Does.Not.Contain("Warning:"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenOnlyManualHosts_SucceedsAndReportsManualStepsWithoutWarning()
+    {
+        const string script = """
             echo '{"ok":false,"hosts":[{"id":"cursor","status":"manual","detail":"edit mcp.json"}]}'
+            exit 1
+            """;
+
+        var (jsonCode, jsonOutput) = await UpdateToScriptAsync(script, json: true);
+        JsonElement json = JsonDocument.Parse(jsonOutput).RootElement;
+
+        var (textCode, textOutput) = await UpdateToScriptAsync(script, json: false);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(jsonCode, Is.EqualTo(0), jsonOutput);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.Zero);
+            JsonElement manualSteps = json.GetProperty("manual_steps");
+            Assert.That(manualSteps.GetArrayLength(), Is.EqualTo(1));
+            Assert.That(manualSteps[0].GetProperty("id").GetString(), Is.EqualTo("cursor"));
+            Assert.That(manualSteps[0].GetProperty("detail").GetString(), Is.EqualTo("edit mcp.json"));
+
+            Assert.That(textCode, Is.EqualTo(0), textOutput);
+            Assert.That(textOutput, Does.Not.Contain("Host plugins/MCP configs refreshed."));
+            Assert.That(textOutput, Does.Contain("One step left for cursor: edit mcp.json"));
+            Assert.That(textOutput, Does.Not.Contain("Warning:"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshFailsWithoutJson_WarnsWithOutputIncludingStderr()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo 'fatal: host refresh crashed' >&2
+            exit 1
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(
+                json.GetProperty("warnings")[0].GetString(),
+                Does.Contain("fatal: host refresh crashed").And.Contain("run 'subcore install' to try again"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenRefreshFailsWithJsonAndNoManualHosts_WarnsWithOutputIncludingStderr()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo 'stderr detail' >&2
+            echo '{"ok":false,"hosts":[{"id":"claude-code","status":"skipped"}]}'
             exit 1
             """);
 
@@ -131,20 +243,45 @@ public class UpdateCommandTests
             Assert.That(exitCode, Is.EqualTo(0), output);
             Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
             Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
-            Assert.That(json.GetProperty("warnings")[0].GetString(), Does.Contain("cursor: edit mcp.json").And.Contain("subcore install"));
+            Assert.That(json.GetProperty("manual_steps").GetArrayLength(), Is.Zero);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(
+                json.GetProperty("warnings")[0].GetString(),
+                Does.Contain("stderr detail").And.Contain("run 'subcore install' to try again"));
         }
     }
 
-    private async Task<(int ExitCode, string Output)> UpdateToScriptAsync(string newSubcore)
+    [Test]
+    [Platform("Linux")]
+    public void ToolRunner_KeepsOutputMergedAndStandardOutputClean()
     {
-        string tarballPath = Path.Combine(_tempDir, "subcore-linux-x64.tar.gz");
+        var result = new ToolRunner(capture: true).Run(
+            "/bin/sh",
+            ["-c", "echo stdout-line; echo stderr-line >&2"],
+            _tempDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.ExitCode, Is.EqualTo(0));
+            Assert.That(result.Output, Does.Contain("stdout-line").And.Contain("stderr-line"));
+            Assert.That(result.StandardOutput, Is.EqualTo("stdout-line"));
+        }
+    }
+
+    private async Task<(int ExitCode, string Output)> UpdateToScriptAsync(string newSubcore, bool json = true)
+    {
+        string runDir = Path.Combine(_tempDir, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(runDir);
+        string tarballPath = Path.Combine(runDir, "subcore-linux-x64.tar.gz");
         await CreateSyntheticTarballAsync(tarballPath,
         [
             ("subcore", "#!/bin/sh\n" + newSubcore),
             ("subcore-mcp", "new-mcp-binary"),
         ]);
-        return Cli.Run(
-            _homeDir, "update", "--from-tarball", tarballPath, "--install-dir", Path.Combine(_tempDir, "install"), "--json");
+        List<string> args = ["update", "--from-tarball", tarballPath, "--install-dir", Path.Combine(runDir, "install")];
+        if (json)
+            args.Add("--json");
+        return Cli.Run(_homeDir, [.. args]);
     }
 
     [Test]

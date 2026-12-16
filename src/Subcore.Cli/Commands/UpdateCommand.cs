@@ -87,6 +87,16 @@ internal static class UpdateCommand
         var (installDir, binDir) = ResolveTargetDirs(HostEnvironment.Current, installDirOverride);
         BundledAssemblies.LoadAll();
 
+        IReadOnlyList<ManualHostStep> manualSteps = [];
+        Func<string, bool>? refreshHosts = skipHostRefresh
+            ? null
+            : newSubcore =>
+            {
+                var refresh = RefreshHosts(newSubcore);
+                manualSteps = refresh.ManualSteps;
+                return refresh.Refreshed;
+            };
+
         if (!string.IsNullOrWhiteSpace(fromTarball))
         {
             string tarballPath = Path.GetFullPath(fromTarball);
@@ -104,13 +114,13 @@ internal static class UpdateCommand
                 SubcoreVersion.Current,
                 newVersion: "local",
                 releaseNotes: null,
-                refreshHosts: skipHostRefresh ? null : RefreshHosts,
+                refreshHosts: refreshHosts,
                 ct: ct);
 
             if (!apply.Ok)
-                return reporter.Finish(text: null, ToApplyDetails(apply), ExitCodes.Failure, apply.Error);
+                return reporter.Finish(text: null, ToApplyDetails(apply, manualSteps), ExitCodes.Failure, apply.Error);
 
-            return reporter.Finish(FormatApplySummary(apply), ToApplyDetails(apply), ExitCodes.Success);
+            return reporter.Finish(FormatApplySummary(apply, manualSteps), ToApplyDetails(apply, manualSteps), ExitCodes.Success);
         }
 
         var latest = await ReleaseUpdater.CheckForUpdateAsync(SubcoreVersion.Current, repo, ct: ct);
@@ -133,7 +143,7 @@ internal static class UpdateCommand
 
             return reporter.Finish(
                 $"Subcore {latest.CurrentVersion} is already up to date.",
-                ToApplyDetails(noUpdate),
+                ToApplyDetails(noUpdate, []),
                 ExitCodes.Success);
         }
 
@@ -164,13 +174,13 @@ internal static class UpdateCommand
                 SubcoreVersion.Current,
                 latest.Release.Version,
                 latest.Release.ReleaseNotes,
-                refreshHosts: skipHostRefresh ? null : RefreshHosts,
+                refreshHosts: refreshHosts,
                 ct: ct);
 
             if (!apply.Ok)
-                return reporter.Finish(text: null, ToApplyDetails(apply), ExitCodes.Failure, apply.Error);
+                return reporter.Finish(text: null, ToApplyDetails(apply, manualSteps), ExitCodes.Failure, apply.Error);
 
-            return reporter.Finish(FormatApplySummary(apply), ToApplyDetails(apply), ExitCodes.Success);
+            return reporter.Finish(FormatApplySummary(apply, manualSteps), ToApplyDetails(apply, manualSteps), ExitCodes.Success);
         }
         catch (HttpRequestException ex)
         {
@@ -248,32 +258,55 @@ internal static class UpdateCommand
     }
 
     /// <summary>Runs the new binary, because this process still carries the old version's skills and agents.</summary>
-    private static bool RefreshHosts(string newSubcore)
+    private static HostRefreshResult RefreshHosts(string newSubcore)
     {
         var result = new ToolRunner(capture: true).Run(newSubcore, ["install", "--json"], Environment.CurrentDirectory);
 
-        JsonElement[] hosts;
-        try
+        JsonElement[]? hosts = null;
+        if (!string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            using var json = JsonDocument.Parse(result.Output);
-            hosts = json.RootElement.TryGetProperty("hosts", out var list) ? [.. list.Clone().EnumerateArray()] : [];
-        }
-        catch (JsonException)
-        {
-            hosts = [];
+            try
+            {
+                using var json = JsonDocument.Parse(result.StandardOutput);
+                if (json.RootElement.ValueKind == JsonValueKind.Object
+                    && json.RootElement.TryGetProperty("hosts", out var list)
+                    && list.ValueKind == JsonValueKind.Array)
+                {
+                    hosts = [.. list.Clone().EnumerateArray()];
+                }
+            }
+            catch (JsonException)
+            {
+            }
         }
 
-        if (result.Failed)
+        if (hosts is null)
         {
-            var manual = hosts.Where(h => Text(h, "status") == "manual").Select(h => $"{Text(h, "id")}: {Text(h, "detail")}");
-            string reason = string.Join("; ", manual);
-            throw new SubcoreException($"{(reason.Length > 0 ? reason : result.Output)} (run 'subcore install' to try again)");
+            if (result.Failed)
+                throw Failure(result);
+            return new HostRefreshResult(Refreshed: false, ManualSteps: []);
         }
 
-        return hosts.Any(h => Text(h, "status") is "installed" or "up_to_date");
+        var manualSteps = hosts
+            .Where(h => Text(h, "status") == "manual")
+            .Select(h => new ManualHostStep(Text(h, "id") ?? "unknown", Text(h, "detail") ?? string.Empty))
+            .ToList();
+        bool hasOtherFailure = hosts.Any(h => Text(h, "status") is not ("installed" or "up_to_date" or "skipped" or "manual"));
+
+        if (result.Failed && (manualSteps.Count == 0 || hasOtherFailure))
+            throw Failure(result);
+
+        bool refreshed = hosts.Any(h => Text(h, "status") is "installed" or "up_to_date");
+        return new HostRefreshResult(refreshed, manualSteps);
 
         static string? Text(JsonElement host, string name) =>
             host.TryGetProperty(name, out var value) ? value.ToString() : null;
+
+        static SubcoreException Failure(ToolResult r)
+        {
+            string detail = string.IsNullOrWhiteSpace(r.Output) ? $"exit code {r.ExitCode}" : r.Output;
+            return new SubcoreException($"{detail} (run 'subcore install' to try again)");
+        }
     }
 
     private static string ComputeSha256Hex(string filePath)
@@ -291,19 +324,26 @@ internal static class UpdateCommand
         await source.CopyToAsync(destination, ct);
     }
 
-    private static string FormatApplySummary(UpdateApplyResult result)
+    private static string FormatApplySummary(UpdateApplyResult result, IReadOnlyList<ManualHostStep> manualSteps)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Updated Subcore: {result.CurrentVersion} -> {result.NewVersion}");
         sb.AppendLine($"Install dir: {result.InstallDir}");
         if (result.HostsRefreshed)
             sb.AppendLine("Host plugins/MCP configs refreshed.");
+        foreach (var step in manualSteps)
+            sb.AppendLine(FormatManualStep(step));
         foreach (string warning in result.Warnings)
             sb.AppendLine($"Warning: {warning}");
         if (result.RestartMcpReminder)
             sb.Append("Restart any running AI hosts / MCP servers to pick up the new version.");
         return sb.ToString().TrimEnd();
     }
+
+    private static string FormatManualStep(ManualHostStep step) =>
+        string.IsNullOrWhiteSpace(step.Detail)
+            ? $"One step left for {step.Id}."
+            : $"One step left for {step.Id}: {step.Detail}";
 
     private static object ToCheckDetails(UpdateCheckResult result) => new
     {
@@ -313,7 +353,7 @@ internal static class UpdateCommand
         result.Release,
     };
 
-    private static object ToApplyDetails(UpdateApplyResult result) => new
+    private static object ToApplyDetails(UpdateApplyResult result, IReadOnlyList<ManualHostStep> manualSteps) => new
     {
         result.CurrentVersion,
         result.NewVersion,
@@ -323,5 +363,10 @@ internal static class UpdateCommand
         result.HostsRefreshed,
         result.RestartMcpReminder,
         result.Warnings,
+        ManualSteps = manualSteps,
     };
+
+    private sealed record ManualHostStep(string Id, string Detail);
+
+    private sealed record HostRefreshResult(bool Refreshed, IReadOnlyList<ManualHostStep> ManualSteps);
 }
