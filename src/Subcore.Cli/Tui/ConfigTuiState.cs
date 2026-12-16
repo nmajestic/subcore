@@ -84,9 +84,20 @@ internal sealed class ConfigTuiState
     internal Func<HostEnvironment, SubcoreConfig, SystemPaths, ProviderAvailabilitySnapshot> ProviderInspector { get; set; } =
         ModelRoutingDiagnostics.InspectProviders;
 
-    internal Action? Invalidate { get; set; }
+    private volatile Action? _invalidate;
+    private volatile int _terminalHeight = 36;
 
-    internal int TerminalHeight { get; set; } = 36;
+    internal Action? Invalidate
+    {
+        get => _invalidate;
+        set => _invalidate = value;
+    }
+
+    internal int TerminalHeight
+    {
+        get => _terminalHeight;
+        set => _terminalHeight = value;
+    }
 
     public bool IsDirty => IsModMode
         ? !string.Equals(

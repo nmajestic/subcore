@@ -421,6 +421,72 @@ public class ConfigTuiModelRolesTests
     }
 
     [Test]
+    public async Task Resizing_terminal_switches_template_layout_immediately_in_both_directions()
+    {
+        await using var harness = Start(new SubcoreConfig(), width: 120, height: 38);
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+
+        var template = ModelPlanTemplates.All.MaxBy(t => t.Slots.Count)!;
+        await SelectTemplateAsync(harness, template.Name);
+        await harness.Automator.WaitUntilTextAsync("  for ");
+
+        harness.Resize(80, 24);
+        await harness.Automator.WaitUntilNoTextAsync("  for ");
+
+        var compactScreen = harness.GetScreenText();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(compactScreen, Does.Contain($"{template.Name} ▼"));
+            Assert.That(compactScreen, Does.Contain("Use this template"));
+            Assert.That(compactScreen, Does.Not.Contain("  for "));
+            foreach (var slot in template.Slots)
+            {
+                var pattern = new Regex($@"{Regex.Escape(slot.Label)}\s+[^│▼]*▼");
+                Assert.That(
+                    pattern.IsMatch(compactScreen),
+                    Is.True,
+                    $"Slot '{slot.Label}' dropdown not visible after resizing to 80x24 for '{template.Name}':\n{compactScreen}");
+            }
+        }
+
+        harness.Resize(120, 38);
+        await harness.Automator.WaitUntilTextAsync("  for ");
+        Assert.That(harness.GetScreenText(), Does.Contain($"{template.Name} ▼"));
+    }
+
+    [Test]
+    public async Task Resizing_terminal_preserves_selected_template_focus_and_typed_text()
+    {
+        await using var harness = Start(new SubcoreConfig(), width: 120, height: 38);
+        await harness.Automator.WaitUntilTextAsync("Start from a template");
+
+        var template = ModelPlanTemplates.All.MaxBy(t => t.Slots.Count)!;
+        await SelectTemplateAsync(harness, template.Name);
+        await harness.ChooseAsync("Deep", "Type a model ID");
+        await harness.Automator.WaitUntilTextAsync("Model ID");
+
+        var idRow = harness.GetScreenText().Split('\n').ToList().FindIndex(l => l.Contains("Model ID", StringComparison.Ordinal));
+        var idColumn = harness.LineWith("Model ID").IndexOf("Model ID", StringComparison.Ordinal);
+        await harness.Automator.ClickAtAsync(idColumn + FormRow.LabelWidth, idRow);
+        await harness.Automator.TypeAsync("gpt-7");
+        await harness.Automator.WaitUntilTextAsync("gpt-7");
+
+        harness.Resize(80, 24);
+        await harness.Automator.WaitUntilNoTextAsync("  for ");
+        await harness.Automator.TypeAsync("-mini");
+        await harness.Automator.WaitUntilTextAsync("gpt-7-mini");
+
+        harness.Resize(120, 38);
+        await harness.Automator.WaitUntilTextAsync("  for ");
+        var restoredScreen = harness.GetScreenText();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(restoredScreen, Does.Contain($"{template.Name} ▼"));
+            Assert.That(restoredScreen, Does.Contain("gpt-7-mini"));
+        }
+    }
+
+    [Test]
     public async Task Templates_at_80x20_scroll_every_job_dropdown_into_view_on_tab()
     {
         await using var harness = Start(new SubcoreConfig(), width: 80, height: 20);

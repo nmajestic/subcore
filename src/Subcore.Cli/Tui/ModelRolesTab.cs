@@ -169,10 +169,9 @@ internal sealed class ModelRolesTab : IConfigTuiTab
                 if (!compatibility.AllProvidersAvailable)
                     rows.Add(TuiStyle.Warning(inner, $"Not set up here: {Labels(compatibility.MissingProviders)}. Pick other models below, or set it up first."));
 
-                if (!compact)
-                    rows.Add(inner.Text(string.Empty));
+                rows.Add(inner.VStack(spacer => compact ? [] : [spacer.Text(string.Empty)]).ContentHeight());
                 foreach (var slot in template.Slots)
-                    rows.AddRange(BuildSlot(inner, template, slot, menu, compact, invalidate));
+                    rows.Add(BuildSlot(inner, template, slot, menu, compact, invalidate));
 
                 return [.. rows];
             }).FillHeight(),
@@ -185,7 +184,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         ]).Title("Start from a template").FillHeight();
     }
 
-    private IEnumerable<Hex1bWidget> BuildSlot(
+    private Hex1bWidget BuildSlot(
         WidgetContext<VStackWidget> v,
         ModelPlanTemplate template,
         ModelPlanSlot slot,
@@ -202,12 +201,16 @@ internal sealed class ModelRolesTab : IConfigTuiTab
 
         // The template brings its own aliases, so the current ones are not on offer here.
         var slotMenu = new ModelMenu(menu.Catalog, menu.Providers, new Dictionary<string, ModelTargetConfig>());
-        yield return FormRow.Build(v, slot.Label, h => field.Button(
-            h, slotMenu, current, (ModelMenu.SessionModel, "these roles follow your session"), Pick, invalidate));
-        if (!compact)
-            yield return TuiStyle.HintLine(v, $"  for {string.Join(", ", template.RolesUsing(slot.Alias))}");
-        foreach (var row in field.TypingRows(v, slotMenu, Pick, invalidate))
-            yield return row;
+        return v.VStack(sv =>
+        [
+            FormRow.Build(sv, slot.Label, h => field.Button(
+                h, slotMenu, current, (ModelMenu.SessionModel, "these roles follow your session"), Pick, invalidate)),
+            sv.VStack(hint => compact
+                ? []
+                : [TuiStyle.HintLine(hint, $"  for {string.Join(", ", template.RolesUsing(slot.Alias))}")])
+                .ContentHeight(),
+            .. field.TypingRows(sv, slotMenu, Pick, invalidate),
+        ]).ContentHeight();
     }
 
     private void SelectTemplate(ModelPlanTemplate template)

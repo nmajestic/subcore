@@ -17,12 +17,14 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         string tempDir,
         HostEnvironment host,
         ConfigTuiState state,
-        Hex1bTerminal terminal)
+        Hex1bTerminal terminal,
+        HeadlessPresentationAdapter presentation)
     {
         TempDir = tempDir;
         Host = host;
         State = state;
         Terminal = terminal;
+        Presentation = presentation;
         Automator = new Hex1bTerminalAutomator(terminal, defaultTimeout: TimeSpan.FromSeconds(5));
         RunTask = terminal.RunAsync(_cts.Token);
     }
@@ -34,6 +36,8 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
     public ConfigTuiState State { get; }
 
     public Hex1bTerminal Terminal { get; }
+
+    public HeadlessPresentationAdapter Presentation { get; }
 
     public Hex1bTerminalAutomator Automator { get; }
 
@@ -61,8 +65,9 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             system ?? CreateIsolatedSystemPaths(tempDir));
         if (providerInspector is not null)
             state.ProviderInspector = providerInspector;
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs);
-        return new ConfigTuiTestHarness(tempDir, host, state, terminal);
+        var presentation = new HeadlessPresentationAdapter(width, height);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, tabs: tabs, presentation: presentation);
+        return new ConfigTuiTestHarness(tempDir, host, state, terminal, presentation);
     }
 
     public static ConfigTuiTestHarness StartMod(
@@ -94,9 +99,12 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             system ?? CreateIsolatedSystemPaths(tempDir));
         if (providerInspector is not null)
             state.ProviderInspector = providerInspector;
-        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView);
-        return new ConfigTuiTestHarness(tempDir, host, state, terminal);
+        var presentation = new HeadlessPresentationAdapter(width, height);
+        var terminal = ConfigTuiApp.BuildHeadlessTerminal(state, width, height, modView: modView, presentation: presentation);
+        return new ConfigTuiTestHarness(tempDir, host, state, terminal, presentation);
     }
+
+    public void Resize(int width, int height) => Presentation.TriggerResize(width, height);
 
     public string GetScreenText() => Automator.CreateSnapshot().GetScreenText();
 
