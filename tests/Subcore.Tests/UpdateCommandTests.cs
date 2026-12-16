@@ -452,6 +452,14 @@ public class UpdateCommandTests
     }
 
     [Test]
+    public void ParseHostRefresh_ExitsZeroWithStatusFromNewerVersion_DoesNotThrow()
+    {
+        const string stdout = """{"ok":true,"hosts":[{"id":"codex","status":"installed"},{"id":"cursor","status":"deferred"}]}""";
+
+        Assert.That(UpdateCommand.ParseHostRefresh(new ToolResult(0, stdout, stdout)).Refreshed, Is.True);
+    }
+
+    [Test]
     public void ParseHostRefresh_ExitsZeroWithOnlySkippedHosts_ReturnsNotRefreshedWithoutThrowing()
     {
         const string stdout = """{"ok":true,"hosts":[{"id":"cursor","status":"skipped"}]}""";

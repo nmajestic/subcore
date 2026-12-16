@@ -300,7 +300,7 @@ internal static class UpdateCommand
             .Where(h => Text(h, "status") is not ("installed" or "up_to_date" or "skipped" or "manual"))
             .ToList();
 
-        if (failedHosts.Count > 0 || (result.Failed && manualSteps.Count == 0))
+        if (result.Failed && (manualSteps.Count == 0 || failedHosts.Count > 0))
             throw Failure(result, root, failedHosts);
 
         bool refreshed = hosts.Any(h => Text(h, "status") is "installed" or "up_to_date");
