@@ -386,7 +386,7 @@ public static class AgentsFileGenerator
             ? parallelBytes + 1
             : 0;
 
-        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode, reservedForParallel);
+        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode, reservedForParallel, warnings);
         if (!AppendModParallelSection(sb, parallelLine))
             warnings?.Add("AGENTS.md has no room for this mod's parallel work setting.");
 
@@ -397,7 +397,14 @@ public static class AgentsFileGenerator
     public static string RenderWorkspaceManagedBlock(
         WorkspaceProfile profile,
         AgentsToolMode mode = AgentsToolMode.Mcp,
-        ModelsConfig? globalModels = null)
+        ModelsConfig? globalModels = null) =>
+        RenderWorkspaceManagedBlock(profile, mode, globalModels, warnings: null);
+
+    private static string RenderWorkspaceManagedBlock(
+        WorkspaceProfile profile,
+        AgentsToolMode mode,
+        ModelsConfig? globalModels,
+        List<string>? warnings)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -501,7 +508,7 @@ public static class AgentsFileGenerator
 
         sb.AppendLine("5. **Specialist Subagents**: `architect` (read-only design), `implementer` (code/XML), `designer` (UI/docs), `artist` (art), `navigator` (C#/IL), `researcher` (defs), `reviewer` (read-only audit), `triager` (logs), `runner` (scenarios), `migrator` (diffs), `publisher` (release).");
 
-        AppendWorkspaceModelRoutingSection(sb, globalModels, mode);
+        AppendWorkspaceModelRoutingSection(sb, globalModels, mode, warnings);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -778,7 +785,7 @@ public static class AgentsFileGenerator
                 }
 
                 var ws = InspectWorkspace(targetDir, request.IgnoreProjects);
-                managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels);
+                managedBlock = RenderWorkspaceManagedBlock(ws, request.Mode, request.GlobalModels, warnings);
                 kind = "workspace";
                 return true;
             }
@@ -1192,7 +1199,8 @@ public static class AgentsFileGenerator
         ModModelsConfig? modModels,
         ModelsConfig? globalModels,
         AgentsToolMode mode,
-        int reservedBytes = 0)
+        int reservedBytes = 0,
+        List<string>? warnings = null)
     {
         if (globalModels is null && modModels is null)
             return;
@@ -1211,10 +1219,23 @@ public static class AgentsFileGenerator
                 ? "\nModel routing: enabled via global config (inspect with `subcore config roles show`; `architect` is strictly read-only)."
                 : "\nModel routing: enabled via global config (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
 
-        if (modOverrides.Count == 0)
+        void AppendNoticeOrWarn(bool hadOverrides)
         {
             if (Utf8NoBom.GetByteCount(notice) <= remaining)
+            {
                 sb.AppendLine(notice);
+                if (hadOverrides)
+                    warnings?.Add("AGENTS.md has no room to list this mod's model routing overrides.");
+            }
+            else
+            {
+                warnings?.Add("AGENTS.md has no room for this mod's model routing.");
+            }
+        }
+
+        if (modOverrides.Count == 0)
+        {
+            AppendNoticeOrWarn(hadOverrides: false);
             return;
         }
 
@@ -1222,8 +1243,7 @@ public static class AgentsFileGenerator
         var headerBytes = Utf8NoBom.GetByteCount(header);
         if (headerBytes >= remaining)
         {
-            if (Utf8NoBom.GetByteCount(notice) <= remaining)
-                sb.AppendLine(notice);
+            AppendNoticeOrWarn(hadOverrides: true);
             return;
         }
 
@@ -1254,8 +1274,7 @@ public static class AgentsFileGenerator
 
         if (included.Count == 0)
         {
-            if (Utf8NoBom.GetByteCount(notice) <= remaining)
-                sb.AppendLine(notice);
+            AppendNoticeOrWarn(hadOverrides: true);
             return;
         }
 
@@ -1287,7 +1306,11 @@ public static class AgentsFileGenerator
         return false;
     }
 
-    private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels, AgentsToolMode mode)
+    private static void AppendWorkspaceModelRoutingSection(
+        StringBuilder sb,
+        ModelsConfig? globalModels,
+        AgentsToolMode mode,
+        List<string>? warnings = null)
     {
         if (globalModels is null)
             return;
@@ -1302,6 +1325,8 @@ public static class AgentsFileGenerator
         var notice = $"\nModel routing: enabled via global config (`architect` strictly read-only; inspect via `{inspectCmd}`).";
         if (Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
             sb.AppendLine(notice);
+        else
+            warnings?.Add("AGENTS.md has no room for the model routing note.");
     }
 
     private static int RemainingBudgetBytes(StringBuilder sb)

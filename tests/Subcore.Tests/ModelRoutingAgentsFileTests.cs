@@ -248,6 +248,7 @@ public class ModelRoutingAgentsFileTests
             Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
             Assert.That(content, Does.Contain("## Model Routing"));
             Assert.That(content, Does.Contain(expectedOverflowInspect));
+            Assert.That(result.Warnings, Is.Empty);
         }
     }
 
@@ -627,6 +628,308 @@ public class ModelRoutingAgentsFileTests
         var adoptCheck = AgentsFileGenerator.Check(new AgentsRequest(adoptDir, GlobalModels: globalModels));
         Assert.That(adoptCheck.Ok, Is.True, adoptCheck.Error);
         Assert.That(adoptCheck.Status, Is.EqualTo(AgentsCheckStatus.UpToDate));
+    }
+
+    [Test]
+    public void Parallel_line_exact_byte_boundary_fits_at_3199_and_warns_at_one_byte_more()
+    {
+        var modDir = CreateMod("ParallelBoundary", "author.parallel.boundary", "Parallel Boundary", ModTemplateKind.Xml);
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """
+            {
+              "docs_slug": "parallel-boundary",
+              "test_profile": "default",
+              "models": {
+                "parallel": {
+                  "enabled": true,
+                  "max_agents": 4
+                }
+              }
+            }
+            """);
+
+        var (lastFitLen, lastFit, overflow) = FindExactBoundary(
+            authorLen => RenderModWithAuthorLength(modDir, "author.parallel.boundary", "Parallel Boundary", authorLen, globalModels: null),
+            content => content.Contains("Parallel work:", StringComparison.Ordinal));
+
+        var checkAtOverflow = AgentsFileGenerator.Check(new AgentsRequest(modDir, Shims: [], GlobalModels: null));
+        Assert.That(checkAtOverflow.Ok, Is.True, checkAtOverflow.Error);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastFitLen, Is.GreaterThan(0));
+            Assert.That(lastFit.RealBytes, Is.EqualTo(AgentsFileGenerator.MaxManagedUtf8Bytes - 1));
+            Assert.That(lastFit.Result.ManagedByteCount, Is.EqualTo(lastFit.RealBytes));
+            Assert.That(lastFit.Content, Does.Contain("Parallel work: on."));
+            Assert.That(lastFit.Result.Warnings, Is.Empty);
+
+            Assert.That(overflow.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(overflow.Result.ManagedByteCount, Is.EqualTo(overflow.RealBytes));
+            Assert.That(overflow.Content, Does.Not.Contain("Parallel work:"));
+            Assert.That(overflow.Result.Warnings, Contains.Item("AGENTS.md has no room for this mod's parallel work setting."));
+            Assert.That(checkAtOverflow.Warnings, Contains.Item("AGENTS.md has no room for this mod's parallel work setting."));
+        }
+    }
+
+    [Test]
+    public void Mod_routing_notice_exact_byte_boundary_fits_at_3199_and_warns_at_one_byte_more()
+    {
+        var modDir = CreateMod("RoutingBoundary", "author.routing.boundary", "Routing Boundary", ModTemplateKind.Xml);
+        var globalEnabled = new ModelsConfig { Enabled = true };
+
+        var (_, lastFit, overflow) = FindExactBoundary(
+            authorLen => RenderModWithAuthorLength(modDir, "author.routing.boundary", "Routing Boundary", authorLen, globalEnabled),
+            content => content.Contains("Model routing:", StringComparison.Ordinal));
+
+        var checkAtOverflow = AgentsFileGenerator.Check(new AgentsRequest(modDir, Shims: [], GlobalModels: globalEnabled));
+        Assert.That(checkAtOverflow.Ok, Is.True, checkAtOverflow.Error);
+
+        var disabledResult = AgentsFileGenerator.Sync(new AgentsRequest(modDir, Shims: [], Overwrite: true, GlobalModels: new ModelsConfig { Enabled = false }));
+        Assert.That(disabledResult.Ok, Is.True, disabledResult.Error);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastFit.RealBytes, Is.EqualTo(AgentsFileGenerator.MaxManagedUtf8Bytes - 1));
+            Assert.That(lastFit.Result.ManagedByteCount, Is.EqualTo(lastFit.RealBytes));
+            Assert.That(lastFit.Content, Does.Contain("Model routing:"));
+            Assert.That(lastFit.Result.Warnings, Is.Empty);
+
+            Assert.That(overflow.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(overflow.Result.ManagedByteCount, Is.EqualTo(overflow.RealBytes));
+            Assert.That(overflow.Content, Does.Not.Contain("Model routing:"));
+            Assert.That(overflow.Result.Warnings, Contains.Item("AGENTS.md has no room for this mod's model routing."));
+            Assert.That(checkAtOverflow.Warnings, Contains.Item("AGENTS.md has no room for this mod's model routing."));
+            Assert.That(disabledResult.Warnings, Is.Empty);
+        }
+    }
+
+    [Test]
+    public void Parallel_fits_while_routing_does_not_fit_beside_it_at_exact_boundary()
+    {
+        var modDir = CreateMod("ParallelRoutingBoundary", "author.parallel.routing", "Parallel Routing", ModTemplateKind.Xml);
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """
+            {
+              "docs_slug": "parallel-routing",
+              "test_profile": "default",
+              "models": {
+                "parallel": {
+                  "enabled": true,
+                  "max_agents": 4
+                }
+              }
+            }
+            """);
+        var globalEnabled = new ModelsConfig { Enabled = true };
+
+        var (_, lastBothFit, routingDropped) = FindExactBoundary(
+            authorLen => RenderModWithAuthorLength(modDir, "author.parallel.routing", "Parallel Routing", authorLen, globalEnabled),
+            content => content.Contains("Model routing:", StringComparison.Ordinal)
+                && content.Contains("Parallel work:", StringComparison.Ordinal));
+
+        var checkAfterDrop = AgentsFileGenerator.Check(new AgentsRequest(modDir, Shims: [], GlobalModels: globalEnabled));
+        Assert.That(checkAfterDrop.Ok, Is.True, checkAfterDrop.Error);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastBothFit.RealBytes, Is.EqualTo(AgentsFileGenerator.MaxManagedUtf8Bytes - 1));
+            Assert.That(lastBothFit.Result.ManagedByteCount, Is.EqualTo(lastBothFit.RealBytes));
+            Assert.That(lastBothFit.Content, Does.Contain("Model routing:"));
+            Assert.That(lastBothFit.Content, Does.Contain("Parallel work: on."));
+            Assert.That(lastBothFit.Result.Warnings, Is.Empty);
+
+            Assert.That(routingDropped.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(routingDropped.Result.ManagedByteCount, Is.EqualTo(routingDropped.RealBytes));
+            Assert.That(routingDropped.Content, Does.Contain("Parallel work: on."));
+            Assert.That(routingDropped.Content, Does.Not.Contain("Model routing:"));
+            Assert.That(routingDropped.Result.Warnings, Contains.Item("AGENTS.md has no room for this mod's model routing."));
+            Assert.That(routingDropped.Result.Warnings, Does.Not.Contain("AGENTS.md has no room for this mod's parallel work setting."));
+            Assert.That(checkAfterDrop.Warnings, Contains.Item("AGENTS.md has no room for this mod's model routing."));
+            Assert.That(checkAfterDrop.Warnings, Does.Not.Contain("AGENTS.md has no room for this mod's parallel work setting."));
+        }
+    }
+
+    [Test]
+    public void Mod_routing_overrides_warn_when_falling_back_to_notice_or_omitted()
+    {
+        var modDir = CreateMod("OverridesBoundary", "author.overrides.boundary", "Overrides Boundary", ModTemplateKind.Xml);
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """
+            {
+              "docs_slug": "overrides-boundary",
+              "test_profile": "default",
+              "models": {
+                "enabled": true,
+                "roles": {
+                  "architect": { "provider": "anthropic", "model": "claude-opus-4-6-extended", "tier": "deep", "effort": "high" },
+                  "implementer": { "provider": "openai", "model": "gpt-5.4-codex-extended", "tier": "balanced", "effort": "medium" },
+                  "reviewer": { "provider": "anthropic", "model": "claude-sonnet-4-6-extended", "tier": "balanced", "effort": "high" }
+                }
+              }
+            }
+            """);
+
+        // Find exact boundary where overrides list still fits (at least partially) vs falls back to notice.
+        var (_, lastOverridesFit, noticeOnly) = FindExactBoundary(
+            authorLen => RenderModWithAuthorLength(modDir, "author.overrides.boundary", "Overrides Boundary", authorLen, globalModels: null),
+            content => content.Contains("## Model Routing", StringComparison.Ordinal));
+
+        // Now find exact boundary where the generic notice fits vs nothing fits.
+        var (_, lastNoticeFit, nothingFits) = FindExactBoundary(
+            authorLen => RenderModWithAuthorLength(modDir, "author.overrides.boundary", "Overrides Boundary", authorLen, globalModels: null),
+            content => content.Contains("Model routing:", StringComparison.Ordinal)
+                || content.Contains("## Model Routing", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastOverridesFit.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(lastOverridesFit.Content, Does.Contain("## Model Routing"));
+            Assert.That(lastOverridesFit.Content, Does.Contain("more; see subcore config roles show --mod ."));
+            Assert.That(lastOverridesFit.Result.Warnings, Is.Empty);
+
+            Assert.That(noticeOnly.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(noticeOnly.Content, Does.Not.Contain("## Model Routing"));
+            Assert.That(noticeOnly.Content, Does.Contain("Model routing:"));
+            Assert.That(noticeOnly.Result.Warnings, Contains.Item("AGENTS.md has no room to list this mod's model routing overrides."));
+            Assert.That(noticeOnly.Result.Warnings, Does.Not.Contain("AGENTS.md has no room for this mod's model routing."));
+
+            Assert.That(lastNoticeFit.RealBytes, Is.EqualTo(AgentsFileGenerator.MaxManagedUtf8Bytes - 1));
+            Assert.That(lastNoticeFit.Result.ManagedByteCount, Is.EqualTo(lastNoticeFit.RealBytes));
+            Assert.That(lastNoticeFit.Content, Does.Contain("Model routing:"));
+            Assert.That(lastNoticeFit.Result.Warnings, Contains.Item("AGENTS.md has no room to list this mod's model routing overrides."));
+
+            Assert.That(nothingFits.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(nothingFits.Result.ManagedByteCount, Is.EqualTo(nothingFits.RealBytes));
+            Assert.That(nothingFits.Content, Does.Not.Contain("## Model Routing"));
+            Assert.That(nothingFits.Content, Does.Not.Contain("Model routing:"));
+            Assert.That(nothingFits.Result.Warnings, Contains.Item("AGENTS.md has no room for this mod's model routing."));
+            Assert.That(nothingFits.Result.Warnings, Does.Not.Contain("AGENTS.md has no room to list this mod's model routing overrides."));
+        }
+    }
+
+    [Test]
+    public void Workspace_routing_notice_exact_byte_boundary_fits_at_3199_and_warns_in_result_and_report()
+    {
+        var wsDir = Path.Combine(_temp, "WsRoutingBoundary");
+        Directory.CreateDirectory(wsDir);
+        var modDir = CreateModIn(wsDir, "ModOne", "author.modone", "Mod One", ModTemplateKind.Xml);
+        var globalEnabled = new ModelsConfig { Enabled = true };
+
+        var (_, lastFit, overflow) = FindExactBoundary(
+            pkgLen => RenderWorkspaceWithModPackageIdLength(wsDir, modDir, pkgLen, globalEnabled),
+            content => content.Contains("Model routing:", StringComparison.Ordinal));
+
+        var checkAtOverflow = AgentsFileGenerator.Check(new AgentsRequest(wsDir, Workspace: true, Shims: [], GlobalModels: globalEnabled));
+        Assert.That(checkAtOverflow.Ok, Is.True, checkAtOverflow.Error);
+
+        var syncReport = AgentsFileGenerator.FormatReport(overflow.Result);
+        var checkReport = AgentsFileGenerator.FormatReport(checkAtOverflow);
+
+        var disabledResult = AgentsFileGenerator.Sync(new AgentsRequest(wsDir, Workspace: true, Shims: [], Overwrite: true, GlobalModels: new ModelsConfig { Enabled = false }));
+        Assert.That(disabledResult.Ok, Is.True, disabledResult.Error);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(lastFit.RealBytes, Is.EqualTo(AgentsFileGenerator.MaxManagedUtf8Bytes - 1));
+            Assert.That(lastFit.Result.ManagedByteCount, Is.EqualTo(lastFit.RealBytes));
+            Assert.That(lastFit.Content, Does.Contain("Model routing: enabled via global config"));
+            Assert.That(lastFit.Result.Warnings, Is.Empty);
+
+            Assert.That(overflow.RealBytes, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(overflow.Result.ManagedByteCount, Is.EqualTo(overflow.RealBytes));
+            Assert.That(overflow.Content, Does.Not.Contain("Model routing:"));
+            Assert.That(overflow.Result.Warnings, Contains.Item("AGENTS.md has no room for the model routing note."));
+            Assert.That(checkAtOverflow.Warnings, Contains.Item("AGENTS.md has no room for the model routing note."));
+            Assert.That(syncReport, Does.Contain("AGENTS.md has no room for the model routing note."));
+            Assert.That(checkReport, Does.Contain("AGENTS.md has no room for the model routing note."));
+            Assert.That(disabledResult.Warnings, Is.Empty);
+        }
+    }
+
+    private readonly record struct RenderedAgents(AgentsActionResult Result, string Content, int RealBytes);
+
+    private static (int LastFitLength, RenderedAgents LastFit, RenderedAgents Overflow) FindExactBoundary(
+        Func<int, RenderedAgents> renderAtLength,
+        Func<string, bool> predicate)
+    {
+        var baseline = renderAtLength(1);
+        Assert.That(predicate(baseline.Content), Is.True, "Precondition: feature must fit at baseline length 1.");
+
+        // Jump close to the budget, then grow 1 ASCII byte at a time across the exact boundary.
+        var startLen = Math.Max(1, AgentsFileGenerator.MaxManagedUtf8Bytes - baseline.RealBytes - 8);
+        var current = renderAtLength(startLen);
+        while (!predicate(current.Content) && startLen > 1)
+        {
+            startLen = Math.Max(1, startLen - 64);
+            current = renderAtLength(startLen);
+        }
+
+        Assert.That(predicate(current.Content), Is.True, "Precondition: feature must fit at startLen.");
+
+        var length = startLen;
+        var lastFit = current;
+        while (length < AgentsFileGenerator.MaxManagedUtf8Bytes)
+        {
+            var next = renderAtLength(length + 1);
+            if (!predicate(next.Content))
+                return (length, lastFit, next);
+
+            length++;
+            lastFit = next;
+        }
+
+        Assert.Fail("Could not reach the exact byte boundary within MaxManagedUtf8Bytes.");
+        return default;
+    }
+
+    private static RenderedAgents RenderModWithAuthorLength(
+        string modDir,
+        string packageId,
+        string name,
+        int authorLength,
+        ModelsConfig? globalModels)
+    {
+        var author = new string('a', authorLength);
+        File.WriteAllText(Path.Combine(modDir, "About", "About.xml"), $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModMetaData>
+              <packageId>{packageId}</packageId>
+              <name>{name}</name>
+              <author>{author}</author>
+              <supportedVersions>
+                <li>1.7</li>
+              </supportedVersions>
+              <description>Boundary test mod.</description>
+            </ModMetaData>
+            """);
+
+        var result = AgentsFileGenerator.Sync(new AgentsRequest(modDir, Shims: [], Overwrite: true, GlobalModels: globalModels));
+        Assert.That(result.Ok, Is.True, result.Error);
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        return new RenderedAgents(result, content, Encoding.UTF8.GetByteCount(content));
+    }
+
+    private static RenderedAgents RenderWorkspaceWithModPackageIdLength(
+        string wsDir,
+        string modDir,
+        int packageIdSuffixLength,
+        ModelsConfig? globalModels)
+    {
+        var packageId = "author." + new string('a', packageIdSuffixLength);
+        File.WriteAllText(Path.Combine(modDir, "About", "About.xml"), $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModMetaData>
+              <packageId>{packageId}</packageId>
+              <name>Mod One</name>
+              <author>TestAuthor</author>
+              <supportedVersions>
+                <li>1.7</li>
+              </supportedVersions>
+              <description>Workspace boundary test mod.</description>
+            </ModMetaData>
+            """);
+
+        var result = AgentsFileGenerator.Sync(new AgentsRequest(wsDir, Workspace: true, Shims: [], Overwrite: true, GlobalModels: globalModels));
+        Assert.That(result.Ok, Is.True, result.Error);
+        var content = File.ReadAllText(Path.Combine(wsDir, "AGENTS.md"));
+        return new RenderedAgents(result, content, Encoding.UTF8.GetByteCount(content));
     }
 
     private string CreateMod(string folderName, string packageId, string name, ModTemplateKind kind) =>
