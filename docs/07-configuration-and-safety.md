@@ -347,7 +347,7 @@ Parallel work tells your AI assistants to split independent tasks across multipl
 - **Off by default:** Parallel work is disabled until you turn it on. Running more subagents at once uses more tokens.
 - **Works with model routing off:** You do not need `models.enabled: true` to use parallel work.
 - **Agent limit (`max_agents`):** Accepts `2` to `16` concurrent subagents (default `4`).
-- **Apply changes:** Pass `--sync`, or run `subcore install` for the global setting and `subcore agents sync` for one mod, so your assistants pick it up. It is an instruction to the assistant: one that has no subagents carries on as before.
+- **Apply changes:** Pass `--sync`, or run `subcore install` for the global setting and `subcore agents sync` for one mod, so your assistants pick it up. Restart assistants that are already running. It is an instruction to the assistant: one that has no subagents carries on as before.
 
 ```bash
 subcore config parallel                           # show current setting

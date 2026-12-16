@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-16
+
+Model dropdowns that work on any machine, an option to let assistants split work on their own, a `textures` skill rebuilt from vanilla art, and a fix for the `subcore update` crash.
+
 ### Added
 
 - **Parallel work option (`subcore config parallel`):** Opt-in setting (`models.parallel`, off by default, `2`–`16` subagents with default `4`) that tells assistants to split independent tasks across subagents without being asked while keeping builds, deploys, launches, and scenario runs one at a time. Works even with model routing off and supports per-mod `--mod` / `inherit` overrides.
@@ -21,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`subcore update` crashed after installing the new version:** It replaced its own file and then failed with `Could not load file or assembly 'System.Console'`, so AI tools kept the old skills. It now finishes, and the new version refreshes the AI tools itself. The fix applies to updates started from this version on: if updating from an older version crashes, run `subcore install` once afterwards.
+- **`subcore update` reports manual steps properly:** When one AI tool only needs a manual step, the update now says which step is left instead of reporting that the refresh failed.
+- **Parallel setting and invalid model routing:** A mistake in an alias or role no longer switches off the parallel work setting too. `subcore config parallel` now also says when running assistants need a restart.
+- **`AGENTS.md` says when something was left out:** If model routing does not fit in the managed block, `subcore agents sync`, `subcore agents check` and `--sync` now warn about it.
+- **Model list reads more files:** `opencode.jsonc`, comments and trailing commas are accepted, and one repeated key no longer hides a whole file. The config screen says when a file could not be read.
+- **Config screen:** Changing an alias's model no longer clears a name you are typing, template dropdowns are reachable on small terminals, and the screen no longer looks for installed AI tools on every redraw.
+- **Clearer `subcore doctor` messages for model settings:** They now say what is wrong, what happens because of it, and which command fixes it.
 - **`gemini-4-hydrogen` without a tier on Antigravity:** It now maps to Antigravity's fast tier instead of its pro tier.
 - **Directional mask names in the `textures` skill:** The guide now gives `X_southm.png`. The old `X_south_m.png` form is never loaded by the game.
 - **Test suite touched the real home folder:** CLI tests now run with their own `HOME`, so they no longer uninstall Subcore from the developer's AI hosts.
