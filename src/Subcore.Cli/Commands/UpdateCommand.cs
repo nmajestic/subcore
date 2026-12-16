@@ -1,9 +1,10 @@
 using System.CommandLine;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Subcore.Core;
+using Subcore.Core.Build;
 using Subcore.Core.Configuration;
-using Subcore.Core.Hosts;
 using Subcore.Core.Release;
 
 namespace Subcore.Cli.Commands;
@@ -84,6 +85,7 @@ internal static class UpdateCommand
         }
 
         var (installDir, binDir) = ResolveTargetDirs(HostEnvironment.Current, installDirOverride);
+        BundledAssemblies.LoadAll();
 
         if (!string.IsNullOrWhiteSpace(fromTarball))
         {
@@ -102,7 +104,7 @@ internal static class UpdateCommand
                 SubcoreVersion.Current,
                 newVersion: "local",
                 releaseNotes: null,
-                refreshHosts: skipHostRefresh ? null : _ => RefreshInstalledHosts(installDir),
+                refreshHosts: skipHostRefresh ? null : RefreshHosts,
                 ct: ct);
 
             if (!apply.Ok)
@@ -162,7 +164,7 @@ internal static class UpdateCommand
                 SubcoreVersion.Current,
                 latest.Release.Version,
                 latest.Release.ReleaseNotes,
-                refreshHosts: skipHostRefresh ? null : _ => RefreshInstalledHosts(installDir),
+                refreshHosts: skipHostRefresh ? null : RefreshHosts,
                 ct: ct);
 
             if (!apply.Ok)
@@ -245,13 +247,33 @@ internal static class UpdateCommand
         return Path.Combine(dataHome, "subcore");
     }
 
-    private static bool RefreshInstalledHosts(string installDir)
+    /// <summary>Runs the new binary, because this process still carries the old version's skills and agents.</summary>
+    private static bool RefreshHosts(string newSubcore)
     {
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var mcp = McpServerLocator.Resolve(host, config, baseDirectory: installDir);
-        var results = HostInstaller.InstallAll(host, config, mcp);
-        return results.Any(r => r.Found && r.Status is InstallStatus.Installed or InstallStatus.UpToDate);
+        var result = new ToolRunner(capture: true).Run(newSubcore, ["install", "--json"], Environment.CurrentDirectory);
+
+        JsonElement[] hosts;
+        try
+        {
+            using var json = JsonDocument.Parse(result.Output);
+            hosts = json.RootElement.TryGetProperty("hosts", out var list) ? [.. list.Clone().EnumerateArray()] : [];
+        }
+        catch (JsonException)
+        {
+            hosts = [];
+        }
+
+        if (result.Failed)
+        {
+            var manual = hosts.Where(h => Text(h, "status") == "manual").Select(h => $"{Text(h, "id")}: {Text(h, "detail")}");
+            string reason = string.Join("; ", manual);
+            throw new SubcoreException($"{(reason.Length > 0 ? reason : result.Output)} (run 'subcore install' to try again)");
+        }
+
+        return hosts.Any(h => Text(h, "status") is "installed" or "up_to_date");
+
+        static string? Text(JsonElement host, string name) =>
+            host.TryGetProperty(name, out var value) ? value.ToString() : null;
     }
 
     private static string ComputeSha256Hex(string filePath)

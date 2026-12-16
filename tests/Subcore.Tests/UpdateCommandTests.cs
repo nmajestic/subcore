@@ -97,6 +97,58 @@ public class UpdateCommandTests
 
     [Test]
     [Platform("Linux")]
+    public async Task Update_RefreshesHostsWithTheNewBinary()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo "$@" > "$(dirname "$0")/args.txt"
+            echo '{"ok":true,"hosts":[{"id":"cursor","status":"skipped"},{"id":"claude-code","status":"installed"}]}'
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("warnings").GetArrayLength(), Is.Zero);
+            Assert.That(
+                File.ReadAllText(Directory.GetFiles(_tempDir, "args.txt", SearchOption.AllDirectories).Single()).Trim(),
+                Is.EqualTo("install --json"));
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    public async Task Update_WhenAHostNeedsAManualStep_StillSucceedsAndSaysWhich()
+    {
+        var (exitCode, output) = await UpdateToScriptAsync("""
+            echo '{"ok":false,"hosts":[{"id":"cursor","status":"manual","detail":"edit mcp.json"}]}'
+            exit 1
+            """);
+
+        JsonElement json = JsonDocument.Parse(output).RootElement;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exitCode, Is.EqualTo(0), output);
+            Assert.That(json.GetProperty("updated").GetBoolean(), Is.True);
+            Assert.That(json.GetProperty("hosts_refreshed").GetBoolean(), Is.False);
+            Assert.That(json.GetProperty("warnings")[0].GetString(), Does.Contain("cursor: edit mcp.json").And.Contain("subcore install"));
+        }
+    }
+
+    private async Task<(int ExitCode, string Output)> UpdateToScriptAsync(string newSubcore)
+    {
+        string tarballPath = Path.Combine(_tempDir, "subcore-linux-x64.tar.gz");
+        await CreateSyntheticTarballAsync(tarballPath,
+        [
+            ("subcore", "#!/bin/sh\n" + newSubcore),
+            ("subcore-mcp", "new-mcp-binary"),
+        ]);
+        return Cli.Run(
+            _homeDir, "update", "--from-tarball", tarballPath, "--install-dir", Path.Combine(_tempDir, "install"), "--json");
+    }
+
+    [Test]
+    [Platform("Linux")]
     public async Task Update_FromTarball_WithWrongChecksum_FailsWithoutCorruptingExistingBinaries()
     {
         string installDir = Path.Combine(_tempDir, "install");
