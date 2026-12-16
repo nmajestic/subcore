@@ -179,6 +179,53 @@ public class ModelCatalogTests
     }
 
     [Test]
+    public void Load_ignores_opencode_config_with_top_level_duplicate_keys()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """
+            {
+              "provider": { "openrouter": { "models": { "a/b": {} } } },
+              "provider": { "openrouter": { "models": { "c/d": {} } } }
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+    }
+
+    [Test]
+    public void Load_ignores_opencode_config_with_nested_duplicate_keys()
+    {
+        WriteFile(
+            Path.Combine(_configHome, "opencode", "opencode.json"),
+            """{"provider":{"openrouter":{"models":{"a/b":{},"a/b":{}}}}}""");
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+    }
+
+    [Test]
+    public void Load_ignores_codex_cache_with_duplicate_keys()
+    {
+        WriteFile(
+            Path.Combine(_home, ".codex", "models_cache.json"),
+            """
+            {
+              "models": [
+                { "slug": "gpt-6.4-custom", "display_name": "First", "display_name": "Second" }
+              ]
+            }
+            """);
+
+        var catalog = ModelCatalog.Load(CreateHost());
+
+        Assert.That(catalog.Models, Is.EqualTo(ModelCatalog.BuiltIn.Models));
+    }
+
+    [Test]
     public void Find_matches_canonical_provider_and_case_insensitive_id()
     {
         using (Assert.EnterMultipleScope())

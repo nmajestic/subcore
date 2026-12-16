@@ -373,8 +373,11 @@ public static class AgentsFileGenerator
             sb.AppendLine(BuildCliFallbackLine(profile));
         }
 
-        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode);
-        AppendModParallelSection(sb, profile.ModModels, globalModels);
+        var parallelLine = BuildModParallelLine(profile.ModModels, globalModels);
+        var reservedForParallel = parallelLine is null ? 0 : Utf8NoBom.GetByteCount(parallelLine) + 1;
+
+        AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode, reservedForParallel);
+        AppendModParallelSection(sb, parallelLine);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -1175,7 +1178,8 @@ public static class AgentsFileGenerator
         StringBuilder sb,
         ModModelsConfig? modModels,
         ModelsConfig? globalModels,
-        AgentsToolMode mode)
+        AgentsToolMode mode,
+        int reservedBytes = 0)
     {
         if (globalModels is null && modModels is null)
             return;
@@ -1185,7 +1189,7 @@ public static class AgentsFileGenerator
         if (!resolved.Enabled)
             return;
 
-        var remaining = RemainingBudgetBytes(sb);
+        var remaining = Math.Max(0, RemainingBudgetBytes(sb) - reservedBytes);
         var modOverrides = resolved.Roles.Where(r => r.Source == RoleBindingSource.Mod).ToList();
         var modOnly = modModels?.Enabled == true && globalModels?.Enabled != true;
         var notice = modOnly
@@ -1247,15 +1251,22 @@ public static class AgentsFileGenerator
         sb.AppendLine(line);
     }
 
-    // The global setting already reaches every host through its own rules, so a repo only states its own choice.
-    private static void AppendModParallelSection(StringBuilder sb, ModModelsConfig? modModels, ModelsConfig? globalModels)
+    private static string? BuildModParallelLine(ModModelsConfig? modModels, ModelsConfig? globalModels)
     {
         if (modModels?.Parallel is not { } modParallel || (modParallel.Enabled is null && modParallel.MaxAgents is null))
+            return null;
+
+        return "\n" + ParallelWork.Summary(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
+    }
+
+    // The global setting already reaches every host through its own rules, so a repo only states its own choice.
+    private static void AppendModParallelSection(StringBuilder sb, string? parallelLine)
+    {
+        if (parallelLine is null)
             return;
 
-        var line = "\n" + ParallelWork.Summary(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
-        if (Utf8NoBom.GetByteCount(line) <= RemainingBudgetBytes(sb))
-            sb.AppendLine(line);
+        if (Utf8NoBom.GetByteCount(parallelLine) <= RemainingBudgetBytes(sb))
+            sb.AppendLine(parallelLine);
     }
 
     private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels, AgentsToolMode mode)

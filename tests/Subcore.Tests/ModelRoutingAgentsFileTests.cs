@@ -251,6 +251,59 @@ public class ModelRoutingAgentsFileTests
         }
     }
 
+    [TestCase(AgentsToolMode.Mcp)]
+    [TestCase(AgentsToolMode.Cli)]
+    [TestCase(AgentsToolMode.Both)]
+    public void All_11_roles_overridden_with_parallel_enabled_keeps_parallel_line_under_budget(AgentsToolMode mode)
+    {
+        var modDir = CreateMod($"AllRolesParallel-{mode}", "author.allrolesparallel", "All Roles Parallel Mod", ModTemplateKind.Harmony);
+
+        File.WriteAllText(Path.Combine(modDir, "subcore.json"), """
+            {
+              "docs_slug": "all-roles-parallel",
+              "test_profile": "default",
+              "models": {
+                "enabled": true,
+                "parallel": {
+                  "enabled": true,
+                  "max_agents": 6
+                },
+                "aliases": {
+                  "deep": { "provider": "claude", "model": "opus", "tier": "deep", "effort": "high" },
+                  "code": { "provider": "codex", "model": "gpt-6.1-sol", "tier": "balanced", "effort": "medium" },
+                  "design": { "provider": "antigravity", "model": "gemini-4-neon", "tier": "deep", "effort": "high" },
+                  "fast": { "provider": "antigravity", "model": "gemini-4-hydrogen", "tier": "fast", "effort": "low" }
+                },
+                "roles": {
+                  "architect": { "use": "deep", "effort": "xhigh", "fallback": "design" },
+                  "reviewer": { "use": "deep", "effort": "high", "fallback": "code" },
+                  "implementer": { "use": "code", "effort": "medium", "fallback": "fast" },
+                  "migrator": { "use": "code", "effort": "high", "fallback": "design" },
+                  "runner": { "use": "code", "effort": "low", "fallback": "fast" },
+                  "artist": { "use": "design", "effort": "high", "fallback": "deep" },
+                  "designer": { "use": "design", "effort": "high", "fallback": "deep" },
+                  "navigator": { "use": "fast", "effort": "low", "fallback": "code" },
+                  "researcher": { "use": "fast", "effort": "low", "fallback": "code" },
+                  "triager": { "use": "fast", "effort": "medium", "fallback": "code" },
+                  "publisher": { "use": "fast", "effort": "low", "fallback": "code" }
+                }
+              }
+            }
+            """);
+
+        var result = AgentsFileGenerator.Init(new AgentsRequest(modDir, Mode: mode));
+        Assert.That(result.Ok, Is.True, result.Error);
+
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.ManagedByteCount, Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(Encoding.UTF8.GetByteCount(content), Is.LessThan(AgentsFileGenerator.MaxManagedUtf8Bytes));
+            Assert.That(content, Does.Contain("Parallel work: on."));
+            Assert.That(content, Does.Contain("up to 6 subagents"));
+        }
+    }
+
     [Test]
     public void SyncAll_and_CheckAll_isolate_broken_mod_while_healthy_sibling_succeeds()
     {
