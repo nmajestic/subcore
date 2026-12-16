@@ -32,5 +32,5 @@ public static class LinkMarkers
 
     public const int ProtocolVersion = 1;
 
-    public const string LinkVersion = "1.8.0";
+    public const string LinkVersion = "1.8.1";
 }

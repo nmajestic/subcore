@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-16
+
+Assistants now use the model you chose for each role, parallel work covers small tasks too, and there is a new template for Claude and Antigravity plans.
+
+**After updating:** run `subcore install`, refresh each mod's `AGENTS.md` with `subcore agents sync <mod>`, and restart running assistants. `subcore agents sync --all` does every mod in your projects folder at once; it also creates missing files and writes MCP instructions, so add `--mode cli` or `--mode both` if you use those.
+
+### Added
+
+- **Claude + Antigravity template:** Opus designs and reviews, Neon codes, and Hydrogen looks things up. Every role has a backup from the other plan, except `reviewer`, whose backup is Sonnet so the model that wrote the code does not review it. It is first in the list and the suggested default whenever both providers are set up, even if Codex is too.
+
+### Changed
+
+- **Parallel work always splits:** When it is on, assistants are told to split every task across subagents, small ones too, and to do only single steps themselves. It is still opt-in and off by default.
+- **Generated `AGENTS.md` names the role to use:** It no longer says to delegate only heavy work. It now says to use the role that fits, never a generic agent.
+
+### Fixed
+
+- **Role models never reached Claude Code:** The role list was only in the `AGENTS.md` files for Codex and Gemini. The MCP server instructions now carry it to every assistant.
+- **Roles set to another provider lost their model:** The generated agent file dropped the model without saying so, and the role ran on its fallback or on the session's own model. Agent files now name the real target and say to start it with `delegate_task`, T3 Code's tool for starting another provider's model. Without T3 Code, the fallback still applies.
+- **Thinking levels were missing from Claude agent files:** They now get `effort:` as well as `model:`. `ultrathink` becomes `max`.
+- **`subcore config roles` says when to restart:** Like `subcore config parallel`, it now tells you when running assistants need a restart to see a change.
+
 ## [1.8.0] - 2026-12-16
 
 Model dropdowns that work on any machine, an option to let assistants split work on their own, a `textures` skill rebuilt from vanilla art, and a fix for the `subcore update` crash.

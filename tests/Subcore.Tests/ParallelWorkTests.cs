@@ -14,6 +14,8 @@ namespace Subcore.Tests;
 
 public class ParallelWorkTests
 {
+    private const int MaxInstructionsLength = 4000;
+
     private string _root = null!;
     private string _home = null!;
     private string _configHome = null!;
@@ -298,8 +300,171 @@ public class ParallelWorkTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(withInvalidRouting, Does.Contain("Parallel work: on").And.Contain("up to 6 subagents"));
+            Assert.That(withInvalidRouting, Does.Not.Contain("Model routing:"));
             Assert.That(withInvalidParallel, Is.EqualTo(SubcoreServer.Instructions));
             Assert.That(withBrokenJson, Is.EqualTo(SubcoreServer.Instructions));
+        }
+    }
+
+    [Test]
+    public void Parallel_summary_and_rules_always_split_and_tell_subagents_to_do_their_part_themselves()
+    {
+        var resolved = ParallelWork.Resolve(new ParallelConfig { Enabled = true, MaxAgents = 6 });
+        var summary = ParallelWork.Summary(resolved);
+        var rules = ParallelWork.RulesSection(resolved);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(summary, Does.Contain("always split"));
+            Assert.That(summary, Does.Contain("If you are a subagent"));
+            Assert.That(summary, Does.Not.Contain("Do small tasks yourself"));
+
+            Assert.That(rules, Does.Contain("always split"));
+            Assert.That(rules, Does.Contain("If you are a subagent"));
+            Assert.That(rules, Does.Not.Contain("Do small tasks yourself"));
+        }
+    }
+
+    [Test]
+    public void Server_instructions_with_routing_on_lists_roles_after_parallel_and_fits_claude_antigravity_template()
+    {
+        var host = CreateHost();
+        var configPath = SubcoreConfig.FilePath(host);
+
+        new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new()
+                    {
+                        Provider = "antigravity",
+                        Model = "gemini-4-neon",
+                        Effort = "medium",
+                        Fallback = new RoleFallbackConfig { Provider = "claude", Model = "sonnet", Effort = "medium" },
+                    },
+                },
+            },
+        }.Save(configPath);
+
+        var singleRoleInstructions = ReadServerInstructions(host);
+
+        var templateModels = ModelPlanTemplates.Find("claude-antigravity")!.BuildConfig() with
+        {
+            Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 },
+        };
+        new SubcoreConfig { Models = templateModels }.Save(configPath);
+
+        var templateInstructions = ReadServerInstructions(host);
+        var resolvedTemplate = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = templateModels });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(singleRoleInstructions, Does.Contain("`implementer` antigravity/gemini-4-neon (medium), else claude/sonnet (medium)"));
+            Assert.That(singleRoleInstructions, Does.Contain("delegate_task"));
+            Assert.That(
+                singleRoleInstructions.IndexOf("Parallel work:", StringComparison.Ordinal),
+                Is.LessThan(singleRoleInstructions.IndexOf("Model routing:", StringComparison.Ordinal)));
+
+            Assert.That(templateInstructions.Length, Is.LessThanOrEqualTo(MaxInstructionsLength));
+            Assert.That(templateInstructions, Does.Contain("delegate_task"));
+            Assert.That(templateInstructions, Does.Not.Contain("more, run"));
+            Assert.That(
+                templateInstructions.IndexOf("Parallel work:", StringComparison.Ordinal),
+                Is.LessThan(templateInstructions.IndexOf("Model routing:", StringComparison.Ordinal)));
+
+            foreach (var role in BuiltInRoles.All)
+            {
+                var binding = resolvedTemplate.GetRole(role.Name)!;
+                Assert.That(
+                    templateInstructions,
+                    Does.Contain($"`{role.Name}` {binding.Target!.Provider}/{binding.Target.Model}"),
+                    $"Missing role '{role.Name}' in server instructions.");
+                Assert.That(
+                    templateInstructions,
+                    Does.Contain($"else {binding.Fallback!.Provider}/{binding.Fallback.Model}"),
+                    $"Missing fallback for '{role.Name}' in server instructions.");
+            }
+        }
+    }
+
+    [Test]
+    public void Server_instructions_truncates_many_long_custom_roles_under_limit_with_more_note()
+    {
+        var host = CreateHost();
+        var configPath = SubcoreConfig.FilePath(host);
+
+        var roles = Enumerable.Range(1, 60).ToDictionary(
+            i => $"custom-role-specialist-number-{i:D2}",
+            i => new RoleBindingConfig
+            {
+                Provider = "antigravity",
+                Model = $"gemini-4-neon-extended-context-variant-{i:D2}",
+                Effort = "medium",
+                Fallback = new RoleFallbackConfig
+                {
+                    Provider = "claude",
+                    Model = $"claude-sonnet-4-6-fallback-variant-{i:D2}",
+                    Effort = "medium",
+                },
+            },
+            StringComparer.Ordinal);
+
+        new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 },
+                Roles = roles,
+            },
+        }.Save(configPath);
+
+        var instructions = ReadServerInstructions(host);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(instructions.Length, Is.LessThanOrEqualTo(MaxInstructionsLength));
+            Assert.That(instructions, Does.Contain("Parallel work: on."));
+            Assert.That(instructions, Does.Contain("Model routing: on."));
+            Assert.That(instructions, Does.Match(@"\+\d+ more, run `subcore_config\(action=""get""\)`\.$"));
+        }
+    }
+
+    [Test]
+    public void Server_instructions_with_routing_on_and_parallel_off_lists_roles_without_parallel_text()
+    {
+        var host = CreateHost();
+        var configPath = SubcoreConfig.FilePath(host);
+
+        new SubcoreConfig
+        {
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Parallel = new ParallelConfig { Enabled = false, MaxAgents = 6 },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["implementer"] = new()
+                    {
+                        Provider = "antigravity",
+                        Model = "gemini-4-neon",
+                        Effort = "medium",
+                    },
+                },
+            },
+        }.Save(configPath);
+
+        var instructions = ReadServerInstructions(host);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(instructions, Does.Contain("Model routing: on."));
+            Assert.That(instructions, Does.Contain("`implementer` antigravity/gemini-4-neon (medium)"));
+            Assert.That(instructions, Does.Not.Contain("Parallel work:"));
         }
     }
 

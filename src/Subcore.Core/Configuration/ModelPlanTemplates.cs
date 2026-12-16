@@ -52,6 +52,9 @@ public sealed record ModelPlanTemplate(
     public IReadOnlyList<string> RolesUsing(string alias) =>
         [.. Roles.Where(r => string.Equals(r.Value.Use, alias, StringComparison.Ordinal)).Select(r => r.Key)];
 
+    public IReadOnlyList<string> RolesFallingBackTo(string alias) =>
+        [.. Roles.Where(r => string.Equals(r.Value.Fallback?.Use, alias, StringComparison.Ordinal)).Select(r => r.Key)];
+
     public ModelPlanTemplateCompatibility EvaluateCompatibility(IReadOnlySet<string> availableProviders)
     {
         ArgumentNullException.ThrowIfNull(availableProviders);
@@ -90,6 +93,33 @@ public static class ModelPlanTemplates
 
     private static readonly IReadOnlyList<ModelPlanTemplate> Templates =
     [
+        new(
+            Id: "claude-antigravity",
+            Name: "Claude + Antigravity",
+            Description: "Claude and Gemini plans: Opus designs, Neon codes, Hydrogen looks up.",
+            RequiredProviders: ["claude", "antigravity"],
+            Slots:
+            [
+                Slot("deep", "Deep", "claude", "opus", "deep", "high"),
+                Slot("code", "Code", "antigravity", "gemini-4-neon", "deep", "high"),
+                Slot("fast", "Fast", "antigravity", "gemini-4-hydrogen", "fast", "low"),
+                Slot("backup", "Backup", "claude", "sonnet", "balanced", "medium"),
+                Slot("backup_fast", "Backup, fast", "claude", "haiku", "fast", "low"),
+            ],
+            // Backups come from the other plan, so a used-up plan does not stop the work. The reviewer is
+            // the exception: its backup stays off the model that wrote the code.
+            Roles: Roles(
+                ("architect", "deep", "xhigh", "code"),
+                ("reviewer", "deep", "high", "backup"),
+                ("designer", "deep", "medium", "code"),
+                ("artist", "deep", "high", "code"),
+                ("migrator", "deep", "high", "code"),
+                ("implementer", "code", "high", "backup"),
+                ("triager", "code", "medium", "backup"),
+                ("runner", "fast", "medium", "backup_fast"),
+                ("publisher", "fast", "low", "backup_fast"),
+                ("navigator", "fast", "low", "backup_fast"),
+                ("researcher", "fast", "low", "backup_fast"))),
         new(
             Id: "claude-pro",
             Name: "Claude Only (Pro)",
@@ -222,6 +252,18 @@ public static class ModelPlanTemplates
     ];
 
     public static IReadOnlyList<ModelPlanTemplate> All => Templates;
+
+    public static ModelPlanTemplate Default => Templates[0];
+
+    /// <summary>The default template when its providers are here, otherwise the one that uses the most of them.</summary>
+    public static ModelPlanTemplate Suggest(IReadOnlySet<string> availableProviders)
+    {
+        bool IsReady(ModelPlanTemplate template) => template.EvaluateCompatibility(availableProviders).AllProvidersAvailable;
+
+        return IsReady(Default)
+            ? Default
+            : Templates.Where(IsReady).MaxBy(t => t.RequiredProviders.Count) ?? Default;
+    }
 
     public static ModelPlanTemplate? Find(string id)
     {

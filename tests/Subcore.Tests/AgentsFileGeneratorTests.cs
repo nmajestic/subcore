@@ -150,6 +150,26 @@ public class AgentsFileGeneratorTests
         }
     }
 
+    [TestCase(ModTemplateKind.Xml)]
+    [TestCase(ModTemplateKind.CSharp)]
+    [TestCase(ModTemplateKind.Harmony)]
+    public void Generated_mod_agents_step_5_uses_fitting_role_wording(ModTemplateKind kind)
+    {
+        var modDir = CreateMod($"RoleWording-{kind}", $"author.rolewording.{kind}".ToLowerInvariant(), $"Role Wording {kind}", kind);
+
+        var result = AgentsFileGenerator.Init(new AgentsRequest(modDir));
+        Assert.That(result.Ok, Is.True, result.Error);
+
+        var content = File.ReadAllText(Path.Combine(modDir, "AGENTS.md"));
+        var step5 = content.Split('\n').Single(l => l.StartsWith("5. **Specialist Subagents**:", StringComparison.Ordinal));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(step5, Does.Contain("Use the role that fits, never a generic agent"));
+            Assert.That(step5, Does.Not.Contain("Delegate heavy work"));
+        }
+    }
+
     [Test]
     public void Detects_harmony_via_direct_0harmony_reference_without_about_dependency()
     {

@@ -611,6 +611,75 @@ public class ModelRoutingBundleTests
         }
     }
 
+    [Test]
+    public void Claude_agent_files_emit_effort_and_other_provider_notes_and_antigravity_notes_non_native_roles()
+    {
+        var mcp = new McpServerCommand("/usr/local/bin/subcore-mcp", []);
+        var models = new ModelsConfig
+        {
+            Enabled = true,
+            Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+            {
+                ["architect"] = new() { Provider = "claude", Model = "opus", Effort = "xhigh" },
+                ["reviewer"] = new() { Provider = "claude", Model = "opus", Effort = "ultrathink" },
+                ["navigator"] = new() { Provider = "claude", Model = "haiku", Effort = "none" },
+                ["implementer"] = new()
+                {
+                    Provider = "antigravity",
+                    Model = "gemini-4-neon",
+                    Effort = "high",
+                    Fallback = new RoleFallbackConfig { Provider = "claude", Model = "sonnet", Effort = "medium" },
+                },
+                ["runner"] = new()
+                {
+                    Provider = "antigravity",
+                    Model = "gemini-4-hydrogen",
+                    Effort = "low",
+                },
+            },
+        };
+
+        var cc = PluginBundle.ClaudeCode(mcp, includeMcpConfig: true, models);
+        var t3Cc = PluginBundle.T3CodeClaudeAgentFiles(models);
+        var ag = PluginBundle.Antigravity(mcp, models);
+
+        const string otherProviderPrefix = "The user set this role to run on ";
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var (arch, rev, nav, impl, run) in new[]
+                     {
+                         (cc.Files["agents/architect.md"], cc.Files["agents/reviewer.md"], cc.Files["agents/navigator.md"], cc.Files["agents/implementer.md"], cc.Files["agents/runner.md"]),
+                         (t3Cc["subcore-architect.md"], t3Cc["subcore-reviewer.md"], t3Cc["subcore-navigator.md"], t3Cc["subcore-implementer.md"], t3Cc["subcore-runner.md"]),
+                     })
+            {
+                Assert.That(arch, Does.Contain("\nmodel: opus\n"));
+                Assert.That(arch, Does.Contain("\neffort: xhigh\n"));
+                Assert.That(arch, Does.Not.Contain(otherProviderPrefix));
+
+                Assert.That(rev, Does.Contain("\nmodel: opus\n"));
+                Assert.That(rev, Does.Contain("\neffort: max\n"));
+                Assert.That(rev, Does.Not.Contain(otherProviderPrefix));
+
+                Assert.That(nav, Does.Contain("\nmodel: haiku\n"));
+                Assert.That(nav, Does.Not.Contain("\neffort:"));
+                Assert.That(nav, Does.Not.Contain(otherProviderPrefix));
+
+                Assert.That(impl, Does.Contain("\nmodel: sonnet\n"));
+                Assert.That(impl, Does.Contain("\neffort: medium\n"));
+                Assert.That(impl, Does.Contain($"{otherProviderPrefix}antigravity/gemini-4-neon (high): start it there with `delegate_task`"));
+
+                Assert.That(run, Does.Not.Contain("\nmodel:"));
+                Assert.That(run, Does.Not.Contain("\neffort:"));
+                Assert.That(run, Does.Contain($"{otherProviderPrefix}antigravity/gemini-4-hydrogen (low): start it there with `delegate_task`"));
+            }
+
+            Assert.That(ag.Files["agents/architect.md"], Does.Contain($"{otherProviderPrefix}claude/opus (xhigh): start it there with `delegate_task`"));
+            Assert.That(ag.Files["agents/implementer.md"], Does.Not.Contain(otherProviderPrefix));
+            Assert.That(ag.Files["agents/runner.md"], Does.Not.Contain(otherProviderPrefix));
+        }
+    }
+
     private HostEnvironment CreateHost() => new(
         _home,
         name => name switch

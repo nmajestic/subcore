@@ -854,12 +854,8 @@ public static class PluginBundle
         var sb = new StringBuilder();
         sb.AppendLine("---");
         sb.Append("name: ").AppendLine(named);
-        sb.AppendLine("description: >-");
-        sb.Append("  ").AppendLine(agent.Description);
-
-        var claudeModel = resolvedRole is not null ? ModelRoutingCompiler.ResolveClaudeModel(resolvedRole) : null;
-        if (claudeModel is not null)
-            sb.Append("model: ").AppendLine(claudeModel);
+        AppendAgentDescription(sb, agent, resolvedRole, isAntigravity: false);
+        AppendClaudeModel(sb, resolvedRole);
 
         var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
         var mcpTools = effectiveReadOnly
@@ -892,8 +888,7 @@ public static class PluginBundle
         var sb = new StringBuilder();
         sb.AppendLine("---");
         sb.Append("name: ").AppendLine(agent.Name);
-        sb.AppendLine("description: >-");
-        sb.Append("  ").AppendLine(agent.Description);
+        AppendAgentDescription(sb, agent, resolvedRole, isAntigravity);
 
         var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
         var mcpTools = effectiveReadOnly
@@ -921,9 +916,7 @@ public static class PluginBundle
         }
         else
         {
-            var claudeModel = resolvedRole is not null ? ModelRoutingCompiler.ResolveClaudeModel(resolvedRole) : null;
-            if (claudeModel is not null)
-                sb.Append("model: ").AppendLine(claudeModel);
+            AppendClaudeModel(sb, resolvedRole);
 
             var claudeTools = mcpTools.SelectMany(t => new[]
             {
@@ -949,6 +942,26 @@ public static class PluginBundle
 
         sb.Append("---");
         return sb.ToString();
+    }
+
+    private static void AppendAgentDescription(StringBuilder sb, AgentSpec agent, ResolvedRoleBinding? role, bool isAntigravity)
+    {
+        sb.AppendLine("description: >-");
+        sb.Append("  ").Append(agent.Description);
+        if (role is not null && ModelRoutingCompiler.DescribeOtherProviderTarget(role, isAntigravity) is { } note)
+            sb.Append(' ').Append(note);
+        sb.AppendLine();
+    }
+
+    private static void AppendClaudeModel(StringBuilder sb, ResolvedRoleBinding? role)
+    {
+        if (role is null)
+            return;
+
+        if (ModelRoutingCompiler.ResolveClaudeModel(role) is { } model)
+            sb.Append("model: ").AppendLine(model);
+        if (ModelRoutingCompiler.ResolveClaudeEffort(role) is { } effort)
+            sb.Append("effort: ").AppendLine(effort);
     }
 
     private static string BuildSkill(string frontmatter, string body) =>

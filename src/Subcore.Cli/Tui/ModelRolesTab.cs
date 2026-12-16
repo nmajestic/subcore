@@ -144,7 +144,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         ModelMenu menu,
         Action invalidate)
     {
-        var template = _template ??= SuggestTemplate(menu.Providers);
+        var template = _template ??= ModelPlanTemplates.Suggest(menu.Providers.AvailableProviders);
         var compatibility = template.EvaluateCompatibility(menu.Providers.AvailableProviders);
         var compact = state.TerminalHeight < CompactTerminalHeightThreshold;
 
@@ -167,7 +167,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
                 };
 
                 if (!compatibility.AllProvidersAvailable)
-                    rows.Add(TuiStyle.Warning(inner, $"Not set up here: {Labels(compatibility.MissingProviders)}. Pick other models below, or set it up first."));
+                    rows.Add(TuiStyle.Warning(inner, $"Not set up here: {Labels(compatibility.MissingProviders)}. Pick other models, or set it up."));
 
                 rows.Add(inner.VStack(spacer => compact ? [] : [spacer.Text(string.Empty)]).ContentHeight());
                 foreach (var slot in template.Slots)
@@ -207,7 +207,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
                 h, slotMenu, current, (ModelMenu.SessionModel, "these roles follow your session"), Pick, invalidate)),
             sv.VStack(hint => compact
                 ? []
-                : [TuiStyle.HintLine(hint, $"  for {string.Join(", ", template.RolesUsing(slot.Alias))}")])
+                : [TuiStyle.HintLine(hint, DescribeSlot(template, slot.Alias))])
                 .ContentHeight(),
             .. field.TypingRows(sv, slotMenu, Pick, invalidate),
         ]).ContentHeight();
@@ -240,10 +240,10 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         invalidate();
     }
 
-    private static ModelPlanTemplate SuggestTemplate(ProviderAvailabilitySnapshot providers) =>
-        ModelPlanTemplates.All
-            .Where(t => t.EvaluateCompatibility(providers.AvailableProviders).AllProvidersAvailable)
-            .MaxBy(t => t.RequiredProviders.Count) ?? ModelPlanTemplates.All[0];
+    private static string DescribeSlot(ModelPlanTemplate template, string alias) =>
+        template.RolesUsing(alias) is { Count: > 0 } roles
+            ? $"  for {string.Join(", ", roles)}"
+            : $"  backup for {string.Join(", ", template.RolesFallingBackTo(alias))}";
 
     private static string DescribeNeeds(ModelPlanTemplateCompatibility compatibility) =>
         compatibility.AllProvidersAvailable ? "ready" : $"needs {Labels(compatibility.MissingProviders)}";
