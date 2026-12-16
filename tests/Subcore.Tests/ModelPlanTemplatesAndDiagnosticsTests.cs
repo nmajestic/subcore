@@ -263,7 +263,7 @@ public class ModelPlanTemplatesAndDiagnosticsTests
             Assert.That(snapshot.GetUnavailableReason("opencode"), Is.EqualTo("disabled in T3 Code settings.json"));
 
             Assert.That(snapshot.IsProviderAvailable("cursor"), Is.False);
-            Assert.That(snapshot.GetUnavailableReason("cursor"), Is.EqualTo("not installed/detected"));
+            Assert.That(snapshot.GetUnavailableReason("cursor"), Is.EqualTo("not installed"));
         }
     }
 

@@ -788,9 +788,9 @@ public class DoctorModelRoutingTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(fbWarn.Status, Is.EqualTo(CheckStatus.Warn));
-            Assert.That(fbWarn.Detail, Does.Contain("codex"));
-            Assert.That(fbWarn.Detail, Does.Contain("primary 'claude/deep' works"));
-            Assert.That(fbWarn.Detail, Does.Contain("so if it falls back this role will use your session's model"));
+            Assert.That(fbWarn.Detail, Does.Contain("role 'architect' works with 'claude/deep'"));
+            Assert.That(fbWarn.Detail, Does.Contain("but its fallback uses codex, which is not available here (not installed)"));
+            Assert.That(fbWarn.Detail, Does.Contain("so without the primary this role will use your session's model"));
             Assert.That(report.ModelRouting!.Any(m => m.Name == "models-providers"), Is.False);
         }
     }

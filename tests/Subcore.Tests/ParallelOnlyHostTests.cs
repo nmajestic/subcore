@@ -93,6 +93,35 @@ public sealed class ParallelOnlyHostTests
         }
     }
 
+    [Test]
+    public void InspectHostsWithoutMcpProbe_keeps_parallel_setting_when_routing_config_is_invalid()
+    {
+        var installedConfig = Config(routing: false, parallel: true);
+        HostInstaller.InstallAll(_host, installedConfig, Mcp, _system);
+
+        var invalidRoutingConfig = new SubcoreConfig
+        {
+            McpCommand = Mcp.Command,
+            Models = new ModelsConfig
+            {
+                Enabled = true,
+                Parallel = new ParallelConfig { Enabled = true, MaxAgents = 6 },
+                Roles = new Dictionary<string, RoleBindingConfig>(StringComparer.Ordinal)
+                {
+                    ["architect"] = new() { Use = "missing_alias" },
+                },
+            },
+        };
+
+        var hosts = ModelRoutingDiagnostics.InspectHostsWithoutMcpProbe(_host, invalidRoutingConfig, _system);
+        var codex = hosts.Single(i => i.Id == "codex-cli");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(codex.UpToDate, Is.True);
+            Assert.That(codex.Status, Is.EqualTo(CheckStatus.Ok));
+        }
+    }
+
     private static SubcoreConfig Config(bool routing, bool parallel) => new()
     {
         Models = new ModelsConfig { Enabled = routing, Parallel = new ParallelConfig { Enabled = parallel, MaxAgents = 6 } },

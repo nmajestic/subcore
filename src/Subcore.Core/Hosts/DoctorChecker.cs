@@ -53,18 +53,7 @@ public static class DoctorChecker
         {
         }
 
-        var hostCheckConfig = config;
-        if (config.Models is { Enabled: true })
-        {
-            try
-            {
-                _ = ModelRoutingResolver.Resolve(config);
-            }
-            catch (SubcoreException)
-            {
-                hostCheckConfig = config with { Models = config.Models with { Enabled = false } };
-            }
-        }
+        var hostCheckConfig = ConfigForHostCheck(config);
 
         var hosts = CheckHosts(host, hostCheckConfig, detected, expectedMcp, probeMcp);
         var paths = CheckPaths(host, config, overrides);
@@ -73,6 +62,22 @@ public static class DoctorChecker
         var modelRouting = CheckModelRouting(host, config, overrides, detected, expectedMcp);
 
         return new DoctorReport(hosts, paths, prerequisites, link, modelRouting);
+    }
+
+    internal static SubcoreConfig ConfigForHostCheck(SubcoreConfig config)
+    {
+        if (config.Models is not { Enabled: true })
+            return config;
+
+        try
+        {
+            _ = ModelRoutingResolver.Resolve(config);
+            return config;
+        }
+        catch (SubcoreException)
+        {
+            return config with { Models = config.Models with { Enabled = false } };
+        }
     }
 
     public static IReadOnlyList<HostDoctorItem> CheckHosts(
@@ -621,7 +626,7 @@ public static class DoctorChecker
                     items.Add(new DoctorItem(
                         $"models-fallback:{role.Role}",
                         CheckStatus.Warn,
-                        $"role '{role.Role}' fallback uses {fbProvider}, which is not available here ({fbReason}); primary '{primaryLabel}' works, so if it falls back this role will use your session's model",
+                        $"role '{role.Role}' works with '{primaryLabel}', but its fallback uses {fbProvider}, which is not available here ({fbReason}), so without the primary this role will use your session's model",
                         fbFix));
                 }
 

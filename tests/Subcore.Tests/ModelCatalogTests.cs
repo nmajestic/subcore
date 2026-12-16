@@ -535,6 +535,7 @@ public class ModelCatalogTests
             Assert.That(catalog.Problems, Is.Empty);
             Assert.That(catalog.Find("opencode", "anthropic/only-json")?.Name, Is.EqualTo("Only Json"));
             Assert.That(catalog.Find("opencode", "anthropic/only-jsonc")?.Name, Is.EqualTo("Only Jsonc"));
+            Assert.That(catalog.Find("opencode", "anthropic/shared-model")?.Name, Is.EqualTo("Shared From Jsonc"));
             Assert.That(
                 catalog.Models.Count(m => m.Provider == "opencode" && m.Id == "anthropic/shared-model"),
                 Is.EqualTo(1));

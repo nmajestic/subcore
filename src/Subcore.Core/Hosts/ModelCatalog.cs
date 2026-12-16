@@ -38,7 +38,7 @@ public sealed class ModelCatalog
 
     private static readonly string[] FastMarkers = ["haiku", "hydrogen", "luna", "flash", "-mini", "nano", "lite", "spark"];
     private static readonly string[] BalancedMarkers = ["sonnet", "carbon", "-sol", "terra"];
-    private static readonly string[] OpenCodeConfigFiles = ["opencode.json", "opencode.jsonc"];
+    private static readonly string[] OpenCodeConfigFiles = ["opencode.jsonc", "opencode.json"];
     private static readonly JsonDocumentOptions ReadJsonOptions = new()
     {
         AllowDuplicateProperties = true,
@@ -261,9 +261,6 @@ public sealed class ModelCatalog
         JsonValueKind.Object => MaterializeObject(element),
         JsonValueKind.Array => MaterializeArray(element),
         JsonValueKind.String => TryGetString(element) is { } text ? JsonValue.Create(text) : null,
-        JsonValueKind.Number => element.TryGetDouble(out var number) ? JsonValue.Create(number) : JsonValue.Create(0),
-        JsonValueKind.True => JsonValue.Create(true),
-        JsonValueKind.False => JsonValue.Create(false),
         _ => null,
     };
 
