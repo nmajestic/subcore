@@ -83,6 +83,83 @@ public class ModelPlanTemplatesAndDiagnosticsTests
     }
 
     [Test]
+    public void Every_template_default_slot_model_exists_in_builtin_catalog()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var template in ModelPlanTemplates.All)
+            {
+                foreach (var slot in template.Slots)
+                {
+                    if (slot.Default is null)
+                        continue;
+
+                    Assert.That(
+                        ModelCatalog.BuiltIn.Find(slot.Default.Provider, slot.Default.Model),
+                        Is.Not.Null,
+                        $"Template '{template.Id}' slot '{slot.Alias}' references '{slot.Default.Provider}/{slot.Default.Model}', which is missing from ModelCatalog.BuiltIn.");
+                }
+            }
+        }
+    }
+
+    [Test]
+    public void BuildConfig_with_choices_replaces_slot_and_null_choice_drops_alias_roles_and_fallbacks()
+    {
+        var template = ModelPlanTemplates.Find("claude-max")!;
+        var customDeep = new ModelTargetConfig { Provider = "codex", Model = "gpt-6.3-astra", Tier = "deep", Effort = "high" };
+
+        var models = template.BuildConfig(new Dictionary<string, ModelTargetConfig?>
+        {
+            ["deep"] = customDeep,
+            ["balanced"] = null,
+        });
+
+        var resolved = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = models });
+        var architect = resolved.GetRole("architect")!;
+        var implementer = resolved.GetRole("implementer")!;
+        var navigator = resolved.GetRole("navigator")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(models.Aliases.ContainsKey("balanced"), Is.False);
+            Assert.That(models.Aliases["deep"], Is.EqualTo(customDeep));
+            Assert.That(architect.Target?.Provider, Is.EqualTo("codex"));
+            Assert.That(architect.Target?.Model, Is.EqualTo("gpt-6.3-astra"));
+            Assert.That(architect.Fallback, Is.Null);
+            Assert.That(implementer.Source, Is.EqualTo(RoleBindingSource.Inherit));
+            Assert.That(implementer.Target, Is.Null);
+            Assert.That(navigator.Target?.Model, Is.EqualTo("haiku"));
+        }
+    }
+
+    [Test]
+    public void Custom_blank_template_has_three_empty_slots_and_RolesUsing_lists_matching_roles()
+    {
+        var blank = ModelPlanTemplates.Find("custom-blank")!;
+        var emptyConfig = blank.BuildConfig();
+        var filledOne = blank.BuildConfig(new Dictionary<string, ModelTargetConfig?>
+        {
+            ["deep"] = new() { Provider = "claude", Model = "opus", Tier = "deep", Effort = "high" },
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blank.Slots.Select(s => s.Alias), Is.EqualTo(new[] { "deep", "balanced", "fast" }));
+            Assert.That(blank.Slots.All(s => s.Default is null), Is.True);
+            Assert.That(emptyConfig.Aliases, Is.Empty);
+            Assert.That(emptyConfig.Roles, Is.Empty);
+            Assert.That(filledOne.Aliases.Keys, Is.EqualTo(new[] { "deep" }));
+            Assert.That(filledOne.Roles.Keys, Is.EquivalentTo(blank.RolesUsing("deep")));
+            Assert.That(filledOne.Roles.Values.All(r => r.Fallback is null), Is.True);
+
+            Assert.That(blank.RolesUsing("deep"), Is.EquivalentTo(new[] { "architect", "reviewer", "designer", "artist", "migrator" }));
+            Assert.That(blank.RolesUsing("fast"), Is.EquivalentTo(new[] { "navigator", "researcher" }));
+            Assert.That(blank.RolesUsing("missing"), Is.Empty);
+        }
+    }
+
+    [Test]
     public void EvaluateCompatibility_reports_recommended_missing_and_any_host_badges()
     {
         var claudeOnly = new HashSet<string>(["claude"], StringComparer.Ordinal);

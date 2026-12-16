@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using Hex1b;
 using Hex1b.Automation;
+using NUnit.Framework;
 using Subcore.Cli.Tui;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
@@ -85,6 +87,56 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
     }
 
     public string GetScreenText() => Automator.CreateSnapshot().GetScreenText();
+
+    /// <summary>Clicks the last place on screen that shows <paramref name="text"/>.</summary>
+    public async Task ClickAsync(string text)
+    {
+        await Automator.WaitUntilTextAsync(text);
+        var (x, y) = Find(new Regex(Regex.Escape(text)));
+        await Automator.ClickAtAsync(x, y);
+    }
+
+    /// <summary>Opens the dropdown next to <paramref name="label"/> and picks the option found by <paramref name="option"/>.</summary>
+    public async Task ChooseAsync(string label, string option)
+    {
+        await OpenDropdownAsync(label);
+        if (GetScreenText().Contains("Find:", StringComparison.Ordinal))
+        {
+            await Automator.TypeAsync(option);
+            await Automator.WaitUntilTextAsync($"Find: {option}");
+            await Automator.EnterAsync();
+            await Automator.WaitUntilNoTextAsync("Find:");
+            return;
+        }
+
+        await ClickAsync(option);
+        await Automator.WaitAsync(50);
+    }
+
+    public async Task OpenDropdownAsync(string label)
+    {
+        // Same row, same panel: the text between the label and the arrow may not cross a border.
+        var pattern = new Regex($@"{Regex.Escape(label)}\s+[^│▼]*▼");
+        await Automator.WaitUntilAsync(s => pattern.IsMatch(s.GetScreenText()), description: $"dropdown '{label}'");
+        var (x, y) = Find(pattern, atEnd: true);
+        await Automator.ClickAtAsync(x, y);
+        await Automator.WaitAsync(100);
+    }
+
+    public string LineWith(string text) =>
+        GetScreenText().Split('\n').FirstOrDefault(l => l.Contains(text, StringComparison.Ordinal)) ?? string.Empty;
+
+    private (int X, int Y) Find(Regex pattern, bool atEnd = false)
+    {
+        var lines = GetScreenText().Split('\n');
+        for (var y = lines.Length - 1; y >= 0; y--)
+        {
+            if (pattern.Matches(lines[y]).LastOrDefault() is { } match)
+                return (atEnd ? match.Index + match.Length - 1 : match.Index, y);
+        }
+
+        throw new AssertionException($"'{pattern}' is not on screen:\n{GetScreenText()}");
+    }
 
     public Task WaitForExitAsync(TimeSpan? timeout = null) =>
         RunTask.WaitAsync(timeout ?? TimeSpan.FromSeconds(5));
