@@ -56,8 +56,8 @@ public class TokenBudgetV160Tests
     {
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(SubcoreVersion.Current, Is.EqualTo("1.8.1"));
-            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo("1.8.1"));
+            Assert.That(SubcoreVersion.Current, Is.EqualTo("1.8.2"));
+            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo("1.8.2"));
         }
     }
 

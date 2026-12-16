@@ -31,10 +31,11 @@ public class ModelPlanTemplatesAndDiagnosticsTests
     [Test]
     public void All_templates_validate_resolve_compile_and_stay_under_3200_bytes()
     {
-        Assert.That(ModelPlanTemplates.All, Has.Count.EqualTo(8));
+        Assert.That(ModelPlanTemplates.All, Has.Count.EqualTo(9));
         var expectedIds = new[]
         {
             "claude-antigravity",
+            "claude-max-antigravity",
             "claude-pro",
             "claude-max",
             "antigravity-only",
@@ -240,6 +241,39 @@ public class ModelPlanTemplatesAndDiagnosticsTests
 
             Assert.That(reviewer.Target!.Model, Is.Not.EqualTo(implementer.Target!.Model));
             Assert.That(reviewer.Fallback!.Model, Is.Not.EqualTo(implementer.Target.Model));
+        }
+    }
+
+    [Test]
+    public void Claude_max_antigravity_backs_up_every_role_from_the_other_plan_and_keeps_reviewer_off_implementer_models()
+    {
+        var template = ModelPlanTemplates.Find("claude-max-antigravity")!;
+        var resolved = ModelRoutingResolver.Resolve(new SubcoreConfig { Models = template.BuildConfig() });
+        var architect = resolved.GetRole("architect")!;
+        var implementer = resolved.GetRole("implementer")!;
+        var reviewer = resolved.GetRole("reviewer")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var role in BuiltInRoles.All)
+            {
+                var binding = resolved.GetRole(role.Name);
+                Assert.That(binding?.Target, Is.Not.Null, $"Role '{role.Name}' must have a target.");
+                Assert.That(binding?.Fallback, Is.Not.Null, $"Role '{role.Name}' must have a fallback.");
+                Assert.That(
+                    binding?.Fallback?.Provider,
+                    Is.Not.EqualTo(binding?.Target?.Provider),
+                    $"Role '{role.Name}' must fall back to the other plan.");
+            }
+
+            string?[] implementerModels = [implementer.Target!.Model, implementer.Fallback!.Model];
+            Assert.That(implementerModels, Does.Not.Contain(reviewer.Target!.Model));
+            Assert.That(implementerModels, Does.Not.Contain(reviewer.Fallback!.Model));
+
+            Assert.That((architect.Target!.Model, architect.Target.Effort), Is.EqualTo(("fable", "high")));
+            Assert.That((architect.Fallback!.Model, architect.Fallback.Effort), Is.EqualTo(("gemini-4-neon", "xhigh")));
+            Assert.That((reviewer.Target.Model, reviewer.Target.Effort), Is.EqualTo(("fable", "medium")));
+            Assert.That((reviewer.Fallback.Model, reviewer.Fallback.Effort), Is.EqualTo(("gemini-4-hydrogen", "high")));
         }
     }
 
