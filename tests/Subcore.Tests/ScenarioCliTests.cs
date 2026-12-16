@@ -331,6 +331,8 @@ public class ScenarioCliTests
             WorkingDirectory = workingDir,
             RedirectStandardOutput = true,
         };
+        start.Environment["HOME"] = home;
+        start.Environment["USERPROFILE"] = home;
         start.Environment["XDG_CONFIG_HOME"] = home;
         start.Environment["XDG_CACHE_HOME"] = home;
         start.Environment["XDG_RUNTIME_DIR"] = home;
