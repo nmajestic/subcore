@@ -308,6 +308,14 @@ public static class PluginBundle
     public static string RulesAgentsMarkdown(ModelsConfig? models = null)
     {
         var baseRules = ReadResource("Subcore.Plugin.rules.AGENTS.md");
+        // Outside the routing byte budget: it is opt-in and must never push roles out of the table.
+        var parallelSection = ParallelWork.RulesSection(ParallelWork.Resolve(models?.Parallel));
+        var rules = RulesWithRouting(baseRules, models);
+        return parallelSection.Length > 0 ? rules.TrimEnd('\n') + "\n" + parallelSection : rules;
+    }
+
+    private static string RulesWithRouting(string baseRules, ModelsConfig? models)
+    {
         if (models is not { Enabled: true })
             return baseRules;
 
@@ -331,7 +339,7 @@ public static class PluginBundle
             ["agents"] = new JsonArray(Agents.Select(a => JsonValue.Create(a.Name)).ToArray<JsonNode?>()),
         };
 
-        if (models is { Enabled: true })
+        if (ModelRoutingCompiler.HasManagedOutput(models))
             manifestObj["models_fingerprint"] = ModelRoutingCompiler.ComputeConfigFingerprint(models);
 
         var files = new Dictionary<string, string>(StringComparer.Ordinal)

@@ -1,0 +1,68 @@
+using NUnit.Framework;
+using Subcore.Core.Configuration;
+using Subcore.Core.Hosts;
+
+namespace Subcore.Tests;
+
+/// <summary>Parallel work reaches Codex even when model routing is off.</summary>
+[TestFixture]
+public sealed class ParallelOnlyHostTests
+{
+    private static readonly McpServerCommand Mcp = new("/usr/local/bin/subcore-mcp", []);
+
+    private string _home = null!;
+    private string _agentsFile = null!;
+    private HostEnvironment _host = null!;
+    private SystemPaths _system = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _home = Path.Combine(Path.GetTempPath(), $"subcore-parallel-hosts-{Guid.NewGuid():N}");
+        var codex = Path.Combine(_home, ".codex");
+        Directory.CreateDirectory(codex);
+        File.WriteAllText(Path.Combine(codex, "config.toml"), string.Empty);
+        _agentsFile = Path.Combine(codex, "AGENTS.md");
+        _host = new HostEnvironment(_home, _ => null);
+        var empty = Path.Combine(_home, "empty");
+        _system = new SystemPaths([], [], empty, empty, empty, empty, empty, empty, empty);
+    }
+
+    [TearDown]
+    public void TearDown() => Directory.Delete(_home, recursive: true);
+
+    [Test]
+    public void Codex_gets_the_parallel_rules_and_doctor_notices_when_they_are_missing()
+    {
+        var config = Config(routing: false, parallel: true);
+        HostInstaller.InstallAll(_host, Config(routing: false, parallel: false), Mcp, _system);
+        Assert.That(CodexIsUpToDate(config), Is.False);
+
+        HostInstaller.InstallAll(_host, config, Mcp, _system);
+
+        Assert.That(File.ReadAllText(_agentsFile), Does.Contain("## Parallel Work"));
+        Assert.That(CodexIsUpToDate(config), Is.True);
+    }
+
+    [Test]
+    public void Codex_keeps_the_parallel_rules_when_routing_is_turned_off()
+    {
+        HostInstaller.InstallAll(_host, Config(routing: true, parallel: true), Mcp, _system);
+        HostInstaller.InstallAll(_host, Config(routing: false, parallel: true), Mcp, _system);
+
+        Assert.That(File.ReadAllText(_agentsFile), Does.Contain("## Parallel Work"));
+    }
+
+    private static SubcoreConfig Config(bool routing, bool parallel) => new()
+    {
+        Models = new ModelsConfig { Enabled = routing, Parallel = new ParallelConfig { Enabled = parallel, MaxAgents = 6 } },
+    };
+
+    private bool CodexIsUpToDate(SubcoreConfig config)
+    {
+        var detected = HostDetector.DetectAll(_host, config, _system);
+        return DoctorChecker.CheckHosts(_host, config, detected, Mcp, _ => new McpProbeResult(true, 1, "ok"), skipMcpProbe: true)
+            .Single(i => i.Id == "codex-cli")
+            .UpToDate == true;
+    }
+}

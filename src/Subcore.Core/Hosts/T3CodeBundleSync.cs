@@ -187,7 +187,7 @@ public static class T3CodeBundleSync
                 }
 
                 var actualFp = root["models_fingerprint"]?.GetValue<string>();
-                if (models is { Enabled: true })
+                if (ModelRoutingCompiler.HasManagedOutput(models))
                 {
                     var expectedFp = ModelRoutingCompiler.ComputeConfigFingerprint(models);
                     if (!string.Equals(actualFp, expectedFp, StringComparison.Ordinal))

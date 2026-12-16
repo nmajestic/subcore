@@ -374,6 +374,7 @@ public static class AgentsFileGenerator
         }
 
         AppendModModelRoutingSection(sb, profile.ModModels, globalModels, mode);
+        AppendModParallelSection(sb, profile.ModModels, globalModels);
 
         sb.Append(EndMarker);
         return NormalizeLf(sb.ToString());
@@ -1244,6 +1245,17 @@ public static class AgentsFileGenerator
         var omitted = formatted.Count - included.Count;
         var line = header + string.Join(", ", included) + (omitted > 0 ? $" (+{omitted} more; see {overflowTarget})" : string.Empty);
         sb.AppendLine(line);
+    }
+
+    // The global setting already reaches every host through its own rules, so a repo only states its own choice.
+    private static void AppendModParallelSection(StringBuilder sb, ModModelsConfig? modModels, ModelsConfig? globalModels)
+    {
+        if (modModels?.Parallel is not { } modParallel || (modParallel.Enabled is null && modParallel.MaxAgents is null))
+            return;
+
+        var line = "\n" + ParallelWork.Summary(ParallelWork.Resolve(globalModels?.Parallel, modParallel));
+        if (Utf8NoBom.GetByteCount(line) <= RemainingBudgetBytes(sb))
+            sb.AppendLine(line);
     }
 
     private static void AppendWorkspaceModelRoutingSection(StringBuilder sb, ModelsConfig? globalModels, AgentsToolMode mode)

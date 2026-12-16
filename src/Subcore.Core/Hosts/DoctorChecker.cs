@@ -334,7 +334,7 @@ public static class DoctorChecker
                         if (!string.IsNullOrEmpty(codexDir))
                         {
                             var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
-                            if (models is { Enabled: true })
+                            if (ModelRoutingCompiler.HasManagedOutput(models))
                             {
                                 upToDate = ManagedBlockMatches(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
                             }

@@ -244,7 +244,7 @@ public static class HostInstaller
         if (!string.IsNullOrEmpty(codexDir))
         {
             var agentsMdPath = Path.Combine(codexDir, "AGENTS.md");
-            if (models is { Enabled: true })
+            if (ModelRoutingCompiler.HasManagedOutput(models))
             {
                 agentsChanged = T3CodeBundleSync.UpsertManagedBlock(agentsMdPath, PluginBundle.RulesAgentsMarkdown(models));
             }

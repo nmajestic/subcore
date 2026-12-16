@@ -46,6 +46,7 @@ See [Build your first mod](04-your-first-mod.md) for a hands-on walkthrough of s
 | `subcore config roles alias [<name>]` | List, define, or `--remove` reusable model aliases (`--provider`, `--model`, `--tier`, `--effort`/`--thinking`). |
 | `subcore config roles set <role>` | Bind a specialist role (`--use`, `--provider`/`--model`/`--tier`, `--effort`/`--thinking`, `--fallback`, `--read-only`, `--mod`, `--sync`). |
 | `subcore config roles reset [<role>\|--all]` | Clear a single role binding or reset all role and alias configuration (`--mod <mod>`, `--sync`). |
+| `subcore config parallel [on\|off\|inherit]` | Show or toggle automatic parallel subagent work (`--max <2-16>`, `--mod <mod>`, `--sync`). |
 
 ### Checking, building, and packaging
 

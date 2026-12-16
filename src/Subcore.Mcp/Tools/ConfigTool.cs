@@ -99,6 +99,7 @@ public sealed class ConfigTool(HostEnvironment host)
                 : new
                 {
                     resolvedModels.Enabled,
+                    resolvedModels.Parallel,
                     Aliases = resolvedModels.Aliases.ToDictionary(
                         kv => kv.Key,
                         kv => new

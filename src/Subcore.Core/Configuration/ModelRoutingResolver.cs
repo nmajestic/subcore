@@ -33,6 +33,8 @@ public sealed record ResolvedModelsConfig(
 {
     public bool HasAnyModRoleOverrides { get; init; }
 
+    public ResolvedParallelWork Parallel { get; init; } = ParallelWork.Resolve(null);
+
     public ResolvedRoleBinding? GetRole(string name) =>
         Roles.FirstOrDefault(r => string.Equals(r.Role, name, StringComparison.Ordinal));
 }
@@ -95,6 +97,7 @@ public static class ModelRoutingResolver
             Roles: resolvedRoles)
         {
             HasAnyModRoleOverrides = hasAnyModOverride,
+            Parallel = ParallelWork.Resolve(global.Models?.Parallel, mod?.Models?.Parallel),
         };
     }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -123,10 +124,15 @@ public static class ModelRoutingCompiler
 
     public static string ComputeConfigFingerprint(ModelsConfig? models)
     {
-        if (models is null || !models.Enabled)
+        if (!HasManagedOutput(models))
             return "disabled";
 
+        var parallel = ParallelWork.Resolve(models.Parallel);
+        if (!models.Enabled)
+            return $"parallel-{parallel.MaxAgents}";
+
         var resolved = Resolve(models);
+
         var normalized = new
         {
             enabled = resolved.Enabled,
@@ -166,8 +172,13 @@ public static class ModelRoutingCompiler
 
         var json = JsonSerializer.Serialize(normalized);
         var hash = SHA256.HashData(Utf8NoBom.GetBytes(json));
-        return Convert.ToHexStringLower(hash)[..16];
+        var fingerprint = Convert.ToHexStringLower(hash)[..16];
+        return parallel.Enabled ? $"{fingerprint}-parallel-{parallel.MaxAgents}" : fingerprint;
     }
+
+    /// <summary>Whether the models section changes anything in the installed host bundles.</summary>
+    public static bool HasManagedOutput([NotNullWhen(true)] ModelsConfig? models) =>
+        models is { Enabled: true } || models?.Parallel?.Enabled == true;
 
     private static bool IsClaudeCompatible(ResolvedModelTarget target)
     {
@@ -181,6 +192,7 @@ public static class ModelRoutingCompiler
         return string.Equals(model, "haiku", StringComparison.OrdinalIgnoreCase)
             || string.Equals(model, "sonnet", StringComparison.OrdinalIgnoreCase)
             || string.Equals(model, "opus", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(model, "fable", StringComparison.OrdinalIgnoreCase)
             || string.Equals(model, "inherit", StringComparison.OrdinalIgnoreCase)
             || model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
             || model.StartsWith("anthropic/claude-", StringComparison.OrdinalIgnoreCase);
@@ -264,7 +276,7 @@ public static class ModelRoutingCompiler
 
             if (lower.Contains("flash-lite", StringComparison.Ordinal) || lower.Contains("flash_lite", StringComparison.Ordinal))
                 return "flash_lite";
-            if (lower.Contains("flash", StringComparison.Ordinal))
+            if (lower.Contains("flash", StringComparison.Ordinal) || lower.Contains("hydrogen", StringComparison.Ordinal))
                 return "flash";
             if (lower.StartsWith("gemini-", StringComparison.Ordinal)
                 || lower.EndsWith("-pro", StringComparison.Ordinal)
