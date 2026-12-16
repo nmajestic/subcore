@@ -55,13 +55,13 @@ Two values, one soft blend. No folds, muscles or wrinkles beyond a few seam line
 ## Body apparel
 
 - Grow each garment from the body outline with the function and the offset table in [pawn-shapes.md](./pawn-shapes.md), for each of the five body types. Scaling one drawing does not work: Female needs a waist, Fat a belly, Hulk wide shoulders.
-- Shirts and vests share the body's outline exactly. Coats stand out at the shoulder, stay close at the waist, and flare to a sharp corner at the hem.
+- Shirts, vests and bodysuits share the body's outline exactly; use the body path, not the function. Coats stand out at the shoulder, stay close at the waist, and flare to a sharp corner at the hem.
 - Shoulder capes, pauldrons and lapels are shapes on top of that silhouette, in the same outline group.
 - Seams are 1-1.5 px black: the front closure, lapels, shoulder line, and back pleats in `_north`.
 - Three or four seams are enough: one closure, one yoke or shoulder line, one hem or belt, and perhaps two pockets. In `_east`, one curved line marks the sleeve.
 - Leather straps, belts and undersuit are `#333333`-`#3c3c3c`, so they stay dark under any tint.
 - Simplify on Thin: drop pockets and extra buttons.
-- **Neck opening:** a closed collar has a transparent oval hole in `_south`, edged with a 1.5 px black line. The head hides most of it. `_east` has a concave bite out of the front top corner, with the full outline; without it the garment covers the chin. `_north` has no opening.
+- **Neck opening:** a closed collar has a transparent oval hole in `_south`, edged with a 1.5 px black line. The head hides most of it. `_east` has a concave bite out of the front top corner; without it the garment covers the chin. On coats the bite has the full outline, on shirts only a 1 px line. `_north` has no opening.
 
 | Body | `_south` hole | `_east` bite, from and to |
 | --- | --- | --- |

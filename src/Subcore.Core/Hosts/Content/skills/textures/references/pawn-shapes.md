@@ -38,7 +38,7 @@ The canvas of the head layer. On the proof, draw it 29 px higher than the body, 
 
 ## Grow a garment from the body
 
-This moves the outline outward by a different amount at the shoulder, waist and hem, keeps the hem from curling back in, and cuts the neck opening in `_east`. One set of numbers then fits every body type.
+This moves the outline outward by a different amount at the shoulder, waist and hem, keeps the hem from curling back in, and cuts the neck opening in `_east`. One set of numbers then fits every body type. Use it for everything that hangs: jackets, coats, robes, armour. Shirts are simpler, see below.
 
 ```python
 import math, re
@@ -90,17 +90,38 @@ coat = garment(BODY["Male", "east"], 5, 3, (11, 0), 107, bite=((64, 41), (86, 60
 
 | Garment | shoulder | waist | hem | Ends at y: Male, Female, Thin, Fat, Hulk |
 | --- | --- | --- | --- | --- |
-| Shirt, vest, bodysuit | 0 | 0 | 0 | 104, 109, 104, 109, 119 |
 | Jacket, parka | 2 | 2 | 7 | 94, 88, 94, 95, 108 |
-| Long coat, duster | 5 | 3 | 11-14 | 107, 112, 108, 113, 119 |
-| Robe | 5 | 3 | 6, or 14-20 if ceremonial | 107, 112, 108, 113, 119 |
-| Power armour | 5 | 8 | 5 | 104, 109, 104, 109, 119 |
-| Heavy armour | 13-20 | 8 | 5 | 104, 109, 104, 109, 119 |
+| Long coat, duster | 5 | 3 | 11-14 | 107, 112, 108, 113, 121 |
+| Robe | 5 | 3 | 6, or 14-20 if ceremonial | 107, 112, 108, 113, 121 |
+| Power armour | 5 | 8 | 5 | 104, 109, 104, 109, 121 |
+| Heavy armour | 13-20 | 8 | 5 | 104, 109, 104, 109, 121 |
 
 - Thin takes 60% of these numbers.
+- Full-length garments hide the lower outline of the body completely, on every body type. A black sliver below the hem means that `end` is too small.
 - In `_east` the hem flares only at the back: `(hem, 0)`.
 - Neck bites and neck holes per body are in [pawn-style.md](./pawn-style.md).
 - Draw the result in black with a 6 px stroke, then in the fill. Clip belts, seams and bands to the same path.
+
+### Shirts, bodysuits and other tight garments
+
+These are the **body path itself**, not a `garment()`: same outline, same hem. The neck is a round hole cut through fill and outline, with only a 1 px line along the cut.
+
+```python
+NECK = {("Male", "south"): (63.5, 57, 9.5, 9), ("Male", "east"): (80, 54, 12, 12), ("Female", "south"): (63.5, 57, 7.5, 7), ("Female", "east"): (77, 55, 12, 11),
+        ("Thin", "south"): (63.5, 58, 6.5, 7), ("Thin", "east"): (80, 57, 14, 11.5), ("Fat", "south"): (63.5, 55, 11.5, 10.5), ("Fat", "east"): (84, 48, 15, 18.5),
+        ("Hulk", "south"): (63.5, 51, 14, 13.5), ("Hulk", "east"): (88, 49, 16, 19)}
+
+def shirt(body, facing, fill="#fff", shade="#c8c8c8"):
+    p = BODY[body, "east" if facing == "east" else "south"]; hole = ""
+    if facing != "north": hole = '<ellipse cx="{}" cy="{}" rx="{}" ry="{}"'.format(*NECK[body, facing])
+    back = f'<path d="{p}" fill="{fill}" transform="translate(14 0)" filter="url(#soft)"/>' if facing == "east" else f'<path d="{p}" fill="{fill}" transform="translate(6.4 7) scale(.9)" filter="url(#soft)"/>'
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><filter id="soft" x="-.2" y="-.2" width="1.4" height="1.4"><feGaussianBlur stdDeviation="2.5"/></filter>'
+        f'<clipPath id="in"><path d="{p}"/></clipPath><mask id="neck"><path fill="#fff" d="M0,0 H128 V128 H0 Z"/>{hole and hole + "/>"}</mask>'
+        f'<g mask="url(#neck)"><path d="{p}" stroke="#000" stroke-width="6" stroke-linejoin="round"/><path d="{p}" fill="{shade}"/><g clip-path="url(#in)">{back}</g></g>'
+        f'<g clip-path="url(#in)">{hole and hole + """ fill="none" stroke="#444"/>"""}</g></svg>')
+```
+
+Add what makes it your shirt inside the outline: a collar, a placket, a pocket, a patch. A worn shirt has two or three small notches at the hem. `_north` has no hole.
 
 ### Sleeveless: vest, tabard, apron
 
