@@ -44,10 +44,10 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
 
         _boundState = state;
         var mod = state.DraftModConfig ?? new ModConfig();
-        SetTextBoxState(_folderState, mod.Folder ?? string.Empty);
-        SetTextBoxState(_solutionState, mod.Solution ?? string.Empty);
-        SetTextBoxState(_docsSlugState, mod.DocsSlug ?? string.Empty);
-        SetTextBoxState(_extraFileInputState, string.Empty);
+        TuiHelpers.SetTextBoxState(_folderState, mod.Folder ?? string.Empty);
+        TuiHelpers.SetTextBoxState(_solutionState, mod.Solution ?? string.Empty);
+        TuiHelpers.SetTextBoxState(_docsSlugState, mod.DocsSlug ?? string.Empty);
+        TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
         _extraFileInput = string.Empty;
         _selectedExtraFileIndex = 0;
         _models.Reset();
@@ -220,7 +220,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         if (string.IsNullOrEmpty(trimmed))
         {
             _extraFileInput = string.Empty;
-            SetTextBoxState(_extraFileInputState, string.Empty);
+            TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
             invalidate();
             return;
         }
@@ -229,7 +229,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         {
             state.SetStatus($"'{trimmed}' is already in extra_files.", isError: true);
             _extraFileInput = string.Empty;
-            SetTextBoxState(_extraFileInputState, string.Empty);
+            TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
             invalidate();
             return;
         }
@@ -238,7 +238,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
             $"Added '{trimmed}' to extra_files");
         _selectedExtraFileIndex = mod.ExtraFiles.Count;
         _extraFileInput = string.Empty;
-        SetTextBoxState(_extraFileInputState, string.Empty);
+        TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
         invalidate();
     }
 
@@ -308,13 +308,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
     {
         if (state.StatusIsError)
             state.SetStatus(state.IsDirty ? "Unsaved changes" : "Ready", isError: false);
-    }
-
-    private static void SetTextBoxState(TextBoxState state, string value)
-    {
-        state.Text = value;
-        state.ClearSelection();
-        state.CursorPosition = value.Length;
     }
 
     private static string? NormalizeOptional(string? value) =>

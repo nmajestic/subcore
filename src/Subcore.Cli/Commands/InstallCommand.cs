@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
 
@@ -47,8 +48,8 @@ internal static class InstallCommand
                     r.Id,
                     Name = r.DisplayName,
                     r.Found,
-                    InstallMethod = Snake(r.InstallMethod),
-                    Status = Snake(r.Status),
+                    InstallMethod = EnumFormatting.Snake(r.InstallMethod),
+                    Status = EnumFormatting.Snake(r.Status),
                     r.Path,
                     Backup = r.BackupPath,
                     r.Detail,
@@ -67,24 +68,5 @@ internal static class InstallCommand
         InstallStatus.Skipped => $"{r.Id,-17}skipped (not found)",
         InstallStatus.Manual => $"{r.Id,-17}manual step needed: {r.Detail}",
         _ => $"{r.Id,-17}{r.Status}",
-    };
-
-    private static string Snake(InstallMethod method) => method switch
-    {
-        InstallMethod.Unknown => "unknown",
-        InstallMethod.Official => "official",
-        InstallMethod.Aur => "aur",
-        InstallMethod.AppImage => "appimage",
-        InstallMethod.Tarball => "tarball",
-        _ => method.ToString().ToLowerInvariant(),
-    };
-
-    private static string Snake(InstallStatus status) => status switch
-    {
-        InstallStatus.Installed => "installed",
-        InstallStatus.UpToDate => "up_to_date",
-        InstallStatus.Skipped => "skipped",
-        InstallStatus.Manual => "manual",
-        _ => status.ToString().ToLowerInvariant(),
     };
 }

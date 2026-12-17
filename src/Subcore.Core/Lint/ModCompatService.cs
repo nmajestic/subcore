@@ -295,7 +295,7 @@ public static class ModCompatService
                     profileDefs.Add(d);
             }
             profileDefs.AddRange(defScan.LoadedDefs);
-            profileDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+            profileDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg, StringComparison.Ordinal));
 
             var defIssuesBefore = profileIssues.Count;
             if (fieldMapper is not null)
@@ -765,8 +765,8 @@ public static class ModCompatService
             if (root is null)
                 return new TargetModInfo(fallbackId, fallbackId, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-            var pkgId = TrimOrNull(root.Element("packageId")?.Value)?.ToLowerInvariant() ?? fallbackId;
-            var name = TrimOrNull(root.Element("name")?.Value) ?? pkgId;
+            var pkgId = TextHelpers.TrimOrNull(root.Element("packageId")?.Value)?.ToLowerInvariant() ?? fallbackId;
+            var name = TextHelpers.TrimOrNull(root.Element("name")?.Value) ?? pkgId;
             var rules = ModRules.Read(root);
             var deps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var dep in rules.Dependencies)
@@ -1244,14 +1244,14 @@ public static class ModCompatService
             foreach (var el in doc.Root.Elements())
             {
                 var defType = el.Name.LocalName;
-                var defName = TrimOrNull(el.Element("defName")?.Value);
-                var xmlName = TrimOrNull(GetAttributeIgnoreCase(el, "Name"));
-                var parentName = TrimOrNull(GetAttributeIgnoreCase(el, "ParentName"));
+                var defName = TextHelpers.TrimOrNull(el.Element("defName")?.Value);
+                var xmlName = TextHelpers.TrimOrNull(GetAttributeIgnoreCase(el, "Name"));
+                var parentName = TextHelpers.TrimOrNull(GetAttributeIgnoreCase(el, "ParentName"));
                 var isAbstract = string.Equals(GetAttributeIgnoreCase(el, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
-                var classAttr = TrimOrNull(GetAttributeIgnoreCase(el, "Class"));
-                var mayRequire = TrimOrNull(GetAttributeIgnoreCase(el, "MayRequire"));
-                var mayRequireAnyOf = TrimOrNull(GetAttributeIgnoreCase(el, "MayRequireAnyOf"));
-                var label = TrimOrNull(el.Element("label")?.Value);
+                var classAttr = TextHelpers.TrimOrNull(GetAttributeIgnoreCase(el, "Class"));
+                var mayRequire = TextHelpers.TrimOrNull(GetAttributeIgnoreCase(el, "MayRequire"));
+                var mayRequireAnyOf = TextHelpers.TrimOrNull(GetAttributeIgnoreCase(el, "MayRequireAnyOf"));
+                var label = TextHelpers.TrimOrNull(el.Element("label")?.Value);
                 var startLine = LineOf(el) ?? 1;
                 var idSuffix = defName ?? xmlName ?? idx.ToString(CultureInfo.InvariantCulture);
                 var key = $"{targetInfo.PackageId}|{rel}|{startLine}|{defType}|{idSuffix}";
@@ -1405,8 +1405,8 @@ public static class ModCompatService
             if (!DefInheritanceResolver.PassesMayRequire(root, activePackageIds))
                 continue;
 
-            var xmlName = row.XmlName ?? TrimOrNull(GetAttributeIgnoreCase(root, "Name"));
-            var defName = row.DefName ?? TrimOrNull(root.Element("defName")?.Value);
+            var xmlName = row.XmlName ?? TextHelpers.TrimOrNull(GetAttributeIgnoreCase(root, "Name"));
+            var defName = row.DefName ?? TextHelpers.TrimOrNull(root.Element("defName")?.Value);
             var isAbstract = row.IsAbstract || string.Equals(GetAttributeIgnoreCase(root, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
 
             if (!string.IsNullOrWhiteSpace(xmlName))
@@ -1445,8 +1445,8 @@ public static class ModCompatService
         foreach (var (row, root) in activeTargetDefs)
         {
             var relFile = ToRelativeOrOriginal(modRoot, row.SourceFile);
-            var defName = row.DefName ?? TrimOrNull(root.Element("defName")?.Value);
-            var parentName = row.ParentName ?? TrimOrNull(GetAttributeIgnoreCase(root, "ParentName"));
+            var defName = row.DefName ?? TextHelpers.TrimOrNull(root.Element("defName")?.Value);
+            var parentName = row.ParentName ?? TextHelpers.TrimOrNull(GetAttributeIgnoreCase(root, "ParentName"));
             var isAbstract = row.IsAbstract || string.Equals(GetAttributeIgnoreCase(root, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
 
             if (!isAbstract && string.IsNullOrWhiteSpace(defName))
@@ -1977,26 +1977,4 @@ public static class ModCompatService
 
         return path.Replace('\\', '/');
     }
-
-    private static int CompareByLoadOrder(
-        string modA,
-        string fileA,
-        int lineA,
-        string modB,
-        string fileB,
-        int lineB,
-        Dictionary<string, int> loadOrderByPkg)
-    {
-        var orderA = loadOrderByPkg.TryGetValue(modA, out var oa) ? oa : int.MaxValue;
-        var orderB = loadOrderByPkg.TryGetValue(modB, out var ob) ? ob : int.MaxValue;
-        var cmp = orderA.CompareTo(orderB);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = StringComparer.Ordinal.Compare(fileA, fileB);
-        return cmp != 0 ? cmp : lineA.CompareTo(lineB);
-    }
-
-    private static string? TrimOrNull(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

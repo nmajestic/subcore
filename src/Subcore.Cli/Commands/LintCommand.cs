@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core;
 using Subcore.Core.Lint;
 
 namespace Subcore.Cli.Commands;
@@ -34,7 +33,7 @@ public static class LintCommand
                 var strict = args.GetValue(strictOpt);
                 var fix = args.GetValue(fixOpt);
 
-                var gameDir = TryResolveGameDir(args);
+                var gameDir = GameDirResolver.TryResolve(args);
                 var options = new ModLintOptions(GameDir: gameDir);
 
                 if (fix)
@@ -87,18 +86,6 @@ public static class LintCommand
         }
 
         return set.Count > 0 ? set : null;
-    }
-
-    private static string? TryResolveGameDir(ParseResult args)
-    {
-        try
-        {
-            return GlobalOptions.Paths(args).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return args.GetValue<string?>("--game-dir");
-        }
     }
 
     private static object BuildPayload(ModLintReport r) => new

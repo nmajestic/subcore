@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Launch;
 using Subcore.Core.Logs;
@@ -51,7 +52,7 @@ internal static class McpFormat
         var obj = new JsonObject
         {
             ["tested_mod"] = summary.Run.Mod,
-            ["state"] = Snake(summary.State),
+            ["state"] = EnumFormatting.Snake(summary.State),
             ["started"] = JsonSerializer.SerializeToNode(summary.Started, McpJson.Options),
             ["counts"] = JsonSerializer.SerializeToNode(new { summary.TestedMod, summary.OtherMods, summary.UnknownMod }, McpJson.Options),
             ["items"] = JsonSerializer.SerializeToNode(shown.Select(LogItemSummary).ToArray(), McpJson.Options),
@@ -73,7 +74,7 @@ internal static class McpFormat
         {
             item.Number,
             item.Count,
-            Severity = Snake(entry.Severity),
+            Severity = EnumFormatting.Snake(entry.Severity),
             RootCause = entry.IsRootCause,
             entry.Mods,
             entry.Time,
@@ -89,7 +90,7 @@ internal static class McpFormat
         stopped.Select(game => new
         {
             game.Profile,
-            Outcome = Snake(game.Result.Outcome),
+            Outcome = EnumFormatting.Snake(game.Result.Outcome),
             game.Result.CrashReport,
             game.Result.CrashKilled,
         })
@@ -99,13 +100,10 @@ internal static class McpFormat
     {
         item.Number,
         item.Count,
-        Severity = Snake(item.Entry.Severity),
+        Severity = EnumFormatting.Snake(item.Entry.Severity),
         RootCause = item.Entry.IsRootCause,
         item.Mod,
         item.Message,
         item.Stack,
     };
-
-    private static string Snake(Enum value) =>
-        JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
 }

@@ -539,24 +539,24 @@ public static class PluginBundle
         var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in expected.EmptyDirs)
         {
-            var norm = NormalizeRel(emptyDir);
+            var norm = RelativePathHelpers.NormalizeRel(emptyDir);
             if (!Directory.Exists(Path.Combine(directory, norm)))
                 return false;
-            AddDirAndParents(expectedDirs, norm);
+            RelativePathHelpers.AddDirAndParents(expectedDirs, norm);
         }
 
         foreach (var rel in expected.Files.Keys)
         {
-            var parent = Path.GetDirectoryName(NormalizeRel(rel));
+            var parent = Path.GetDirectoryName(RelativePathHelpers.NormalizeRel(rel));
             if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
+                RelativePathHelpers.AddDirAndParents(expectedDirs, parent);
         }
 
-        var expectedFiles = new HashSet<string>(expected.Files.Keys.Select(NormalizeRel), relComparer);
+        var expectedFiles = new HashSet<string>(expected.Files.Keys.Select(RelativePathHelpers.NormalizeRel), relComparer);
         var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(directory);
         foreach (var file in existingFiles)
         {
-            var rel = NormalizeRel(Path.GetRelativePath(directory, file));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(directory, file));
             if (!expectedFiles.Contains(rel))
                 return false;
         }
@@ -566,7 +566,7 @@ public static class PluginBundle
             if (T3CodeBundleSync.IsReparsePoint(dir))
                 return false;
 
-            var rel = NormalizeRel(Path.GetRelativePath(directory, dir));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(directory, dir));
             if (!expectedDirs.Contains(rel))
                 return false;
         }
@@ -974,17 +974,5 @@ public static class PluginBundle
             ?? throw new InvalidOperationException($"Missing embedded plugin resource: {logicalName}");
         using var reader = new StreamReader(stream, Utf8NoBom);
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
-    }
-
-    private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');
-
-    private static void AddDirAndParents(HashSet<string> set, string relDir)
-    {
-        var current = NormalizeRel(relDir);
-        while (!string.IsNullOrEmpty(current) && current != ".")
-        {
-            set.Add(current);
-            current = Path.GetDirectoryName(current)?.Replace('\\', '/') ?? string.Empty;
-        }
     }
 }

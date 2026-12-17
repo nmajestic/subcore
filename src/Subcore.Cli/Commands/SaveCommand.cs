@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Saves;
 
@@ -51,7 +50,7 @@ public static class SaveCommand
                 var file = Path.GetFullPath(args.GetValue(fileArg)!);
                 var modFilter = args.GetValue(modOpt);
                 var limit = args.GetValue(limitOpt);
-                var gameDir = TryResolveGameDir(args);
+                var gameDir = GameDirResolver.TryResolve(args);
 
                 var report = SaveInspector.Inspect(
                     file,
@@ -170,18 +169,6 @@ public static class SaveCommand
         });
 
         return cmd;
-    }
-
-    private static string? TryResolveGameDir(ParseResult args)
-    {
-        try
-        {
-            return GlobalOptions.Paths(args).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return args.GetValue<string?>("--game-dir");
-        }
     }
 
     private static object BuildInspectPayload(SaveInspectionReport r) => new

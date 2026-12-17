@@ -732,16 +732,16 @@ public static class T3CodeBundleSync
             : StringComparer.Ordinal;
 
         var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(NormalizeRel),
+            layout.Files.Keys.Select(RelativePathHelpers.NormalizeRel),
             relComparer);
         var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in layout.EmptyDirs)
-            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
+            RelativePathHelpers.AddDirAndParents(expectedDirs, RelativePathHelpers.NormalizeRel(emptyDir));
         foreach (var rel in expectedFiles)
         {
             var parent = Path.GetDirectoryName(rel);
             if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
+                RelativePathHelpers.AddDirAndParents(expectedDirs, parent);
         }
 
         EnsureNotReparsePointTree(dir, expectedDirs);
@@ -760,7 +760,7 @@ public static class T3CodeBundleSync
         var (existingFiles, existingDirs) = WalkWithoutFollowingReparsePoints(dir);
         foreach (var file in existingFiles)
         {
-            var rel = NormalizeRel(Path.GetRelativePath(dir, file));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
                 DeleteFileClearingReadOnly(file);
         }
@@ -770,7 +770,7 @@ public static class T3CodeBundleSync
             .ToList();
         foreach (var subDir in allDirs)
         {
-            var rel = NormalizeRel(Path.GetRelativePath(dir, subDir));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, subDir));
             if (!expectedDirs.Contains(rel))
                 DeleteDirectoryClearingReadOnly(subDir);
         }
@@ -905,17 +905,5 @@ public static class T3CodeBundleSync
             File.SetAttributes(normalized, rootAttrs & ~FileAttributes.ReadOnly);
 
         Directory.Delete(normalized, recursive: true);
-    }
-
-    private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');
-
-    private static void AddDirAndParents(HashSet<string> set, string relDir)
-    {
-        var current = NormalizeRel(relDir);
-        while (!string.IsNullOrEmpty(current) && current != ".")
-        {
-            set.Add(current);
-            current = Path.GetDirectoryName(current)?.Replace('\\', '/') ?? string.Empty;
-        }
     }
 }

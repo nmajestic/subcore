@@ -14,48 +14,6 @@ public static class HarmonyPatchChecker
     private const int InlineInstructionThreshold = 12;
     private const string JitPatchableAssembly = "Assembly-CSharp";
 
-    private sealed class TargetAssemblyCache : IDisposable
-    {
-        private readonly Dictionary<string, (PEFile Pe, DecompilerTypeSystem Ts, IndexAssemblyResolver Resolver)> _loaded =
-            new(StringComparer.OrdinalIgnoreCase);
-
-        private readonly AssemblyRedirects _redirects;
-        private readonly IReadOnlyList<string> _searchDirs;
-
-        public TargetAssemblyCache(AssemblyRedirects redirects, IReadOnlyList<string> searchDirs)
-        {
-            _redirects = redirects;
-            _searchDirs = searchDirs;
-        }
-
-        public (PEFile Pe, DecompilerTypeSystem Ts)? GetOrOpen(string? assemblyPath)
-        {
-            if (string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath))
-                return null;
-
-            var full = Path.GetFullPath(assemblyPath);
-            if (_loaded.TryGetValue(full, out var existing))
-                return (existing.Pe, existing.Ts);
-
-            var pe = new PEFile(full);
-            var resolver = new IndexAssemblyResolver(full, _redirects, _searchDirs);
-            var ts = new DecompilerTypeSystem(pe, resolver);
-            _loaded[full] = (pe, ts, resolver);
-            return (pe, ts);
-        }
-
-        public void Dispose()
-        {
-            foreach (var entry in _loaded.Values)
-            {
-                entry.Pe.Dispose();
-                entry.Resolver.Dispose();
-            }
-
-            _loaded.Clear();
-        }
-    }
-
     private sealed record TypeRowInfo(string Id, string Assembly, string FullName, string? BaseTypeId, int MetadataToken);
 
     private sealed record MemberRowInfo(string Id, string Assembly, string Kind, string Name, string Signature, int MetadataToken);

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
 
@@ -39,7 +40,7 @@ internal static class UninstallCommand
                 {
                     e.Target,
                     e.Path,
-                    Status = Snake(e.Status),
+                    Status = EnumFormatting.Snake(e.Status),
                     Backup = e.BackupPath,
                     e.Detail,
                 }),
@@ -57,13 +58,5 @@ internal static class UninstallCommand
         UninstallStatus.Manual => $"{e.Target,-20}manual ({e.Path})"
             + (e.Detail is null ? string.Empty : $" — {e.Detail}"),
         _ => $"{e.Target,-20}{e.Status} ({e.Path})",
-    };
-
-    private static string Snake(UninstallStatus status) => status switch
-    {
-        UninstallStatus.Removed => "removed",
-        UninstallStatus.NotInstalled => "not_installed",
-        UninstallStatus.Manual => "manual",
-        _ => status.ToString().ToLowerInvariant(),
     };
 }
