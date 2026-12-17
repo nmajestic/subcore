@@ -6,23 +6,23 @@ body:
     attributes:
       value: |
         Thanks for reporting a bug!
-        **Important:** Never paste Ludeon Studios decompiled source code or full unredacted `Player.log` dumps into public issues. Use `subcore logs` (which scrubs sensitive/unrelated entries) or share only the minimal relevant error lines.
+        **Important:** Never paste Ludeon Studios decompiled source code or full unredacted `Player.log` dumps into public issues. Use `subcore log` (which scrubs sensitive/unrelated entries) or share only the minimal relevant error lines.
 
   - type: input
     id: subcore_version
     attributes:
       label: Subcore version
       description: Output of `subcore --version`
-      placeholder: e.g., 1.0.0
+      placeholder: e.g., 1.8.2
     validations:
       required: true
 
   - type: input
-    id: linux_distro
+    id: operating_system
     attributes:
-      label: Linux distribution
-      description: Distribution and version (e.g., Ubuntu 24.04, Arch Linux, Fedora 41)
-      placeholder: e.g., Ubuntu 24.04 x86_64
+      label: Operating system
+      description: Linux distribution or Windows version (e.g., Ubuntu 24.04, Arch Linux, Windows 11 24H2)
+      placeholder: e.g., Ubuntu 24.04 x86_64 or Windows 11 24H2 x64
     validations:
       required: true
 
@@ -33,9 +33,14 @@ body:
       description: Which AI host or CLI mode were you using?
       options:
         - Claude Code
-        - Claude Desktop (Code tab)
+        - Claude Desktop (Code tab or Chat tab)
         - Antigravity App
-        - Antigravity CLI
+        - Antigravity CLI (agy)
+        - T3 Code
+        - Codex CLI
+        - Cursor
+        - OpenCode
+        - VS Code
         - CLI-only
     validations:
       required: true

@@ -4,9 +4,9 @@ Contributions are welcome. Please read the build requirements and RimWorld EULA 
 
 ## Prerequisites
 
-- **OS:** Linux (`x86_64`)
+- **OS:** Linux (`x86_64`) or Windows (`x64`)
 - **SDK:** .NET 10 SDK (pinned via `global.json` at `10.0.100`, `rollForward: latestPatch`)
-- **Optional (for integration/smoke tests):** A local RimWorld 1.7 install, `glslangValidator`, and Vulkan (`libvulkan.so.1` or Mesa `lavapipe`)
+- **Optional (for integration/smoke tests):** A local RimWorld 1.7 install, `glslangValidator`, and Vulkan (`libvulkan.so.1` or Mesa `lavapipe` on Linux, `vulkan-1.dll` on Windows)
 
 ## Local Build & Verification
 

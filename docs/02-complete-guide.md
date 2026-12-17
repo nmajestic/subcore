@@ -215,7 +215,7 @@ When logs alone do not explain a bug, inspect live C# objects, evaluate read-onl
 ```bash
 subcore link inspect "map.mapPawns.FreeColonists[0]"
 subcore link eval "game.tickManager.TicksGame"
-subcore link trace RimWorld.Pawn_HealthTracker.AddHediff --limit 10
+subcore link trace Verse.Pawn_HealthTracker.AddHediff --limit 10
 ```
 
 - **`link inspect`** walks live C# object graphs with strict depth, item, cycle, and byte caps so it never freezes the game.

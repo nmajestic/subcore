@@ -39,8 +39,8 @@ Once installed, you can verify your setup and take a brand-new mod from an empty
 # Check your RimWorld 1.7 install, .NET SDK, Vulkan, and AI assistant setup
 subcore doctor
 
-# Create a new XML mod ready to build and test
-subcore new "Trail Rations" --template xml
+# Create a new XML mod in the current folder, ready to build and test
+subcore new "Trail Rations" --template xml --dir .
 cd TrailRations
 
 # Catch XML, patch, Harmony, and lint mistakes before launching
@@ -53,6 +53,8 @@ subcore deploy --launch
 subcore link overview
 subcore log
 ```
+
+Without `--dir`, `subcore new` puts the mod in your projects folder (`~/Projects` by default) and prints where it went. If you plan to work with an AI assistant, keep the mod inside that folder, because Subcore's assistant tools refuse to change mods outside it.
 
 > **Tip:** Working with an AI assistant? You do not need to memorize these commands. Describe what you want to build or fix in plain English, and your assistant can run the same lookup, preflight, launch, and log loop for you.
 

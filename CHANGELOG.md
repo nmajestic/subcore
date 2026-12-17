@@ -81,6 +81,8 @@ Interactive `Hex1b` configuration TUI (`subcore config` and `subcore config --mo
 
 Opt-in role-based model routing with per-role thinking levels, 4 new specialist roles (`architect`, `implementer`, `designer`, `artist`) + broadened `reviewer`, lazy-loaded RimWorld 1.7 `textures` skill, `subcore config roles` CLI, read-only `subcore_config` MCP inspection, and `subcore doctor` provider/fallback/sync-drift diagnostics.
 
+**Not tagged:** 1.6.0 has no Git tag or release of its own. It first shipped in 1.7.0, so its comparison link covers that release.
+
 ### Added
 
 - **Opt-In Role Routing & Per-Role Thinking Levels (`ENG-1032`):** Added opt-in `models` schema (`enabled`, `aliases`, `roles`, `fallback`, per-role `effort` thinking levels including shared-alias overrides, `read_only` enforcement on `architect`, built-in 11-role registry, and per-mod `subcore.json` overrides with `mod > global > inherit` deterministic resolution).
@@ -104,18 +106,22 @@ Public release consolidating milestones `v1.1.0` through `v1.3.0` (Windows `x64`
 
 First-class T3 Code host support, cross-provider Subcore skills/rules/subagents delivery, linked git worktree boundary validation, opt-in `t3.json` repo presets, and automated `--host t3-code` evaluations.
 
+**Not tagged:** 1.3.0 has no Git tag or release of its own. It first shipped in 1.5.0, so its comparison link covers that release.
+
 ### Added
 
 - **T3 Code Host Registration & Diagnostics (`ENG-1027`):** First-class `HostKind.T3Code` support in `subcore install`, `doctor`, and `uninstall` for Linux and Windows (`T3CODE_HOME` / `<baseDir>/userdata/settings.json`), writing canonical `stdio` transport entries with timestamped `.bak` backups and `hosts.t3_code` path overrides.
 - **Cross-Provider Skills, Rules & Subagents Delivery (`ENG-1028`):** Manifest-tracked portable Subcore bundle synced across T3 Code providers (`antigravity`, `claudeAgent`, `codex`) so isolated Antigravity profiles and sibling drivers receive all 24 skills, lazy references, managed `AGENTS.md` blocks, and 7 specialist subagents, plus duplicate-MCP deconfliction (omitting Claude `.mcp.json` when T3 Code owns `subcore`) and `disabledAgentMcpServers` diagnostics in `subcore doctor`.
 - **Linked Git Worktrees, Gateway `cwd`/`roots` & Parallel Concurrency (`ENG-1030`):** Bidirectional `gitdir` validation in `ProjectsBoundary` for linked git worktrees against `projects_dir` and `ignore_projects`, MCP Gateway `cwd` / MCP `roots` mod resolution with explicit-`mod` guidance, and hardened parallel-thread concurrency and `TestProfile` lock diagnostics.
 - **Opt-In `t3.json` Preset & Visual Capture Polish (`ENG-1029`):** `--t3` flag on `subcore new`, `subcore adopt`, `subcore agents init`, and `subcore agents sync` for non-destructive `t3.json` generation (with `--overwrite` support), alongside T3 Code visual capture polish.
-- **Automated `--host t3-code` Evals & Runbook (`ENG-1031`):** Added `--host t3-code` support to `evals/Subcore.Evals` using isolated `--base-dir` `with-subcore`/`without-subcore` modes and documented T3 Code workflows in `evals/gui-runbook.md`, `docs/install.md`, `docs/config.md`, and `README.md`.
+- **Automated `--host t3-code` Evals & Runbook (`ENG-1031`):** Added `--host t3-code` support to `evals/Subcore.Evals` using isolated `--base-dir` `with-subcore`/`without-subcore` modes and documented T3 Code workflows in `evals/gui-runbook.md`, the install and configuration docs (now `docs/01-getting-started.md` and `docs/07-configuration-and-safety.md`), and `README.md`.
 - **Token-Budget Discipline:** Preserved zero new top-level MCP tools (14 total), `ListToolsAsync < 14,500 B`, `ServerInstructions < 1,400 B`, and `AGENTS.md < 3,200 B`.
 
 ## [1.2.0] - 2026-12-14
 
 Live C# debugging & profiling, streaming `.rws` save forensics, Roslyn semantic RimWorld 1.7 lint rules + `--fix`, headless visual/UI layout inspection, cross-mod compatibility matrices, and Windows `x64` support.
+
+**Not tagged:** 1.2.0 has no Git tag or release of its own. It first shipped in 1.5.0, so its comparison link covers that release.
 
 ### Added
 
@@ -131,6 +137,8 @@ Live C# debugging & profiling, streaming `.rws` save forensics, Roslyn semantic 
 ## [1.1.0] - 2026-12-14
 
 Workflow-driven `AGENTS.md` setup, sub-second C# hot reload in CLI/MCP, compound token-efficient verification/log/source operations, and expanded AI host support.
+
+**Not tagged:** 1.1.0 has no Git tag or release of its own. It first shipped in 1.5.0, so its comparison link covers that release.
 
 ### Added
 
@@ -160,3 +168,15 @@ First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating mile
   - Deterministic Steam Workshop release preparation (`subcore publish`) with manual upload checklist.
 - **Skills, Specialist Subagents & Eval Suite (`v0.9.0`, `v1.0.0`):** 24 RimWorld modding skills, 7 specialist subagents, and a 15-task modding evaluation suite with headless CLI harness and GUI host runbook.
 - **Licensing, Safety & Release Governance (`v1.0.0`):** MIT License, full git-history IP and untrusted-mod safety audit, GitHub issue forms, and public documentation (`docs/`).
+
+[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.8.2...HEAD
+[1.8.2]: https://github.com/nmajestic/subcore/compare/v1.8.1...v1.8.2
+[1.8.1]: https://github.com/nmajestic/subcore/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/nmajestic/subcore/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/nmajestic/subcore/compare/v1.5.0...v1.7.0
+[1.6.0]: https://github.com/nmajestic/subcore/compare/v1.5.0...v1.7.0
+[1.5.0]: https://github.com/nmajestic/subcore/compare/v1.0.0...v1.5.0
+[1.3.0]: https://github.com/nmajestic/subcore/compare/v1.0.0...v1.5.0
+[1.2.0]: https://github.com/nmajestic/subcore/compare/v1.0.0...v1.5.0
+[1.1.0]: https://github.com/nmajestic/subcore/compare/v1.0.0...v1.5.0
+[1.0.0]: https://github.com/nmajestic/subcore/releases/tag/v1.0.0

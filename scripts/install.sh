@@ -58,8 +58,13 @@ done
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
+if [[ "$OS" == MINGW* || "$OS" == MSYS* || "$OS" == CYGWIN* ]]; then
+  echo "Error: This installer is for Linux. On Windows x64, run this in PowerShell instead:" >&2
+  echo "  irm https://raw.githubusercontent.com/nmajestic/subcore/main/scripts/install.ps1 | iex" >&2
+  exit 1
+fi
 if [[ "$OS" != "Linux" || "$ARCH" != "x86_64" ]]; then
-  echo "Error: Unsupported platform '${OS}/${ARCH}'. Subcore currently supports Linux x86_64 only." >&2
+  echo "Error: Unsupported platform '${OS}/${ARCH}'. Subcore supports Linux x86_64 and Windows x64." >&2
   exit 1
 fi
 

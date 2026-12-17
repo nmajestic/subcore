@@ -103,7 +103,7 @@ Each host entry accepts up to three optional fields: `binary`, `plugin_dir`, and
   "hosts": {
     "claude_code": {
       "binary": "/usr/local/bin/claude",
-      "plugin_dir": "/home/alex/.claude/plugins/subcore"
+      "plugin_dir": "/home/alex/.claude/skills/subcore"
     },
     "t3_code": {
       "config_file": "/home/alex/.t3/userdata/settings.json"

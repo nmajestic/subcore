@@ -76,7 +76,7 @@ Every top-level field is optional. Subcore supplies sensible defaults so a smoke
 | --- | --- | --- |
 | `map_size` | `75` | Side length of the test map in cells. Keep it small for fast runs, or raise it for stress tests. |
 | `storyteller` | Game default | Storyteller `defName` to activate (for example, `Cassandra`, `Phoebe`, or `Randy`). |
-| `difficulty` | Game default | Difficulty `defName` to activate (for example, `Peaceful`, `Rough`, or `LosingIsFun`). |
+| `difficulty` | Game default | Difficulty `defName` to activate (for example, `Peaceful`, `Rough`, or `Extreme`). |
 | `mods` | `[]` | Extra mod names or `packageId`s expected by the scenario. |
 
 #### Execution and safety limits
@@ -415,7 +415,7 @@ Combining `diff`, `compat`, and `scenario` turns a RimWorld patch from guesswork
 
 ## Where to go next
 
-- Define custom mod-list profiles in `config.json` for `subcore compat` and `subcore scenario --profile` in [Configuration and safety](07-configuration-and-safety.md).
+- Define custom mod-list profiles in `config.json` for `subcore compat` and `subcore scenario run --profile` in [Configuration and safety](07-configuration-and-safety.md).
 - Revisit live inspection, hot reloading, and `.rws` save debugging in [Live testing and debugging](05-live-testing-and-debugging.md).
 - Browse every flag and subcommand on one page in the [Command cheat sheet](08-command-cheat-sheet.md).
 - Hit a scenario timeout, Link hiccup, or missing build index? See [Troubleshooting](09-troubleshooting.md).
