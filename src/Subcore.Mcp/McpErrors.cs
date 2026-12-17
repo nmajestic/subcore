@@ -4,7 +4,7 @@ using Subcore.Core;
 
 namespace Subcore.Mcp;
 
-internal static partial class McpErrors
+public static partial class McpErrors
 {
     private static readonly HashSet<string> LoopActions =
     [
@@ -44,7 +44,16 @@ internal static partial class McpErrors
         return WhitespaceRegex().Replace(joined, " ").Trim();
     }
 
-    public static string Fail(string action, string message, string? skill = null)
+    public static string Fail(string action, Exception exception, string? skill = null)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return FailCore(action, exception.Message, skill, isModNotDeployed: exception is ModNotDeployedException);
+    }
+
+    public static string Fail(string action, string message, string? skill = null) =>
+        FailCore(action, message, skill, isModNotDeployed: false);
+
+    private static string FailCore(string action, string message, string? skill, bool isModNotDeployed)
     {
         var effectiveSkill = skill ?? (DefsActions.Contains(action) ? "defs"
             : PatchActions.Contains(action) ? "patches"
@@ -54,7 +63,7 @@ internal static partial class McpErrors
             : null);
         var error = OneLine(message);
 
-        if ((error.Contains("not in", StringComparison.OrdinalIgnoreCase)
+        if ((isModNotDeployed
                 || error.Contains("Run `subcore deploy", StringComparison.OrdinalIgnoreCase))
             && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
         {

@@ -65,7 +65,7 @@ See [Live testing and debugging](05-live-testing-and-debugging.md) for the compl
 
 | Command | What it does |
 | --- | --- |
-| `subcore deploy <mod>` | Build, test, and install the mod into RimWorld's `Mods/` folder. Add `--launch` to restart the test game and print its log, `--hot` for a one-shot XML/texture/C# delta sync, `--watch --hot-reload` to push edits live on save, or `--all` to deploy every mod in your projects folder. |
+| `subcore deploy <mod>` | Build, test, and install the mod into RimWorld's `Mods/` folder. Add `--launch` to restart the test game and print its log, `--hot` for a one-shot XML/texture/C# delta sync, `--watch --hot` (`--hot-reload` alias) to push edits live on save, or `--all` to deploy every mod in your projects folder. |
 | `subcore launch <mod>` | Start an isolated test game with the deployed mod and wait until loading completes. |
 | `subcore log` | Print errors and warnings from the latest test game, grouped by mod. Use `--full <number>` for a full stack trace, `--follow` to stream live, or `--since <cursor>` for entries added after an earlier read. |
 | `subcore stop` | Close every running Subcore test game. |

@@ -41,26 +41,6 @@ public sealed record CSharpHotReloadResult(
     int RegeneratedPatches = 0,
     string? Summary = null);
 
-public sealed record LoadedAssemblyCapability(
-    string ModPackageId,
-    string Name,
-    string Mvid);
-
-public sealed record ReloadCapabilitiesResult(
-    bool IsSupported,
-    IReadOnlyList<string> Capabilities,
-    bool HarmonyRegenerateAvailable,
-    IReadOnlyList<LoadedAssemblyCapability> LoadedAssemblies);
-
-public sealed record CSharpReloadRpcResponse(
-    bool Ok,
-    bool Applied,
-    bool RestartRequired,
-    int RegeneratedPatches,
-    double ElapsedMs,
-    string Summary,
-    string? RestartReason);
-
 public sealed record SmartSyncOptions(
     string? Profile = null,
     string? SocketPath = null,

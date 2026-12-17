@@ -12,8 +12,6 @@ using Subcore.Link;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class LinkClientTests
 {
     private string _temp = null!;
@@ -24,9 +22,11 @@ public class LinkClientTests
 
     [TearDown]
     public void TearDown() =>
-        Directory.Delete(_temp, recursive: true);
+        FakeGame.DeleteDirectoryWithRetry(_temp);
 
     [Test]
+    [Platform("Linux", Reason = "Checks Unix socket directory mode bits and /tmp fallback")]
+    [SupportedOSPlatform("linux")]
     public void CreateSocketPath_enforces_length_limit_and_user_only_directory_permissions()
     {
         var shortHost = new HostEnvironment(_temp, name => name == "XDG_RUNTIME_DIR" ? _temp : null);
@@ -56,7 +56,7 @@ public class LinkClientTests
     [Test]
     public async Task ConnectAsync_handles_handshake_concurrent_rpcs_events_and_remote_errors()
     {
-        var host = new HostEnvironment(_temp, name => name == "XDG_RUNTIME_DIR" ? _temp : null);
+        var host = new HostEnvironment(_temp, name => name is "XDG_RUNTIME_DIR" or "LOCALAPPDATA" ? _temp : null);
         var socketPath = LinkSocketPaths.CreateSocketPath(host, "default");
 
         using var transport = CreateTestTransport(socketPath);
@@ -106,7 +106,7 @@ public class LinkClientTests
     [Test]
     public void ConnectActiveAsync_throws_clear_error_when_no_game_is_running()
     {
-        var host = new HostEnvironment(_temp, name => name is "XDG_RUNTIME_DIR" or "XDG_CACHE_HOME" ? _temp : null);
+        var host = new HostEnvironment(_temp, name => name is "XDG_RUNTIME_DIR" or "XDG_CACHE_HOME" or "LOCALAPPDATA" ? _temp : null);
 
         var ex = Assert.ThrowsAsync<SubcoreException>(() => LinkClient.ConnectActiveAsync(host))!;
         Assert.That(ex.Message, Does.Contain("No running Subcore test game with Link connected"));

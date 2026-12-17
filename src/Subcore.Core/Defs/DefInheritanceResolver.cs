@@ -161,8 +161,8 @@ public static class DefInheritanceResolver
             loadOrderByPkg[relevantSources[i].ModPackageId] = i;
         }
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
-        patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
+        rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+        patchFiles.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
         return ResolveAll(
             rawDefs,
@@ -248,7 +248,7 @@ public static class DefInheritanceResolver
             RawDefRow? row = key is not null && keyToRow.TryGetValue(key, out var found) ? found : null;
 
             var defType = row?.DefType ?? el.Name.LocalName;
-            var defName = TrimOrNull(el.Element("defName")?.Value) ?? row?.DefName;
+            var defName = TextHelpers.TrimOrNull(el.Element("defName")?.Value) ?? row?.DefName;
             var xmlName = GetAttributeValue(el, "Name") ?? row?.XmlName;
             var parentName = GetAttributeValue(el, "ParentName") ?? row?.ParentName;
             var isAbstract = row?.IsAbstract ?? string.Equals(GetAttributeValue(el, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
@@ -299,7 +299,7 @@ public static class DefInheritanceResolver
         var patchNote = el.Annotation<AppliedPatchNote>();
 
         var defType = row?.DefType ?? el.Name.LocalName;
-        var defName = TrimOrNull(el.Element("defName")?.Value) ?? row?.DefName;
+        var defName = TextHelpers.TrimOrNull(el.Element("defName")?.Value) ?? row?.DefName;
         var xmlName = GetAttributeValue(el, "Name") ?? row?.XmlName;
         var parentName = GetAttributeValue(el, "ParentName") ?? row?.ParentName;
         var isAbstract = row?.IsAbstract ?? string.Equals(GetAttributeValue(el, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
@@ -672,7 +672,7 @@ public static class DefInheritanceResolver
     {
         var attr = element.Attributes().FirstOrDefault(a =>
             string.Equals(a.Name.LocalName, attributeName, StringComparison.OrdinalIgnoreCase));
-        return TrimOrNull(attr?.Value);
+        return TextHelpers.TrimOrNull(attr?.Value);
     }
 
     private static bool ContainsIgnoreCase(IReadOnlySet<string> set, string value)
@@ -704,14 +704,6 @@ public static class DefInheritanceResolver
         return string.IsNullOrWhiteSpace(parentRow.SourceFile)
             ? $"parent {parentName} ({parentRow.ModPackageId})"
             : $"parent {parentName} ({parentRow.ModPackageId} {parentRow.SourceFile}:{parentRow.StartLine})";
-    }
-
-    private static string? TrimOrNull(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        return value.Trim();
     }
 
     private static void ReadDatabaseRows(
@@ -782,27 +774,5 @@ public static class DefInheritanceResolver
                     reader.GetString(5)));
             }
         }
-    }
-
-    private static int CompareByLoadOrder(
-        string modA,
-        string fileA,
-        int lineA,
-        string modB,
-        string fileB,
-        int lineB,
-        Dictionary<string, int> loadOrderByPkg)
-    {
-        var orderA = loadOrderByPkg.TryGetValue(modA, out var oa) ? oa : int.MaxValue;
-        var orderB = loadOrderByPkg.TryGetValue(modB, out var ob) ? ob : int.MaxValue;
-        var cmp = orderA.CompareTo(orderB);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = string.Compare(fileA, fileB, StringComparison.OrdinalIgnoreCase);
-        if (cmp != 0)
-            return cmp;
-
-        return lineA.CompareTo(lineB);
     }
 }

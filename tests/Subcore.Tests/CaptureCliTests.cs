@@ -9,6 +9,7 @@ using Subcore.Link;
 namespace Subcore.Tests;
 
 [SupportedOSPlatform("linux")]
+[NonParallelizable]
 public class CaptureCliTests
 {
     private string _temp = null!;

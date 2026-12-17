@@ -23,19 +23,20 @@ public sealed class LinkActTool(HostEnvironment host)
         [Description("spawn|incident|time|pawn|dev_action|save_reload|reload_xml|reload_csharp")] string action,
         string? profile = null,
         string? socket = null,
-        [Description("Def/kind/pawn/action.")] string? target = null,
-        [Description("Pawn op.")] string? op = null,
-        int? count = null,
-        int? x = null,
-        int? z = null,
+        [Description("spawn: ThingDef/PawnKindDef; incident: IncidentDef; pawn: ID/name; dev_action: name (omit to list); save_reload: save name (def: subcore_roundtrip).")] string? target = null,
+        [Description("pawn: damage|heal|kill|add_hediff|remove_hediff.")] string? op = null,
+        [Description("pawn add_hediff/remove_hediff: HediffDef (req).")] string? hediff = null,
+        [Description("spawn: 1-100 (def 1).")] int? count = null,
+        [Description("spawn/dev_action: X.")] int? x = null,
+        [Description("spawn/dev_action: Z.")] int? z = null,
         int? ticks = null,
         double? days = null,
-        string? speed = null,
+        [Description("time: Paused|Normal|Fast|Superfast|Ultrafast or 0-4.")] string? speed = null,
         bool? pause = null,
-        double? points = null,
-        bool force = false,
-        string? mod = null,
-        string[]? files = null,
+        [Description("incident: threat points (def: colony).")] double? points = null,
+        [Description("incident: forced=true.")] bool force = false,
+        [Description("reload_xml: packageId; reload_csharp: mod path/id.")] string? mod = null,
+        [Description("reload_xml: XML paths.")] string[]? files = null,
         McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
@@ -101,7 +102,7 @@ public sealed class LinkActTool(HostEnvironment host)
             }
 
             var (method, rpcParams, error) = BuildRequest(
-                normalized, target, op, count, x, z, ticks, days, speed, pause, points, force, mod, files);
+                normalized, target, op, hediff, count, x, z, ticks, days, speed, pause, points, force, mod, files);
             if (error is not null)
                 return McpErrors.Fail(normalized, error, "live");
 
@@ -124,6 +125,7 @@ public sealed class LinkActTool(HostEnvironment host)
         string action,
         string? target,
         string? op,
+        string? hediff,
         int? count,
         int? x,
         int? z,
@@ -180,10 +182,7 @@ public sealed class LinkActTool(HostEnvironment host)
                         return (null, null, "target is required for action 'pawn'.");
                     var p = new Dictionary<string, object?>(StringComparer.Ordinal) { ["target"] = target.Trim() };
                     LinkReadTool.AddIfNotNull(p, "action", op);
-                    if (x.HasValue)
-                        p["x"] = x.Value;
-                    if (z.HasValue)
-                        p["z"] = z.Value;
+                    LinkReadTool.AddIfNotNull(p, "hediff", hediff);
                     return (LinkMethods.ActPawn, p, null);
                 }
             case "dev_action":

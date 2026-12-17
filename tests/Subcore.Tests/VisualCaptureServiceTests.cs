@@ -214,34 +214,28 @@ public class VisualCaptureServiceTests
                             LinkMethods.CaptureDef,
                             LinkMethods.CaptureMap,
                         ]),
-                    LinkMethods.CaptureWindowsList => new
-                    {
-                        ok = true,
-                        windows = new object[]
-                        {
-                            new
-                            {
-                                index = 0,
-                                type = "RimWorld.MainTabWindow_Inspect",
-                                name = "MainTabWindow_Inspect",
-                                rect = new { x = 0.0, y = 500.0, width = 432.0, height = 200.0 },
-                                ui_scale = 2.0,
-                                pixel_rect = new { x = 0, y = 1000, width = 864, height = 400 },
-                            },
-                            new
-                            {
-                                index = 1,
-                                type = "RimWorld.Dialog_ModSettings",
-                                name = "Dialog_ModSettings",
-                                rect = new { x = 100.0, y = 50.0, width = 1400.0, height = 700.0 },
-                                ui_scale = 1.0,
-                                pixel_rect = new { x = 100, y = 50, width = 1400, height = 700 },
-                            },
-                        },
-                        ui_scale = 1.0,
-                        screen_width = 1600,
-                        screen_height = 900,
-                    },
+                    LinkMethods.CaptureWindowsList => new CaptureWindowsListResponse(
+                        Ok: true,
+                        Windows:
+                        [
+                            new CaptureWindowEntryDto(
+                                Index: 0,
+                                Type: "RimWorld.MainTabWindow_Inspect",
+                                Name: "MainTabWindow_Inspect",
+                                Rect: new CaptureRectDto(0f, 500f, 432f, 200f),
+                                UiScale: 2.0f,
+                                PixelRect: CaptureContracts.ComputePixelRect(new CaptureRectDto(0f, 500f, 432f, 200f), 2.0f)),
+                            new CaptureWindowEntryDto(
+                                Index: 1,
+                                Type: "RimWorld.Dialog_ModSettings",
+                                Name: "Dialog_ModSettings",
+                                Rect: new CaptureRectDto(100f, 50f, 1400f, 700f),
+                                UiScale: 1.0f,
+                                PixelRect: CaptureContracts.ComputePixelRect(new CaptureRectDto(100f, 50f, 1400f, 700f), 1.0f)),
+                        ],
+                        UiScale: 1.0f,
+                        ScreenWidth: 1600,
+                        ScreenHeight: 900),
                     LinkMethods.CaptureScreen => HandleCaptureScreen(req),
                     LinkMethods.CaptureWindow => HandleCaptureWindow(req),
                     LinkMethods.CaptureDef => HandleCaptureDef(req),
@@ -251,25 +245,23 @@ public class VisualCaptureServiceTests
                 return Task.FromResult<object?>(result);
             });
 
-    private static object HandleCaptureScreen(LinkRpcRequest req)
+    private static CaptureScreenResponse HandleCaptureScreen(LinkRpcRequest req)
     {
-        var outputPath = req.Params!.Value.GetProperty("output_path").GetString()!;
-        WriteSolidPng(outputPath, 1600, 900, 30, 60, 180, 255);
+        var parsed = CaptureContracts.ParseScreen(req.Params);
+        WriteSolidPng(parsed.OutputPath, 1600, 900, 30, 60, 180, 255);
 
-        return new
-        {
-            ok = true,
-            path = outputPath,
-            screen_width = 1600,
-            screen_height = 900,
-            ui_scale = 1.0,
-            bytes = new FileInfo(outputPath).Length,
-        };
+        return new CaptureScreenResponse(
+            Ok: true,
+            Path: parsed.OutputPath,
+            ScreenWidth: 1600,
+            ScreenHeight: 900,
+            UiScale: 1.0f,
+            Bytes: new FileInfo(parsed.OutputPath).Length);
     }
 
-    private static object HandleCaptureWindow(LinkRpcRequest req)
+    private static CaptureWindowResponse HandleCaptureWindow(LinkRpcRequest req)
     {
-        var outputPath = req.Params!.Value.GetProperty("output_path").GetString()!;
+        var parsed = CaptureContracts.ParseWindow(req.Params);
         const int cropX = 100;
         const int cropY = 50;
         const int cropW = 1400;
@@ -289,72 +281,57 @@ public class VisualCaptureServiceTests
             }
         }
 
-        PngHelper.EncodeFile(new PngImage(1600, 900, pixels), outputPath);
+        PngHelper.EncodeFile(new PngImage(1600, 900, pixels), parsed.OutputPath);
 
-        return new
-        {
-            ok = true,
-            path = outputPath,
-            window_type = "RimWorld.Dialog_ModSettings",
-            window_rect = new { x = (double)cropX, y = (double)cropY, width = (double)cropW, height = (double)cropH },
-            ui_scale = 1.0,
-            crop_rect = new { x = cropX, y = cropY, width = cropW, height = cropH },
-            screen_width = 1600,
-            screen_height = 900,
-        };
+        var rect = new CaptureRectDto(cropX, cropY, cropW, cropH);
+        return new CaptureWindowResponse(
+            Ok: true,
+            Path: parsed.OutputPath,
+            WindowType: "RimWorld.Dialog_ModSettings",
+            WindowRect: rect,
+            UiScale: 1.0f,
+            CropRect: CaptureContracts.ComputePixelRect(rect, 1.0f),
+            ScreenWidth: 1600,
+            ScreenHeight: 900,
+            Bytes: new FileInfo(parsed.OutputPath).Length);
     }
 
-    private static object HandleCaptureDef(LinkRpcRequest req)
+    private static CaptureDefResponse HandleCaptureDef(LinkRpcRequest req)
     {
-        var p = req.Params!.Value;
-        var defName = p.GetProperty("def").GetString()!;
-        var outputPath = p.GetProperty("output_path").GetString()!;
-        var allRotations = p.TryGetProperty("all_rotations", out var allProp) && allProp.GetBoolean();
-        var size = p.TryGetProperty("size", out var sizeProp) ? sizeProp.GetInt32() : 256;
-
-        string[] rotations = allRotations ? ["south", "north", "east", "west"] : ["south"];
+        var parsed = CaptureContracts.ParseDef(req.Params);
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
-        var dir = Path.GetDirectoryName(outputPath);
-        var stem = Path.GetFileNameWithoutExtension(outputPath);
-        var ext = Path.GetExtension(outputPath);
 
-        foreach (var rot in rotations)
+        foreach (var rot in parsed.RotationNames)
         {
-            var target = allRotations
-                ? (string.IsNullOrEmpty(dir) ? $"{stem}_{rot}{ext}" : Path.Combine(dir, $"{stem}_{rot}{ext}"))
-                : outputPath;
-            WriteSolidPng(target, size, size, 120, 140, 160, 255);
+            var target = CaptureContracts.GetRotationOutputPath(parsed.OutputPath, rot, parsed.AllRotations);
+            WriteSolidPng(target, parsed.Size, parsed.Size, 120, 140, 160, 255);
             paths[rot] = target;
         }
 
-        return new
-        {
-            ok = true,
-            def = defName,
-            kind = "thing",
-            paths,
-            width = size,
-            height = size,
-        };
+        return new CaptureDefResponse(
+            Ok: true,
+            Def: parsed.Def,
+            Kind: "thing",
+            Paths: paths,
+            Width: parsed.Size,
+            Height: parsed.Size);
     }
 
-    private static object HandleCaptureMap(LinkRpcRequest req)
+    private static CaptureMapResponse HandleCaptureMap(LinkRpcRequest req)
     {
-        var p = req.Params!.Value;
-        var outputPath = p.GetProperty("output_path").GetString()!;
-        var x = p.TryGetProperty("x", out var xProp) ? xProp.GetInt32() : 100;
-        var z = p.TryGetProperty("z", out var zProp) ? zProp.GetInt32() : 100;
+        var parsed = CaptureContracts.ParseMap(req.Params);
+        var x = parsed.X ?? 100;
+        var z = parsed.Z ?? 100;
 
-        WriteSolidPng(outputPath, 1600, 900, 40, 120, 60, 255);
+        WriteSolidPng(parsed.OutputPath, 1600, 900, 40, 120, 60, 255);
 
-        return new
-        {
-            ok = true,
-            path = outputPath,
-            cell = new { x, z },
-            screen_width = 1600,
-            screen_height = 900,
-        };
+        return new CaptureMapResponse(
+            Ok: true,
+            Path: parsed.OutputPath,
+            Cell: new LinkGridPoint(x, z),
+            ScreenWidth: 1600,
+            ScreenHeight: 900,
+            Bytes: new FileInfo(parsed.OutputPath).Length);
     }
 
     private static void WriteSolidPng(string path, int width, int height, byte r, byte g, byte b, byte a)

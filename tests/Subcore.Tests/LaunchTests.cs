@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using NUnit.Framework;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -8,8 +7,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class LaunchTests
 {
     private FakeGame _game = null!;
@@ -36,12 +33,15 @@ public class LaunchTests
 
         var game = Launch(new() { Map = map });
 
+        var expectedArgs = OperatingSystem.IsWindows()
+            ? expected[..^2] + $" -savedatafolder={game.Profile.DataFolder} -logFile {game.Profile.PlayerLog} 1"
+            : expected;
         using (Assert.EnterMultipleScope())
         {
             Assert.That(game.LoadSeconds, Is.EqualTo(seconds));
             Assert.That(game.ActiveMods, Is.EqualTo(new[] { "ludeon.rimworld", "subcore.link", "test.mod" }));
             Assert.That(game.Profile.GamePid, Is.EqualTo(game.Pid));
-            Assert.That(File.ReadAllText(Path.Combine(_game.Temp, "args")).Trim(), Is.EqualTo(expected));
+            Assert.That(File.ReadAllText(Path.Combine(_game.Temp, "args")).Trim(), Is.EqualTo(expectedArgs));
             Assert.That(TestRun.Load(game.Profile)!.Mods.Select(mod => mod.PackageId), Is.EqualTo(game.ActiveMods).IgnoreCase);
         }
     }
@@ -96,7 +96,8 @@ public class LaunchTests
 
         var second = Launch(new() { Restart = true });
         Assert.That(TestProfile.Running(_game.Host).Single().GamePid, Is.EqualTo(second.Pid).And.Not.EqualTo(first.Pid));
-        Assert.That(Directory.Exists($"/proc/{first.Pid}"), Is.False, "an ended game must not stay behind as a zombie");
+        if (OperatingSystem.IsLinux())
+            Assert.That(Directory.Exists($"/proc/{first.Pid}"), Is.False, "an ended game must not stay behind as a zombie");
     }
 
     [Test]
@@ -126,7 +127,7 @@ public class LaunchTests
 
         _game.Does(FakeGame.Ready);
         var killed = Launch();
-        Process.GetProcessById(killed.Pid).Kill();
+        Process.GetProcessById(killed.Pid).Kill(entireProcessTree: true);
         Assert.That(() => Launcher().WaitForExit(killed, default), Throws.TypeOf<LaunchException>().With.Message.Contains("was killed"));
     }
 
@@ -154,15 +155,18 @@ public class LaunchTests
     {
         Directory.Delete(Path.Combine(_game.Folder, "Mods/test.mod"), recursive: true);
 
-        Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
+        Assert.That(() => Launch(), Throws.TypeOf<ModNotDeployedException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
 
         _game.WriteMod("game/Mods/test.mod");
         _game.Does(FakeGame.Ready);
         _paths = _paths with { ModsDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "elsewhere")).FullName };
         Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains("elsewhere"));
 
-        _paths = _paths with { ModsDir = Directory.CreateSymbolicLink(Path.Combine(_game.Temp, "link"), Path.Combine(_game.Folder, "Mods")).FullName };
-        Assert.That(() => Launch(), Throws.Nothing);
+        if (!OperatingSystem.IsWindows())
+        {
+            _paths = _paths with { ModsDir = Directory.CreateSymbolicLink(Path.Combine(_game.Temp, "link"), Path.Combine(_game.Folder, "Mods")).FullName };
+            Assert.That(() => Launch(), Throws.Nothing);
+        }
     }
 
     [Test]

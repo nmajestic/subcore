@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Subcore.Core.Build;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.Launch;
@@ -1285,7 +1286,7 @@ public static class DoctorChecker
 
         try
         {
-            using var process = Process.Start(startInfo);
+            using var process = ChildProcess.StartWithoutInput(startInfo);
             if (process is null)
                 return (false, -1, string.Empty);
 

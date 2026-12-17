@@ -212,7 +212,7 @@ public sealed class PatchEngine : IPatchApplicator
         var warnings = new List<string>();
         var rawClass = opEl.Attribute("Class")?.Value?.Trim();
         var opType = NormalizeOperationClass(rawClass);
-        var xpath = TrimOrNull(opEl.Element("xpath")?.Value);
+        var xpath = TextHelpers.TrimOrNull(opEl.Element("xpath")?.Value);
         var successMode = ReadSuccessMode(opEl, warnings);
 
         if (!CheckMayRequire(opEl, ctx.ActivePackageIds))
@@ -594,7 +594,7 @@ public sealed class PatchEngine : IPatchApplicator
         if (!TryEvaluateMutatingXPath(ctx.Document, xpath, out var matches, out var errorReport, ctx.OperationIndex, opType, successMode, warnings))
             return errorReport!;
 
-        var newName = TrimOrNull(opEl.Element("name")?.Value);
+        var newName = TextHelpers.TrimOrNull(opEl.Element("name")?.Value);
         if (newName is null)
         {
             warnings.Add("PatchOperationSetName is missing a non-empty <name> element.");
@@ -652,7 +652,7 @@ public sealed class PatchEngine : IPatchApplicator
         if (!TryEvaluateMutatingXPath(ctx.Document, xpath, out var matches, out var errorReport, ctx.OperationIndex, opType, successMode, warnings))
             return errorReport!;
 
-        var attrName = TrimOrNull(opEl.Element("attribute")?.Value);
+        var attrName = TextHelpers.TrimOrNull(opEl.Element("attribute")?.Value);
         if (attrName is null)
         {
             warnings.Add("PatchOperationAttributeAdd is missing <attribute> element.");
@@ -705,7 +705,7 @@ public sealed class PatchEngine : IPatchApplicator
         if (!TryEvaluateMutatingXPath(ctx.Document, xpath, out var matches, out var errorReport, ctx.OperationIndex, opType, successMode, warnings))
             return errorReport!;
 
-        var attrName = TrimOrNull(opEl.Element("attribute")?.Value);
+        var attrName = TextHelpers.TrimOrNull(opEl.Element("attribute")?.Value);
         if (attrName is null)
         {
             warnings.Add("PatchOperationAttributeSet is missing <attribute> element.");
@@ -754,7 +754,7 @@ public sealed class PatchEngine : IPatchApplicator
         if (!TryEvaluateMutatingXPath(ctx.Document, xpath, out var matches, out var errorReport, ctx.OperationIndex, opType, successMode, warnings))
             return errorReport!;
 
-        var attrName = TrimOrNull(opEl.Element("attribute")?.Value);
+        var attrName = TextHelpers.TrimOrNull(opEl.Element("attribute")?.Value);
         if (attrName is null)
         {
             warnings.Add("PatchOperationAttributeRemove is missing <attribute> element.");
@@ -1309,7 +1309,7 @@ public sealed class PatchEngine : IPatchApplicator
 
     private static string ReadSuccessMode(XElement opEl, List<string> warnings)
     {
-        var raw = TrimOrNull(opEl.Element("success")?.Value) ?? TrimOrNull(opEl.Attribute("success")?.Value);
+        var raw = TextHelpers.TrimOrNull(opEl.Element("success")?.Value) ?? TextHelpers.TrimOrNull(opEl.Attribute("success")?.Value);
         if (raw is null)
             return "Normal";
 
@@ -1415,13 +1415,5 @@ public sealed class PatchEngine : IPatchApplicator
         }
 
         return clone;
-    }
-
-    private static string? TrimOrNull(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        return value.Trim();
     }
 }

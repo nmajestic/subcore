@@ -4,11 +4,13 @@
     <Project Path="src/Subcore.Core/Subcore.Core.csproj" />
     <Project Path="src/Subcore.Link/Subcore.Link.csproj" />
     <Project Path="src/Subcore.Mcp/Subcore.Mcp.csproj" />
+    <File Path="src/Subcore.Protocol/Subcore.Protocol.projitems" />
   </Folder>
   <Folder Name="/evals/">
     <Project Path="evals/Subcore.Evals/Subcore.Evals.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FakeRimWorld/FakeRimWorld.csproj" />
     <Project Path="tests/Harmony3Facts/Harmony3Facts.csproj" />
     <Project Path="tests/Subcore.Tests/Subcore.Tests.csproj" />
   </Folder>

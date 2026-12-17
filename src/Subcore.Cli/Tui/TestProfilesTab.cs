@@ -49,7 +49,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             if (_selectedProfileName is not null)
             {
                 _selectedProfileName = null;
-                SetTextBoxState(_renameProfileState, string.Empty);
+                TuiHelpers.SetTextBoxState(_renameProfileState, string.Empty);
                 _selectedModIndex = 0;
             }
             return;
@@ -59,7 +59,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             Array.IndexOf(profileNames, _selectedProfileName) < 0)
         {
             _selectedProfileName = profileNames[0];
-            SetTextBoxState(_renameProfileState, _selectedProfileName);
+            TuiHelpers.SetTextBoxState(_renameProfileState, _selectedProfileName);
             _selectedModIndex = 0;
         }
     }
@@ -93,7 +93,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
                     if (!string.Equals(_selectedProfileName, nextName, StringComparison.Ordinal))
                     {
                         _selectedProfileName = nextName;
-                        SetTextBoxState(_renameProfileState, nextName);
+                        TuiHelpers.SetTextBoxState(_renameProfileState, nextName);
                         _selectedModIndex = 0;
                         _profileError = null;
                         _modError = null;
@@ -362,8 +362,8 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Added profile '{candidate}'");
 
         _selectedProfileName = candidate;
-        SetTextBoxState(_renameProfileState, candidate);
-        SetTextBoxState(_newProfileState, string.Empty);
+        TuiHelpers.SetTextBoxState(_renameProfileState, candidate);
+        TuiHelpers.SetTextBoxState(_newProfileState, string.Empty);
         _selectedModIndex = 0;
         _profileError = null;
         _modError = null;
@@ -403,7 +403,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Renamed profile '{oldName}' to '{newName}'");
 
         _selectedProfileName = newName;
-        SetTextBoxState(_renameProfileState, newName);
+        TuiHelpers.SetTextBoxState(_renameProfileState, newName);
         _profileError = null;
         invalidate();
     }
@@ -422,7 +422,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }, $"Deleted profile '{toDelete}'");
 
         _selectedProfileName = null;
-        SetTextBoxState(_renameProfileState, string.Empty);
+        TuiHelpers.SetTextBoxState(_renameProfileState, string.Empty);
         _selectedModIndex = 0;
         _profileError = null;
         _modError = null;
@@ -454,7 +454,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
             currentMods.Append(packageId).ToArray(),
             $"Added '{packageId}' to '{_selectedProfileName}'");
 
-        SetTextBoxState(_newModIdState, string.Empty);
+        TuiHelpers.SetTextBoxState(_newModIdState, string.Empty);
         _modError = null;
         _selectedModIndex = currentMods.Count;
         invalidate();
@@ -600,12 +600,5 @@ internal sealed class TestProfilesTab : IConfigTuiTab
         }
 
         return null;
-    }
-
-    private static void SetTextBoxState(TextBoxState state, string value)
-    {
-        state.Text = value;
-        state.ClearSelection();
-        state.CursorPosition = value.Length;
     }
 }

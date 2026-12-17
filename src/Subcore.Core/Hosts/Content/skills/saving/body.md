@@ -18,5 +18,5 @@ Every persistent class (`ThingComp`, `MapComponent`, `GameComponent`, `WorldComp
 
 ## Verification
 
-1. Exercise persistence with `subcore_link_act(action="save_reload")` (or a `save_reload` step in `subcore_scenario`).
+1. Exercise persistence with `subcore_link_act(action="save_reload")` (or a `save_and_reload` step in `subcore_scenario`).
 2. Inspect `subcore_log` after reload to confirm zero `Scribe` warnings, unresolved reference errors, or null-collection exceptions.

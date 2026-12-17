@@ -112,8 +112,8 @@ public static class DefDiffService
             }
         }
 
-        var typeFilter = TrimOrNull(request.DefTypeFilter);
-        var nameFilter = TrimOrNull(request.DefNameFilter);
+        var typeFilter = TextHelpers.TrimOrNull(request.DefTypeFilter);
+        var nameFilter = TextHelpers.TrimOrNull(request.DefNameFilter);
 
         var filtered = allChanges
             .Where(item =>
@@ -381,8 +381,8 @@ public static class DefDiffService
             loadOrderByPkg[officialSources[i].ModPackageId] = i;
         }
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
-        patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
+        rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+        patchFiles.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
         var resolvedDefs = DefInheritanceResolver.ResolveAll(
             rawDefs,
@@ -534,7 +534,7 @@ public static class DefDiffService
 
         var attr = element.Attributes().FirstOrDefault(a =>
             string.Equals(a.Name.LocalName, attributeName, StringComparison.OrdinalIgnoreCase));
-        return TrimOrNull(attr?.Value);
+        return TextHelpers.TrimOrNull(attr?.Value);
     }
 
     private static string? CollapseWhitespace(string? value)
@@ -637,28 +637,6 @@ public static class DefDiffService
         }
     }
 
-    private static int CompareByLoadOrder(
-        string modA,
-        string fileA,
-        int lineA,
-        string modB,
-        string fileB,
-        int lineB,
-        Dictionary<string, int> loadOrderByPkg)
-    {
-        var orderA = loadOrderByPkg.TryGetValue(modA, out var oa) ? oa : int.MaxValue;
-        var orderB = loadOrderByPkg.TryGetValue(modB, out var ob) ? ob : int.MaxValue;
-        var cmp = orderA.CompareTo(orderB);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = StringComparer.OrdinalIgnoreCase.Compare(fileA, fileB);
-        if (cmp != 0)
-            return cmp;
-
-        return lineA.CompareTo(lineB);
-    }
-
     private static DefDiffResult ErrorResult(string oldBuildKey, string newBuildKey, string error)
     {
         return new DefDiffResult(
@@ -674,10 +652,5 @@ public static class DefDiffService
             LeftOut: 0,
             Hint: null,
             Error: error);
-    }
-
-    private static string? TrimOrNull(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }

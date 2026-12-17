@@ -111,73 +111,17 @@ public static class SymbolGraphSchema
         CREATE INDEX IF NOT EXISTS idx_attributes_type ON attributes(attribute_type_id);
         """;
 
-    public static SqliteConnection Open(string dbPath, bool readOnly = false)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
+    public static SqliteConnection Open(string dbPath, bool readOnly = false) =>
+        SqliteSchemaHelper.Open(dbPath, readOnly);
 
-        if (!readOnly)
-        {
-            var parentDir = Path.GetDirectoryName(dbPath);
-            if (!string.IsNullOrEmpty(parentDir))
-                Directory.CreateDirectory(parentDir);
-        }
+    public static void Initialize(SqliteConnection conn) =>
+        SqliteSchemaHelper.Initialize(conn, SchemaDdl, CurrentSchemaVersion);
 
-        var builder = new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
-            Pooling = false
-        };
+    public static void SetMeta(SqliteConnection conn, string key, string value) =>
+        SqliteSchemaHelper.SetMeta(conn, key, value);
 
-        var conn = new SqliteConnection(builder.ToString());
-        conn.Open();
-
-        if (!readOnly)
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;";
-            cmd.ExecuteNonQuery();
-        }
-
-        return conn;
-    }
-
-    public static void Initialize(SqliteConnection conn)
-    {
-        ArgumentNullException.ThrowIfNull(conn);
-
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = SchemaDdl;
-            cmd.ExecuteNonQuery();
-        }
-
-        SetMeta(conn, "schema_version", CurrentSchemaVersion.ToString(CultureInfo.InvariantCulture));
-    }
-
-    public static void SetMeta(SqliteConnection conn, string key, string value)
-    {
-        ArgumentNullException.ThrowIfNull(conn);
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        ArgumentNullException.ThrowIfNull(value);
-
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT OR REPLACE INTO meta (key, value) VALUES ($key, $value);";
-        cmd.Parameters.AddWithValue("$key", key);
-        cmd.Parameters.AddWithValue("$value", value);
-        cmd.ExecuteNonQuery();
-    }
-
-    public static string? GetMeta(SqliteConnection conn, string key)
-    {
-        ArgumentNullException.ThrowIfNull(conn);
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT value FROM meta WHERE key = $key;";
-        cmd.Parameters.AddWithValue("$key", key);
-        return cmd.ExecuteScalar() as string;
-    }
+    public static string? GetMeta(SqliteConnection conn, string key) =>
+        SqliteSchemaHelper.GetMeta(conn, key);
 
     public static void DeleteAssemblyData(SqliteConnection conn, string assemblyName)
     {

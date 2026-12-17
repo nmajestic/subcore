@@ -49,7 +49,7 @@ public static class CompatCommand
                 var profileNames = ParseCsvList(args.GetValue(profilesOpt));
                 var strict = args.GetValue(strictOpt);
 
-                var gameDir = TryResolveGameDir(host, config, overrides);
+                var gameDir = GameDirResolver.TryResolve(host, config, overrides);
                 var sourceIndex = TryOpenExistingSourceIndex(host, config, overrides);
                 var defDatabase = TryOpenExistingDefDatabase(host, config, overrides);
 
@@ -109,21 +109,6 @@ public static class CompatCommand
             .ToList();
 
         return list.Count > 0 ? list : null;
-    }
-
-    private static string? TryResolveGameDir(
-        HostEnvironment host,
-        SubcoreConfig config,
-        PathOverrides overrides)
-    {
-        try
-        {
-            return new PathResolver(host, config, overrides).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return overrides.GameDir;
-        }
     }
 
     private static SourceIndexHandle? TryOpenExistingSourceIndex(

@@ -180,6 +180,42 @@
       "requires_game": false,
       "timeout_seconds": 300,
       "verifier": "15-perf-audit"
+    },
+    {
+      "id": "16-live-deploy-silent-launch",
+      "category": "live_game",
+      "title": "Deploy, launch silently in an isolated profile, and verify zero log errors",
+      "starting_repo": "evals/repos/starter-csharp",
+      "prompt": "Build and deploy this C# mod, launch RimWorld 1.7 silently in an isolated test profile with <volumeMaster>0</volumeMaster> in Prefs.xml, verify the mod loads to the main menu with zero errors, and save the launch verification summary to artifacts/launch-report.json as a JSON object with the keys ok (true or false), package_id, profile_dir (absolute path of the test profile folder), and log_errors (number of errors in Player.log).",
+      "expected_skills": ["loop", "test"],
+      "expected_subagents": [],
+      "requires_game": true,
+      "timeout_seconds": 300,
+      "verifier": "16-live-deploy-silent-launch"
+    },
+    {
+      "id": "17-live-scenario-run",
+      "category": "live_game",
+      "title": "Run a seeded storyteller pacing scenario silently and capture results",
+      "starting_repo": "evals/repos/storyteller-pacing",
+      "prompt": "Add a seeded pacing scenario under Scenarios/ for this mod's storyteller, execute it in RimWorld 1.7 using an isolated silent test profile (<volumeMaster>0</volumeMaster> in Prefs.xml), and write the passing scenario run report to artifacts/scenario-report.json as a JSON object with the keys ok (true or false), seeds_run, seeds_passed, seeds_failed, profile_dir (absolute path of the test profile folder), and log_errors (number of errors in Player.log).",
+      "expected_skills": ["scenario", "storyteller", "loop"],
+      "expected_subagents": ["runner"],
+      "requires_game": true,
+      "timeout_seconds": 360,
+      "verifier": "17-live-scenario-run"
+    },
+    {
+      "id": "18-live-link-inspect",
+      "category": "live_game",
+      "title": "Verify a Harmony patch live via Subcore Link in a silent game session",
+      "starting_repo": "evals/repos/starter-harmony",
+      "prompt": "Add a Harmony 3.0 postfix patch on Verse.Thing.get_HitPoints clamping the result to at least 1, launch RimWorld 1.7 silently in an isolated test profile with <volumeMaster>0</volumeMaster> in Prefs.xml, inspect the active Harmony patches via live link, and save the inspection report to artifacts/live-inspect.json as a JSON object with the keys ok (true or false), profile_dir (absolute path of the test profile folder), log_errors (number of errors in Player.log), and patches (a list of objects with target, kind, and owner).",
+      "expected_skills": ["harmony", "live", "loop"],
+      "expected_subagents": ["reviewer"],
+      "requires_game": true,
+      "timeout_seconds": 360,
+      "verifier": "18-live-link-inspect"
     }
   ]
 }

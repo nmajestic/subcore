@@ -27,31 +27,14 @@ internal sealed class InspectCommandModule : ILinkCommandModule
 
     private static object HandleInspect(LinkCommandContext ctx)
     {
-        var path = ctx.GetString("path");
-        if (string.IsNullOrWhiteSpace(path))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'path' is required.");
-
-        var maxDepth = ctx.GetInt("max_depth", LiveObjectInspector.DefaultMaxDepth);
-        var maxItems = ctx.GetInt("max_items", LiveObjectInspector.DefaultMaxItems);
-        var maxBytes = ctx.GetInt("max_bytes", LiveObjectInspector.DefaultMaxBytes);
-
-        var options = new InspectOptions(maxDepth, maxItems, maxBytes);
-        return LiveObjectInspector.Inspect(path, RimWorldRoots, options);
+        var req = InspectContracts.ParseInspect(ctx.Params);
+        return LiveObjectInspector.Inspect(req.Path, RimWorldRoots, req.Options);
     }
 
     private static object HandleEval(LinkCommandContext ctx)
     {
-        var expr = ctx.GetString("expr");
-        if (string.IsNullOrWhiteSpace(expr))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'expr' is required.");
-
-        var maxDepth = ctx.GetInt("max_depth", LiveObjectInspector.DefaultMaxDepth);
-        var maxItems = ctx.GetInt("max_items", LiveObjectInspector.DefaultMaxItems);
-        var maxBytes = ctx.GetInt("max_bytes", LiveObjectInspector.DefaultMaxBytes);
-        var timeoutMs = ctx.GetInt("timeout_ms", LiveExpressionEvaluator.DefaultTimeoutMs);
-
-        var options = new EvalOptions(maxDepth, maxItems, maxBytes, timeoutMs);
-        return LiveExpressionEvaluator.Evaluate(expr, RimWorldRoots, options);
+        var req = InspectContracts.ParseEval(ctx.Params);
+        return LiveExpressionEvaluator.Evaluate(req.Expr, RimWorldRoots, req.Options);
     }
 
     private sealed class TraceMultiTickOperation : ILinkMultiTickOperation, IDisposable
@@ -62,17 +45,8 @@ internal sealed class InspectCommandModule : ILinkCommandModule
         public TraceMultiTickOperation(LinkCommandContext ctx)
         {
             _ctx = ctx;
-
-            var target = ctx.GetString("target");
-            if (string.IsNullOrWhiteSpace(target))
-                throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'target' is required.");
-
-            var limit = ctx.GetInt("limit", LiveTraceEngine.DefaultLimit);
-            var timeoutMs = ctx.GetInt("timeout_ms", LiveTraceEngine.DefaultTimeoutMs);
-            var maxBytes = ctx.GetInt("max_bytes", LiveObjectInspector.DefaultMaxBytes);
-
-            var options = new TraceOptions(limit, timeoutMs, maxBytes);
-            _session = LiveTraceEngine.StartTrace(target, options);
+            var req = InspectContracts.ParseTrace(ctx.Params);
+            _session = LiveTraceEngine.StartTrace(req.Target, req.Options);
         }
 
         public bool Step(Stopwatch frameBudget, out object? result)

@@ -180,14 +180,14 @@ public static class DefLoader
         foreach (var el in doc.Root.Elements())
         {
             var defType = el.Name.LocalName;
-            var defName = TrimOrNull(el.Element("defName")?.Value);
-            var xmlName = TrimOrNull(el.Attribute("Name")?.Value);
-            var parentName = TrimOrNull(el.Attribute("ParentName")?.Value);
+            var defName = TextHelpers.TrimOrNull(el.Element("defName")?.Value);
+            var xmlName = TextHelpers.TrimOrNull(el.Attribute("Name")?.Value);
+            var parentName = TextHelpers.TrimOrNull(el.Attribute("ParentName")?.Value);
             var isAbstract = string.Equals(el.Attribute("Abstract")?.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase);
-            var classAttr = TrimOrNull(el.Attribute("Class")?.Value);
-            var mayRequire = TrimOrNull(el.Attribute("MayRequire")?.Value);
-            var mayRequireAnyOf = TrimOrNull(el.Attribute("MayRequireAnyOf")?.Value);
-            var label = TrimOrNull(el.Element("label")?.Value);
+            var classAttr = TextHelpers.TrimOrNull(el.Attribute("Class")?.Value);
+            var mayRequire = TextHelpers.TrimOrNull(el.Attribute("MayRequire")?.Value);
+            var mayRequireAnyOf = TextHelpers.TrimOrNull(el.Attribute("MayRequireAnyOf")?.Value);
+            var label = TextHelpers.TrimOrNull(el.Element("label")?.Value);
 
             var startLine = el is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber : 1;
             var endLine = ComputeEndLine(el, startLine, fileLines);
@@ -405,13 +405,5 @@ public static class DefLoader
 
         var formattedLines = el.ToString().Count(c => c == '\n');
         return Math.Max(maxDescendantLine, startLine + formattedLines);
-    }
-
-    private static string? TrimOrNull(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        return value.Trim();
     }
 }

@@ -24,10 +24,17 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<LinkRpcResponse>> _pending = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly CancellationToken _disposeToken;
+    private readonly object _stateLock = new();
+    private readonly TaskCompletionSource _noActiveOperations = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _disposeCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _readTask;
 
     private long _nextRequestId;
-    private int _disposed;
+    private int _activeOperations;
+    private bool _disposing;
+    private bool _writeInterrupted;
+    private Task? _disposeTask;
 
     private LinkClient(Socket socket)
     {
@@ -35,7 +42,8 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         _stream = new NetworkStream(socket, ownsSocket: false);
         _reader = new StreamReader(_stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         _writer = new StreamWriter(_stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
-        _readTask = Task.Run(() => ReadLoopAsync(_disposeCts.Token));
+        _disposeToken = _disposeCts.Token;
+        _readTask = Task.Run(() => ReadLoopAsync(_disposeToken));
     }
 
     public event Action<LinkRpcEvent>? EventReceived;
@@ -97,6 +105,13 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         return ConnectAsync(socketPath, timeout, ct);
     }
 
+    /// <summary>
+    /// Invokes a Link RPC method and returns the raw JSON result element.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">
+    /// Thrown with <see cref="ObjectDisposedException.ObjectName"/> equal to <c>LinkClient</c>
+    /// if the client is disposed before or during the request.
+    /// </exception>
     public Task<JsonElement> CallAsync(
         string method,
         object? parameters = null,
@@ -104,6 +119,13 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         CancellationToken ct = default) =>
         SendRequestAsync(method, parameters, timeout, protocolVersion: null, ct);
 
+    /// <summary>
+    /// Invokes a Link RPC method and deserializes the JSON result into <typeparamref name="T"/>.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">
+    /// Thrown with <see cref="ObjectDisposedException.ObjectName"/> equal to <c>LinkClient</c>
+    /// if the client is disposed before or during the request.
+    /// </exception>
     public async Task<T> CallAsync<T>(
         string method,
         object? parameters = null,
@@ -118,6 +140,13 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
             ?? throw new SubcoreException($"Link RPC '{method}' returned null for {typeof(T).Name}.");
     }
 
+    /// <summary>
+    /// Sends a ping RPC to the connected Link server.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">
+    /// Thrown with <see cref="ObjectDisposedException.ObjectName"/> equal to <c>LinkClient</c>
+    /// if the client is disposed before or during the request.
+    /// </exception>
     public Task<LinkPingResult> PingAsync(TimeSpan? timeout = null, CancellationToken ct = default) =>
         CallAsync<LinkPingResult>(LinkMethods.Ping, parameters: null, timeout, ct);
 
@@ -138,26 +167,128 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-
-        try { _disposeCts.Cancel(); } catch { }
-        try { _socket.Dispose(); } catch { }
-        try { _reader.Dispose(); } catch { }
-        try { _writer.Dispose(); } catch { }
-        try { _stream.Dispose(); } catch { }
-        _writeLock.Dispose();
-
-        FailAllPending(new ObjectDisposedException(nameof(LinkClient)));
-
-        try { _readTask.Wait(TimeSpan.FromMilliseconds(250)); } catch { }
-        _disposeCts.Dispose();
+        var disposeTask = DisposeCoreAsync();
+        try
+        {
+            disposeTask.Wait(TimeSpan.FromMilliseconds(500));
+        }
+        catch
+        {
+        }
     }
 
     public ValueTask DisposeAsync()
     {
-        Dispose();
-        return ValueTask.CompletedTask;
+        var disposeTask = DisposeCoreAsync();
+        return disposeTask.IsCompletedSuccessfully
+            ? ValueTask.CompletedTask
+            : new ValueTask(disposeTask);
+    }
+
+    private Task DisposeCoreAsync()
+    {
+        bool shouldInitiate;
+        Task disposeTask;
+
+        lock (_stateLock)
+        {
+            if (_disposeTask is not null)
+                return _disposeTask;
+
+            _disposing = true;
+            if (_activeOperations == 0)
+                _noActiveOperations.TrySetResult();
+
+            shouldInitiate = true;
+            _disposeTask = _disposeCompleted.Task;
+            disposeTask = _disposeTask;
+        }
+
+        if (shouldInitiate)
+        {
+            try { _disposeCts.Cancel(); } catch { }
+            FailAllPending(CreateDisposedException());
+            try { _socket.Shutdown(SocketShutdown.Both); } catch { }
+
+            _ = FinishDisposeAsync();
+        }
+
+        return disposeTask;
+    }
+
+    private async Task FinishDisposeAsync()
+    {
+        try
+        {
+            await _noActiveOperations.Task.ConfigureAwait(false);
+            try
+            {
+                await _readTask.ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            DisposeResources();
+        }
+        finally
+        {
+            _disposeCompleted.TrySetResult();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        try { _writer.Dispose(); } catch { }
+        try { _reader.Dispose(); } catch { }
+        try { _stream.Dispose(); } catch { }
+        try { _socket.Dispose(); } catch { }
+        try { _writeLock.Dispose(); } catch { }
+        try { _disposeCts.Dispose(); } catch { }
+    }
+
+    private bool TryEnterOperation()
+    {
+        lock (_stateLock)
+        {
+            if (_disposing)
+                return false;
+
+            _activeOperations++;
+            return true;
+        }
+    }
+
+    private void ExitOperation()
+    {
+        bool signalDrained;
+        lock (_stateLock)
+        {
+            _activeOperations--;
+            signalDrained = _disposing && _activeOperations == 0;
+        }
+
+        if (signalDrained)
+            _noActiveOperations.TrySetResult();
+    }
+
+    private static ObjectDisposedException CreateDisposedException() =>
+        new(nameof(LinkClient));
+
+    private static void ObservePendingTask(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            if (task.IsFaulted)
+                _ = task.Exception;
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task<LinkHandshakeResult> HandshakeAsync(TimeSpan timeout, CancellationToken ct)
@@ -184,45 +315,72 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-        var effectiveTimeout = timeout ?? DefaultTimeout;
-        int? timeoutMs = effectiveTimeout > TimeSpan.Zero
-            ? (int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 1, int.MaxValue)
-            : null;
+        if (!TryEnterOperation())
+            throw CreateDisposedException();
 
         var id = Interlocked.Increment(ref _nextRequestId).ToString(CultureInfo.InvariantCulture);
-        var request = new LinkRpcRequest(
-            id,
-            method,
-            LinkProtocol.ToJsonElement(parameters),
-            timeoutMs,
-            protocolVersion);
-
         var tcs = new TaskCompletionSource<LinkRpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pending.TryAdd(id, tcs))
-            throw new InvalidOperationException($"Duplicate Link request id '{id}'.");
 
         try
         {
+            var effectiveTimeout = timeout ?? DefaultTimeout;
+            int? timeoutMs = effectiveTimeout > TimeSpan.Zero
+                ? (int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 1, int.MaxValue)
+                : null;
+
+            var request = new LinkRpcRequest(
+                id,
+                method,
+                LinkProtocol.ToJsonElement(parameters),
+                timeoutMs,
+                protocolVersion);
+
+            if (!_pending.TryAdd(id, tcs))
+                throw new InvalidOperationException($"Duplicate Link request id '{id}'.");
+
             var line = LinkProtocol.SerializeLine(request);
 
-            using var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
-            if (effectiveTimeout > TimeSpan.Zero)
-                callCts.CancelAfter(effectiveTimeout);
-
-            await _writeLock.WaitAsync(callCts.Token).ConfigureAwait(false);
+            LinkRpcResponse response;
             try
             {
-                await _writer.WriteAsync(line.AsMemory(), callCts.Token).ConfigureAwait(false);
-                await _writer.FlushAsync(callCts.Token).ConfigureAwait(false);
+                using var callCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeToken);
+                if (effectiveTimeout > TimeSpan.Zero)
+                    callCts.CancelAfter(effectiveTimeout);
+
+                await _writeLock.WaitAsync(callCts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (_disposeToken.IsCancellationRequested)
+                        throw CreateDisposedException();
+
+                    if (_writeInterrupted)
+                        throw CreateClosedException();
+
+                    callCts.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await _writer.WriteAsync(line.AsMemory(), callCts.Token).ConfigureAwait(false);
+                        await _writer.FlushAsync(callCts.Token).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Part of the line may already be sent, and the next request would be appended to it.
+                        CloseAfterInterruptedWrite();
+                        throw;
+                    }
+                }
+                finally
+                {
+                    _writeLock.Release();
+                }
+
+                response = await tcs.Task.WaitAsync(callCts.Token).ConfigureAwait(false);
             }
-            finally
+            catch (Exception) when (_disposeToken.IsCancellationRequested && !ct.IsCancellationRequested)
             {
-                _writeLock.Release();
+                throw CreateDisposedException();
             }
 
-            var response = await tcs.Task.WaitAsync(callCts.Token).ConfigureAwait(false);
             if (!response.Ok)
             {
                 var code = response.Error?.Code ?? LinkErrorCodes.InternalError;
@@ -235,6 +393,8 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         finally
         {
             _pending.TryRemove(id, out _);
+            ObservePendingTask(tcs.Task);
+            ExitOperation();
         }
     }
 
@@ -287,9 +447,27 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
         }
         finally
         {
-            FailAllPending(new SubcoreException("Subcore Link connection closed."));
+            FailAllPending(
+                _disposeToken.IsCancellationRequested
+                    ? CreateDisposedException()
+                    : CreateClosedException());
         }
     }
+
+    private void CloseAfterInterruptedWrite()
+    {
+        _writeInterrupted = true;
+        try
+        {
+            _socket.Shutdown(SocketShutdown.Both);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static SubcoreException CreateClosedException() =>
+        new("Subcore Link connection closed.");
 
     private void FailAllPending(Exception ex)
     {

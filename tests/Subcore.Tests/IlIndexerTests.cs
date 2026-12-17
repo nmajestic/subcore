@@ -1,7 +1,12 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using NUnit.Framework;
+using Subcore.Core.Configuration;
 using Subcore.Core.Index;
+using Subcore.Core.Launch;
+using Subcore.Mcp;
+using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
@@ -478,6 +483,104 @@ public class IlIndexerTests
             Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.Int32';"), Is.EqualTo(0));
             Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.Object';"), Is.EqualTo(0));
             Assert.That(CountRows(db, $"SELECT COUNT(*) FROM edges WHERE kind = '{EdgeKinds.TypeRef}' AND target_id = 'T:System.String';"), Is.EqualTo(0));
+        }
+    }
+
+    [Test]
+    public async Task IndexAssembly_records_corrupt_dependency_and_surfaces_warning_in_cli_and_mcp()
+    {
+        var depSource = """
+            namespace Synthetic.BrokenDep;
+
+            public class DepBase
+            {
+                public virtual int Compute() => 7;
+            }
+            """;
+
+        var depDll = CompileAssembly("BrokenDep", depSource, subDir: "dep-build");
+
+        var consumerSource = """
+            using Synthetic.BrokenDep;
+
+            namespace Synthetic.Consumer;
+
+            public class ConsumerClass : DepBase
+            {
+                public override int Compute() => base.Compute() + 1;
+            }
+            """;
+
+        var consumerDll = CompileAssembly("Assembly-CSharp", consumerSource, subDir: "consumer-build", references: [depDll]);
+
+        var gameDir = Path.Combine(_tempDir, "fake-game");
+        Directory.CreateDirectory(Path.Combine(gameDir, "Data", "Core", "About"));
+        File.WriteAllText(Path.Combine(gameDir, "Version.txt"), "1.7.5028 rev893");
+        File.WriteAllText(Path.Combine(gameDir, "Data", "Core", "About", "About.xml"), "<ModMetaData><packageId>ludeon.rimworld</packageId></ModMetaData>");
+        var gameAssemblyPath = Path.Combine(gameDir, "Assembly-CSharp.dll");
+        var corruptDepPath = Path.Combine(gameDir, "BrokenDep.dll");
+        File.Copy(consumerDll, gameAssemblyPath);
+        File.WriteAllText(corruptDepPath, "not a valid PE image");
+
+        var directDbPath = Path.Combine(_tempDir, "direct.db");
+        using (var db = SymbolGraphSchema.Open(directDbPath))
+        {
+            SymbolGraphSchema.Initialize(db);
+            var directResult = IlIndexer.IndexAssembly(gameAssemblyPath, db, additionalSearchDirs: [gameDir]);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(directResult.SkippedAssemblies, Has.Count.EqualTo(1));
+                Assert.That(directResult.SkippedAssemblies[0].Assembly, Is.EqualTo("BrokenDep"));
+                Assert.That(directResult.SkippedAssemblies[0].Path, Is.EqualTo(corruptDepPath));
+                Assert.That(directResult.SkippedAssemblies[0].Reason, Is.Not.Empty);
+            }
+        }
+
+        var homeDir = Path.Combine(_tempDir, "home");
+        Directory.CreateDirectory(homeDir);
+        var host = new HostEnvironment(homeDir, _ => null);
+
+        var manager = new IndexManager(host, new SubcoreConfig(), new PathOverrides(GameDir: gameDir));
+        var buildResult = manager.BuildIndex(fullDecompile: false, force: true);
+
+        var sessionStore = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, sessionStore, manager);
+        var op = ops.StartIndex(buildResult.Manifest.BuildKey, includeMods: false);
+        var completed = await ops.WaitForOperationAsync(op.Id, waitSeconds: 10, CancellationToken.None);
+
+        var srcTool = new SrcTool(manager, ops);
+        var srcJson = await srcTool.Src("find", "ConsumerClass");
+
+        var (cliExitCode, cliOut) = Cli.Run(homeDir, "index", "--lazy", "--force", "--game-dir", gameDir, "--json");
+        var (textExitCode, textOut) = Cli.Run(homeDir, "index", "--lazy", "--game-dir", gameDir);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(buildResult.Warnings, Is.Not.Null.And.Not.Empty);
+            Assert.That(buildResult.Warnings!, Has.Some.Contains("BrokenDep"));
+            Assert.That(buildResult.Manifest.Warnings, Is.Not.Null.And.Not.Empty);
+
+            Assert.That(completed, Is.Not.Null);
+            Assert.That(completed!.State, Is.EqualTo(OperationStates.Ready));
+            Assert.That(completed.Summary, Does.Contain("warning"));
+            Assert.That(completed.Result, Is.Not.Null);
+            var opWarnings = completed.Result!.Value.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.That(opWarnings, Has.Some.Contains("BrokenDep"));
+
+            var srcDoc = JsonDocument.Parse(srcJson).RootElement;
+            Assert.That(srcDoc.GetProperty("ok").GetBoolean(), Is.True);
+            var srcWarnings = srcDoc.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.That(srcWarnings, Has.Some.Contains("BrokenDep"));
+
+            Assert.That(cliExitCode, Is.EqualTo(0), cliOut);
+            var cliJson = JsonDocument.Parse(cliOut).RootElement;
+            var cliWarnings = cliJson.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert.That(cliWarnings, Has.Some.Contains("BrokenDep"));
+
+            Assert.That(textExitCode, Is.EqualTo(0), textOut);
+            Assert.That(textOut, Does.Contain("warnings"));
+            Assert.That(textOut, Does.Contain("BrokenDep"));
         }
     }
 

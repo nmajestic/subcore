@@ -214,7 +214,7 @@ internal sealed class PathsTab : IConfigTuiTab
 
         if (exists)
         {
-            SetTextBoxState(_newIgnoreState, string.Empty);
+            TuiHelpers.SetTextBoxState(_newIgnoreState, string.Empty);
             state.SetStatus($"'{trimmed}' is already in ignore_projects");
             invalidate();
             return;
@@ -225,7 +225,7 @@ internal sealed class PathsTab : IConfigTuiTab
             var next = c.IgnoreProjects.Append(trimmed).ToArray();
             return c with { IgnoreProjects = next };
         }, $"Added '{trimmed}' to ignore_projects");
-        SetTextBoxState(_newIgnoreState, string.Empty);
+        TuiHelpers.SetTextBoxState(_newIgnoreState, string.Empty);
         invalidate();
     }
 
@@ -235,7 +235,7 @@ internal sealed class PathsTab : IConfigTuiTab
             !string.Equals(_lastSyncedPathKey, key, StringComparison.Ordinal) ||
             !string.Equals(_lastSyncedConfiguredValue, configuredValue, StringComparison.Ordinal))
         {
-            SetTextBoxState(_pathInputState, configuredValue ?? string.Empty);
+            TuiHelpers.SetTextBoxState(_pathInputState, configuredValue ?? string.Empty);
             _lastSyncedPathKey = key;
             _lastSyncedConfiguredValue = configuredValue;
             _pathInputInitialized = true;
@@ -246,7 +246,7 @@ internal sealed class PathsTab : IConfigTuiTab
     {
         if (string.Equals(_lastSyncedPathKey, selected.Key, StringComparison.Ordinal))
         {
-            SetTextBoxState(_pathInputState, string.Empty);
+            TuiHelpers.SetTextBoxState(_pathInputState, string.Empty);
             _lastSyncedConfiguredValue = null;
         }
 
@@ -254,13 +254,6 @@ internal sealed class PathsTab : IConfigTuiTab
             c => SetPathValue(c, selected.Key, null),
             $"Reset {selected.Key} to auto-detect");
         invalidate();
-    }
-
-    private static void SetTextBoxState(TextBoxState state, string value)
-    {
-        state.Text = value;
-        state.ClearSelection();
-        state.CursorPosition = value.Length;
     }
 
     private static string? NormalizeNullablePath(string? value)

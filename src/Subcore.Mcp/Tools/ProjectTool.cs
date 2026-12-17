@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
@@ -30,20 +29,21 @@ public sealed class ProjectTool(HostEnvironment host)
         [Description("new|adopt|docs_sync|publish|agents_sync|agents_check")] string action,
         string? mod = null,
         string? name = null,
-        [Description("xml|csharp|harmony")] string? template = null,
+        [Description("new: xml|csharp|harmony (def: xml).")] string? template = null,
         string? author = null,
-        string? package_id = null,
-        string? dir = null,
-        string? site = null,
-        string? slug = null,
-        [Description("none|patch|minor|major")] string? bump = null,
-        string? version = null,
-        [Description("mcp|cli|both")] string? mode = null,
-        string? shims = null,
-        bool workspace = false,
-        bool dry_run = false,
-        bool all = false,
-        bool overwrite = false,
+        [Description("new: author.mod ID (def: derived).")] string? package_id = null,
+        [Description("new: parent dir (def: projects_dir); agents_*: dir if mod omitted.")] string? dir = null,
+        [Description("docs_sync: Starlight path (def: config).")] string? site = null,
+        [Description("docs_sync: docs_slug override.")] string? slug = null,
+        [Description("publish: none|patch|minor|major (def: none).")] string? bump = null,
+        [Description("publish: explicit version (overrides bump).")] string? version = null,
+        [Description("agents_*: mcp|cli|both (def: mcp).")] string? mode = null,
+        [Description("agents_*: CSV claude,gemini,cursor or none (def: claude).")] string? shims = null,
+        [Description("agents_*: workspace AGENTS.md.")] bool workspace = false,
+        [Description("Preview only (def: true adopt, false sync/publish; always true agents_check).")] bool? dry_run = null,
+        [Description("docs_sync/agents_*: all mods.")] bool all = false,
+        [Description("new: overwrite files; agents_sync: overwrite shims.")] bool overwrite = false,
+        [Description("new: write t3.json.")] bool t3 = false,
         McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
@@ -64,11 +64,11 @@ public sealed class ProjectTool(HostEnvironment host)
 
             return normalized switch
             {
-                "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite),
-                "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run, cancellationToken).ConfigureAwait(false),
-                "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run, all, cancellationToken).ConfigureAwait(false),
-                "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run, cancellationToken).ConfigureAwait(false),
-                "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite, cancellationToken).ConfigureAwait(false),
+                "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite, t3),
+                "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run ?? true, cancellationToken).ConfigureAwait(false),
+                "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run ?? false, all, cancellationToken).ConfigureAwait(false),
+                "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run ?? false, cancellationToken).ConfigureAwait(false),
+                "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run ?? false, all, overwrite, cancellationToken).ConfigureAwait(false),
                 "agents_check" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dryRun: true, all, overwrite: false, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
@@ -87,41 +87,33 @@ public sealed class ProjectTool(HostEnvironment host)
         string? author,
         string? packageId,
         string? dir,
-        bool overwrite)
+        bool overwrite,
+        bool t3)
     {
-        if (string.IsNullOrWhiteSpace(name))
-            return McpErrors.Fail("new", "name is required for action 'new'.", "new");
+        var defaultParentDir = TryProjectsDir(paths) ?? Environment.CurrentDirectory;
+        if (!ModScaffoldRequestResolver.TryResolve(
+                new ModScaffoldInput(
+                    Name: name,
+                    Template: template,
+                    Author: author,
+                    PackageId: packageId,
+                    ExplicitDir: dir,
+                    DefaultParentDir: defaultParentDir,
+                    InitGit: true,
+                    Overwrite: overwrite,
+                    T3: t3,
+                    GlobalModels: config.Models),
+                out var request,
+                out var resolveError,
+                resolvePath: raw => host.FullPath(raw, Environment.CurrentDirectory)))
+        {
+            return McpErrors.Fail("new", resolveError!, "new");
+        }
 
-        var trimmedName = name.Trim();
-        var resolvedAuthor = string.IsNullOrWhiteSpace(author) ? "Author" : author.Trim();
-        var resolvedPackageId = string.IsNullOrWhiteSpace(packageId)
-            ? $"{SanitizeIdSegment(resolvedAuthor)}.{SanitizeIdSegment(trimmedName)}"
-            : packageId.Trim();
-
-        if (!TryParseTemplate(template, out var templateKind, out var templateErr))
-            return McpErrors.Fail("new", templateErr!, "new");
-
-        string targetDir;
         if (!string.IsNullOrWhiteSpace(dir))
-        {
-            targetDir = host.FullPath(dir.Trim(), Environment.CurrentDirectory);
-            ProjectsBoundary.RequireInsideProjectsRoot(targetDir, paths, "new");
-        }
-        else
-        {
-            var root = TryProjectsDir(paths) ?? Environment.CurrentDirectory;
-            targetDir = Path.Combine(root, ToKebab(trimmedName));
-        }
+            ProjectsBoundary.RequireInsideProjectsRoot(request!.OutputDir, paths, "new");
 
-        var result = ModScaffoldGenerator.Generate(new ModScaffoldRequest(
-            OutputDir: targetDir,
-            Name: trimmedName,
-            Author: resolvedAuthor,
-            PackageId: resolvedPackageId,
-            Template: templateKind,
-            InitGit: true,
-            Overwrite: overwrite,
-            GlobalModels: config.Models));
+        var result = ModScaffoldGenerator.Generate(request!);
 
         if (!result.Ok)
             return McpErrors.Fail("new", result.Error ?? "Mod scaffolding failed.", "new");
@@ -160,6 +152,9 @@ public sealed class ProjectTool(HostEnvironment host)
             result.RepoRoot,
             result.PackageId,
             result.DryRun,
+            NextStep = result.DryRun
+                ? "Preview only (no files were modified). Call subcore_project(action=\"adopt\", dry_run=false) to apply."
+                : null,
             result.BranchName,
             result.Plan,
             result.DeletedPaths,
@@ -180,9 +175,13 @@ public sealed class ProjectTool(HostEnvironment host)
         bool all,
         CancellationToken cancellationToken)
     {
+        var rawSite = !string.IsNullOrWhiteSpace(site) ? site.Trim() : config.DocsSitePath;
+        var resolvedSite = string.IsNullOrWhiteSpace(rawSite)
+            ? null
+            : host.FullPath(rawSite.Trim(), Environment.CurrentDirectory);
         var options = new ModDocsOptions(
             CheckOnly: dryRun,
-            DocsSitePath: string.IsNullOrWhiteSpace(site) ? null : host.FullPath(site.Trim(), Environment.CurrentDirectory),
+            DocsSitePath: resolvedSite,
             DocsSlugOverride: string.IsNullOrWhiteSpace(slug) ? null : slug.Trim());
 
         if (all)
@@ -410,35 +409,6 @@ public sealed class ProjectTool(HostEnvironment host)
         }
     }
 
-    private static bool TryParseTemplate(string? raw, out ModTemplateKind kind, out string? error)
-    {
-        error = null;
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            kind = ModTemplateKind.CSharp;
-            return true;
-        }
-
-        switch (raw.Trim().ToLowerInvariant())
-        {
-            case "xml":
-                kind = ModTemplateKind.Xml;
-                return true;
-            case "csharp":
-            case "cs":
-            case "c#":
-                kind = ModTemplateKind.CSharp;
-                return true;
-            case "harmony":
-                kind = ModTemplateKind.Harmony;
-                return true;
-            default:
-                kind = ModTemplateKind.CSharp;
-                error = $"Unknown template '{raw}'. Expected: xml, csharp, harmony.";
-                return false;
-        }
-    }
-
     private static bool TryParseBump(string? raw, out VersionBumpKind bump, out string? error)
     {
         error = null;
@@ -467,39 +437,6 @@ public sealed class ProjectTool(HostEnvironment host)
                 error = $"Unknown bump '{raw}'. Expected: none, patch, minor, major.";
                 return false;
         }
-    }
-
-    private static string SanitizeIdSegment(string value)
-    {
-        var sb = new StringBuilder(value.Length);
-        foreach (var ch in value)
-        {
-            if (char.IsLetterOrDigit(ch))
-                sb.Append(char.ToLowerInvariant(ch));
-        }
-
-        return sb.Length > 0 ? sb.ToString() : "mod";
-    }
-
-    private static string ToKebab(string value)
-    {
-        var sb = new StringBuilder(value.Length);
-        var lastDash = false;
-        foreach (var ch in value.Trim())
-        {
-            if (char.IsLetterOrDigit(ch))
-            {
-                sb.Append(char.ToLowerInvariant(ch));
-                lastDash = false;
-            }
-            else if (!lastDash && sb.Length > 0)
-            {
-                sb.Append('-');
-                lastDash = true;
-            }
-        }
-
-        return sb.ToString().Trim('-');
     }
 
     private static string SkillFor(string action) => action switch

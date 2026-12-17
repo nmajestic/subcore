@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
 
@@ -44,8 +45,8 @@ internal static class DoctorCommand
                     h.Id,
                     h.Name,
                     h.Found,
-                    InstallMethod = Snake(h.InstallMethod),
-                    Status = Snake(h.Status),
+                    InstallMethod = EnumFormatting.Snake(h.InstallMethod),
+                    Status = EnumFormatting.Snake(h.Status),
                     h.Registered,
                     h.UpToDate,
                     h.McpOk,
@@ -56,28 +57,28 @@ internal static class DoctorCommand
                 Paths = report.Paths.Select(p => new
                 {
                     p.Name,
-                    Status = Snake(p.Status),
+                    Status = EnumFormatting.Snake(p.Status),
                     p.Detail,
                     p.Fix,
                 }),
                 Prerequisites = report.Prerequisites.Select(p => new
                 {
                     p.Name,
-                    Status = Snake(p.Status),
+                    Status = EnumFormatting.Snake(p.Status),
                     p.Detail,
                     p.Fix,
                 }),
                 Link = report.Link is { } link ? new
                 {
                     link.Name,
-                    Status = Snake(link.Status),
+                    Status = EnumFormatting.Snake(link.Status),
                     link.Detail,
                     link.Fix,
                 } : null,
                 ModelRouting = (report.ModelRouting ?? []).Select(m => new
                 {
                     m.Name,
-                    Status = Snake(m.Status),
+                    Status = EnumFormatting.Snake(m.Status),
                     m.Detail,
                     m.Fix,
                 }),
@@ -87,24 +88,5 @@ internal static class DoctorCommand
     }
 
     private static string FormatLine(string name, CheckStatus status, string detail, string? fix) =>
-        $"{name,-19}{Snake(status),-10}{detail}" + (fix is null ? string.Empty : $" — fix: {fix}");
-
-    private static string Snake(CheckStatus status) => status switch
-    {
-        CheckStatus.Ok => "ok",
-        CheckStatus.Warn => "warn",
-        CheckStatus.Fail => "fail",
-        CheckStatus.NotFound => "not_found",
-        _ => status.ToString().ToLowerInvariant(),
-    };
-
-    private static string Snake(InstallMethod method) => method switch
-    {
-        InstallMethod.Unknown => "unknown",
-        InstallMethod.Official => "official",
-        InstallMethod.Aur => "aur",
-        InstallMethod.AppImage => "appimage",
-        InstallMethod.Tarball => "tarball",
-        _ => method.ToString().ToLowerInvariant(),
-    };
+        $"{name,-19}{EnumFormatting.Snake(status),-10}{detail}" + (fix is null ? string.Empty : $" — fix: {fix}");
 }

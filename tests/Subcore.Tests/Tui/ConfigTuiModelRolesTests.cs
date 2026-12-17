@@ -509,8 +509,11 @@ public class ConfigTuiModelRolesTests
         RecordVisibleSlots(harness.GetScreenText());
         for (var i = 0; i < 20 && seen.Count < template.Slots.Count; i++)
         {
+            var before = harness.CaptureVisualFingerprint();
             await harness.Automator.TabAsync();
-            await harness.Automator.WaitAsync(40);
+            await harness.Automator.WaitUntilAsync(
+                s => ConfigTuiTestHarness.VisualFingerprint(s) != before,
+                description: "tab advances focus");
             RecordVisibleSlots(harness.GetScreenText());
         }
 
@@ -551,15 +554,15 @@ public class ConfigTuiModelRolesTests
 
         await harness.ClickAsync("  Roles");
         await harness.Automator.WaitUntilTextAsync("Role: architect");
+        harness.State.SetStatus("Redraw verified");
         harness.State.Invalidate?.Invoke();
-        await harness.Automator.WaitAsync(80);
+        await harness.Automator.WaitUntilTextAsync("Redraw verified");
 
         Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(1));
 
         await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
         await harness.Automator.WaitUntilTextAsync("Saved config.json");
-        await harness.Automator.WaitAsync(80);
-        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
+        Assert.That(() => Volatile.Read(ref inspectCount), Is.EqualTo(2).After(5000, 10));
     }
 
     [Test]

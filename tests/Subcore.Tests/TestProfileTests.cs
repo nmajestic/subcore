@@ -29,7 +29,7 @@ public class TestProfileTests
     {
         if (_game is not null)
             Kill();
-        Directory.Delete(_home, recursive: true);
+        FakeGame.DeleteDirectoryWithRetry(_home);
     }
 
     [Test]
@@ -75,7 +75,7 @@ public class TestProfileTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "Tests Linux XDG_CONFIG_HOME isolation via /bin/sh")]
     public void A_run_that_is_killed_leaves_the_players_folder_alone()
     {
         var player = Directory.CreateDirectory(Path.Combine(_home, ".config", GameFolder, "Config")).FullName;
@@ -99,7 +99,6 @@ public class TestProfileTests
     }
 
     [Test]
-    [Platform("Linux")]
     public void The_game_keeps_the_profile_locked_until_it_dies()
     {
         using (var held = _profile.TryLock())
@@ -107,7 +106,7 @@ public class TestProfileTests
             Assert.That(held, Is.Not.Null);
             Assert.That(_profile.TryLock(), Is.Null);
             Assert.That(_profile.GamePid, Is.Null);
-            _game = held!.Start("/bin/sh", ["-c", "exec sleep 60"], _home);
+            _game = FakeGame.StartIdleProcess(held!, _home);
         }
 
         // Closing the lock is all that is left of the starter, as when Subcore exits.
@@ -131,7 +130,7 @@ public class TestProfileTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "Inspects /proc/<pid>/stat and /proc/<pid>/fd for posix_spawn isolation")]
     public void The_game_is_cut_off_from_subcore()
     {
         var game = Directory.CreateDirectory(Path.Combine(_home, "game")).FullName;
@@ -200,8 +199,16 @@ public class TestProfileTests
 
     private void Kill()
     {
-        using var kill = Process.Start("/bin/sh", ["-c", $"kill -s KILL -- -{_game}"]);
-        kill.WaitForExit();
+        if (OperatingSystem.IsWindows())
+        {
+            FakeGame.KillProcess(_game!.Value);
+        }
+        else
+        {
+            using var kill = Process.Start("/bin/sh", ["-c", $"kill -s KILL -- -{_game}"]);
+            kill.WaitForExit();
+        }
+
         _game = null;
         Assert.That(() => _profile.InUse, Is.False.After(5000, 20));
     }

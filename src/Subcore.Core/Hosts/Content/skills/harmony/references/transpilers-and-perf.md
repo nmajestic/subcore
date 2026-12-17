@@ -5,7 +5,7 @@
 Use transpilers only when Prefix, Postfix, Finalizer, and `[HarmonyInfix]` cannot reach the logic inside a large method.
 
 1. **Inspect narrow IL first:**
-   Run `subcore_harmony(action="il", target="<Type.Method>", search="<C# snippet or symbol>")`. This uses decompiled C# sequence points to return the exact 10–20 IL instructions around the target instead of dumping the whole method.
+   Run `subcore_harmony(action="il", target="<Type.Method>", pattern="<C# snippet or symbol>")`. This uses decompiled C# sequence points to return the exact 10–20 IL instructions around the target instead of dumping the whole method.
 2. **Verify a unique 1-hit anchor:**
    Run `subcore_harmony(action="transpile_match", target="<Type.Method>", pattern="<instruction pattern>")` and refine until `match_count == 1`.
 3. **Fail loudly with `CodeMatcher`:**

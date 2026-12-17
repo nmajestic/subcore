@@ -519,8 +519,8 @@ public static class DefQueryService
             }
         }
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
-        patchFiles.Sort((a, b) => CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
+        rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+        patchFiles.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
         var rawDoc = DefInheritanceResolver.BuildRawDefsDocument(rawDefs, activePackageIds, out _);
 
@@ -898,27 +898,5 @@ public static class DefQueryService
                     reader.GetString(5)));
             }
         }
-    }
-
-    private static int CompareByLoadOrder(
-        string pkgA,
-        string fileA,
-        int lineA,
-        string pkgB,
-        string fileB,
-        int lineB,
-        Dictionary<string, int> loadOrderByPkg)
-    {
-        var ordA = loadOrderByPkg.TryGetValue(pkgA, out var a) ? a : int.MaxValue;
-        var ordB = loadOrderByPkg.TryGetValue(pkgB, out var b) ? b : int.MaxValue;
-        var cmp = ordA.CompareTo(ordB);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = StringComparer.OrdinalIgnoreCase.Compare(fileA, fileB);
-        if (cmp != 0)
-            return cmp;
-
-        return lineA.CompareTo(lineB);
     }
 }

@@ -6,7 +6,7 @@ using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-[Platform("Linux")]
+[Platform("Linux", Reason = "Tests POSIX SIGTERM/SIGKILL traps, setsid crash-handler sessions, and /proc tracking")]
 public class GameStopperTests
 {
     private static readonly TimeSpan Short = TimeSpan.FromSeconds(0.5), Long = TimeSpan.FromSeconds(20);

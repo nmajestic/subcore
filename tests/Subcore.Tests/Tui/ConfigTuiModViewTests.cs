@@ -283,8 +283,7 @@ public class ConfigTuiModViewTests
 
         await harness.Automator.Ctrl().KeyAsync(Hex1bKey.S);
         await harness.Automator.WaitUntilTextAsync("Saved subcore.json");
-        await harness.Automator.WaitAsync(80);
-        Assert.That(Volatile.Read(ref inspectCount), Is.EqualTo(2));
+        Assert.That(() => Volatile.Read(ref inspectCount), Is.EqualTo(2).After(5000, 10));
     }
 
     [Test]
@@ -415,8 +414,9 @@ public class ConfigTuiModViewTests
                 await automator.UpAsync();
         }
 
+        var popupScreen = automator.CreateSnapshot().GetScreenText();
         await automator.EnterAsync();
-        await automator.WaitAsync(100);
+        await automator.WaitUntilAsync(s => s.GetScreenText() != popupScreen, description: $"picker '{popupMarker}' closes");
     }
 
     private static string CollapseWhitespace(string text) =>

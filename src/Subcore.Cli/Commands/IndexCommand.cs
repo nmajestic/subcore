@@ -100,6 +100,14 @@ internal static class IndexCommand
             lines.Add($"  mods: {mods.AssembliesIndexed} indexed, {mods.AssembliesSkipped} skipped, {mods.AssembliesRemoved} removed ({mods.ModsScanned} mods scanned)");
         }
 
+        var warnings = result.Warnings ?? [];
+        if (warnings.Count > 0)
+        {
+            lines.Add($"  warnings ({warnings.Count}):");
+            foreach (var warning in warnings)
+                lines.Add($"    - {warning}");
+        }
+
         return reporter.Finish(
             string.Join('\n', lines),
             new
@@ -116,6 +124,7 @@ internal static class IndexCommand
                 result.DefsSnapshot,
                 result.Decompile,
                 result.Mods,
+                Warnings = warnings,
                 result.TotalSeconds,
             });
     }

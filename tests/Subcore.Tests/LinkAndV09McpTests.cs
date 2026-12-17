@@ -72,6 +72,21 @@ public class LinkAndV09McpTests
             Assert.That(spawn.GetProperty("action").GetString(), Is.EqualTo("spawn"));
             Assert.That(spawn.GetProperty("result").GetProperty("def").GetString(), Is.EqualTo("Steel"));
         }
+
+        var pawn = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "pawn",
+            ["socket"] = _socketPath,
+            ["target"] = "Val",
+            ["op"] = "add_hediff",
+            ["hediff"] = "Flu",
+        });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(pawn.GetProperty("ok").GetBoolean(), Is.True, pawn.ToString());
+            Assert.That(pawn.GetProperty("result").GetProperty("action").GetString(), Is.EqualTo("add_hediff"));
+            Assert.That(pawn.GetProperty("result").GetProperty("hediff").GetString(), Is.EqualTo("Flu"));
+        }
     }
 
     [Test]
@@ -265,6 +280,7 @@ public class LinkAndV09McpTests
                             LinkMethods.StateOverview,
                             LinkMethods.StateStoryteller,
                             LinkMethods.ActSpawn,
+                            LinkMethods.ActPawn,
                             LinkMethods.SimSetup,
                             LinkMethods.SimAdvance,
                             LinkMethods.CaptureWindowsList,
@@ -296,6 +312,12 @@ public class LinkAndV09McpTests
                         ok = true,
                         def = req.Params!.Value.GetProperty("def").GetString(),
                         count = req.Params.Value.TryGetProperty("count", out var c) ? c.GetInt32() : 1,
+                    },
+                    LinkMethods.ActPawn => new
+                    {
+                        ok = true,
+                        action = req.Params!.Value.GetProperty("action").GetString(),
+                        hediff = req.Params.Value.GetProperty("hediff").GetString(),
                     },
                     LinkMethods.SimSetup => new { ok = true },
                     LinkMethods.SimAdvance => new

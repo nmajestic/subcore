@@ -503,16 +503,16 @@ public static class HostInstaller
             : StringComparer.Ordinal;
 
         var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(NormalizeRel),
+            layout.Files.Keys.Select(RelativePathHelpers.NormalizeRel),
             relComparer);
         var expectedDirs = new HashSet<string>(relComparer);
         foreach (var emptyDir in layout.EmptyDirs)
-            AddDirAndParents(expectedDirs, NormalizeRel(emptyDir));
+            RelativePathHelpers.AddDirAndParents(expectedDirs, RelativePathHelpers.NormalizeRel(emptyDir));
         foreach (var rel in expectedFiles)
         {
             var parent = Path.GetDirectoryName(rel);
             if (!string.IsNullOrEmpty(parent))
-                AddDirAndParents(expectedDirs, parent);
+                RelativePathHelpers.AddDirAndParents(expectedDirs, parent);
         }
 
         T3CodeBundleSync.EnsureNotReparsePointTree(dir, expectedDirs);
@@ -534,7 +534,7 @@ public static class HostInstaller
         var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(dir);
         foreach (var file in existingFiles)
         {
-            var rel = NormalizeRel(Path.GetRelativePath(dir, file));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, file));
             if (!expectedFiles.Contains(rel))
                 T3CodeBundleSync.DeleteFileClearingReadOnly(file);
         }
@@ -544,7 +544,7 @@ public static class HostInstaller
             .ToList();
         foreach (var subDir in allDirs)
         {
-            var rel = NormalizeRel(Path.GetRelativePath(dir, subDir));
+            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, subDir));
             if (!expectedDirs.Contains(rel))
                 T3CodeBundleSync.DeleteDirectoryClearingReadOnly(subDir);
         }
@@ -601,18 +601,6 @@ public static class HostInstaller
             }
 
             throw;
-        }
-    }
-
-    private static string NormalizeRel(string rel) => rel.Replace('\\', '/').TrimEnd('/');
-
-    private static void AddDirAndParents(HashSet<string> set, string relDir)
-    {
-        var current = NormalizeRel(relDir);
-        while (!string.IsNullOrEmpty(current) && current != ".")
-        {
-            set.Add(current);
-            current = Path.GetDirectoryName(current)?.Replace('\\', '/') ?? string.Empty;
         }
     }
 }

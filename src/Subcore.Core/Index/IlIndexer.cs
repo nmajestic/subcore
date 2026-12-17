@@ -10,13 +10,25 @@ using Microsoft.Data.Sqlite;
 
 namespace Subcore.Core.Index;
 
+public sealed record SkippedAssembly(
+    string Assembly,
+    string? Path,
+    string Reason)
+{
+    public string FormatWarning() =>
+        string.IsNullOrEmpty(Path)
+            ? $"Skipped assembly '{Assembly}': {Reason}"
+            : $"Skipped assembly '{Assembly}' ({Path}): {Reason}";
+}
+
 public sealed record IndexAssemblyResult(
     string AssemblyName,
     int TypeCount,
     int MemberCount,
     int EdgeCount,
     int AttributeCount,
-    double Seconds);
+    double Seconds,
+    IReadOnlyList<SkippedAssembly> SkippedAssemblies);
 
 internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
 {
@@ -26,6 +38,9 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
     private readonly ConcurrentDictionary<string, MetadataFile?> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<PEFile> _ownedFiles = [];
     private readonly Lock _ownedLock = new();
+    private readonly List<SkippedAssembly> _skipped = [];
+    private readonly HashSet<(string Assembly, string Path, string Reason)> _skippedKeys = [];
+    private readonly Lock _skippedLock = new();
 
     public IndexAssemblyResolver(
         string mainAssemblyPath,
@@ -75,8 +90,9 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
         {
             return _fallback.ResolveModule(mainModule, moduleName);
         }
-        catch
+        catch (Exception ex) when (IsExpectedResolutionException(ex))
         {
+            RecordSkipped(moduleName, path: null, ex);
             return null;
         }
     }
@@ -86,6 +102,12 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
 
     public IDisposable BeginSnapshot() => NoOpDisposable.Instance;
 
+    public IReadOnlyList<SkippedAssembly> GetSkippedAssemblies()
+    {
+        lock (_skippedLock)
+            return [.. _skipped];
+    }
+
     private MetadataFile? LoadAssembly(string targetName, IAssemblyReference originalRef)
     {
         var fileName = targetName + ".dll";
@@ -93,22 +115,25 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
         {
             var exact = Path.Combine(dir, fileName);
             if (File.Exists(exact))
-                return TrackFile(exact);
+                return TrackFile(targetName, exact);
 
             // Case-insensitive filename fallback on Linux.
+            string? match = null;
             try
             {
-                var match = Directory.EnumerateFiles(dir, "*.dll")
+                match = Directory.EnumerateFiles(dir, "*.dll")
                     .FirstOrDefault(p => string.Equals(
                         Path.GetFileName(p),
                         fileName,
                         StringComparison.OrdinalIgnoreCase));
-                if (match is not null)
-                    return TrackFile(match);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                RecordSkipped(targetName, dir, ex);
             }
+
+            if (match is not null)
+                return TrackFile(targetName, match);
         }
 
         try
@@ -118,26 +143,52 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
                 : new RedirectedAssemblyReference(originalRef, targetName);
             return _fallback.Resolve(effectiveRef);
         }
-        catch
+        catch (Exception ex) when (IsExpectedResolutionException(ex))
         {
+            RecordSkipped(targetName, path: null, ex);
             return null;
         }
     }
 
-    private PEFile? TrackFile(string path)
+    private PEFile? TrackFile(string assemblyName, string path)
     {
         try
         {
-            var pe = new PEFile(path);
+            var pe = PeFiles.Open(path);
             lock (_ownedLock)
                 _ownedFiles.Add(pe);
             return pe;
         }
-        catch
+        catch (Exception ex) when (IsExpectedPeLoadException(ex))
         {
+            RecordSkipped(assemblyName, path, ex);
             return null;
         }
     }
+
+    private void RecordSkipped(string assembly, string? path, Exception ex)
+    {
+        var reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+        var key = (assembly.ToLowerInvariant(), (path ?? string.Empty).ToLowerInvariant(), reason);
+        lock (_skippedLock)
+        {
+            if (_skippedKeys.Add(key))
+                _skipped.Add(new SkippedAssembly(assembly, path, reason));
+        }
+    }
+
+    private static bool IsExpectedPeLoadException(Exception ex) =>
+        ex is BadImageFormatException
+            or MetadataFileNotSupportedException
+            or IOException
+            or UnauthorizedAccessException;
+
+    private static bool IsExpectedResolutionException(Exception ex) =>
+        ex is ResolutionException
+            or BadImageFormatException
+            or MetadataFileNotSupportedException
+            or IOException
+            or UnauthorizedAccessException;
 
     public void Dispose()
     {
@@ -183,7 +234,7 @@ public static class IlIndexer
         var fullPath = Path.GetFullPath(assemblyPath);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fullPath)));
 
-        using var peFile = new PEFile(fullPath);
+        using var peFile = PeFiles.Open(fullPath);
         using var resolver = new IndexAssemblyResolver(fullPath, redirects, additionalSearchDirs);
         var typeSystem = new DecompilerTypeSystem(peFile, resolver);
         var mainModule = typeSystem.MainModule;
@@ -385,7 +436,8 @@ public static class IlIndexer
             members.Count,
             edgeList.Count,
             attributes.Count,
-            sw.Elapsed.TotalSeconds);
+            sw.Elapsed.TotalSeconds,
+            resolver.GetSkippedAssemblies());
     }
 
     private static List<(IMethod Method, string OwnerMethodId, string ViaLabel)> ResolveCompilerGeneratedOwners(

@@ -10,6 +10,8 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperations ops)
 {
+    private const int MaxWarnings = 3;
+
     private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -90,6 +92,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                 IncludeMods: include_mods);
 
             var result = SymbolQueryService.Query(handle, request);
+            var indexWarnings = ShortWarnings(handle.Warnings);
             if (result.Batches is { Count: > 0 } batches)
             {
                 return SerializeCompact(new
@@ -100,6 +103,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                     result.Total,
                     LeftOut = result.LeftOut > 0 ? result.LeftOut : (int?)null,
                     Batches = batches.Select(FormatBatchItem),
+                    Warnings = indexWarnings,
                     result.Hint,
                     Error = result.Ok ? null : McpErrors.OneLine(result.Error ?? "All batched queries failed."),
                 });
@@ -112,6 +116,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                     Ok = false,
                     Action = normalizedAction,
                     Error = McpErrors.OneLine(result.Error ?? "Query failed."),
+                    Warnings = indexWarnings,
                     Hint = result.Hint ?? "See the `source` skill.",
                 });
             }
@@ -131,6 +136,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                     src.TotalLines,
                     Truncated = src.Truncated ? true : (bool?)null,
                     src.Code,
+                    Warnings = indexWarnings,
                     result.Hint,
                 });
             }
@@ -154,6 +160,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                     o.Members,
                     Total = o.TotalMembers,
                     LeftOut = o.LeftOut > 0 ? o.LeftOut : (int?)null,
+                    Warnings = indexWarnings,
                     result.Hint,
                 });
             }
@@ -169,6 +176,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                 result.Total,
                 LeftOut = result.LeftOut > 0 ? result.LeftOut : (int?)null,
                 result.Breakdown,
+                Warnings = indexWarnings,
                 result.Hint,
             });
         }
@@ -223,6 +231,17 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
             LeftOut = batch.LeftOut > 0 ? batch.LeftOut : (int?)null,
             batch.Breakdown,
         };
+    }
+
+    /// <summary>Warnings stay in the index until it is rebuilt, so each reply shows only the first few.</summary>
+    private static IReadOnlyList<string>? ShortWarnings(IReadOnlyList<string>? warnings)
+    {
+        if (warnings is not { Count: > 0 })
+            return null;
+
+        return warnings.Count <= MaxWarnings
+            ? warnings
+            : [.. warnings.Take(MaxWarnings), $"{warnings.Count - MaxWarnings} more. Run `subcore index --json` to see all of them."];
     }
 
     private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);

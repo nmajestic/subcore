@@ -4,10 +4,10 @@ World and map generation in RimWorld 1.7 are driven by ordered `WorldGenStepDef`
 
 ## Core Types & Defs to Inspect
 
-- **Map generation (`GenStep` / `GenStepDef`):** Inspect subclasses via `subcore_src(action="subtypes", target="Verse.GenStep")` and schema via `subcore_def(action="schema", target="GenStepDef")`. Check `order` and `SeedPart` so steps run in the expected sequence.
-- **World generation (`WorldGenStep` / `WorldGenStepDef`):** Inspect subclasses via `subcore_src(action="subtypes", target="RimWorld.Planet.WorldGenStep")` and schema via `subcore_def(action="schema", target="WorldGenStepDef")`.
-- **Factions (`FactionDef` / `FactionGenerator`):** Inspect `subcore_def(action="schema", target="FactionDef")` and `subcore_src(action="type", target="RimWorld.FactionGenerator")` for settlement placement, goodwill, and tech-level constraints.
-- **World objects (`WorldObject` / `WorldObjectDef`):** Inspect `subcore_src(action="subtypes", target="RimWorld.Planet.WorldObject")` and `subcore_def(action="schema", target="WorldObjectDef")` for planet-map sites, caravans, and custom `WorldObjectComp`s.
+- **Map generation (`GenStep` / `GenStepDef`):** Inspect subclasses via `subcore_src(action="subtypes", target="Verse.GenStep")` and fields via `subcore_def(action="fields", target="GenStepDef")`. Check `order` and `SeedPart` so steps run in the expected sequence.
+- **World generation (`WorldGenStep` / `WorldGenStepDef`):** Inspect subclasses via `subcore_src(action="subtypes", target="RimWorld.Planet.WorldGenStep")` and fields via `subcore_def(action="fields", target="WorldGenStepDef")`.
+- **Factions (`FactionDef` / `FactionGenerator`):** Inspect `subcore_def(action="fields", target="FactionDef")` and `subcore_src(action="type", target="RimWorld.FactionGenerator")` for settlement placement, goodwill, and tech-level constraints.
+- **World objects (`WorldObject` / `WorldObjectDef`):** Inspect `subcore_src(action="subtypes", target="RimWorld.Planet.WorldObject")` and `subcore_def(action="fields", target="WorldObjectDef")` for planet-map sites, caravans, and custom `WorldObjectComp`s.
 - **World incidents (`IncidentWorker`):** Inspect `subcore_src(action="subtypes", target="RimWorld.IncidentWorker")` for site-spawning or faction-triggered incidents.
 
 ## Determinism & Error Verification

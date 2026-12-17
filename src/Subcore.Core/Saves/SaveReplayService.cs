@@ -449,22 +449,13 @@ public sealed class SaveReplayService
                         }
                         else
                         {
-                            var result = await linkClient.CallAsync(
+                            var result = await linkClient.CallAsync<TimeAdvanceResult>(
                                 LinkMethods.ActTime,
-                                new { ticks = request.Options.Ticks },
+                                new ActTimeRequest(Ticks: request.Options.Ticks),
                                 request.Options.Timeout,
                                 ct).ConfigureAwait(false);
 
-                            if (result.ValueKind == JsonValueKind.Object
-                                && result.TryGetProperty("ticks_advanced", out var prop)
-                                && prop.TryGetInt32(out var advanced))
-                            {
-                                ticksAdvanced = advanced;
-                            }
-                            else
-                            {
-                                ticksAdvanced = request.Options.Ticks;
-                            }
+                            ticksAdvanced = result.TicksAdvanced;
                         }
                     }
                 }

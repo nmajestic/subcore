@@ -110,7 +110,7 @@ public static class DefValidator
             if (!DefInheritanceResolver.PassesMayRequire(root, activePkgSet))
                 continue;
 
-            var defName = row.DefName ?? TrimOrNull(root.Element("defName")?.Value);
+            var defName = row.DefName ?? TextHelpers.TrimOrNull(root.Element("defName")?.Value);
             var xmlName = row.XmlName ?? GetAttributeValue(root, "Name");
             var parentName = row.ParentName ?? GetAttributeValue(root, "ParentName");
             var isAbstract = row.IsAbstract || string.Equals(GetAttributeValue(root, "Abstract"), "true", StringComparison.OrdinalIgnoreCase);
@@ -249,9 +249,9 @@ public static class DefValidator
                 if (aboutDoc.Root is { } aboutRoot)
                 {
                     if (string.IsNullOrWhiteSpace(effectiveTargetPkg))
-                        effectiveTargetPkg = TrimOrNull(aboutRoot.Element("packageId")?.Value);
+                        effectiveTargetPkg = TextHelpers.TrimOrNull(aboutRoot.Element("packageId")?.Value);
 
-                    targetModName = TrimOrNull(aboutRoot.Element("name")?.Value);
+                    targetModName = TextHelpers.TrimOrNull(aboutRoot.Element("name")?.Value);
 
                     var rules = ModRules.Read(aboutRoot);
                     declaredDependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -281,7 +281,7 @@ public static class DefValidator
             }
         }
 
-        rawDefs.Sort((a, b) => CompareByLoadOrder(a, b, loadOrderByPkg));
+        rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a, b, loadOrderByPkg));
 
         using var mapper = new DefFieldMapper(sourceHandle, includeMods);
         return Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds, loadOrderByPkg);
@@ -1133,12 +1133,7 @@ public static class DefValidator
     {
         var attr = element.Attributes().FirstOrDefault(a =>
             string.Equals(a.Name.LocalName, attributeName, StringComparison.OrdinalIgnoreCase));
-        return TrimOrNull(attr?.Value);
-    }
-
-    private static string? TrimOrNull(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        return TextHelpers.TrimOrNull(attr?.Value);
     }
 
     private static void ReadDefsFromDatabase(
@@ -1181,23 +1176,5 @@ public static class DefValidator
                 reader.GetInt32(15),
                 reader.GetString(16)));
         }
-    }
-
-    private static int CompareByLoadOrder(
-        RawDefRow a,
-        RawDefRow b,
-        Dictionary<string, int> loadOrderByPkg)
-    {
-        var orderA = loadOrderByPkg.TryGetValue(a.ModPackageId, out var oa) ? oa : int.MaxValue;
-        var orderB = loadOrderByPkg.TryGetValue(b.ModPackageId, out var ob) ? ob : int.MaxValue;
-        var cmp = orderA.CompareTo(orderB);
-        if (cmp != 0)
-            return cmp;
-
-        cmp = string.Compare(a.SourceFile, b.SourceFile, StringComparison.OrdinalIgnoreCase);
-        if (cmp != 0)
-            return cmp;
-
-        return a.StartLine.CompareTo(b.StartLine);
     }
 }

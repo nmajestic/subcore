@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection.Metadata.Ecma335;
 using System.Text;
-using ICSharpCode.Decompiler.Metadata;
 using ICSharpCode.Decompiler.TypeSystem;
 using Microsoft.Data.Sqlite;
 using Subcore.Core.Index;
@@ -12,6 +11,7 @@ public static class HarmonyConflictDetector
 {
     public const int DefaultLimit = 25;
     public const int MaxLimit = 100;
+    public const int MaxScanCacheEntries = 512;
 
     private static readonly HashSet<string> SkippedAssemblyFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -20,9 +20,7 @@ public static class HarmonyConflictDetector
         "Subcore.Link.dll"
     };
 
-    private static readonly ConcurrentDictionary<ScanCacheKey, AssemblyPatchScan> ScanCache = new();
-
-    private readonly record struct ScanCacheKey(string FullPath, string Key);
+    private static readonly BoundedScanCache ScanCache = new(MaxScanCacheEntries);
 
     private sealed record InstalledAssemblyCandidate(
         string AssemblyName,
@@ -41,48 +39,6 @@ public static class HarmonyConflictDetector
         string? MethodName,
         HarmonyMethodKind MethodKind,
         string? ArgsKey);
-
-    private sealed class TargetAssemblyCache : IDisposable
-    {
-        private readonly Dictionary<string, (PEFile Pe, DecompilerTypeSystem Ts, IndexAssemblyResolver Resolver)> _loaded =
-            new(StringComparer.OrdinalIgnoreCase);
-
-        private readonly AssemblyRedirects _redirects;
-        private readonly IReadOnlyList<string> _searchDirs;
-
-        public TargetAssemblyCache(AssemblyRedirects redirects, IReadOnlyList<string> searchDirs)
-        {
-            _redirects = redirects;
-            _searchDirs = searchDirs;
-        }
-
-        public (PEFile Pe, DecompilerTypeSystem Ts)? GetOrOpen(string? assemblyPath)
-        {
-            if (string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath))
-                return null;
-
-            var full = Path.GetFullPath(assemblyPath);
-            if (_loaded.TryGetValue(full, out var existing))
-                return (existing.Pe, existing.Ts);
-
-            var pe = new PEFile(full);
-            var resolver = new IndexAssemblyResolver(full, _redirects, _searchDirs);
-            var ts = new DecompilerTypeSystem(pe, resolver);
-            _loaded[full] = (pe, ts, resolver);
-            return (pe, ts);
-        }
-
-        public void Dispose()
-        {
-            foreach (var entry in _loaded.Values)
-            {
-                entry.Pe.Dispose();
-                entry.Resolver.Dispose();
-            }
-
-            _loaded.Clear();
-        }
-    }
 
     private sealed class ConflictBucket
     {
@@ -570,10 +526,9 @@ public static class HarmonyConflictDetector
 
         foreach (var candidate in candidates)
         {
-            var key = new ScanCacheKey(candidate.FullPath, candidate.CacheKey);
-            if (ScanCache.TryGetValue(key, out var cached))
+            if (ScanCache.TryGet(candidate.FullPath, candidate.CacheKey, out var cached))
             {
-                scans.Add(cached);
+                scans.Add(cached!);
             }
             else
             {
@@ -603,7 +558,7 @@ public static class HarmonyConflictDetector
                         redirects,
                         dirs);
 
-                    ScanCache.TryAdd(new ScanCacheKey(candidate.FullPath, candidate.CacheKey), scan);
+                    ScanCache.Set(candidate.FullPath, candidate.CacheKey, scan);
                     scans.Add(scan);
                     foreach (var w in scan.Warnings)
                     {
@@ -1157,5 +1112,96 @@ public static class HarmonyConflictDetector
 
         if (start <= inner.Length)
             yield return inner[start..].Trim();
+    }
+
+    private sealed class BoundedScanCache
+    {
+        private readonly record struct Entry(string FullPath, string CacheKey, AssemblyPatchScan Scan);
+
+        private readonly int _maxEntries;
+        private readonly Lock _lock = new();
+        private readonly Dictionary<string, LinkedListNode<Entry>> _entries = new(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        private readonly LinkedList<Entry> _lru = new();
+
+        public BoundedScanCache(int maxEntries)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+            _maxEntries = maxEntries;
+        }
+
+        public int Count
+        {
+            get
+            {
+                lock (_lock)
+                    return _entries.Count;
+            }
+        }
+
+        public bool TryGet(string fullPath, string cacheKey, out AssemblyPatchScan? scan)
+        {
+            lock (_lock)
+            {
+                if (_entries.TryGetValue(fullPath, out var node))
+                {
+                    if (string.Equals(node.Value.CacheKey, cacheKey, StringComparison.Ordinal))
+                    {
+                        if (node != _lru.First)
+                        {
+                            _lru.Remove(node);
+                            _lru.AddFirst(node);
+                        }
+
+                        scan = node.Value.Scan;
+                        return true;
+                    }
+
+                    // Drop stale entry for this FullPath when the assembly's cache key changed.
+                    _lru.Remove(node);
+                    _entries.Remove(fullPath);
+                }
+
+                scan = null;
+                return false;
+            }
+        }
+
+        public void Set(string fullPath, string cacheKey, AssemblyPatchScan scan)
+        {
+            lock (_lock)
+            {
+                if (_entries.TryGetValue(fullPath, out var existing))
+                {
+                    existing.Value = new Entry(fullPath, cacheKey, scan);
+                    if (existing != _lru.First)
+                    {
+                        _lru.Remove(existing);
+                        _lru.AddFirst(existing);
+                    }
+
+                    return;
+                }
+
+                while (_entries.Count >= _maxEntries && _lru.Last is { } oldest)
+                {
+                    _lru.RemoveLast();
+                    _entries.Remove(oldest.Value.FullPath);
+                }
+
+                var node = new LinkedListNode<Entry>(new Entry(fullPath, cacheKey, scan));
+                _lru.AddFirst(node);
+                _entries[fullPath] = node;
+            }
+        }
+
+        public void Clear()
+        {
+            lock (_lock)
+            {
+                _entries.Clear();
+                _lru.Clear();
+            }
+        }
     }
 }

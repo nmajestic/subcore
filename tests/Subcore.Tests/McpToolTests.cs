@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Client;
@@ -8,8 +7,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class McpToolTests
 {
     private FakeGame _game = null!;
@@ -64,14 +61,14 @@ public class McpToolTests
         var byName = tools.ToDictionary(t => t.Name);
         using (Assert.EnterMultipleScope())
         {
-            AssertAnnotations(byName["subcore_capture"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_capture"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_config"], readOnly: false, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_def"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: true, idempotent: false);
             AssertAnnotations(byName["subcore_diff"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_harmony"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_link_act"], readOnly: false, destructive: true, idempotent: false);
-            AssertAnnotations(byName["subcore_link_read"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_link_read"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_project"], readOnly: false, destructive: true, idempotent: false);
             AssertAnnotations(byName["subcore_scenario"], readOnly: false, destructive: false, idempotent: false);
@@ -137,7 +134,7 @@ public class McpToolTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(toolsArrayBytes, Is.LessThan(14500));
+            Assert.That(toolsArrayBytes, Is.LessThan(TokenBudgetTests.McpToolsMaxBytes));
             Assert.That(instructionsBytes, Is.LessThan(1400));
         }
     }
@@ -383,16 +380,7 @@ public class McpToolTests
             Name = "subcore-test",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
         return McpClient.CreateAsync(transport);
     }

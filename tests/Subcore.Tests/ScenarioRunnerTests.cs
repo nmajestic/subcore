@@ -31,58 +31,90 @@ public class ScenarioRunnerTests
             recordedCalls.Enqueue((req.Method, req.Params));
             return Task.FromResult<object?>(req.Method switch
             {
-                LinkMethods.SimSetup => new { ok = true },
-                LinkMethods.ActSpawn => new { ok = true, count = 150 },
-                LinkMethods.ActIncident => new { ok = true, executed = true },
-                LinkMethods.ActTime => new { ok = true },
-                LinkMethods.ActPawn => new { ok = true },
-                LinkMethods.ActDevAction => new { ok = true },
-                LinkMethods.ActSaveReload => new { ok = true },
-                LinkMethods.SimAdvance => new
-                {
-                    ok = true,
-                    ticks_advanced = 12000,
-                    days_advanced = 0.2,
-                    ticks_game = 12000,
-                    wall_seconds = 1.5,
-                    mean_tps = 8000.0,
-                    min_tps = 4500.0,
-                    timed_out = false,
-                    incident_counts = new Dictionary<string, int> { ["RaidEnemy"] = 2 },
-                },
-                LinkMethods.StateOverview => new
-                {
-                    ticks_game = 12000,
-                    colonist_count = 3,
-                    wealth_total = 12500.0,
-                    program_state = "Playing",
-                },
-                LinkMethods.StateStoryteller => new
-                {
-                    storyteller_def = "Cassandra",
-                    incident_counts = new { queued = 0 },
-                },
-                LinkMethods.StatePawns => new
-                {
-                    total = 3,
-                    left_out = 0,
-                    items = Array.Empty<object>(),
-                },
-                LinkMethods.StateThings => new
-                {
-                    total = 150,
-                    total_stack_count = 150,
-                    left_out = 0,
-                    items = Array.Empty<object>(),
-                },
-                LinkMethods.StateDef => new
-                {
-                    def_type = "ThingDef",
-                    def_name = "Steel",
-                    field = "label",
-                    value = "steel",
-                    value_type = "String",
-                },
+                LinkMethods.SimSetup => FastSimContracts.BuildSetupResponse(
+                    FastSimContracts.ParseSetup(req.Params).Seed ?? "alpha-1",
+                    12345,
+                    "Cassandra",
+                    "Rough",
+                    0,
+                    new LinkGridPoint(250, 250),
+                    true,
+                    true),
+                LinkMethods.ActSpawn => ActionContracts.BuildSpawnResult(
+                    ActionContracts.ParseSpawn(req.Params).Def ?? "Steel",
+                    150,
+                    [1001],
+                    50,
+                    50),
+                LinkMethods.ActIncident => ActionContracts.BuildIncidentResult(
+                    ActionContracts.ParseIncident(req.Params).Def,
+                    true,
+                    500f),
+                LinkMethods.ActTime => ActionContracts.BuildTimeInstantResult(
+                    ActionContracts.ParseTime(req.Params).Ticks,
+                    "Superfast",
+                    false),
+                LinkMethods.ActPawn => ActionContracts.BuildPawnResult(
+                    $"Applied action {ActionContracts.ParsePawn(req.Params).Action}",
+                    1,
+                    "Colonist_1",
+                    false,
+                    false,
+                    0.9f),
+                LinkMethods.ActDevAction => ActionContracts.BuildDevActionExecResult(
+                    ActionContracts.ParseDevAction(req.Params).Name!,
+                    "HealAll",
+                    "General"),
+                LinkMethods.ActSaveReload => ActionContracts.BuildSaveReloadResult(
+                    ActionContracts.ParseSaveReload(req.Params).SaveName,
+                    0,
+                    3),
+                LinkMethods.SimAdvance => FastSimContracts.BuildAdvanceResponse(
+                    storytellerOnly: false,
+                    seed: FastSimContracts.ParseAdvance(req.Params).Seed,
+                    ticksRequested: 12000,
+                    ticksAdvanced: 12000,
+                    ticksGame: 12000,
+                    rawWallSeconds: 1.5,
+                    observedMinTps: 4500.0,
+                    timedOut: false,
+                    incidentCounts: new Dictionary<string, int> { ["RaidEnemy"] = 2 }),
+                LinkMethods.StateOverview => new StateOverviewResult(
+                    TicksGame: 12000,
+                    DaysPassed: 1,
+                    DateString: "1st of Aprimay, 5500",
+                    TimeSpeed: "Normal",
+                    Paused: false,
+                    MapCount: 1,
+                    MapSize: new LinkGridPoint(250, 250),
+                    Biome: "TemperateForest",
+                    ColonistCount: 3,
+                    PrisonerCount: 0,
+                    AnimalCount: 0,
+                    HostileCount: 0,
+                    WealthTotal: 12500f,
+                    WealthItems: 5000f,
+                    WealthBuildings: 5000f,
+                    WealthPawns: 2500f,
+                    Storyteller: new DefLabelSummary("Cassandra", "Cassandra Classic"),
+                    Difficulty: new DefLabelSummary("Rough", "Strive to Survive"),
+                    ThreatPoints: 300f,
+                    ProgramState: "Playing"),
+                LinkMethods.StateStoryteller => new StateStorytellerResult(
+                    "Cassandra",
+                    "Cassandra Classic",
+                    "Rough",
+                    "Strive to Survive",
+                    300f,
+                    12000,
+                    1,
+                    new CappedListResult<QueuedIncidentInfo>(0, 0, []),
+                    new CappedListResult<LastFireTickInfo>(0, 0, []),
+                    new CappedListResult<RecentIncidentInfo>(0, 0, []),
+                    new StorytellerIncidentCounts(0, 0, 0, 0, 0)),
+                LinkMethods.StatePawns => new CappedListResult<PawnSummaryResult>(3, 0, []),
+                LinkMethods.StateThings => new StateThingsListResult(150, 150, 0, []),
+                LinkMethods.StateDef => new StateDefFieldResult("ThingDef", StateContracts.ParseDef(req.Params).DefName, "label", "steel", "String"),
                 _ => throw new LinkTransportException(LinkErrorCodes.MethodNotFound, $"Unknown method '{req.Method}'."),
             });
         });

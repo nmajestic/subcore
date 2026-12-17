@@ -81,7 +81,7 @@ public static class GameDecompiler
         ArgumentException.ThrowIfNullOrWhiteSpace(topLevelTypeId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDir);
 
-        using var peFile = new PEFile(assemblyPath);
+        using var peFile = PeFiles.Open(assemblyPath);
         using var resolver = new DecompileResolver(assemblyPath, redirects, additionalSearchDirs);
         var settings = CreateSettings();
         var decompiler = new CSharpDecompiler(peFile, resolver, settings);
@@ -131,7 +131,7 @@ public static class GameDecompiler
         string assemblyName;
         List<(TypeDefinitionHandle Handle, string TypeId, string RelativePath)> workItems;
 
-        using (var peFile = new PEFile(assemblyPath))
+        using (var peFile = PeFiles.Open(assemblyPath))
         using (var resolver = new DecompileResolver(assemblyPath, redirects, additionalSearchDirs))
         {
             assemblyName = string.IsNullOrWhiteSpace(peFile.Name)
@@ -175,7 +175,7 @@ public static class GameDecompiler
             parallelOptions,
             () =>
             {
-                var localPe = new PEFile(assemblyPath);
+                var localPe = PeFiles.Open(assemblyPath);
                 var localResolver = new DecompileResolver(assemblyPath, redirects, additionalSearchDirs);
                 var localDecompiler = new CSharpDecompiler(localPe, localResolver, settings);
                 return new WorkerState(localPe, localResolver, localDecompiler);

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using ICSharpCode.Decompiler.Metadata;
 using Subcore.Core.Configuration;
 using Subcore.Core.LoadOrder;
 using Subcore.Core.Mods;
@@ -169,7 +170,7 @@ public static class ModAssemblyIndexer
         if (!string.IsNullOrEmpty(lockDir))
             Directory.CreateDirectory(lockDir);
 
-        using var _ = FileLock.WaitForFile(lockPath);
+        using var _ = FileLock.WaitForFile(lockPath, cancellationToken: cancellationToken);
         using var db = SymbolGraphSchema.Open(BuildCache.ModsSymbolsDbPath(host));
         SymbolGraphSchema.Initialize(db);
 
@@ -214,15 +215,17 @@ public static class ModAssemblyIndexer
                 }
 
                 var dllDir = Path.GetDirectoryName(dllPath)!;
-                IlIndexer.IndexAssembly(
+                var res = IlIndexer.IndexAssembly(
                     dllPath,
                     db,
                     redirects,
                     additionalSearchDirs: [gameDir, dllDir],
                     modPackageId: packageId);
+                foreach (var skippedAsm in res.SkippedAssemblies)
+                    warnings.Add($"{res.AssemblyName}: {skippedAsm.FormatWarning()}");
                 indexed++;
             }
-            catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is BadImageFormatException or MetadataFileNotSupportedException or IOException or UnauthorizedAccessException)
             {
                 warnings.Add($"Failed to index mod assembly '{dllPath}' ({packageId}): {ex.Message}");
             }

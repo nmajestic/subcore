@@ -158,7 +158,7 @@ public static class DiffCommand
 
             var oldDefs = TryResolveExistingDefsHandle(host, oldCode.BuildKey);
             var newDefs = TryResolveExistingDefsHandle(host, newCode.BuildKey);
-            var gameDir = TryResolveGameDir(host, config, overrides);
+            var gameDir = GameDirResolver.TryResolve(host, config, overrides, fallbackToOverride: false);
 
             var reporter = Reporter.For(args);
 
@@ -258,18 +258,6 @@ public static class DiffCommand
     {
         var dbPath = DefCachePaths.GameDefsDbPath(host, buildKey);
         return File.Exists(dbPath) ? new DefDatabaseHandle(buildKey, dbPath, null, []) : null;
-    }
-
-    private static string? TryResolveGameDir(HostEnvironment host, SubcoreConfig config, PathOverrides overrides)
-    {
-        try
-        {
-            return new PathResolver(host, config, overrides).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return null;
-        }
     }
 
     private static (HostEnvironment Host, SubcoreConfig Config, PathOverrides Overrides) ReadEnv(ParseResult args)

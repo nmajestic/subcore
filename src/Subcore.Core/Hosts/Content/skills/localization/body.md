@@ -10,7 +10,7 @@ Place all English source strings under `Languages/English/`:
 
 ## C# String & Grammar Rules
 
-1. Check which def fields require translation (`[MustTranslate]` vs `[NoTranslate]`) via `subcore_def(action="schema", target="<DefType>")`.
+1. Check which def fields require translation (`[MustTranslate]` vs `[NoTranslate]`) via `subcore_def(action="fields", target="<DefType>")`.
 2. In C#, call `"MyMod_Key".Translate(...)` returning `TaggedString`; pass named arguments (`NamedArgument`) when formatting pawn names or quantities so translators can reorder placeholders.
 3. Never hardcode English prose in C# UI, letters, or inspect strings; prefix keys with your mod identifier to prevent collisions with vanilla or other mods.
 4. For procedural text (tales, battle logs, faction names), use `RulePackDef` and `GrammarResolver`. Inspect `subcore_src(action="type", target="Verse.Grammar.GrammarResolver")` for symbol rules and `GrammarRequest` setup.

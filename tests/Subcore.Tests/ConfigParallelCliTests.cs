@@ -306,7 +306,7 @@ public class ConfigParallelCliTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "CLI global --sync uses SpecialFolder.UserProfile which ignores HOME/USERPROFILE on Windows")]
     public void Global_sync_updates_host_bundle_and_omits_sync_hint()
     {
         File.WriteAllText(Path.Combine(_temp, ".claude.json"), "{}");

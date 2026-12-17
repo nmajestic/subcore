@@ -24,14 +24,14 @@ Once `subcore doctor` confirms your RimWorld 1.7 install, mods folder, Vulkan se
 
 ## Step 1: Create the mod folder
 
-Scaffold a clean RimWorld 1.7 XML mod repository with `subcore new`. Replace `YourName` with your own handle:
+Open a terminal in the folder where you keep your mods (`~/Projects` is the default projects folder), then scaffold a clean RimWorld 1.7 XML mod repository with `subcore new`. Replace `YourName` with your own handle:
 
 ```bash
-subcore new "Trail Rations" --template xml --author YourName
+subcore new "Trail Rations" --template xml --author YourName --dir .
 cd TrailRations
 ```
 
-Subcore creates a `TrailRations` folder (inside your configured projects folder, or the current directory) and initializes Git for you. Three pieces inside that folder do the main work for an XML mod:
+Subcore creates a `TrailRations` folder in the current directory (leave out `--dir .` to use your configured projects folder instead) and initializes Git for you. Three pieces inside that folder do the main work for an XML mod:
 
 - **`About/About.xml`:** your mod's ID card, holding its name, author, unique `packageId`, description, and `1.7` supported version tag.
 - **`LoadFolders.xml`:** the version map telling RimWorld which subfolders (such as `1.7/`) to load for RimWorld 1.7.

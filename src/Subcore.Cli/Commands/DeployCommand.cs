@@ -37,11 +37,14 @@ public static class DeployCommand
     private static readonly Option<bool> Watch =
         ModCommands.Flag("--watch", "Keep running, and deploy again when the mod's files change. Prints like --compact.");
 
-    private static readonly Option<bool> HotReload =
-        ModCommands.Flag("--hot-reload", "With --watch, push XML, texture, and C# changes to a connected test game without restarting.");
-
     private static readonly Option<bool> Hot =
-        ModCommands.Flag("--hot", "Smart delta sync (XML, textures, C# hot reload) against a running test game, falling back to restart on rude edits.");
+        ModCommands.Flag("--hot", "Hot-reload XML, texture, and C# changes into a running test game (one-shot smart sync, or continuously with --watch).");
+
+    private static readonly Option<bool> HotReload = new("--hot-reload")
+    {
+        Description = "Deprecated alias for --hot.",
+        Hidden = true,
+    };
 
     private static readonly Option<bool> NoRestart =
         ModCommands.Flag("--no-restart", "With --hot, report restart_required instead of falling back to build, deploy, and restart.");
@@ -70,23 +73,21 @@ public static class DeployCommand
             command.Options.Add(option);
         command.Validators.Add(result =>
         {
+            var hot = result.GetValue(Hot) || result.GetValue(HotReload);
+            var watch = result.GetValue(Watch);
             if (result.GetValue(All) && result.GetResult(ModCommands.Folder) is { Implicit: false })
                 result.AddError("Pass a mod or --all, not both.");
-            if (result.GetValue(All) && result.GetValue(Watch))
+            if (result.GetValue(All) && watch)
                 result.AddError("--watch works on one mod, so it cannot be combined with --all.");
             if (result.GetValue(All) && result.GetValue(Launch))
                 result.AddError("--launch works on one mod, so it cannot be combined with --all.");
-            if (result.GetValue(All) && result.GetValue(Hot))
+            if (result.GetValue(All) && hot)
                 result.AddError("--hot works on one mod, so it cannot be combined with --all.");
-            if (result.GetValue(Watch) && result.GetValue(Hot))
-                result.AddError("Use --watch --hot-reload instead of combining --watch and --hot.");
-            if (result.GetValue(HotReload) && !result.GetValue(Watch))
-                result.AddError("--hot-reload only works together with --watch.");
-            if (result.GetValue(NoRestart) && !result.GetValue(Hot))
-                result.AddError("--no-restart only works together with --hot.");
-            if (result.GetResult(Socket) is { Implicit: false } && !result.GetValue(Hot))
-                result.AddError("--socket only works together with --hot.");
-            if (!result.GetValue(Launch) && !result.GetValue(Hot))
+            if (result.GetValue(NoRestart) && (!hot || watch))
+                result.AddError("--no-restart only works together with --hot (without --watch).");
+            if (result.GetResult(Socket) is { Implicit: false } && (!hot || watch))
+                result.AddError("--socket only works together with --hot (without --watch).");
+            if (!result.GetValue(Launch) && !hot)
             {
                 foreach (var option in LaunchCommand.Shared.Where(option => result.GetResult(option) is { Implicit: false }))
                     result.AddError($"{option.Name} only works together with --launch or --hot.");
@@ -94,13 +95,15 @@ public static class DeployCommand
         });
         command.SetAction((args, ct) =>
         {
+            var hot = WantsHot(args);
+            var watch = args.GetValue(Watch);
             if (args.GetValue(All))
                 return Task.FromResult(DeployAll(args));
-            if (args.GetValue(Hot))
+            if (hot && !watch)
                 return DeployHotAsync(args, ct);
             if (args.GetValue(Launch))
                 LaunchCommand.CheckSetup(args);
-            if (args.GetValue(Watch))
+            if (watch)
                 return Task.FromResult(DeployOnChanges(args));
             return Task.FromResult(DeployOne(args, Reporter.For(args), () => ModCommands.Tasks(args, ModCommands.FindMod(args)), rebuild: true, (reporter, mod) =>
             {
@@ -110,6 +113,9 @@ public static class DeployCommand
         });
         return command;
     }
+
+    private static bool WantsHot(ParseResult result) =>
+        result.GetValue(Hot) || result.GetValue(HotReload);
 
     private static int DeployOne(
         ParseResult args, Reporter reporter, Func<ModTasks> prepare, bool rebuild, Func<Reporter, ModRepo, NextResult> launch)
@@ -293,7 +299,7 @@ public static class DeployCommand
     {
         var mode = GlobalOptions.WantsJson(args) ? OutputMode.Json : OutputMode.Compact;
         var launches = args.GetValue(Launch);
-        var hotReloadRequested = args.GetValue(HotReload);
+        var hotReloadRequested = WantsHot(args);
         using var signals = launches ? new StopSignals() : null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(signals?.Token ?? CancellationToken.None);
         if (!launches)

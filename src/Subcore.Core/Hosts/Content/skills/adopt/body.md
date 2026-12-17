@@ -12,7 +12,7 @@ Standardize an existing mod repository onto RimWorld 1.7, Starlight docs, and Su
 1. Ensure the working tree is clean (`git status` has no uncommitted changes).
 2. **Always preview first:** Call `subcore_project(action="adopt", mod="<path>", dry_run=true)`.
 3. Review the plan carefully: verify there are no unexpected deletions and inspect any `UnknownTopLevelItems` reported.
-4. **Confirm before mutating:** Only run `subcore_project(action="adopt", mod="<path>", dry_run=false, confirm=true)` after explicit user confirmation.
+4. **Confirm before mutating:** Only apply with `subcore_project(action="adopt", mod="<path>", dry_run=false)` after explicit user confirmation.
 
 ## Post-Adoption Verification
 

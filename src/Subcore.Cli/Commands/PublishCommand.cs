@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Lint;
 using Subcore.Core.Mods;
@@ -49,7 +48,7 @@ public static class PublishCommand
             var skipTests = args.GetValue(skipTestsOpt);
             var outDir = args.GetValue(outOpt);
 
-            var gameDir = TryResolveGameDir(args);
+            var gameDir = GameDirResolver.TryResolve(args);
 
             Func<string, (bool Ok, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)>? lintGate = skipLint
                 ? null
@@ -124,18 +123,6 @@ public static class PublishCommand
             default:
                 bump = default;
                 return false;
-        }
-    }
-
-    private static string? TryResolveGameDir(ParseResult args)
-    {
-        try
-        {
-            return GlobalOptions.Paths(args).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return args.GetValue<string?>("--game-dir");
         }
     }
 

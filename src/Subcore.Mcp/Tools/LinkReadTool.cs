@@ -18,24 +18,24 @@ public sealed class LinkReadTool(HostEnvironment host)
         "inspect", "eval", "trace", "ui_tree",
     };
 
-    [McpServerTool(Name = "subcore_link_read", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "subcore_link_read", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Live RimWorld state, inspect/eval/trace, ui_tree, TPS, or patches.")]
     public async Task<string> LinkRead(
         [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities|inspect|eval|trace|ui_tree")] string action,
         string? profile = null,
         string? socket = null,
-        string? filter = null,
-        string? def = null,
-        string? def_type = null,
-        string? field = null,
-        string? id = null,
-        string? mod = null,
-        int? limit = null,
-        int? ticks = null,
-        bool? profile_methods = null,
-        int? depth = null,
-        int? max_bytes = null,
-        int? timeout_ms = null,
+        [Description("pawns: colonists|prisoners|animals|hostiles|all (def: colonists); patches: target; ui_tree: window; trace: Type.Method (wins over field); inspect/eval: fallback if field omitted.")] string? filter = null,
+        [Description("def: defName (req); things: ThingDef filter.")] string? def = null,
+        [Description("def: Def class (e.g. ThingDef).")] string? def_type = null,
+        [Description("def: field name; inspect: object path (wins over filter); eval: read-only C# expr (wins over filter); trace: fallback if filter omitted.")] string? field = null,
+        [Description("pawns: ID or name (detail); things: int thingIDNumber.")] string? id = null,
+        [Description("patches: Harmony owner/mod ID.")] string? mod = null,
+        [Description("Max items (pawns/things 30; msg/inspect/trace/ui 20; patches 100; perf 10).")] int? limit = null,
+        [Description("perf: sample ticks (def 60).")] int? ticks = null,
+        [Description("perf: per-method CPU/alloc.")] bool? profile_methods = null,
+        [Description("inspect: max depth (def 2).")] int? depth = null,
+        [Description("inspect/eval/trace: max bytes (def 4096).")] int? max_bytes = null,
+        [Description("eval: ms (def 1000/max 5000); trace: ms (def 5000/max 30000).")] int? timeout_ms = null,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;

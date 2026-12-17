@@ -4,8 +4,8 @@ RimWorld 1.7 moved off Unity onto the **Waylith** engine on **.NET 10** with **V
 
 ## Key 1.7 Rendering Concepts
 
-- **GLSL 450 & `ShaderDef`:** Shaders target Vulkan/GLSL 450 and are declared via `ShaderDef` rather than Unity `.shader` AssetBundles. Inspect schema with `subcore_def(action="schema", target="ShaderDef")`.
-- **`RenderFeature`s:** Custom render passes and pipeline hooks are structured around Waylith `RenderFeature`s. Search with `subcore_src(action="find", query="RenderFeature")`.
+- **GLSL 450 & `ShaderDef`:** Shaders target Vulkan/GLSL 450 and are declared via `ShaderDef` rather than Unity `.shader` AssetBundles. Inspect fields with `subcore_def(action="fields", target="ShaderDef")`.
+- **`RenderFeature`s:** Custom render passes and pipeline hooks are structured around Waylith `RenderFeature`s. Search with `subcore_src(action="find", target="RenderFeature")`.
 - **`ImGuiMaterialRenderer` & Atlas/Material Budgets:** UI and sprite materials share atlas/material budgets managed by Waylith (`ImGuiMaterialRenderer`). Avoid allocating per-frame materials or unbounded texture atlases.
 - **`OnDemand` Textures:** Large or infrequently shown textures use `OnDemand` loading/residency; verify residency hooks before forcing eager loads.
 - **`PawnRenderTree` / `PawnRenderNode` / `PawnRenderNodeWorker`:** Pawn apparel, genes, and attachments render through the node tree. Inspect subclasses with `subcore_src(action="subtypes", target="Verse.PawnRenderNode")`.

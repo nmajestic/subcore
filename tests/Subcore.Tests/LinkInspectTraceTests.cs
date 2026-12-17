@@ -537,6 +537,30 @@ public class LinkInspectTraceTests
         }
     }
 
+    [TestCase("map.Pawns.Where(123)", "Where")]
+    [TestCase("map.Pawns.Select(\"abc\")", "Select")]
+    [TestCase("map.Pawns.Count(true)", "Count")]
+    [TestCase("map.Pawns.Any(42)", "Any")]
+    [TestCase("map.Pawns.All(1)", "All")]
+    [TestCase("map.Pawns.First(123)", "First")]
+    [TestCase("map.Pawns.FirstOrDefault(123)", "FirstOrDefault")]
+    [TestCase("map.Pawns.Last(123)", "Last")]
+    [TestCase("map.Pawns.LastOrDefault(123)", "LastOrDefault")]
+    [TestCase("map.Things.Sum(5)", "Sum")]
+    [TestCase("map.Things.Min(5)", "Min")]
+    [TestCase("map.Things.Max(5)", "Max")]
+    public void Eval_rejects_non_lambda_collection_operator_arguments(string expr, string expectedOpName)
+    {
+        var ex = Assert.Throws<LinkTransportException>(() => LiveExpressionEvaluator.Evaluate(expr, _roots));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(ex, Is.Not.Null);
+            Assert.That(ex!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+            Assert.That(ex.Message, Does.Contain(expectedOpName));
+        }
+    }
+
     [Test]
     public void Trace_handles_byref_return_and_enforce_max_bytes_keeps_calls_array()
     {
@@ -661,8 +685,7 @@ public class LinkInspectTraceTests
         using (var session = LiveTraceEngine.StartTrace(voidTarget, new TraceOptions(Limit: 10, TimeoutMs: 60)))
         {
             TraceTargetFixture.NotifyVoid("hello");
-            Thread.Sleep(80);
-            Assert.That(session.IsTimedOut, Is.True);
+            Assert.That(() => session.IsTimedOut, Is.True.After(5000, 10));
             var res = session.CompleteAndBuildResult();
 
             using (Assert.EnterMultipleScope())

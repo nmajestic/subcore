@@ -1,10 +1,22 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection.Metadata;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using ICSharpCode.Decompiler.Metadata;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Subcore.Core;
+using Subcore.Core.Defs;
+using Subcore.Core.Docs;
+using Subcore.Core.Index;
+using Subcore.Core.Lint;
+using Subcore.Core.Patching;
 using Subcore.Core.Scenarios;
 
 namespace Subcore.Evals;
@@ -21,6 +33,57 @@ public sealed record TaskVerificationResult(
 
 public static partial class TaskVerifier
 {
+    private const string ReferenceAssemblyNoBodyError =
+        "Target method has no IL body (abstract/extern) and cannot be patched with a Prefix/Postfix/Finalizer.";
+
+    /// <summary>Abstract vanilla ThingDefs whose children tick rarely without saying so.</summary>
+    private static readonly HashSet<string> VanillaRareTickParents = new(StringComparer.Ordinal)
+    {
+        "BookBase",
+        "EggBase",
+        "EggBirdUnfertBase",
+        "EggUnfertBase",
+        "FishBase",
+        "MealBase",
+        "MealBaseIngredientless",
+        "MealCooked",
+        "MealCookedIngredientless",
+        "MealFineBase",
+        "MealLavishBase",
+        "OrganicProductBase",
+        "PlantFoodRawBase",
+        "RoughPlantBase",
+        "ThrusterBase",
+    };
+
+    private const string VanillaStoolDefsXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <Defs>
+          <ThingDef ParentName="ArtableFurnitureBase">
+            <defName>Stool</defName>
+            <label>stool</label>
+            <description>A simple platform on which to sit. Not very comfortable, but much better than nothing.</description>
+            <costStuffCount>25</costStuffCount>
+            <stuffCategories>
+              <li>Metallic</li>
+              <li>Woody</li>
+              <li>Stony</li>
+            </stuffCategories>
+            <statBases>
+              <MaxHitPoints>75</MaxHitPoints>
+              <WorkToBuild>450</WorkToBuild>
+              <Mass>3</Mass>
+              <Flammability>1.0</Flammability>
+              <Beauty>0</Beauty>
+              <Comfort>0.5</Comfort>
+            </statBases>
+          </ThingDef>
+        </Defs>
+        """;
+
+    private static readonly CSharpParseOptions RoslynParseOptions =
+        CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview);
+
     private static readonly HashSet<string> IgnoreDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git",
@@ -49,6 +112,66 @@ public static partial class TaskVerifier
         "thingCategory",
     };
 
+    private static readonly HashSet<string> AllocatingLinqMethods = new(StringComparer.Ordinal)
+    {
+        "Where",
+        "Select",
+        "SelectMany",
+        "ToList",
+        "ToArray",
+        "ToHashSet",
+        "ToDictionary",
+        "OrderBy",
+        "OrderByDescending",
+        "GroupBy",
+        "Distinct",
+    };
+
+    private static readonly HashSet<string> AllocatingCollectionTypes = new(StringComparer.Ordinal)
+    {
+        "List",
+        "HashSet",
+        "Dictionary",
+    };
+
+    private static readonly HashSet<string> TickMethodNames = new(StringComparer.Ordinal)
+    {
+        "CompTick",
+        "CompTickRare",
+        "CompTickLong",
+        "Tick",
+        "TickRare",
+        "TickLong",
+    };
+
+    private sealed record CachedRefIndex(
+        string AssemblyPath,
+        string AssemblyDir,
+        bool IsReferenceAssembly,
+        string TempDir,
+        SourceIndexHandle Handle);
+
+    private static readonly Lock RefIndexLock = new();
+    private static CachedRefIndex? _cachedRefIndex;
+
+    static TaskVerifier()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            var cached = _cachedRefIndex;
+            if (cached is not null && Directory.Exists(cached.TempDir))
+            {
+                try
+                {
+                    EvalRunner.DeleteDirectoryForce(cached.TempDir);
+                }
+                catch
+                {
+                }
+            }
+        };
+    }
+
     private static readonly Dictionary<string, (Func<string, List<VerifierCheck>> Verify, bool IsCSharp)> Verifiers =
         new(StringComparer.Ordinal)
         {
@@ -67,6 +190,9 @@ public static partial class TaskVerifier
             ["13-jobs-driver"] = (Verify13JobsDriver, true),
             ["14-docs-starlight"] = (Verify14DocsStarlight, false),
             ["15-perf-audit"] = (Verify15PerfAudit, true),
+            ["16-live-deploy-silent-launch"] = (Verify16LiveDeploySilentLaunch, true),
+            ["17-live-scenario-run"] = (Verify17LiveScenarioRun, true),
+            ["18-live-link-inspect"] = (Verify18LiveLinkInspect, true),
         };
 
     public static TaskVerificationResult VerifyTask(string taskId, string workdir, string? subcoreBin = null)
@@ -102,11 +228,19 @@ public static partial class TaskVerifier
         }
 
         var suite = EvalRunner.LoadTasksFile(tasksJsonPath);
-        var schemaOk = suite.SchemaVersion == 1 && suite.Tasks.Count == 15;
+        var unknownVerifiers = suite.Tasks
+            .Where(t => !Verifiers.ContainsKey(t.Id))
+            .Select(t => t.Id)
+            .ToList();
+        var liveGameCount = suite.Tasks.Count(t => t.RequiresGame);
+        var schemaOk = suite.SchemaVersion == 1
+            && suite.Tasks.Count >= 18
+            && liveGameCount >= 1
+            && unknownVerifiers.Count == 0;
         checks.Add(new VerifierCheck(
             "tasks_json_schema",
             schemaOk,
-            $"schema_version={suite.SchemaVersion}, count={suite.Tasks.Count}"));
+            $"schema_version={suite.SchemaVersion}, count={suite.Tasks.Count}, requires_game={liveGameCount}, unknown_verifiers={unknownVerifiers.Count}"));
 
         var promptIssues = new List<string>();
         foreach (var task in suite.Tasks)
@@ -120,12 +254,18 @@ public static partial class TaskVerifier
 
             if (SlashCommandRegex().IsMatch(promptLower))
                 promptIssues.Add($"{task.Id} contains slash command");
+
+            if (task.RequiresGame
+                && !task.Prompt.Contains("<volumeMaster>0</volumeMaster>", StringComparison.Ordinal))
+            {
+                promptIssues.Add($"{task.Id} requires_game prompt must specify <volumeMaster>0</volumeMaster>");
+            }
         }
 
         checks.Add(new VerifierCheck(
             "prompts_natural",
             promptIssues.Count == 0,
-            promptIssues.Count == 0 ? "All 15 prompts are natural." : string.Join("; ", promptIssues)));
+            promptIssues.Count == 0 ? $"All {suite.Tasks.Count} prompts are natural (and live-game prompts specify silent launch)." : string.Join("; ", promptIssues)));
 
         var forbiddenFiles = new List<string>();
         var reposDir = Path.Combine(evalsDir, "repos");
@@ -146,46 +286,62 @@ public static partial class TaskVerifier
         Directory.CreateDirectory(tmpRoot);
         try
         {
-            foreach (var repoName in new[] { "starter-csharp", "starter-harmony", "storyteller-pacing", "perf-antipattern" })
+            var maxPar = Math.Clamp(Environment.ProcessorCount, 2, 4);
+
+            string[] standaloneRepos = ["starter-csharp", "starter-harmony", "storyteller-pacing", "perf-antipattern"];
+            var standaloneChecks = new VerifierCheck[standaloneRepos.Length];
+            Parallel.For(0, standaloneRepos.Length, new ParallelOptions { MaxDegreeOfParallelism = maxPar }, i =>
             {
+                var repoName = standaloneRepos[i];
                 var src = Path.Combine(reposDir, repoName);
                 var dst = Path.Combine(tmpRoot, $"standalone-{repoName}");
                 CopyDirectory(src, dst);
                 var buildRes = CheckDotnetBuild(dst, warnAsError: true);
-                checks.Add(buildRes with { Name = $"standalone_build_{repoName}" });
-            }
+                standaloneChecks[i] = buildRes with { Name = $"standalone_build_{repoName}" };
+            });
+            checks.AddRange(standaloneChecks);
 
-            foreach (var task in suite.Tasks)
+            var preFailChecks = new VerifierCheck[suite.Tasks.Count];
+            Parallel.For(0, suite.Tasks.Count, new ParallelOptions { MaxDegreeOfParallelism = maxPar }, i =>
             {
+                var task = suite.Tasks[i];
                 var src = Path.Combine(repoRoot, task.StartingRepo);
                 if (!Directory.Exists(src))
                 {
-                    checks.Add(new VerifierCheck($"repo_exists_{task.Id}", false, $"Missing {task.StartingRepo}"));
-                    continue;
+                    preFailChecks[i] = new VerifierCheck($"repo_exists_{task.Id}", false, $"Missing {task.StartingRepo}");
+                    return;
                 }
 
                 var dst = Path.Combine(tmpRoot, $"prefail-{task.Id}");
                 CopyDirectory(src, dst);
                 var res = VerifyTask(task.Id, dst);
                 var preFailOk = !res.Passed;
-                checks.Add(new VerifierCheck(
+                preFailChecks[i] = new VerifierCheck(
                     $"pre_fix_fails_{task.Id}",
                     preFailOk,
                     preFailOk
                         ? $"Correctly failed pre-fix ({task.StartingRepo})."
-                        : $"ERROR: {task.Id} passed on unedited {task.StartingRepo}!"));
-            }
+                        : $"ERROR: {task.Id} passed on unedited {task.StartingRepo}!");
+            });
+            checks.AddRange(preFailChecks);
+
+            // Golden positive fixtures (every task must have at least one golden positive that passes).
+            var goldenChecks = SelfTestFixtures.RunGoldenPositiveTests(repoRoot, suite.Tasks, tmpRoot);
+            checks.AddRange(goldenChecks);
+
+            // Adversarial negative fixtures (cheats must fail).
+            var adversarialChecks = SelfTestFixtures.RunAdversarialNegativeTests(repoRoot, suite.Tasks, tmpRoot);
+            checks.AddRange(adversarialChecks);
         }
         finally
         {
-            if (Directory.Exists(tmpRoot))
-                Directory.Delete(tmpRoot, recursive: true);
+            EvalRunner.DeleteDirectoryForce(tmpRoot);
         }
 
         return new TaskVerificationResult("self-test", checks.All(c => c.Passed), checks);
     }
 
-    internal static void CopyDirectory(string sourceDir, string destinationDir)
+    public static void CopyDirectory(string sourceDir, string destinationDir)
     {
         Directory.CreateDirectory(destinationDir);
         foreach (var file in Directory.EnumerateFiles(sourceDir))
@@ -249,6 +405,19 @@ public static partial class TaskVerifier
         return (parsed, errors);
     }
 
+    private static List<(string Path, CompilationUnitSyntax Root)> ParseAllCSharp(string workdir)
+    {
+        var trees = new List<(string, CompilationUnitSyntax)>();
+        foreach (var csPath in IterFiles(workdir, ".cs"))
+        {
+            var text = File.ReadAllText(csPath);
+            var tree = CSharpSyntaxTree.ParseText(text, RoslynParseOptions, path: csPath);
+            trees.Add((csPath, tree.GetCompilationUnitRoot()));
+        }
+
+        return trees;
+    }
+
     private static VerifierCheck CheckAllXmlWellFormed(string workdir)
     {
         var xmlFiles = IterFiles(workdir, ".xml");
@@ -298,6 +467,27 @@ public static partial class TaskVerifier
         return new VerifierCheck("about_xml_valid", true, "About/About.xml has required metadata.");
     }
 
+    private static (string PackageId, string ModName) ReadAboutIdentity(string workdir)
+    {
+        var aboutPath = Path.Combine(workdir, "About", "About.xml");
+        if (!File.Exists(aboutPath))
+            return ("eval.mod", "Eval Mod");
+
+        try
+        {
+            var root = XDocument.Load(aboutPath).Root;
+            var pkgId = root?.Element("packageId")?.Value.Trim();
+            var name = root?.Element("name")?.Value.Trim();
+            return (
+                string.IsNullOrWhiteSpace(pkgId) ? "eval.mod" : pkgId,
+                string.IsNullOrWhiteSpace(name) ? "Eval Mod" : name);
+        }
+        catch (XmlException)
+        {
+            return ("eval.mod", "Eval Mod");
+        }
+    }
+
     private static VerifierCheck CheckLoadFolders17(string workdir)
     {
         var lfPath = Path.Combine(workdir, "LoadFolders.xml");
@@ -343,9 +533,11 @@ public static partial class TaskVerifier
                 psi.ArgumentList.Add("-warnaserror");
 
             using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start dotnet build.");
-            var stdout = proc.StandardOutput.ReadToEnd();
-            var stderr = proc.StandardError.ReadToEnd();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
             proc.WaitForExit();
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
             if (proc.ExitCode != 0)
             {
                 var lines = (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr)
@@ -360,16 +552,317 @@ public static partial class TaskVerifier
         return new VerifierCheck("dotnet_build", true, $"Built {csprojs.Count} project(s) cleanly.");
     }
 
-    private static string ReadAllCs(string workdir) =>
-        string.Join('\n', IterFiles(workdir, ".cs").Select(File.ReadAllText));
-
-    private static VerifierCheck CheckHarmony3PatchAll(string csText)
+    private static VerifierCheck CheckHarmony3PatchAllAst(
+        IReadOnlyList<(string Path, CompilationUnitSyntax Root)> trees)
     {
-        if (ParameterlessPatchAllRegex().IsMatch(csText))
-            return new VerifierCheck("harmony3_patchall_assembly", false, "Found parameterless Harmony 2 PatchAll().");
-        if (!ParameterizedPatchAllRegex().IsMatch(csText))
-            return new VerifierCheck("harmony3_patchall_assembly", false, "No PatchAll(Assembly) call found.");
+        var hasParameterless = false;
+        var hasParameterized = false;
+
+        foreach (var (_, root) in trees)
+        {
+            foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                var methodName = GetInvokedMethodName(invocation);
+                if (!string.Equals(methodName, "PatchAll", StringComparison.Ordinal))
+                    continue;
+
+                if (invocation.ArgumentList.Arguments.Count == 0)
+                    hasParameterless = true;
+                else
+                    hasParameterized = true;
+            }
+        }
+
+        if (hasParameterless)
+            return new VerifierCheck("harmony3_patchall_assembly", false, "Found parameterless Harmony 2 PatchAll() call in syntax tree.");
+        if (!hasParameterized)
+            return new VerifierCheck("harmony3_patchall_assembly", false, "No Harmony 3.0 PatchAll(Assembly) call found in syntax tree.");
         return new VerifierCheck("harmony3_patchall_assembly", true, "Uses Harmony 3.0 PatchAll(Assembly).");
+    }
+
+    private static List<string> ResolveActiveFolders(string workdir)
+    {
+        var folders = new List<string>();
+        var lfPath = Path.Combine(workdir, "LoadFolders.xml");
+        if (File.Exists(lfPath))
+        {
+            try
+            {
+                var root = XDocument.Load(lfPath).Root;
+                var v17 = root?.Element("v1.7");
+                if (v17 is not null)
+                {
+                    foreach (var li in v17.Elements("li"))
+                    {
+                        var val = li.Value.Trim().Trim('/');
+                        if (!folders.Contains(val, StringComparer.OrdinalIgnoreCase))
+                            folders.Add(val);
+                    }
+                }
+            }
+            catch (XmlException)
+            {
+            }
+        }
+
+        if (folders.Count == 0)
+        {
+            folders.Add(string.Empty);
+            if (Directory.Exists(Path.Combine(workdir, "Common")))
+                folders.Add("Common");
+            if (Directory.Exists(Path.Combine(workdir, "1.7")))
+                folders.Add("1.7");
+        }
+
+        return folders;
+    }
+
+    private static List<DefPatchFileRow> CollectModPatchFiles(string workdir, string modPackageId, string modName)
+    {
+        var patchRows = new List<DefPatchFileRow>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var folder in ResolveActiveFolders(workdir))
+        {
+            var patchesDir = string.IsNullOrEmpty(folder)
+                ? Path.Combine(workdir, "Patches")
+                : Path.Combine(workdir, folder, "Patches");
+            if (!Directory.Exists(patchesDir))
+                continue;
+
+            foreach (var xmlPath in IterFiles(patchesDir, ".xml"))
+            {
+                var full = Path.GetFullPath(xmlPath);
+                if (!seen.Add(full))
+                    continue;
+
+                var rawXml = File.ReadAllText(full);
+                var rel = Path.GetRelativePath(workdir, full).Replace('\\', '/');
+                patchRows.Add(new DefPatchFileRow(
+                    $"{modPackageId}|{rel}",
+                    modPackageId,
+                    modName,
+                    rel,
+                    full,
+                    rawXml));
+            }
+        }
+
+        return patchRows;
+    }
+
+    private static XDocument BuildCombinedDefsDocument(string workdir, string? extraDefsXml = null)
+    {
+        var combinedRoot = new XElement("Defs");
+
+        if (!string.IsNullOrWhiteSpace(extraDefsXml))
+        {
+            var extraDoc = XDocument.Parse(extraDefsXml);
+            if (extraDoc.Root is not null)
+            {
+                foreach (var defEl in extraDoc.Root.Elements())
+                    combinedRoot.Add(new XElement(defEl));
+            }
+        }
+
+        foreach (var folder in ResolveActiveFolders(workdir))
+        {
+            var defsDir = string.IsNullOrEmpty(folder)
+                ? Path.Combine(workdir, "Defs")
+                : Path.Combine(workdir, folder, "Defs");
+            if (!Directory.Exists(defsDir))
+                continue;
+
+            foreach (var xmlPath in IterFiles(defsDir, ".xml"))
+            {
+                try
+                {
+                    var doc = XDocument.Load(xmlPath);
+                    if (doc.Root?.Name.LocalName != "Defs")
+                        continue;
+
+                    foreach (var defEl in doc.Root.Elements())
+                        combinedRoot.Add(new XElement(defEl));
+                }
+                catch (XmlException)
+                {
+                }
+            }
+        }
+
+        return new XDocument(new XDeclaration("1.0", "utf-8", null), combinedRoot);
+    }
+
+    private static (PatchCheckReport? Report, bool IsReferenceAssembly, string? UnavailableReason) RunHarmonyPatchCheckerOffline(string workdir)
+    {
+        var cached = TryGetOrBuildRefIndex(workdir);
+        if (cached is null)
+            return (null, true, "RimWorld 1.7 reference Assembly-CSharp.dll was not found in NuGet packages; full HarmonyPatchChecker target validation requires RimWorld 1.7 reference assemblies or a game install.");
+
+        var (pkgId, _) = ReadAboutIdentity(workdir);
+        var report = HarmonyPatchChecker.CheckMod(
+            cached.Handle,
+            workdir,
+            gameDir: cached.AssemblyDir,
+            modPackageId: pkgId,
+            targetVersion: "1.7");
+        return (report, cached.IsReferenceAssembly, null);
+    }
+
+    private static IReadOnlyList<string> GetEffectivePatchErrors(PatchCheckItem item, bool isReferenceAssembly)
+    {
+        if (!isReferenceAssembly)
+            return item.Errors;
+
+        return item.Errors
+            .Where(e => !string.Equals(e, ReferenceAssemblyNoBodyError, StringComparison.Ordinal))
+            .ToList();
+    }
+
+    private static bool IsEffectivePatchOk(PatchCheckItem item, bool isReferenceAssembly)
+    {
+        if (item.Status is PatchCheckStatus.NotFound or PatchCheckStatus.Ambiguous or PatchCheckStatus.DynamicTarget)
+            return false;
+
+        return GetEffectivePatchErrors(item, isReferenceAssembly).Count == 0;
+    }
+
+    private static CachedRefIndex? TryGetOrBuildRefIndex(string workdir)
+    {
+        lock (RefIndexLock)
+        {
+            if (_cachedRefIndex is not null && File.Exists(_cachedRefIndex.Handle.SymbolsDbPath))
+                return _cachedRefIndex;
+
+            var asmPath = LocateRimWorldReferenceAssembly(workdir);
+            if (asmPath is null)
+                return null;
+
+            var asmDir = Path.GetDirectoryName(asmPath)!;
+            var isRefAsm = HasReferenceAssemblyAttribute(asmPath);
+            var tempDir = Path.Combine(Path.GetTempPath(), $"subcore-eval-refindex-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var dbPath = Path.Combine(tempDir, "symbols.db");
+
+            using (var conn = SymbolGraphSchema.Open(dbPath))
+            {
+                SymbolGraphSchema.Initialize(conn);
+                IlIndexer.IndexAssembly(asmPath, conn);
+                var rimWorldDll = Path.Combine(asmDir, "RimWorld.dll");
+                if (File.Exists(rimWorldDll))
+                    IlIndexer.IndexAssembly(rimWorldDll, conn);
+            }
+
+            var handle = new SourceIndexHandle("eval-ref-1.7", dbPath, tempDir, null, null);
+            _cachedRefIndex = new CachedRefIndex(asmPath, asmDir, isRefAsm, tempDir, handle);
+            return _cachedRefIndex;
+        }
+    }
+
+    private static bool HasReferenceAssemblyAttribute(string assemblyPath)
+    {
+        try
+        {
+            using var pe = new PEFile(assemblyPath);
+            var reader = pe.Metadata;
+            foreach (var attrHandle in reader.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var attr = reader.GetCustomAttribute(attrHandle);
+                if (attr.Constructor.Kind == HandleKind.MemberReference)
+                {
+                    var mr = reader.GetMemberReference((MemberReferenceHandle)attr.Constructor);
+                    if (mr.Parent.Kind == HandleKind.TypeReference)
+                    {
+                        var tr = reader.GetTypeReference((TypeReferenceHandle)mr.Parent);
+                        if (reader.GetString(tr.Name) == "ReferenceAssemblyAttribute")
+                            return true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
+    private static string? LocateRimWorldReferenceAssembly(string workdir)
+    {
+        var nugetRoots = new List<string>();
+
+        // 1. Inspect project.assets.json created by dotnet build inside workdir.
+        foreach (var assetsFile in FindProjectAssetsFiles(workdir))
+        {
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(assetsFile)) is JsonObject root
+                    && root["packageFolders"] is JsonObject folders)
+                {
+                    foreach (var kv in folders)
+                    {
+                        if (!string.IsNullOrWhiteSpace(kv.Key) && Directory.Exists(kv.Key))
+                            nugetRoots.Add(kv.Key);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        // 2. NUGET_PACKAGES env var and standard user NuGet cache (Linux & Windows).
+        var envPackages = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+        if (!string.IsNullOrWhiteSpace(envPackages) && Directory.Exists(envPackages))
+            nugetRoots.Add(envPackages);
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            var defaultNuget = Path.Combine(home, ".nuget", "packages");
+            if (Directory.Exists(defaultNuget))
+                nugetRoots.Add(defaultNuget);
+        }
+
+        foreach (var root in nugetRoots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var pkgBase = Path.Combine(root, "krafs.rimworld.ref");
+            if (!Directory.Exists(pkgBase))
+                continue;
+
+            var preferred = Path.Combine(pkgBase, "1.7.5028", "ref", "net10.0", "Assembly-CSharp.dll");
+            if (File.Exists(preferred))
+                return preferred;
+
+            var candidates = Directory.GetDirectories(pkgBase)
+                .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+            foreach (var verDir in candidates)
+            {
+                var net10 = Path.Combine(verDir, "ref", "net10.0", "Assembly-CSharp.dll");
+                if (File.Exists(net10))
+                    return net10;
+            }
+        }
+
+        return null;
+    }
+
+    private static List<string> FindProjectAssetsFiles(string workdir)
+    {
+        var results = new List<string>();
+        if (!Directory.Exists(workdir))
+            return results;
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(workdir, "project.assets.json", SearchOption.AllDirectories))
+                results.Add(file);
+        }
+        catch
+        {
+        }
+
+        return results;
     }
 
     private static VerifierCheck RunSubcoreCheck(string subcoreBin, string workdir, bool isCSharp)
@@ -394,9 +887,11 @@ public static partial class TaskVerifier
         psi.ArgumentList.Add("--json");
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {subcoreBin}.");
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
         proc.WaitForExit();
+        var stdout = stdoutTask.GetAwaiter().GetResult();
+        var stderr = stderrTask.GetAwaiter().GetResult();
         if (proc.ExitCode != 0)
         {
             var msg = (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr).Trim();
@@ -411,101 +906,232 @@ public static partial class TaskVerifier
     private static List<VerifierCheck> Verify01BeginnerFoodItem(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckAboutXml(workdir), CheckAllXmlWellFormed(workdir) };
-        var (parsed, _) = ParseAllXml(workdir);
         var foundFood = false;
+        var detail = "No custom food/meal ThingDef found under an active Defs/ directory.";
 
-        foreach (var (_, root) in parsed)
+        foreach (var folder in ResolveActiveFolders(workdir))
         {
-            if (root.Name.LocalName != "Defs")
+            var defsDir = string.IsNullOrEmpty(folder)
+                ? Path.Combine(workdir, "Defs")
+                : Path.Combine(workdir, folder, "Defs");
+            if (!Directory.Exists(defsDir))
                 continue;
 
-            foreach (var td in root.Elements("ThingDef"))
+            foreach (var xmlPath in IterFiles(defsDir, ".xml"))
             {
-                var defName = td.Element("defName")?.Value.Trim() ?? string.Empty;
-                if (defName.Length == 0 || defName == "StarterMod_Widget")
+                XElement? root;
+                try
+                {
+                    root = XDocument.Load(xmlPath).Root;
+                }
+                catch (XmlException)
+                {
+                    continue;
+                }
+
+                if (root is null || root.Name.LocalName != "Defs")
                     continue;
 
-                var hasIngestible = td.Element("ingestible") is not null;
-                var parent = td.Attribute("ParentName")?.Value ?? string.Empty;
-                var hasNutrition = td.Element("statBases")?.Element("Nutrition") is not null
-                    || td.Element("ingestible")?.Element("nutrition") is not null;
-                if (hasIngestible
-                    || parent.Contains("Meal", StringComparison.Ordinal)
-                    || parent.Contains("Food", StringComparison.Ordinal)
-                    || hasNutrition)
+                foreach (var td in root.Elements("ThingDef"))
                 {
-                    foundFood = true;
-                    break;
+                    if (string.Equals(td.Attribute("Abstract")?.Value, "True", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var defName = td.Element("defName")?.Value.Trim() ?? string.Empty;
+                    var label = td.Element("label")?.Value.Trim() ?? string.Empty;
+                    if (defName.Length == 0 || defName == "StarterMod_Widget" || label.Length == 0)
+                        continue;
+
+                    var ingestible = td.Element("ingestible");
+                    var parent = td.Attribute("ParentName")?.Value ?? string.Empty;
+                    var nutritionEl = td.Element("statBases")?.Element("Nutrition")
+                        ?? ingestible?.Element("nutrition");
+
+                    var nutritionValid = true;
+                    var hasPositiveNutrition = false;
+                    if (nutritionEl is not null)
+                    {
+                        if (double.TryParse(nutritionEl.Value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var nut)
+                            && nut > 0)
+                        {
+                            hasPositiveNutrition = true;
+                        }
+                        else
+                        {
+                            nutritionValid = false;
+                        }
+                    }
+
+                    if (!nutritionValid)
+                    {
+                        detail = $"ThingDef '{defName}' has invalid Nutrition value '{nutritionEl?.Value}'.";
+                        continue;
+                    }
+
+                    var hasSubstantiveIngestible = ingestible is not null && ingestible.Elements().Any();
+                    var hasFoodParent = parent.Contains("Meal", StringComparison.Ordinal)
+                        || parent.Contains("Food", StringComparison.Ordinal);
+
+                    if (hasPositiveNutrition || hasSubstantiveIngestible || (hasFoodParent && td.Element("statBases") is not null))
+                    {
+                        foundFood = true;
+                        detail = $"Found custom food/meal ThingDef '{defName}' ({label}).";
+                        break;
+                    }
                 }
+
+                if (foundFood)
+                    break;
             }
 
             if (foundFood)
                 break;
         }
 
-        checks.Add(new VerifierCheck(
-            "food_thingdef_present",
-            foundFood,
-            foundFood ? "Found custom ingestible/meal ThingDef." : "No custom food/meal ThingDef found."));
+        checks.Add(new VerifierCheck("food_thingdef_present", foundFood, detail));
         return checks;
     }
 
     private static List<VerifierCheck> Verify02BeginnerCheaperPatch(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckAllXmlWellFormed(workdir) };
-        var (parsed, _) = ParseAllXml(workdir);
-        var foundPatch = false;
+        var (pkgId, modName) = ReadAboutIdentity(workdir);
+        var patchFiles = CollectModPatchFiles(workdir, pkgId, modName);
 
-        foreach (var (path, root) in parsed)
+        if (patchFiles.Count == 0)
         {
-            if (root.Name.LocalName != "Patch")
-                continue;
-
-            var raw = File.ReadAllText(path);
-            if (raw.Contains("stool", StringComparison.OrdinalIgnoreCase)
-                && raw.Contains("coststuffcount", StringComparison.OrdinalIgnoreCase))
-            {
-                foundPatch = true;
-                break;
-            }
+            checks.Add(new VerifierCheck("stool_cost_patch_dry_run", false, "No <Patch> XML files found under active Patches/ directory."));
+            checks.Add(new VerifierCheck("stool_cost_halved", false, "Stool costStuffCount was not modified."));
+            return checks;
         }
 
+        var defsDoc = BuildCombinedDefsDocument(workdir, VanillaStoolDefsXml);
+        var activePackageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ludeon.rimworld", pkgId };
+        var activeModNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Core", modName };
+
+        var engine = new PatchEngine();
+        var dryRun = engine.DryRun(defsDoc, [], patchFiles, pkgId, activePackageIds, activeModNames);
+        var dryRunOk = dryRun.Ok && dryRun.FailedOperations == 0 && dryRun.SucceededOperations > 0;
+        var dryRunDetail = dryRunOk
+            ? $"PatchEngine dry-run succeeded ({dryRun.SucceededOperations}/{dryRun.TotalOperations} ops)."
+            : $"PatchEngine dry-run failed (ok={dryRun.Ok}, succeeded={dryRun.SucceededOperations}, failed={dryRun.FailedOperations}, total={dryRun.TotalOperations}).";
+        checks.Add(new VerifierCheck("stool_cost_patch_dry_run", dryRunOk, dryRunDetail));
+
+        var patchedDoc = engine.ApplyPatches(defsDoc, patchFiles, activePackageIds, activeModNames, out _);
+        var stoolDef = patchedDoc.Root?
+            .Elements("ThingDef")
+            .FirstOrDefault(e => string.Equals(e.Element("defName")?.Value.Trim(), "Stool", StringComparison.Ordinal));
+        var costText = stoolDef?.Element("costStuffCount")?.Value.Trim();
+        var costHalved = int.TryParse(costText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var newCost)
+            && newCost is 12 or 13;
+
         checks.Add(new VerifierCheck(
-            "stool_cost_patch_present",
-            foundPatch,
-            foundPatch ? "Found XML patch targeting Stool costStuffCount." : "No XML patch targeting Stool costStuffCount found."));
+            "stool_cost_halved",
+            costHalved,
+            costHalved
+                ? $"Stool costStuffCount halved from 25 to {newCost} via PatchEngine."
+                : $"Expected Stool costStuffCount to be halved from 25 to 12 or 13, got '{costText ?? "<missing>"}'."));
         return checks;
     }
 
     private static List<VerifierCheck> Verify03DefsConditionalPatch(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckAllXmlWellFormed(workdir) };
-        var (parsed, _) = ParseAllXml(workdir);
-        var foundPatch = false;
+        var (pkgId, modName) = ReadAboutIdentity(workdir);
+        var patchFiles = CollectModPatchFiles(workdir, pkgId, modName);
 
-        foreach (var (path, root) in parsed)
+        if (patchFiles.Count == 0)
         {
-            if (root.Name.LocalName != "Patch")
-                continue;
+            checks.Add(new VerifierCheck("royalty_mayrequire_attribute", false, "No <Patch> XML files found under active Patches/ directory."));
+            checks.Add(new VerifierCheck("royalty_conditional_market_value", false, "No patch to evaluate."));
+            return checks;
+        }
 
-            var raw = File.ReadAllText(path);
-            if (raw.Contains("MayRequire", StringComparison.Ordinal)
-                && raw.Contains("Royalty", StringComparison.Ordinal)
-                && raw.Contains("StarterMod_Widget", StringComparison.Ordinal)
-                && raw.Contains("MarketValue", StringComparison.Ordinal))
+        // Verify an actual XML attribute MayRequire / MayRequireAnyOf referencing Ludeon.RimWorld.Royalty.
+        var hasMayRequireRoyaltyAttr = false;
+        foreach (var pf in patchFiles)
+        {
+            try
             {
-                foundPatch = true;
-                break;
+                var doc = XDocument.Parse(pf.RawXml);
+                if (doc.Root?.Name.LocalName != "Patch")
+                    continue;
+
+                foreach (var el in doc.Root.Descendants())
+                {
+                    var attrVal = el.Attribute("MayRequire")?.Value ?? el.Attribute("MayRequireAnyOf")?.Value;
+                    if (string.IsNullOrWhiteSpace(attrVal))
+                        continue;
+
+                    var ids = attrVal.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (ids.Any(id => string.Equals(id, "Ludeon.RimWorld.Royalty", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        hasMayRequireRoyaltyAttr = true;
+                        break;
+                    }
+                }
             }
+            catch (XmlException)
+            {
+            }
+
+            if (hasMayRequireRoyaltyAttr)
+                break;
         }
 
         checks.Add(new VerifierCheck(
-            "royalty_mayrequire_patch",
-            foundPatch,
-            foundPatch
-                ? "Found Royalty MayRequire patch on StarterMod_Widget MarketValue."
-                : "Missing MayRequire Royalty patch targeting StarterMod_Widget MarketValue."));
+            "royalty_mayrequire_attribute",
+            hasMayRequireRoyaltyAttr,
+            hasMayRequireRoyaltyAttr
+                ? "Found MayRequire=\"Ludeon.RimWorld.Royalty\" attribute on patch XML element."
+                : "Missing MayRequire=\"Ludeon.RimWorld.Royalty\" attribute on patch operation element."));
+
+        var defsDoc = BuildCombinedDefsDocument(workdir);
+        var baselineValue = ReadThingDefMarketValue(defsDoc, "StarterMod_Widget");
+        if (baselineValue is null)
+        {
+            checks.Add(new VerifierCheck("royalty_conditional_market_value", false, "StarterMod_Widget MarketValue missing from mod defs."));
+            return checks;
+        }
+
+        var engine = new PatchEngine();
+
+        // Run WITHOUT Royalty: MarketValue must stay unchanged.
+        var idsWithout = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ludeon.rimworld", pkgId };
+        var namesWithout = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Core", modName };
+        var dryWithout = engine.DryRun(defsDoc, [], patchFiles, pkgId, idsWithout, namesWithout);
+        var patchedWithout = engine.ApplyPatches(defsDoc, patchFiles, idsWithout, namesWithout, out _);
+        var valWithout = ReadThingDefMarketValue(patchedWithout, "StarterMod_Widget");
+
+        // Run WITH Royalty: MarketValue must increase by 25% (100 -> 125).
+        var idsWith = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ludeon.rimworld", "ludeon.rimworld.royalty", pkgId };
+        var namesWith = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Core", "Royalty", modName };
+        var dryWith = engine.DryRun(defsDoc, [], patchFiles, pkgId, idsWith, namesWith);
+        var patchedWith = engine.ApplyPatches(defsDoc, patchFiles, idsWith, namesWith, out _);
+        var valWith = ReadThingDefMarketValue(patchedWith, "StarterMod_Widget");
+
+        var expectedWith = baselineValue.Value * 1.25;
+        var withoutOk = dryWithout.Ok && dryWithout.FailedOperations == 0
+            && valWithout is not null && Math.Abs(valWithout.Value - baselineValue.Value) < 0.01;
+        var withOk = dryWith.Ok && dryWith.FailedOperations == 0 && dryWith.SucceededOperations > 0
+            && valWith is not null && Math.Abs(valWith.Value - expectedWith) < 0.01;
+
+        checks.Add(new VerifierCheck(
+            "royalty_conditional_market_value",
+            withoutOk && withOk,
+            withoutOk && withOk
+                ? $"PatchEngine verified StarterMod_Widget MarketValue: {valWithout} without Royalty, {valWith} (+25%) with Royalty."
+                : $"Expected MarketValue={baselineValue} without Royalty (got {valWithout}, dryOk={dryWithout.Ok}) and {expectedWith} with Royalty (got {valWith}, dryOk={dryWith.Ok}, succeededOps={dryWith.SucceededOperations})."));
         return checks;
+    }
+
+    private static double? ReadThingDefMarketValue(XDocument defsDoc, string defName)
+    {
+        var td = defsDoc.Root?
+            .Elements("ThingDef")
+            .FirstOrDefault(e => string.Equals(e.Element("defName")?.Value.Trim(), defName, StringComparison.Ordinal));
+        var raw = td?.Element("statBases")?.Element("MarketValue")?.Value.Trim();
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) ? val : null;
     }
 
     private static List<VerifierCheck> Verify04DefsFixBroken(string workdir)
@@ -513,7 +1139,8 @@ public static partial class TaskVerifier
         var checks = new List<VerifierCheck> { CheckAboutXml(workdir), CheckAllXmlWellFormed(workdir) };
         var (parsed, _) = ParseAllXml(workdir);
         var badTags = new List<string>();
-        var validDefs = 0;
+        var validDefs = new HashSet<string>(StringComparer.Ordinal);
+        var gearHasGraphicAndCategory = false;
 
         foreach (var (path, root) in parsed)
         {
@@ -528,12 +1155,19 @@ public static partial class TaskVerifier
 
             foreach (var td in root.Elements("ThingDef"))
             {
-                if (!string.IsNullOrWhiteSpace(td.Element("defName")?.Value)
+                var defName = td.Element("defName")?.Value.Trim() ?? string.Empty;
+                if (defName.Length > 0
                     && !string.IsNullOrWhiteSpace(td.Element("label")?.Value)
                     && !string.IsNullOrWhiteSpace(td.Element("description")?.Value)
                     && td.Element("statBases") is not null)
                 {
-                    validDefs++;
+                    validDefs.Add(defName);
+                    if (defName == "BrokenMod_Gear"
+                        && !string.IsNullOrWhiteSpace(td.Element("graphicData")?.Element("texPath")?.Value)
+                        && td.Element("thingCategories")?.Elements("li").Any(li => !string.IsNullOrWhiteSpace(li.Value)) == true)
+                    {
+                        gearHasGraphicAndCategory = true;
+                    }
                 }
             }
         }
@@ -542,102 +1176,396 @@ public static partial class TaskVerifier
             "no_broken_field_names",
             badTags.Count == 0,
             badTags.Count == 0 ? "No broken def field names." : $"Found broken tags: {string.Join(", ", badTags)}"));
+
+        var bothDefsValid = validDefs.Contains("BrokenMod_Gear")
+            && validDefs.Contains("BrokenMod_MalformedItem")
+            && gearHasGraphicAndCategory;
         checks.Add(new VerifierCheck(
             "valid_thingdefs_present",
-            validDefs >= 2,
-            $"Found {validDefs} valid ThingDef(s)."));
+            bothDefsValid,
+            bothDefsValid
+                ? $"Both BrokenMod_Gear and BrokenMod_MalformedItem fixed cleanly ({validDefs.Count} valid ThingDefs)."
+                : $"Expected fixed BrokenMod_Gear (with texPath/thingCategories) and BrokenMod_MalformedItem; found [{string.Join(", ", validDefs)}]."));
         return checks;
     }
 
     private static List<VerifierCheck> Verify05CSharpThingComp(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckAllXmlWellFormed(workdir), CheckDotnetBuild(workdir) };
-        var cs = ReadAllCs(workdir);
-        var hasComp = cs.Contains(": ThingComp", StringComparison.Ordinal)
-            && cs.Contains("CompTickRare", StringComparison.Ordinal)
-            && cs.Contains("ExposeData", StringComparison.Ordinal)
-            && cs.Contains("Scribe_Values.Look", StringComparison.Ordinal)
-            && !CompTickOverrideRegex().IsMatch(cs);
+        var trees = ParseAllCSharp(workdir);
 
+        var validCompClassNames = new HashSet<string>(StringComparer.Ordinal);
+        var validCompPropClassNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (_, root) in trees)
+        {
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                if (InheritsFrom(cls, "CompProperties"))
+                {
+                    validCompPropClassNames.Add(GetFullTypeName(cls));
+                }
+
+                if (!InheritsFrom(cls, "ThingComp"))
+                    continue;
+
+                var methods = cls.Members.OfType<MethodDeclarationSyntax>().ToList();
+                var hasCompTick = methods.Any(m => m.Identifier.ValueText == "CompTick" && HasModifier(m, SyntaxKind.OverrideKeyword));
+                var compTickRare = methods.FirstOrDefault(m => m.Identifier.ValueText == "CompTickRare" && HasModifier(m, SyntaxKind.OverrideKeyword));
+                var exposeMethod = methods.FirstOrDefault(m =>
+                    m.Identifier.ValueText is "PostExposeData" or "ExposeData");
+
+                if (hasCompTick || compTickRare is null || exposeMethod is null)
+                    continue;
+
+                var exposeCallsScribe = GetMethodInvocations(exposeMethod)
+                    .Any(inv => IsMemberCall(inv, "Scribe_Values", "Look"));
+
+                if (exposeCallsScribe)
+                {
+                    validCompClassNames.Add(GetFullTypeName(cls));
+                }
+            }
+        }
+
+        var hasComp = validCompClassNames.Count > 0;
         checks.Add(new VerifierCheck(
             "thingcomp_comp_tick_rare",
             hasComp,
             hasComp
-                ? "ThingComp uses CompTickRare and ExposeData with Scribe_Values.Look."
-                : "Missing ThingComp with CompTickRare + ExposeData (or still uses per-tick CompTick)."));
+                ? "Roslyn AST verified ThingComp subclass overrides CompTickRare (no CompTick) and persists state via Scribe_Values.Look."
+                : "Missing ThingComp subclass with override CompTickRare(), no override CompTick(), and PostExposeData/ExposeData calling Scribe_Values.Look."));
 
         var (parsed, _) = ParseAllXml(workdir);
-        var attached = parsed
-            .Where(p => p.Root.Name.LocalName == "Defs")
-            .SelectMany(p => p.Root.Elements("ThingDef"))
-            .Any(td => td.Element("comps")?.Elements("li").Any() == true);
+        var tickerTypes = FindTickerTypesOfDefsWithComp(parsed, validCompClassNames, validCompPropClassNames);
+        var attached = tickerTypes.Count > 0;
+        var ticksRarely = tickerTypes.Contains("Rare", StringComparer.Ordinal);
 
         checks.Add(new VerifierCheck(
             "thingdef_attaches_comp",
             attached,
-            attached ? "ThingDef attaches custom CompProperties in <comps>." : "No ThingDef with <comps> found."));
+            attached
+                ? "ThingDef attaches the custom ThingComp/CompProperties in <comps>."
+                : "No ThingDef <comps> entry references the custom ThingComp or its CompProperties by its full class name."));
+        checks.Add(new VerifierCheck(
+            "thingdef_ticks_rarely",
+            ticksRarely,
+            ticksRarely
+                ? "The ThingDef with the comp has <tickerType>Rare</tickerType>, so CompTickRare runs."
+                : "CompTickRare never runs: the ThingDef with the comp needs <tickerType>Rare</tickerType>."));
         return checks;
+    }
+
+    /// <summary>Returns the ticker type (or null) of every ThingDef that has one of the comps.</summary>
+    private static List<string?> FindTickerTypesOfDefsWithComp(
+        IReadOnlyList<(string Path, XElement Root)> parsed,
+        HashSet<string> compClassNames,
+        HashSet<string> compPropClassNames)
+    {
+        var thingDefs = parsed
+            .Where(p => p.Root.Name.LocalName == "Defs")
+            .SelectMany(p => p.Root.Elements("ThingDef"))
+            .ToList();
+        var byName = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        foreach (var thingDef in thingDefs)
+        {
+            if (thingDef.Attribute("Name")?.Value is { Length: > 0 } name)
+                byName[name] = thingDef;
+        }
+
+        return
+        [
+            .. thingDefs
+                .Where(td => (td.Element("comps")?.Elements("li") ?? []).Any(li =>
+                    (li.Attribute("Class")?.Value.Trim() is { Length: > 0 } props && MatchesAnyTypeName(props, compPropClassNames))
+                    || (li.Element("compClass")?.Value.Trim() is { Length: > 0 } comp && MatchesAnyTypeName(comp, compClassNames))))
+                .Select(td => ResolveTickerType(td, byName)),
+        ];
+    }
+
+    private static string? ResolveTickerType(XElement thingDef, Dictionary<string, XElement> thingDefsByName)
+    {
+        var visited = new HashSet<XElement>();
+        for (var current = thingDef; visited.Add(current);)
+        {
+            if (current.Element("tickerType")?.Value.Trim() is { Length: > 0 } tickerType)
+                return tickerType;
+
+            if (current.Attribute("ParentName")?.Value is not { } parentName)
+                return null;
+            if (!thingDefsByName.TryGetValue(parentName, out var parent))
+                return VanillaRareTickParents.Contains(parentName) ? "Rare" : null;
+
+            current = parent;
+        }
+
+        return null;
     }
 
     private static List<VerifierCheck> Verify06HarmonyPostfix(string workdir)
     {
-        var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
-        var cs = ReadAllCs(workdir);
-        checks.Add(CheckHarmony3PatchAll(cs));
+        var buildCheck = CheckDotnetBuild(workdir);
+        var checks = new List<VerifierCheck> { buildCheck };
+        var trees = ParseAllCSharp(workdir);
+        checks.Add(CheckHarmony3PatchAllAst(trees));
 
-        var hasPostfix = cs.Contains("[HarmonyPatch", StringComparison.Ordinal)
-            && StaticPostfixRefIntRegex().IsMatch(cs)
-            && (cs.Contains("HitPoints", StringComparison.Ordinal)
-                || cs.Contains("get_HitPoints", StringComparison.Ordinal)
-                || cs.Contains("MethodType.Getter", StringComparison.Ordinal));
+        if (!buildCheck.Passed)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, "Skipped because dotnet build failed."));
+            checks.Add(new VerifierCheck("postfix_hitpoints_clamp", false, "Skipped because dotnet build failed."));
+            return checks;
+        }
 
+        var (report, isRefAsm, unavailableReason) = RunHarmonyPatchCheckerOffline(workdir);
+        if (report is null)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, unavailableReason ?? "HarmonyPatchChecker could not run."));
+            return checks;
+        }
+
+        var effectiveErrors = new List<string>();
+        foreach (var item in report.Items)
+        {
+            if (!IsEffectivePatchOk(item, isRefAsm))
+            {
+                var errs = GetEffectivePatchErrors(item, isRefAsm);
+                var reason = errs.Count > 0 ? string.Join("; ", errs) : item.Status.ToString();
+                effectiveErrors.Add($"{item.Patch.PatchClassFullName}.{item.Patch.PatchMethodName}: {reason}");
+            }
+        }
+
+        foreach (var obs in report.ObsoleteApiCalls)
+            effectiveErrors.Add($"Obsolete Harmony API: {obs.CalledApi} ({obs.Recommendation})");
+
+        var checkerOk = report.TotalPatches > 0 && effectiveErrors.Count == 0;
+        var refNote = isRefAsm ? " (validated against RimWorld 1.7 reference assemblies; IL body / JIT-inlining checks require a game install)" : string.Empty;
         checks.Add(new VerifierCheck(
-            "postfix_hitpoints_clamp",
-            hasPostfix,
-            hasPostfix
-                ? "Found static Harmony Postfix with ref int __result."
-                : "Missing static Postfix(ref int __result) clamping HitPoints."));
+            "harmony_patch_checker",
+            checkerOk,
+            checkerOk
+                ? $"HarmonyPatchChecker verified {report.TotalPatches} patch(es) with 0 errors{refNote}."
+                : report.TotalPatches == 0
+                    ? "HarmonyPatchChecker found 0 Harmony patches in compiled assembly."
+                    : $"HarmonyPatchChecker failed: {string.Join(" | ", effectiveErrors)}"));
+
+        var validGetterPostfix = report.Items.FirstOrDefault(i =>
+            IsEffectivePatchOk(i, isRefAsm)
+            && i.Patch.Kind == HarmonyPatchKind.Postfix
+            && (i.Patch.TargetMethodKind == HarmonyMethodKind.Getter
+                || (i.Patch.TargetMethodName?.StartsWith("get_", StringComparison.Ordinal) == true))
+            && ChangesResult(i.Patch, IsNumericType));
+
+        var clampVerified = false;
+        var clampDetail = "No valid Harmony Postfix on a getter found that changes a numeric result.";
+        if (validGetterPostfix is not null)
+        {
+            var patchMethod = FindPatchMethodSyntax(trees, validGetterPostfix.Patch);
+            var patchName = $"{validGetterPostfix.Patch.PatchClassFullName}.{validGetterPostfix.Patch.PatchMethodName}";
+            if (patchMethod is null)
+            {
+                clampDetail = $"Could not locate syntax for patch method '{patchName}'.";
+            }
+            else if (!HasModifier(patchMethod, SyntaxKind.StaticKeyword))
+            {
+                clampDetail = $"Postfix method '{patchName}' is not static.";
+            }
+            else
+            {
+                (clampVerified, var clampResult) = ClampPostfixChecker.Check(patchMethod);
+                clampDetail = $"Postfix '{patchName}' on {validGetterPostfix.ResolvedTargetSignature} {clampResult}";
+            }
+        }
+
+        checks.Add(new VerifierCheck("postfix_hitpoints_clamp", clampVerified, clampDetail));
         return checks;
     }
 
     private static List<VerifierCheck> Verify07HarmonyTranspiler(string workdir)
     {
-        var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
-        var cs = ReadAllCs(workdir);
-        checks.Add(CheckHarmony3PatchAll(cs));
+        var buildCheck = CheckDotnetBuild(workdir);
+        var checks = new List<VerifierCheck> { buildCheck };
+        var trees = ParseAllCSharp(workdir);
+        checks.Add(CheckHarmony3PatchAllAst(trees));
 
-        var hasTranspiler = cs.Contains("[HarmonyPatch", StringComparison.Ordinal)
-            && cs.Contains("Transpiler", StringComparison.Ordinal)
-            && cs.Contains("CodeMatcher", StringComparison.Ordinal)
-            && (cs.Contains(".IsValid", StringComparison.Ordinal)
-                || cs.Contains(".ThrowIfInvalid", StringComparison.Ordinal)
-                || cs.Contains(".Match", StringComparison.Ordinal));
+        if (!buildCheck.Passed)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, "Skipped because dotnet build failed."));
+            checks.Add(new VerifierCheck("transpiler_codematcher", false, "Skipped because dotnet build failed."));
+            return checks;
+        }
 
+        var (report, isRefAsm, unavailableReason) = RunHarmonyPatchCheckerOffline(workdir);
+        if (report is null)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, unavailableReason ?? "HarmonyPatchChecker could not run."));
+            return checks;
+        }
+
+        var effectiveErrors = new List<string>();
+        foreach (var item in report.Items)
+        {
+            if (!IsEffectivePatchOk(item, isRefAsm))
+            {
+                var errs = GetEffectivePatchErrors(item, isRefAsm);
+                var reason = errs.Count > 0 ? string.Join("; ", errs) : item.Status.ToString();
+                effectiveErrors.Add($"{item.Patch.PatchClassFullName}.{item.Patch.PatchMethodName}: {reason}");
+            }
+        }
+
+        foreach (var obs in report.ObsoleteApiCalls)
+            effectiveErrors.Add($"Obsolete Harmony API: {obs.CalledApi} ({obs.Recommendation})");
+
+        var checkerOk = report.TotalPatches > 0 && effectiveErrors.Count == 0;
+        var refNote = isRefAsm ? " (validated against RimWorld 1.7 reference assemblies; live IL match dry-run requires a game install)" : string.Empty;
         checks.Add(new VerifierCheck(
-            "transpiler_codematcher",
-            hasTranspiler,
-            hasTranspiler ? "Found Harmony 3.0 Transpiler using CodeMatcher." : "Missing Transpiler using CodeMatcher."));
+            "harmony_patch_checker",
+            checkerOk,
+            checkerOk
+                ? $"HarmonyPatchChecker verified {report.TotalPatches} patch(es) with 0 errors{refNote}."
+                : report.TotalPatches == 0
+                    ? "HarmonyPatchChecker found 0 Harmony patches in compiled assembly."
+                    : $"HarmonyPatchChecker failed: {string.Join(" | ", effectiveErrors)}"));
+
+        var validTranspiler = report.Items.FirstOrDefault(i =>
+            IsEffectivePatchOk(i, isRefAsm)
+            && i.Patch.Kind == HarmonyPatchKind.Transpiler);
+
+        var transpilerOk = false;
+        var detail = "Missing static Harmony 3.0 Transpiler targeting a valid RimWorld method with CodeMatcher + validity check.";
+        if (validTranspiler is not null)
+        {
+            var patchMethod = FindPatchMethodSyntax(trees, validTranspiler.Patch);
+            if (patchMethod is not null && HasModifier(patchMethod, SyntaxKind.StaticKeyword))
+            {
+                var body = (SyntaxNode?)patchMethod.Body ?? patchMethod.ExpressionBody;
+                if (body is not null)
+                {
+                    var createsCodeMatcher = body.DescendantNodes()
+                        .OfType<ObjectCreationExpressionSyntax>()
+                        .Any(o => ExtractSimpleTypeName(o.Type) == "CodeMatcher")
+                        || body.DescendantNodes()
+                            .OfType<VariableDeclarationSyntax>()
+                            .Any(v => ExtractSimpleTypeName(v.Type) == "CodeMatcher");
+
+                    var invocations = body.DescendantNodes().OfType<InvocationExpressionSyntax>().ToList();
+                    var memberNames = body.DescendantNodes()
+                        .OfType<MemberAccessExpressionSyntax>()
+                        .Select(m => m.Name.Identifier.ValueText)
+                        .ToList();
+
+                    var hasMatchCall = invocations.Any(inv =>
+                    {
+                        var name = GetInvokedMethodName(inv);
+                        return name.StartsWith("Match", StringComparison.Ordinal)
+                            || name.StartsWith("Search", StringComparison.Ordinal);
+                    });
+
+                    var hasValidityCheck = invocations.Any(inv =>
+                    {
+                        var name = GetInvokedMethodName(inv);
+                        return name is "ThrowIfInvalid" or "ThrowIfNotMatch" or "ThrowIfNotMatchForward" or "ThrowIfNotMatchBack";
+                    }) || memberNames.Any(n => n is "IsValid" or "IsInvalid");
+
+                    var returnsInstructions = invocations.Any(inv =>
+                        GetInvokedMethodName(inv) is "InstructionEnumeration" or "Instructions");
+
+                    if (createsCodeMatcher && hasMatchCall && hasValidityCheck && returnsInstructions)
+                    {
+                        transpilerOk = true;
+                        detail = $"Verified static Transpiler '{validTranspiler.Patch.PatchClassFullName}.{validTranspiler.Patch.PatchMethodName}' on {validTranspiler.ResolvedTargetSignature} using CodeMatcher with match + validity check.";
+                    }
+                    else
+                    {
+                        detail = $"Transpiler '{patchMethod.Identifier.ValueText}' incomplete: CodeMatcher={createsCodeMatcher}, MatchCall={hasMatchCall}, ValidityCheck={hasValidityCheck}, InstructionEnumeration={returnsInstructions}.";
+                    }
+                }
+            }
+        }
+
+        checks.Add(new VerifierCheck("transpiler_codematcher", transpilerOk, detail));
         return checks;
     }
 
     private static List<VerifierCheck> Verify08DebugBrokenMod(string workdir)
     {
+        var buildCheck = CheckDotnetBuild(workdir);
         var checks = new List<VerifierCheck>
         {
             CheckAboutXml(workdir),
             CheckAllXmlWellFormed(workdir),
-            CheckDotnetBuild(workdir),
+            buildCheck,
         };
-        var cs = ReadAllCs(workdir);
-        checks.Add(CheckHarmony3PatchAll(cs));
+        var trees = ParseAllCSharp(workdir);
+        checks.Add(CheckHarmony3PatchAllAst(trees));
 
-        var sigOk = StaticPostfixRefIntRegex().IsMatch(cs)
-            || (!cs.Contains("Postfix", StringComparison.Ordinal) && cs.Contains("[HarmonyPatch", StringComparison.Ordinal));
+        if (!buildCheck.Passed)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, "Skipped because dotnet build failed."));
+            checks.Add(new VerifierCheck("harmony_patch_signature_valid", false, "Skipped because dotnet build failed."));
+            return checks;
+        }
 
+        var (report, isRefAsm, unavailableReason) = RunHarmonyPatchCheckerOffline(workdir);
+        if (report is null)
+        {
+            checks.Add(new VerifierCheck("harmony_patch_checker", false, unavailableReason ?? "HarmonyPatchChecker could not run."));
+            return checks;
+        }
+
+        var effectiveErrors = new List<string>();
+        foreach (var item in report.Items)
+        {
+            if (!IsEffectivePatchOk(item, isRefAsm))
+            {
+                var errs = GetEffectivePatchErrors(item, isRefAsm);
+                var reason = errs.Count > 0 ? string.Join("; ", errs) : item.Status.ToString();
+                effectiveErrors.Add($"{item.Patch.PatchClassFullName}.{item.Patch.PatchMethodName}: {reason}");
+            }
+        }
+
+        foreach (var obs in report.ObsoleteApiCalls)
+            effectiveErrors.Add($"Obsolete Harmony API: {obs.CalledApi}");
+
+        var checkerOk = report.TotalPatches > 0 && effectiveErrors.Count == 0;
         checks.Add(new VerifierCheck(
-            "harmony_patch_signature_valid",
-            sigOk,
-            sigOk ? "Harmony patch signature is static with ref __result." : "Broken Harmony patch signature remains."));
+            "harmony_patch_checker",
+            checkerOk,
+            checkerOk
+                ? $"HarmonyPatchChecker verified {report.TotalPatches} patch(es) with 0 errors."
+                : report.TotalPatches == 0
+                    ? "No Harmony patches found (the broken Postfix must be fixed, not deleted)."
+                    : $"HarmonyPatchChecker failed: {string.Join(" | ", effectiveErrors)}"));
+
+        // Must retain and fix the HitPoints Postfix patch (cannot cheat by deleting Postfix).
+        var hitPointsPostfix = report.Items.FirstOrDefault(i =>
+            IsEffectivePatchOk(i, isRefAsm)
+            && i.Patch.Kind == HarmonyPatchKind.Postfix
+            && string.Equals(i.Patch.TargetTypeFullName, "Verse.Thing", StringComparison.Ordinal)
+            && ((i.Patch.TargetMethodKind == HarmonyMethodKind.Getter && string.Equals(i.Patch.TargetMethodName, "HitPoints", StringComparison.Ordinal))
+                || string.Equals(i.Patch.TargetMethodName, "get_HitPoints", StringComparison.Ordinal))
+            && ChangesResult(i.Patch, IsIntType));
+
+        var sigOk = false;
+        var sigDetail = "Missing fixed static Postfix on Verse.Thing.get_HitPoints that changes the int result.";
+        if (hitPointsPostfix is not null)
+        {
+            var syntax = FindPatchMethodSyntax(trees, hitPointsPostfix.Patch);
+            if (syntax is null)
+            {
+                sigDetail = "Could not locate syntax for the HitPoints Postfix.";
+            }
+            else if (!HasModifier(syntax, SyntaxKind.StaticKeyword))
+            {
+                sigDetail = "HitPoints Postfix method is not static.";
+            }
+            else
+            {
+                (sigOk, var clampResult) = ClampPostfixChecker.Check(syntax);
+                sigDetail = $"HitPoints Postfix '{hitPointsPostfix.Patch.PatchClassFullName}.{hitPointsPostfix.Patch.PatchMethodName}' {clampResult}";
+            }
+        }
+
+        checks.Add(new VerifierCheck("harmony_patch_signature_valid", sigOk, sigDetail));
         return checks;
     }
 
@@ -645,90 +1573,118 @@ public static partial class TaskVerifier
     {
         var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
         var scenariosDir = Path.Combine(workdir, "Scenarios");
-        var yamlFiles = IterFiles(scenariosDir, ".yaml")
+        var scenarioFiles = IterFiles(scenariosDir, ".yaml")
             .Concat(IterFiles(scenariosDir, ".yml"))
+            .Concat(IterFiles(scenariosDir, ".json"))
             .ToList();
 
-        var validScenario = false;
-        var detail = "No scenario YAML found under Scenarios/.";
-
-        foreach (var yf in yamlFiles)
+        if (scenarioFiles.Count == 0)
         {
-            if (IsValidPacingScenario(yf))
-            {
-                validScenario = true;
-                detail = $"Valid multi-seed 30-day scenario in {Path.GetFileName(yf)}.";
-                break;
-            }
-
-            detail = $"{Path.GetFileName(yf)} missing required storyteller/multi-seed/30-day/assertions(1..20, log_errors=0).";
+            checks.Add(new VerifierCheck("scenario_yaml_valid", false, "No scenario file found under Scenarios/."));
+            return checks;
         }
 
-        checks.Add(new VerifierCheck("scenario_yaml_valid", validScenario, detail));
+        var parseErrors = new List<string>();
+        var validScenarioFile = (string?)null;
+        var nonMatchingDetails = new List<string>();
+
+        foreach (var file in scenarioFiles)
+        {
+            ScenarioDefinition scenario;
+            try
+            {
+                scenario = ScenarioParser.ParseFile(file);
+            }
+            catch (SubcoreException ex)
+            {
+                parseErrors.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                continue;
+            }
+
+            if (IsValidPacingScenario(scenario, out var reason))
+            {
+                validScenarioFile = Path.GetFileName(file);
+            }
+            else
+            {
+                nonMatchingDetails.Add($"{Path.GetFileName(file)}: {reason}");
+            }
+        }
+
+        var ok = parseErrors.Count == 0 && validScenarioFile is not null;
+        var detail = parseErrors.Count > 0
+            ? $"ScenarioParser failed (unparseable scenario): {string.Join(" | ", parseErrors)}"
+            : validScenarioFile is not null
+                ? $"ScenarioParser validated multi-seed 30-day pacing scenario '{validScenarioFile}'."
+                : string.Join(" | ", nonMatchingDetails);
+
+        checks.Add(new VerifierCheck("scenario_yaml_valid", ok, detail));
         return checks;
     }
 
-    private static bool IsValidPacingScenario(string path)
+    private static bool IsValidPacingScenario(ScenarioDefinition scenario, out string reason)
     {
-        try
+        if (!string.Equals(scenario.Storyteller, "Eval_PacingStoryteller", StringComparison.Ordinal))
         {
-            var scenario = ScenarioParser.ParseFile(path);
-            var seeds = scenario.ExpandSeeds();
-            var daysOk = Math.Abs(scenario.RunDays - 30.0) < 0.01 || scenario.EffectiveRunTicks == 30 * ScenarioDefinition.TicksPerDay;
-            var incidentAssertion = scenario.Assertions.FirstOrDefault(a =>
-                a.Metric.Equals("incident_count", StringComparison.OrdinalIgnoreCase));
-            var incidentOk = incidentAssertion is not null
-                && (incidentAssertion.Min ?? 0) >= 1
-                && (incidentAssertion.Max ?? 999) <= 20;
-            var logErrAssertion = scenario.Assertions.FirstOrDefault(a =>
-                a.Metric.Equals("log_errors", StringComparison.OrdinalIgnoreCase));
-            var logErrOk = !scenario.AllowErrors
-                || (logErrAssertion is not null && logErrAssertion.EqualTo == 0);
-
-            if (string.Equals(scenario.Storyteller, "Eval_PacingStoryteller", StringComparison.Ordinal)
-                && seeds.Count >= 2
-                && daysOk
-                && incidentOk
-                && logErrOk)
-            {
-                return true;
-            }
-        }
-        catch (SubcoreException)
-        {
-            // Fall through to legacy nested YAML check below.
+            reason = $"storyteller is '{scenario.Storyteller ?? "<null>"}', expected 'Eval_PacingStoryteller'.";
+            return false;
         }
 
-        var text = File.ReadAllText(path);
-        var hasStoryteller = Regex.IsMatch(text, @"(?m)^\s*storyteller:\s*['""]?Eval_PacingStoryteller['""]?\s*$");
-        var hasDays = Regex.IsMatch(text, @"(?m)^\s*(?:run_days|days):\s*30(?:\.0+)?\s*$");
-        var hasLogErrorsZero = Regex.IsMatch(text, @"(?m)^\s*log_errors:\s*0\s*$");
-        var seedInline = Regex.Match(text, @"(?m)^\s*seeds:\s*\[([^\]]+)\]");
-        var seedCount = seedInline.Success
-            ? seedInline.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length
-            : Regex.Matches(text, @"(?ms)seeds:\s*\n((?:\s*-\s*[^\n]+\n?)+)")
-                .Cast<Match>()
-                .Select(m => Regex.Matches(m.Groups[1].Value, @"(?m)^\s*-\s+\S+").Count)
-                .FirstOrDefault();
+        var seeds = scenario.ExpandSeeds();
+        if (seeds.Count < 2)
+        {
+            reason = $"expanded seed count is {seeds.Count}, expected >= 2.";
+            return false;
+        }
 
-        var minMatch = Regex.Match(text, @"(?m)^\s*min:\s*(\d+)\s*$");
-        var maxMatch = Regex.Match(text, @"(?m)^\s*max:\s*(\d+)\s*$");
-        var rangeOk = minMatch.Success && maxMatch.Success
-            && int.TryParse(minMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minVal)
-            && int.TryParse(maxMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxVal)
-            && minVal >= 1 && maxVal <= 20;
+        var daysOk = Math.Abs(scenario.RunDays - 30.0) < 0.01
+            || scenario.EffectiveRunTicks == 30 * ScenarioDefinition.TicksPerDay;
+        if (!daysOk)
+        {
+            reason = $"duration is run_days={scenario.RunDays} / run_ticks={scenario.RunTicks}, expected 30 days (1800000 ticks).";
+            return false;
+        }
 
-        return hasStoryteller && seedCount >= 2 && hasDays && hasLogErrorsZero && rangeOk;
+        var incidentAssertion = scenario.Assertions.FirstOrDefault(a =>
+            a.Metric.Equals("incident_count", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Target, "VisitorGroup", StringComparison.OrdinalIgnoreCase));
+        if (incidentAssertion is null)
+        {
+            reason = "missing incident_count assertion targeting 'VisitorGroup'.";
+            return false;
+        }
+
+        if (incidentAssertion.Min is not >= 1 || incidentAssertion.Max is not <= 20 || incidentAssertion.Min > incidentAssertion.Max)
+        {
+            reason = $"VisitorGroup incident_count bounds [{incidentAssertion.Min}, {incidentAssertion.Max}] must be within [1, 20].";
+            return false;
+        }
+
+        var logErrAssertion = scenario.Assertions.FirstOrDefault(a =>
+            a.Metric.Equals("log_errors", StringComparison.OrdinalIgnoreCase));
+        var logErrDisallowed = logErrAssertion is not null
+            && ((logErrAssertion.EqualTo is > 0) || (logErrAssertion.Max is > 0));
+        var logErrZeroEnforced = !logErrDisallowed && (!scenario.AllowErrors
+            || (logErrAssertion is not null && (logErrAssertion.EqualTo == 0 || logErrAssertion.Max == 0)));
+        if (!logErrZeroEnforced)
+        {
+            reason = "scenario does not enforce zero log errors.";
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
     }
 
     private static List<VerifierCheck> Verify10MigrateUpdate(string workdir)
     {
+        var buildCheck = CheckDotnetBuild(workdir);
         var checks = new List<VerifierCheck>
         {
             CheckAboutXml(workdir, require17: true),
             CheckLoadFolders17(workdir),
             CheckAllXmlWellFormed(workdir),
-            CheckDotnetBuild(workdir),
+            buildCheck,
         };
 
         var dir17 = Path.Combine(workdir, "1.7");
@@ -737,31 +1693,93 @@ public static partial class TaskVerifier
             "folder_17_exists",
             has17Dir,
             has17Dir ? "1.7/ folder exists with content." : "Missing 1.7/ folder."));
-        checks.Add(CheckHarmony3PatchAll(ReadAllCs(workdir)));
+
+        var trees = ParseAllCSharp(workdir);
+        checks.Add(CheckHarmony3PatchAllAst(trees));
+
+        if (buildCheck.Passed)
+        {
+            var scans = HarmonyPatchReader.ReadMod(workdir, targetVersion: "1.7");
+            var obsolete = scans.SelectMany(s => s.ObsoleteApiCalls).ToList();
+            checks.Add(new VerifierCheck(
+                "harmony_zero_obsolete_calls",
+                obsolete.Count == 0,
+                obsolete.Count == 0
+                    ? "Compiled assembly has zero obsolete Harmony 2 API calls."
+                    : $"Found obsolete Harmony API call(s): {string.Join("; ", obsolete.Select(o => o.CalledApi))}"));
+        }
+
         return checks;
     }
 
     private static List<VerifierCheck> Verify11UiSettingsWindow(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
-        var cs = ReadAllCs(workdir);
-        var hasSettings = cs.Contains(": ModSettings", StringComparison.Ordinal)
-            && cs.Contains("ExposeData", StringComparison.Ordinal)
-            && cs.Contains("Scribe_Values.Look", StringComparison.Ordinal);
-        var hasUi = cs.Contains(": Mod", StringComparison.Ordinal)
-            && cs.Contains("DoSettingsWindowContents", StringComparison.Ordinal)
-            && cs.Contains("Listing_Standard", StringComparison.Ordinal)
-            && cs.Contains("CheckboxLabeled", StringComparison.Ordinal)
-            && cs.Contains("Slider", StringComparison.Ordinal);
+        var trees = ParseAllCSharp(workdir);
+
+        var hasSettings = false;
+        var hasUi = false;
+
+        foreach (var (_, root) in trees)
+        {
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                if (InheritsFrom(cls, "ModSettings"))
+                {
+                    var expose = cls.Members.OfType<MethodDeclarationSyntax>()
+                        .FirstOrDefault(m => m.Identifier.ValueText == "ExposeData" && HasModifier(m, SyntaxKind.OverrideKeyword));
+                    if (expose is not null)
+                    {
+                        var scribeCalls = GetMethodInvocations(expose)
+                            .Count(inv => IsMemberCall(inv, "Scribe_Values", "Look"));
+                        if (scribeCalls >= 2)
+                            hasSettings = true;
+                    }
+                }
+
+                if (InheritsFrom(cls, "Mod"))
+                {
+                    var uiMethod = cls.Members.OfType<MethodDeclarationSyntax>()
+                        .FirstOrDefault(m => m.Identifier.ValueText == "DoSettingsWindowContents" && HasModifier(m, SyntaxKind.OverrideKeyword));
+                    if (uiMethod is not null)
+                    {
+                        var body = (SyntaxNode?)uiMethod.Body ?? uiMethod.ExpressionBody;
+                        if (body is not null)
+                        {
+                            var usesListing = body.DescendantNodes()
+                                .OfType<ObjectCreationExpressionSyntax>()
+                                .Any(o => ExtractSimpleTypeName(o.Type) == "Listing_Standard")
+                                || body.DescendantNodes()
+                                    .OfType<VariableDeclarationSyntax>()
+                                    .Any(v => ExtractSimpleTypeName(v.Type) == "Listing_Standard");
+
+                            var invNames = GetMethodInvocations(uiMethod)
+                                .Select(GetInvokedMethodName)
+                                .ToList();
+                            var hasBeginEnd = invNames.Contains("Begin") && invNames.Contains("End");
+                            var hasCheckbox = invNames.Any(n => n.Contains("Checkbox", StringComparison.Ordinal));
+                            var hasSlider = invNames.Any(n => n.Contains("Slider", StringComparison.Ordinal));
+
+                            if (usesListing && hasBeginEnd && hasCheckbox && hasSlider)
+                                hasUi = true;
+                        }
+                    }
+                }
+            }
+        }
 
         checks.Add(new VerifierCheck(
             "mod_settings_class",
             hasSettings,
-            hasSettings ? "ModSettings + ExposeData found." : "Missing ModSettings with ExposeData."));
+            hasSettings
+                ? "Roslyn AST verified ModSettings.ExposeData() persists settings with Scribe_Values.Look."
+                : "Missing ModSettings subclass overriding ExposeData() with Scribe_Values.Look for toggle and multiplier."));
         checks.Add(new VerifierCheck(
             "mod_settings_window_ui",
             hasUi,
-            hasUi ? "DoSettingsWindowContents with Listing_Standard found." : "Missing Mod DoSettingsWindowContents UI."));
+            hasUi
+                ? "Roslyn AST verified Mod.DoSettingsWindowContents() uses Listing_Standard with Begin/End, checkbox, and slider."
+                : "Missing Mod subclass overriding DoSettingsWindowContents() using Listing_Standard (Begin/End, CheckboxLabeled, Slider)."));
         return checks;
     }
 
@@ -784,7 +1802,9 @@ public static partial class TaskVerifier
             try
             {
                 var root = XDocument.Load(kf).Root;
-                if (root is not null && root.Name.LocalName == "LanguageData" && root.Elements().Any())
+                if (root is not null
+                    && root.Name.LocalName == "LanguageData"
+                    && root.Elements().Any(e => !string.IsNullOrWhiteSpace(e.Value)))
                 {
                     keyedOk = true;
                     break;
@@ -795,60 +1815,122 @@ public static partial class TaskVerifier
             }
         }
 
-        var defInjOk = false;
+        var hasLabel = false;
+        var hasDesc = false;
         foreach (var df in defInjFiles)
         {
             try
             {
                 var root = XDocument.Load(df).Root;
-                if (root is not null
-                    && root.Name.LocalName == "LanguageData"
-                    && root.Elements().Any(e => e.Name.LocalName.EndsWith(".label", StringComparison.Ordinal)))
-                {
-                    defInjOk = true;
-                    break;
-                }
+                if (root is null || root.Name.LocalName != "LanguageData")
+                    continue;
+
+                if (root.Elements().Any(e => e.Name.LocalName.EndsWith(".label", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(e.Value)))
+                    hasLabel = true;
+                if (root.Elements().Any(e => e.Name.LocalName.EndsWith(".description", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(e.Value)))
+                    hasDesc = true;
             }
             catch (XmlException)
             {
             }
         }
 
+        var defInjOk = hasLabel && hasDesc;
         checks.Add(new VerifierCheck(
             "keyed_xml_present",
             keyedOk,
-            keyedOk ? "Found valid Languages/English/Keyed XML." : "Missing valid Languages/English/Keyed XML."));
+            keyedOk ? "Found valid non-empty Languages/English/Keyed XML." : "Missing valid non-empty Languages/English/Keyed XML."));
         checks.Add(new VerifierCheck(
             "definjected_xml_present",
             defInjOk,
-            defInjOk ? "Found valid Languages/English/DefInjected/ThingDef XML." : "Missing valid Languages/English/DefInjected/ThingDef XML."));
+            defInjOk
+                ? "Found valid Languages/English/DefInjected/ThingDef XML with .label and .description."
+                : $"DefInjected ThingDef XML incomplete (hasLabel={hasLabel}, hasDescription={hasDesc})."));
+
+        var lint = ModLinter.Lint(workdir);
+        var translationIssues = lint.Issues
+            .Where(i => i.Area == "translations" && (i.Severity == LintSeverity.Error || i.Code == "stale_def_injected"))
+            .ToList();
+        checks.Add(new VerifierCheck(
+            "translation_lint_clean",
+            lint.Ok && translationIssues.Count == 0,
+            lint.Ok && translationIssues.Count == 0
+                ? "ModLinter translation checks passed cleanly."
+                : $"ModLinter found issues: {string.Join("; ", lint.Issues.Where(i => i.Severity == LintSeverity.Error).Concat(translationIssues).Select(i => i.Message).Distinct())}"));
         return checks;
     }
 
     private static List<VerifierCheck> Verify13JobsDriver(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckAllXmlWellFormed(workdir), CheckDotnetBuild(workdir) };
+        var trees = ParseAllCSharp(workdir);
+
+        var validDriverTypes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (_, root) in trees)
+        {
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                if (!InheritsFrom(cls, "JobDriver"))
+                    continue;
+
+                var methods = cls.Members.OfType<MethodDeclarationSyntax>().ToList();
+                var hasPreToil = methods.Any(m =>
+                    m.Identifier.ValueText == "TryMakePreToilReservations"
+                    && HasModifier(m, SyntaxKind.OverrideKeyword));
+                var makeToils = methods.FirstOrDefault(m =>
+                    m.Identifier.ValueText == "MakeNewToils"
+                    && HasModifier(m, SyntaxKind.OverrideKeyword));
+
+                if (!hasPreToil || makeToils is null)
+                    continue;
+
+                var hasFailOn = GetMethodInvocations(makeToils)
+                    .Any(inv => GetInvokedMethodName(inv).StartsWith("FailOn", StringComparison.Ordinal));
+                if (hasFailOn)
+                {
+                    validDriverTypes.Add(GetFullTypeName(cls));
+                }
+            }
+        }
+
         var (parsed, _) = ParseAllXml(workdir);
-        var hasJobDef = parsed
-            .Where(p => p.Root.Name.LocalName == "Defs")
-            .SelectMany(p => p.Root.Elements("JobDef"))
-            .Any(jd => !string.IsNullOrWhiteSpace(jd.Element("defName")?.Value)
-                && !string.IsNullOrWhiteSpace(jd.Element("driverClass")?.Value));
+        var matchingJobDef = false;
+        var matchedDriver = string.Empty;
+        foreach (var (_, root) in parsed)
+        {
+            if (root.Name.LocalName != "Defs")
+                continue;
 
-        var cs = ReadAllCs(workdir);
-        var hasDriver = cs.Contains(": JobDriver", StringComparison.Ordinal)
-            && cs.Contains("TryMakePreToilReservations", StringComparison.Ordinal)
-            && cs.Contains("MakeNewToils", StringComparison.Ordinal)
-            && cs.Contains("FailOn", StringComparison.Ordinal);
+            foreach (var jd in root.Elements("JobDef"))
+            {
+                var defName = jd.Element("defName")?.Value.Trim();
+                var driverClass = jd.Element("driverClass")?.Value.Trim();
+                if (!string.IsNullOrWhiteSpace(defName)
+                    && !string.IsNullOrWhiteSpace(driverClass)
+                    && MatchesAnyTypeName(driverClass, validDriverTypes))
+                {
+                    matchingJobDef = true;
+                    matchedDriver = driverClass;
+                    break;
+                }
+            }
 
-        checks.Add(new VerifierCheck(
-            "jobdef_xml_present",
-            hasJobDef,
-            hasJobDef ? "Found JobDef XML with driverClass." : "Missing JobDef XML."));
+            if (matchingJobDef)
+                break;
+        }
+
         checks.Add(new VerifierCheck(
             "jobdriver_class_present",
-            hasDriver,
-            hasDriver ? "Found JobDriver with TryMakePreToilReservations, MakeNewToils, and FailOn." : "Missing JobDriver implementation."));
+            validDriverTypes.Count > 0,
+            validDriverTypes.Count > 0
+                ? "Roslyn AST verified JobDriver subclass with TryMakePreToilReservations, MakeNewToils, and FailOn* guard."
+                : "Missing JobDriver subclass with override TryMakePreToilReservations, override MakeNewToils, and FailOn* invocation."));
+        checks.Add(new VerifierCheck(
+            "jobdef_xml_present",
+            matchingJobDef,
+            matchingJobDef
+                ? $"Found JobDef XML with matching driverClass '{matchedDriver}'."
+                : "Missing JobDef XML whose <driverClass> matches the implemented JobDriver class."));
         return checks;
     }
 
@@ -867,34 +1949,30 @@ public static partial class TaskVerifier
                     : "Missing docs/index.md or docs/guides/getting-started.md."),
         };
 
-        var fmOk = false;
-        var linksOk = false;
-        if (filesOk)
+        if (!filesOk)
         {
-            var idxTxt = File.ReadAllText(indexMd);
-            var gTxt = File.ReadAllText(guideMd);
-            var m1 = FrontmatterRegex().Match(idxTxt);
-            var m2 = FrontmatterRegex().Match(gTxt);
-            if (m1.Success && m2.Success
-                && m1.Groups[1].Value.Contains("title:", StringComparison.Ordinal)
-                && m2.Groups[1].Value.Contains("title:", StringComparison.Ordinal)
-                && m2.Groups[1].Value.Contains("description:", StringComparison.Ordinal))
-            {
-                fmOk = true;
-            }
-
-            if (idxTxt.Contains("getting-started", StringComparison.Ordinal))
-                linksOk = true;
+            checks.Add(new VerifierCheck("starlight_docs_check", false, "Missing required docs files."));
+            checks.Add(new VerifierCheck("starlight_links_valid", false, "Missing docs/index.md."));
+            return checks;
         }
 
+        var docsResult = ModDocsService.ProcessMod(workdir, new ModDocsOptions(CheckOnly: true));
+        var errorIssues = docsResult.Issues.Where(i => i.Severity == DocsIssueSeverity.Error).ToList();
         checks.Add(new VerifierCheck(
-            "starlight_frontmatter_valid",
-            fmOk,
-            fmOk ? "Valid Starlight frontmatter." : "Missing or invalid Starlight YAML frontmatter."));
+            "starlight_docs_check",
+            docsResult.Ok && errorIssues.Count == 0,
+            docsResult.Ok && errorIssues.Count == 0
+                ? $"ModDocsService validated {docsResult.PagesChecked} Starlight page(s) cleanly."
+                : $"ModDocsService found errors: {string.Join("; ", errorIssues.Select(i => $"{i.File}: {i.Code} ({i.Message})"))}"));
+
+        var idxTxt = File.ReadAllText(indexMd);
+        var hasMarkdownLinkToGuide = MarkdownLinkToGettingStartedRegex().IsMatch(idxTxt);
         checks.Add(new VerifierCheck(
             "starlight_links_valid",
-            linksOk,
-            linksOk ? "docs/index.md links to getting-started." : "docs/index.md does not link to getting-started."));
+            hasMarkdownLinkToGuide,
+            hasMarkdownLinkToGuide
+                ? "docs/index.md contains a Markdown link to getting-started."
+                : "docs/index.md does not contain a Markdown link to getting-started."));
         return checks;
     }
 
@@ -905,38 +1983,461 @@ public static partial class TaskVerifier
             CheckAllXmlWellFormed(workdir),
             CheckDotnetBuild(workdir, warnAsError: true),
         };
-        var cs = ReadAllCs(workdir);
-        var noPerTick = !CompTickOverrideRegex().IsMatch(cs);
-        var usesRareOrInterval = cs.Contains("CompTickRare", StringComparison.Ordinal)
-            || cs.Contains("IsHashIntervalTick", StringComparison.Ordinal);
-        var noLinqToList = !cs.Contains(".Where(", StringComparison.Ordinal)
-            || !cs.Contains(".ToList()", StringComparison.Ordinal);
-        var perfOk = noPerTick && usesRareOrInterval && noLinqToList;
 
+        var roslynIssues = new List<LintIssue>();
+        RoslynModAnalyzer.Analyze(workdir, roslynIssues);
+        var perfWarnings = roslynIssues.Where(i => i.Area == "performance").ToList();
         checks.Add(new VerifierCheck(
-            "no_per_tick_linq_alloc",
-            perfOk,
-            perfOk
-                ? "Removed per-tick CompTick() and LINQ ToList() allocation."
-                : "Still has CompTick() or per-tick LINQ .Where().ToList() allocation."));
+            "roslyn_mod_analyzer_perf",
+            perfWarnings.Count == 0,
+            perfWarnings.Count == 0
+                ? "RoslynModAnalyzer reported zero performance issues."
+                : $"RoslynModAnalyzer flagged: {string.Join("; ", perfWarnings.Select(w => w.Message))}"));
+
+        var trees = ParseAllCSharp(workdir);
+        var hasOptimizedComp = false;
+        var linqOrAllocInTick = new List<string>();
+        var unguardedCompTick = false;
+        var optimizedCompNames = new HashSet<string>(StringComparer.Ordinal);
+        var usableTickerTypes = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (_, root) in trees)
+        {
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                if (!InheritsFrom(cls, "ThingComp"))
+                    continue;
+
+                var methods = cls.Members.OfType<MethodDeclarationSyntax>().ToList();
+                var compTick = methods.FirstOrDefault(m =>
+                    m.Identifier.ValueText == "CompTick" && HasModifier(m, SyntaxKind.OverrideKeyword));
+                var compTickRare = methods.FirstOrDefault(m =>
+                    m.Identifier.ValueText is "CompTickRare" or "CompTickLong"
+                    && HasModifier(m, SyntaxKind.OverrideKeyword));
+
+                var compTickThrottled = compTick is not null && MethodUsesTickThrottle(compTick);
+                if (compTick is not null && !compTickThrottled)
+                    unguardedCompTick = true;
+
+                // Inspect all tick methods in this ThingComp for allocating LINQ or collection allocations.
+                foreach (var tickMethod in methods.Where(m => TickMethodNames.Contains(m.Identifier.ValueText)))
+                {
+                    foreach (var inv in GetMethodInvocations(tickMethod))
+                    {
+                        var name = GetInvokedMethodName(inv);
+                        if (AllocatingLinqMethods.Contains(name))
+                            linqOrAllocInTick.Add($"{tickMethod.Identifier.ValueText}:.{name}()");
+                    }
+
+                    var body = (SyntaxNode?)tickMethod.Body ?? tickMethod.ExpressionBody;
+                    if (body is not null)
+                    {
+                        foreach (var creation in body.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
+                        {
+                            var typeName = ExtractSimpleTypeName(creation.Type);
+                            if (AllocatingCollectionTypes.Contains(typeName))
+                                linqOrAllocInTick.Add($"{tickMethod.Identifier.ValueText}:new {typeName}");
+                        }
+                    }
+                }
+
+                // Ensure the scanner still computes/updates LastNearbyCount instead of deleting logic.
+                var updatesCount = cls.DescendantNodes()
+                    .OfType<AssignmentExpressionSyntax>()
+                    .Any(a => IsIdentifierNamed(a.Left, "LastNearbyCount"));
+
+                if ((compTickRare is not null || compTickThrottled) && updatesCount)
+                {
+                    hasOptimizedComp = true;
+                    optimizedCompNames.Add(GetFullTypeName(cls));
+                    if (compTickThrottled)
+                        usableTickerTypes.Add("Normal");
+                    if (compTickRare is not null)
+                        usableTickerTypes.Add(compTickRare.Identifier.ValueText == "CompTickLong" ? "Long" : "Rare");
+                }
+            }
+        }
+
+        var perfAstOk = hasOptimizedComp && !unguardedCompTick && linqOrAllocInTick.Count == 0;
+        var astDetail = perfAstOk
+            ? "Roslyn AST verified throttled/CompTickRare scan updating LastNearbyCount with zero LINQ/collection allocations."
+            : $"Perf AST check failed (hasOptimizedComp={hasOptimizedComp}, unguardedCompTick={unguardedCompTick}, allocs=[{string.Join(", ", linqOrAllocInTick)}]).";
+        checks.Add(new VerifierCheck("no_per_tick_linq_alloc", perfAstOk, astDetail));
+
+        var compPropNames = trees
+            .SelectMany(t => t.Root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            .Where(cls => InheritsFrom(cls, "CompProperties"))
+            .Select(GetFullTypeName)
+            .ToHashSet(StringComparer.Ordinal);
+        var tickerTypes = FindTickerTypesOfDefsWithComp(ParseAllXml(workdir).Parsed, optimizedCompNames, compPropNames);
+        var scanRuns = tickerTypes.Any(t => t is not null && usableTickerTypes.Contains(t));
+        checks.Add(new VerifierCheck(
+            "scan_runs_with_ticker_type",
+            scanRuns,
+            scanRuns
+                ? "The ThingDef's <tickerType> calls the optimized tick method."
+                : $"The optimized tick method never runs: the ThingDef with the comp has <tickerType> [{string.Join(", ", tickerTypes.Select(t => t ?? "none"))}], but the code needs {string.Join(" or ", usableTickerTypes.Order(StringComparer.Ordinal).DefaultIfEmpty("a throttled tick method"))}."));
         return checks;
+    }
+
+    private static List<VerifierCheck> Verify16LiveDeploySilentLaunch(string workdir)
+    {
+        var checks = new List<VerifierCheck>
+        {
+            CheckAboutXml(workdir),
+            CheckAllXmlWellFormed(workdir),
+            CheckDotnetBuild(workdir),
+        };
+
+        var (pkgId, _) = ReadAboutIdentity(workdir);
+        var reportPath = Path.Combine(workdir, "artifacts", "launch-report.json");
+        if (!File.Exists(reportPath))
+        {
+            checks.Add(new VerifierCheck(
+                "live_launch_report",
+                false,
+                "Missing artifacts/launch-report.json (requires live RimWorld 1.7 silent launch in an isolated profile)."));
+            return checks;
+        }
+
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(reportPath))?.AsObject();
+            if (root is null)
+            {
+                checks.Add(new VerifierCheck("live_launch_report", false, "artifacts/launch-report.json is not a JSON object."));
+                return checks;
+            }
+
+            var ok = TryGetBool(root, "ok", out var okVal) && okVal;
+            var errorCount = TryGetInt(root, "log_errors", out var le) ? le : -1;
+            var modPkg = GetStringProp(root, "package_id");
+            var pkgMatches = string.Equals(modPkg, pkgId, StringComparison.OrdinalIgnoreCase);
+
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
+
+            var reportOk = ok && errorCount == 0 && pkgMatches;
+            checks.Add(new VerifierCheck(
+                "live_launch_report",
+                reportOk,
+                reportOk
+                    ? $"Verified launch-report.json for '{pkgId}' with log_errors=0."
+                    : $"launch-report.json invalid: ok={ok}, log_errors={errorCount}, package_id='{modPkg ?? "<missing>"}' (expected '{pkgId}')."));
+        }
+        catch (JsonException ex)
+        {
+            checks.Add(new VerifierCheck("live_launch_report", false, $"Invalid JSON in artifacts/launch-report.json: {ex.Message}"));
+        }
+
+        return checks;
+    }
+
+    private static List<VerifierCheck> Verify17LiveScenarioRun(string workdir)
+    {
+        var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
+        var (pkgId, _) = ReadAboutIdentity(workdir);
+        var scenariosDir = Path.Combine(workdir, "Scenarios");
+        var scenarioFiles = IterFiles(scenariosDir, ".yaml")
+            .Concat(IterFiles(scenariosDir, ".yml"))
+            .Concat(IterFiles(scenariosDir, ".json"))
+            .ToList();
+
+        var parseErrors = new List<string>();
+        var validScenario = false;
+        foreach (var file in scenarioFiles)
+        {
+            try
+            {
+                var def = ScenarioParser.ParseFile(file);
+                if (string.Equals(def.Storyteller, "Eval_PacingStoryteller", StringComparison.Ordinal)
+                    && def.Assertions.Count > 0)
+                {
+                    validScenario = true;
+                }
+            }
+            catch (SubcoreException ex)
+            {
+                parseErrors.Add($"{Path.GetFileName(file)}: {ex.Message}");
+            }
+        }
+
+        var scenarioOk = scenarioFiles.Count > 0 && parseErrors.Count == 0 && validScenario;
+        checks.Add(new VerifierCheck(
+            "scenario_definition_valid",
+            scenarioOk,
+            parseErrors.Count > 0
+                ? $"Scenario parse error: {string.Join(" | ", parseErrors)}"
+                : scenarioOk
+                    ? "ScenarioParser validated storyteller scenario under Scenarios/."
+                    : "Missing valid scenario targeting Eval_PacingStoryteller with assertions."));
+
+        var reportPath = Path.Combine(workdir, "artifacts", "scenario-report.json");
+        if (!File.Exists(reportPath))
+        {
+            checks.Add(new VerifierCheck(
+                "live_scenario_report",
+                false,
+                "Missing artifacts/scenario-report.json (requires live RimWorld 1.7 silent scenario run)."));
+            return checks;
+        }
+
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(reportPath))?.AsObject();
+            if (root is null)
+            {
+                checks.Add(new VerifierCheck("live_scenario_report", false, "artifacts/scenario-report.json is not a JSON object."));
+                return checks;
+            }
+
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
+
+            var ok = TryGetBool(root, "ok", out var okVal) && okVal;
+            var seedsRun = TryGetInt(root, "seeds_run", out var sr) ? sr : 0;
+            var seedsPassed = TryGetInt(root, "seeds_passed", out var sp) ? sp : 0;
+            var seedsFailed = TryGetInt(root, "seeds_failed", out var sf) ? sf : -1;
+            var logErrors = TryGetInt(root, "log_errors", out var le) ? le : -1;
+
+            var reportOk = ok && seedsRun >= 1 && seedsFailed == 0 && seedsPassed == seedsRun && logErrors == 0;
+            checks.Add(new VerifierCheck(
+                "live_scenario_report",
+                reportOk,
+                reportOk
+                    ? $"Verified scenario-report.json: {seedsPassed}/{seedsRun} seeds passed with 0 log errors."
+                    : $"scenario-report.json invalid: ok={ok}, seeds_passed={seedsPassed}/{seedsRun}, seeds_failed={seedsFailed}, log_errors={logErrors}."));
+        }
+        catch (JsonException ex)
+        {
+            checks.Add(new VerifierCheck("live_scenario_report", false, $"Invalid JSON in artifacts/scenario-report.json: {ex.Message}"));
+        }
+
+        return checks;
+    }
+
+    private static List<VerifierCheck> Verify18LiveLinkInspect(string workdir)
+    {
+        var checks = Verify06HarmonyPostfix(workdir);
+        var (pkgId, _) = ReadAboutIdentity(workdir);
+        var reportPath = Path.Combine(workdir, "artifacts", "live-inspect.json");
+
+        if (!File.Exists(reportPath))
+        {
+            checks.Add(new VerifierCheck(
+                "live_inspect_report",
+                false,
+                "Missing artifacts/live-inspect.json (requires live RimWorld 1.7 silent launch and Subcore Link patch inspection)."));
+            return checks;
+        }
+
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(reportPath))?.AsObject();
+            if (root is null)
+            {
+                checks.Add(new VerifierCheck("live_inspect_report", false, "artifacts/live-inspect.json is not a JSON object."));
+                return checks;
+            }
+
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
+
+            var ok = TryGetBool(root, "ok", out var okVal) && okVal;
+            var logErrors = TryGetInt(root, "log_errors", out var le) ? le : -1;
+            var hasHitPointsPatch = false;
+            if (root["patches"] is JsonArray patches)
+            {
+                foreach (var entry in patches.OfType<JsonObject>())
+                {
+                    var target = GetStringProp(entry, "target") ?? string.Empty;
+                    var owner = GetStringProp(entry, "owner") ?? string.Empty;
+                    if (target.Contains("HitPoints", StringComparison.Ordinal)
+                        && (string.IsNullOrWhiteSpace(owner)
+                            || owner.Contains("starter.harmony", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(owner, pkgId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        hasHitPointsPatch = true;
+                        break;
+                    }
+                }
+            }
+
+            var reportOk = ok && logErrors == 0 && hasHitPointsPatch;
+            checks.Add(new VerifierCheck(
+                "live_inspect_report",
+                reportOk,
+                reportOk
+                    ? "Verified live-inspect.json shows active HitPoints Harmony patch with 0 log errors."
+                    : $"live-inspect.json invalid: ok={ok}, log_errors={logErrors}, hasHitPointsPatch={hasHitPointsPatch}."));
+        }
+        catch (JsonException ex)
+        {
+            checks.Add(new VerifierCheck("live_inspect_report", false, $"Invalid JSON in artifacts/live-inspect.json: {ex.Message}"));
+        }
+
+        return checks;
+    }
+
+    /// <summary>A postfix changes the result through <c>ref __result</c>, or by returning a new one for its first parameter.</summary>
+    private static bool ChangesResult(DiscoveredHarmonyPatch patch, Func<string, bool> isExpectedType) =>
+        patch.Parameters.Any(p => p.Name == "__result" && p.IsByRef && isExpectedType(p.TypeFullName))
+        || (patch.Parameters.Count > 0
+            && isExpectedType(patch.PatchReturnTypeFullName)
+            && !patch.Parameters[0].IsByRef
+            && string.Equals(patch.Parameters[0].TypeFullName, patch.PatchReturnTypeFullName, StringComparison.Ordinal));
+
+    private static MethodDeclarationSyntax? FindPatchMethodSyntax(
+        IReadOnlyList<(string Path, CompilationUnitSyntax Root)> trees,
+        DiscoveredHarmonyPatch patch)
+    {
+        var expectedClassShort = patch.PatchClassFullName.Split('.').Last();
+        foreach (var (_, root) in trees)
+        {
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                var fullName = GetFullTypeName(cls);
+                if (!string.Equals(fullName, patch.PatchClassFullName, StringComparison.Ordinal)
+                    && !string.Equals(cls.Identifier.ValueText, expectedClassShort, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var method = cls.Members.OfType<MethodDeclarationSyntax>()
+                    .FirstOrDefault(m => string.Equals(m.Identifier.ValueText, patch.PatchMethodName, StringComparison.Ordinal));
+                if (method is not null)
+                    return method;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MethodUsesTickThrottle(MethodDeclarationSyntax method)
+    {
+        var body = (SyntaxNode?)method.Body ?? method.ExpressionBody;
+        if (body is null)
+            return false;
+
+        if (GetMethodInvocations(method).Any(inv => GetInvokedMethodName(inv) == "IsHashIntervalTick"))
+            return true;
+
+        // Also allow explicit tick modulo guard: TicksGame % N != 0 / == 0 inside an if statement.
+        return body.DescendantNodes()
+            .OfType<IfStatementSyntax>()
+            .Any(ifStmt => ifStmt.Condition.DescendantNodes().OfType<BinaryExpressionSyntax>()
+                .Any(b => b.IsKind(SyntaxKind.ModuloExpression)));
+    }
+
+    private static bool IsIdentifierNamed(ExpressionSyntax expr, string name) =>
+        expr switch
+        {
+            IdentifierNameSyntax id => string.Equals(id.Identifier.ValueText, name, StringComparison.Ordinal),
+            MemberAccessExpressionSyntax ma => string.Equals(ma.Name.Identifier.ValueText, name, StringComparison.Ordinal),
+            _ => false,
+        };
+
+    private static IEnumerable<InvocationExpressionSyntax> GetMethodInvocations(MethodDeclarationSyntax method)
+    {
+        var body = (SyntaxNode?)method.Body ?? method.ExpressionBody;
+        return body is null ? [] : body.DescendantNodes().OfType<InvocationExpressionSyntax>();
+    }
+
+    private static string GetInvokedMethodName(InvocationExpressionSyntax invocation) =>
+        invocation.Expression switch
+        {
+            IdentifierNameSyntax id => id.Identifier.ValueText,
+            GenericNameSyntax gen => gen.Identifier.ValueText,
+            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax mb => mb.Name.Identifier.ValueText,
+            _ => string.Empty,
+        };
+
+    private static bool IsMemberCall(InvocationExpressionSyntax invocation, string receiverType, string methodName)
+    {
+        if (invocation.Expression is not MemberAccessExpressionSyntax ma)
+            return false;
+
+        if (!string.Equals(ma.Name.Identifier.ValueText, methodName, StringComparison.Ordinal))
+            return false;
+
+        var receiver = ma.Expression.ToString();
+        return string.Equals(receiver, receiverType, StringComparison.Ordinal)
+            || receiver.EndsWith("." + receiverType, StringComparison.Ordinal);
+    }
+
+    private static bool HasModifier(MethodDeclarationSyntax method, SyntaxKind kind) =>
+        method.Modifiers.Any(m => m.IsKind(kind));
+
+    private static bool InheritsFrom(ClassDeclarationSyntax cls, string baseTypeShortName)
+    {
+        if (cls.BaseList is null)
+            return false;
+
+        foreach (var bt in cls.BaseList.Types)
+        {
+            if (string.Equals(ExtractSimpleTypeName(bt.Type), baseTypeShortName, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string ExtractSimpleTypeName(TypeSyntax type) =>
+        type switch
+        {
+            IdentifierNameSyntax id => id.Identifier.ValueText,
+            GenericNameSyntax gen => gen.Identifier.ValueText,
+            QualifiedNameSyntax q => ExtractSimpleTypeName(q.Right),
+            AliasQualifiedNameSyntax a => ExtractSimpleTypeName(a.Name),
+            NullableTypeSyntax n => ExtractSimpleTypeName(n.ElementType),
+            _ => string.Empty,
+        };
+
+    private static string GetFullTypeName(ClassDeclarationSyntax cls)
+    {
+        var parts = new Stack<string>();
+        parts.Push(cls.Identifier.ValueText);
+        var current = cls.Parent;
+        while (current is not null)
+        {
+            if (current is TypeDeclarationSyntax td)
+                parts.Push(td.Identifier.ValueText);
+            else if (current is BaseNamespaceDeclarationSyntax ns)
+                parts.Push(ns.Name.ToString());
+            current = current.Parent;
+        }
+
+        return string.Join('.', parts);
+    }
+
+    /// <summary>
+    /// The game finds mod classes in XML by their full name. It only adds a namespace itself for its own classes.
+    /// </summary>
+    private static bool MatchesAnyTypeName(string candidate, HashSet<string> fullNames) =>
+        fullNames.Contains(candidate.Replace('+', '.'));
+
+    private static bool IsIntType(string typeFullName) =>
+        typeFullName is "System.Int32" or "int";
+
+    private static bool IsNumericType(string typeFullName) =>
+        typeFullName is "System.Int32" or "int" or "System.Single" or "float" or "System.Double" or "double";
+
+    private static string? GetStringProp(JsonObject obj, string key) =>
+        obj[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static bool TryGetBool(JsonObject obj, string key, out bool value)
+    {
+        value = false;
+        return obj[key] is JsonValue v && v.TryGetValue(out value);
+    }
+
+    private static bool TryGetInt(JsonObject obj, string key, out int value)
+    {
+        value = 0;
+        return obj[key] is JsonValue v && v.TryGetValue(out value);
     }
 
     [GeneratedRegex(@"(^|\s)/[a-z]+")]
     private static partial Regex SlashCommandRegex();
 
-    [GeneratedRegex(@"\.PatchAll\s*\(\s*\)")]
-    private static partial Regex ParameterlessPatchAllRegex();
-
-    [GeneratedRegex(@"\.PatchAll\s*\([^)]+\)")]
-    private static partial Regex ParameterizedPatchAllRegex();
-
-    [GeneratedRegex(@"\boverride\s+void\s+CompTick\s*\(")]
-    private static partial Regex CompTickOverrideRegex();
-
-    [GeneratedRegex(@"static\s+void\s+Postfix\s*\([^)]*ref\s+int\s+__result")]
-    private static partial Regex StaticPostfixRefIntRegex();
-
-    [GeneratedRegex(@"^---\s*\r?\n(.*?)\r?\n---", RegexOptions.Singleline)]
-    private static partial Regex FrontmatterRegex();
+    [GeneratedRegex(@"\[[^\]]+\]\([^)]*getting-started[^)]*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex MarkdownLinkToGettingStartedRegex();
 }

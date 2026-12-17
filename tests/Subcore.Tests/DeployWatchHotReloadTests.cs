@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text.Json;
 using NUnit.Framework;
 using Subcore.Cli.Commands;
@@ -11,8 +10,6 @@ using Subcore.Link;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class DeployWatchHotReloadTests
 {
     private string _temp = null!;
@@ -23,7 +20,7 @@ public class DeployWatchHotReloadTests
 
     [TearDown]
     public void TearDown() =>
-        Directory.Delete(_temp, recursive: true);
+        FakeGame.DeleteDirectoryWithRetry(_temp);
 
     [Test]
     public async Task TryHotReloadChangesAsync_valid_xml_edit_sends_reload_xml_rpc_and_returns_ok()
@@ -311,7 +308,7 @@ public class DeployWatchHotReloadTests
 
     private string CreateSocketPath()
     {
-        var host = new HostEnvironment(_temp, name => name == "XDG_RUNTIME_DIR" ? _temp : null);
+        var host = new HostEnvironment(_temp, name => name is "XDG_RUNTIME_DIR" or "LOCALAPPDATA" ? _temp : null);
         return LinkSocketPaths.CreateSocketPath(host, "default");
     }
 

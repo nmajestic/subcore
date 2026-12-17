@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
+using Subcore.Core.Scaffold;
 
 namespace Subcore.Mcp.Prompts;
 
@@ -51,15 +52,21 @@ public sealed class SubcorePrompts
     [Description("Scaffold a new RimWorld 1.7 mod repository.")]
     public string New(
         [Description("Mod display name.")] string name,
-        [Description("Template: xml, csharp, or harmony.")] string template = "csharp",
+        [Description("Template: xml, csharp, or harmony.")] string template = ModScaffoldRequestResolver.DefaultTemplateName,
         [Description("Author name.")] string? author = null,
-        [Description("Package ID (e.g. author.modname).")] string? package_id = null)
+        [Description("Package ID (e.g. author.modname).")] string? package_id = null,
+        [Description("Generate t3.json preset for T3 Code.")] bool t3 = false)
     {
-        var extra = new List<string> { $"name=\"{name}\"", $"template=\"{template}\"" };
+        var resolvedTemplate = ModScaffoldRequestResolver.TryParseTemplate(template, out var parsedTemplate, out _)
+            ? parsedTemplate.ToString().ToLowerInvariant()
+            : template.Trim();
+        var extra = new List<string> { $"name=\"{name}\"", $"template=\"{resolvedTemplate}\"" };
         if (!string.IsNullOrWhiteSpace(author))
             extra.Add($"author=\"{author}\"");
         if (!string.IsNullOrWhiteSpace(package_id))
             extra.Add($"package_id=\"{package_id}\"");
+        if (t3)
+            extra.Add("t3=true");
 
         return $"""
             Scaffold a new RimWorld 1.7 mod:

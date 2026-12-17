@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Subcore.Core.Build;
 
 namespace Subcore.Core.Scaffold;
 
@@ -434,7 +435,7 @@ public static partial class ModScaffoldGenerator
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("git", "init")
+            using var process = ChildProcess.StartWithoutInput(new ProcessStartInfo("git", "init")
             {
                 WorkingDirectory = modRoot,
                 RedirectStandardOutput = true,

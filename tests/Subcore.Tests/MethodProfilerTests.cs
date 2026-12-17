@@ -553,24 +553,24 @@ public class MethodProfilerTests
             if (req.Method == LinkMethods.StatePerf)
             {
                 capturedPerfParams = req.Params is { } p ? p.Clone() : null;
-                return Task.FromResult<object?>(new
-                {
-                    current_tps = 60.0,
-                    mean_tps = 59.8,
-                    min_tps = 57.5,
-                    target_tps = 60.0,
-                    ticks_sampled = 60,
-                    elapsed_ms = 1003.3,
-                    time_speed = "Normal",
-                    memory = new
-                    {
-                        managed_mb = 412.5,
-                        working_set_mb = 1024.0,
-                        gc_gen0 = 12,
-                        gc_gen1 = 4,
-                        gc_gen2 = 1,
-                    },
-                    method_profile = new MethodProfileResult(
+                var parsed = PerfContracts.ParseRequest(req.Params);
+                return Task.FromResult<object?>(PerfContracts.BuildResponse(
+                    ticksSampled: parsed.SampleTicks > 0 ? parsed.SampleTicks : 60,
+                    elapsedMs: 1003.3,
+                    ticksGame: 6000,
+                    paused: false,
+                    timeSpeed: "Normal",
+                    tickRateMultiplier: 1.0f,
+                    hasTpsSample: true,
+                    lastInstantTps: 60.0,
+                    minObservedTps: 57.5,
+                    tickLists: new PerfTickListsInfo(10, 4, 2, 120, 3),
+                    components: new PerfComponentsInfo(
+                        0.4,
+                        new CappedListResult<PerfComponentEntry>(0, 0, []),
+                        new CappedListResult<PerfComponentEntry>(0, 0, [])),
+                    memory: new PerfMemoryInfo(412.5, 1024.0, 12, 4, 1),
+                    methodProfile: new MethodProfileResult(
                         Enabled: true,
                         Mode: "harmony_and_components",
                         InstrumentedCount: 10,
@@ -585,8 +585,7 @@ public class MethodProfilerTests
                         TopMethods:
                         [
                             new MethodProfileEntry("MyMod.HeavyComp.CompTick", "author.mymod", 60, 2.15, 3.42, 129.0, 1024.0),
-                        ]),
-                });
+                        ])));
             }
 
             throw new LinkTransportException(LinkErrorCodes.MethodNotFound, $"Unknown method '{req.Method}'.");

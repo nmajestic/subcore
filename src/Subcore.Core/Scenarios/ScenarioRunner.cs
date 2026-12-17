@@ -254,24 +254,14 @@ public sealed class ScenarioRunner
         TimeSpan rpcTimeout,
         CancellationToken ct)
     {
-        var parameters = new Dictionary<string, object?>
-        {
-            ["seed"] = seed,
-            ["clear_weather"] = true,
-            ["mute_audio"] = true,
-        };
+        var request = new SimSetupRequest(
+            Seed: seed,
+            Storyteller: string.IsNullOrWhiteSpace(scenario.Storyteller) ? null : scenario.Storyteller,
+            Difficulty: string.IsNullOrWhiteSpace(scenario.Difficulty) ? null : scenario.Difficulty,
+            ClearWeather: true,
+            MuteAudio: true);
 
-        if (!string.IsNullOrWhiteSpace(scenario.Storyteller))
-        {
-            parameters["storyteller"] = scenario.Storyteller;
-        }
-
-        if (!string.IsNullOrWhiteSpace(scenario.Difficulty))
-        {
-            parameters["difficulty"] = scenario.Difficulty;
-        }
-
-        await client.CallAsync(LinkMethods.SimSetup, parameters, rpcTimeout, ct).ConfigureAwait(false);
+        await client.CallAsync(LinkMethods.SimSetup, request, rpcTimeout, ct).ConfigureAwait(false);
     }
 
     private static async Task ExecuteSetupStepsAsync(
@@ -325,43 +315,38 @@ public sealed class ScenarioRunner
         var maxWallSeconds = scenario.MaxWallSeconds > 0 ? scenario.MaxWallSeconds : 180;
         var advanceTimeout = options.RpcTimeout ?? TimeSpan.FromSeconds(Math.Max(maxWallSeconds + 15, 30));
 
-        var parameters = new Dictionary<string, object?>
-        {
-            ["ticks"] = runTicks,
-            ["seed"] = seed,
-            ["storyteller_only"] = storytellerOnly,
-            ["max_wall_seconds"] = maxWallSeconds,
-        };
+        var request = new SimAdvanceRequest(
+            Ticks: runTicks,
+            Seed: seed,
+            StorytellerOnly: storytellerOnly,
+            MaxWallSeconds: maxWallSeconds);
 
-        var result = await client.CallAsync(LinkMethods.SimAdvance, parameters, advanceTimeout, ct).ConfigureAwait(false);
+        var result = await client.CallAsync(LinkMethods.SimAdvance, request, advanceTimeout, ct).ConfigureAwait(false);
         if (result.ValueKind != JsonValueKind.Object)
         {
             return new AdvanceMetrics();
         }
 
-        var incidentCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        if (TryGetPropertyIgnoreCase(result, "incident_counts", out var countsProp)
-            && countsProp.ValueKind == JsonValueKind.Object)
+        var parsed = result.Deserialize<SimAdvanceResponse>(LinkProtocol.JsonOptions);
+        if (parsed is null)
         {
-            foreach (var prop in countsProp.EnumerateObject())
-            {
-                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out var count))
-                {
-                    incidentCounts[prop.Name] = count;
-                }
-            }
+            return new AdvanceMetrics();
         }
+
+        var incidentCounts = parsed.IncidentCounts is not null
+            ? new Dictionary<string, int>(parsed.IncidentCounts, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         return new AdvanceMetrics
         {
             Executed = true,
-            TimedOut = ReadBool(result, "timed_out"),
-            TicksAdvanced = ReadInt(result, "ticks_advanced"),
-            DaysAdvanced = ReadDouble(result, "days_advanced"),
-            TicksGame = ReadInt(result, "ticks_game"),
-            WallSeconds = ReadDouble(result, "wall_seconds"),
-            MeanTps = ReadDouble(result, "mean_tps"),
-            MinTps = ReadDouble(result, "min_tps"),
+            TimedOut = parsed.TimedOut,
+            TicksAdvanced = parsed.TicksAdvanced,
+            DaysAdvanced = parsed.DaysAdvanced,
+            TicksGame = parsed.TicksGame,
+            WallSeconds = parsed.WallSeconds,
+            MeanTps = parsed.MeanTps,
+            MinTps = parsed.MinTps,
             IncidentCounts = incidentCounts,
         };
     }
@@ -408,22 +393,17 @@ public sealed class ScenarioRunner
         foreach (var target in GetDistinctTargets(scenario.Assertions, "def_field", defaultTarget: null))
         {
             var (defType, defName, fieldPath) = ParseDefTarget(target);
-            var defParams = new Dictionary<string, object?> { ["def_name"] = defName };
-            if (!string.IsNullOrWhiteSpace(defType))
-            {
-                defParams["def_type"] = defType;
-            }
+            var defRequest = new StateDefRequest(
+                DefName: defName,
+                DefType: string.IsNullOrWhiteSpace(defType) ? null : defType,
+                Field: string.IsNullOrWhiteSpace(fieldPath) ? null : fieldPath);
 
-            if (!string.IsNullOrWhiteSpace(fieldPath))
-            {
-                defParams["field"] = fieldPath;
-            }
-
-            var defResult = await client.CallAsync(LinkMethods.StateDef, defParams, rpcTimeout, ct)
+            var defResult = await client.CallAsync(LinkMethods.StateDef, defRequest, rpcTimeout, ct)
                 .ConfigureAwait(false);
-            if (TryGetPropertyIgnoreCase(defResult, "value", out var valueProp))
+            if (defResult.ValueKind == JsonValueKind.Object
+                && defResult.Deserialize<StateDefFieldResult>(LinkProtocol.JsonOptions) is { Value: JsonElement valueElem })
             {
-                defFieldValues[target] = JsonValueToString(valueProp);
+                defFieldValues[target] = JsonValueToString(valueElem);
             }
         }
 
@@ -440,36 +420,37 @@ public sealed class ScenarioRunner
 
         if (requiresPerfSample)
         {
-            var perfParams = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["sample_ticks"] = 60,
-            };
-            if (requiresMethodProfile)
-            {
-                perfParams["profile_methods"] = true;
-                perfParams["top"] = MethodProfileAggregator.MaxTopN;
-            }
+            var perfRequest = new StatePerfRequest(
+                SampleTicks: 60,
+                ProfileMethods: requiresMethodProfile,
+                Top: requiresMethodProfile ? MethodProfileAggregator.MaxTopN : MethodProfileAggregator.DefaultTopN);
 
-            var perfResult = await client.CallAsync(LinkMethods.StatePerf, perfParams, rpcTimeout, ct)
+            var perfResult = await client.CallAsync(LinkMethods.StatePerf, perfRequest, rpcTimeout, ct)
                 .ConfigureAwait(false);
-            methodProfile = MethodProfileFormatter.TryParseFromPerfJson(perfResult);
+            var parsedPerf = perfResult.ValueKind == JsonValueKind.Object
+                ? perfResult.Deserialize<StatePerfResponse>(LinkProtocol.JsonOptions)
+                : null;
+            methodProfile = parsedPerf?.MethodProfile ?? MethodProfileFormatter.TryParseFromPerfJson(perfResult);
 
-            if (!advance.Executed)
+            if (!advance.Executed && parsedPerf is not null)
             {
-                meanTps = ReadDouble(perfResult, "mean_tps", meanTps);
-                minTps = ReadDouble(perfResult, "min_tps", minTps);
+                meanTps = parsedPerf.MeanTps;
+                minTps = parsedPerf.MinTps;
             }
         }
 
         var (logErrors, logWarnings, recentErrors) = SafeReadLogCounts(session);
+        var parsedOverview = overview.ValueKind == JsonValueKind.Object
+            ? overview.Deserialize<StateOverviewResult>(LinkProtocol.JsonOptions)
+            : null;
 
         var ticksElapsed = advance.Executed
             ? advance.TicksAdvanced
-            : ReadInt(overview, "ticks_game");
+            : parsedOverview?.TicksGame ?? 0;
         var daysElapsed = advance.Executed && advance.DaysAdvanced > 0
             ? advance.DaysAdvanced
             : (double)ticksElapsed / ScenarioDefinition.TicksPerDay;
-        var programState = ReadString(overview, "program_state")
+        var programState = parsedOverview?.ProgramState
             ?? client.HandshakeInfo?.ProgramState
             ?? "Playing";
 
@@ -478,8 +459,8 @@ public sealed class ScenarioRunner
             ProgramState: programState,
             TicksElapsed: ticksElapsed,
             DaysElapsed: daysElapsed,
-            ColonistCount: ReadInt(overview, "colonist_count"),
-            Wealth: ReadDouble(overview, "wealth_total"),
+            ColonistCount: parsedOverview?.ColonistCount ?? 0,
+            Wealth: Math.Round(parsedOverview?.WealthTotal ?? 0.0, 2),
             MeanTps: meanTps,
             MinTps: minTps,
             LogErrorCount: logErrors,
@@ -556,17 +537,14 @@ public sealed class ScenarioRunner
             }
         }
 
-        if (TryGetPropertyIgnoreCase(storyteller, "last_fire_ticks", out var lastFireProp)
-            && lastFireProp.ValueKind == JsonValueKind.Object
-            && TryGetPropertyIgnoreCase(lastFireProp, "items", out var itemsProp)
-            && itemsProp.ValueKind == JsonValueKind.Array)
+        var parsedStoryteller = storyteller.Deserialize<StateStorytellerResult>(LinkProtocol.JsonOptions);
+        if (parsedStoryteller?.LastFireTicks?.Items is { Count: > 0 } lastFireItems)
         {
-            foreach (var item in itemsProp.EnumerateArray())
+            foreach (var item in lastFireItems)
             {
-                var defName = ReadString(item, "def_name");
-                if (!string.IsNullOrWhiteSpace(defName) && !incidentCounts.ContainsKey(defName))
+                if (!string.IsNullOrWhiteSpace(item.DefName) && !incidentCounts.ContainsKey(item.DefName))
                 {
-                    incidentCounts[defName] = 1;
+                    incidentCounts[item.DefName] = 1;
                 }
             }
         }
@@ -706,43 +684,6 @@ public sealed class ScenarioRunner
         }
 
         return defaultValue;
-    }
-
-    private static double ReadDouble(JsonElement obj, string name, double defaultValue = 0)
-    {
-        if (TryGetPropertyIgnoreCase(obj, name, out var prop)
-            && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetDouble(out var value))
-        {
-            return value;
-        }
-
-        return defaultValue;
-    }
-
-    private static bool ReadBool(JsonElement obj, string name, bool defaultValue = false)
-    {
-        if (!TryGetPropertyIgnoreCase(obj, name, out var prop))
-        {
-            return defaultValue;
-        }
-
-        return prop.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => defaultValue,
-        };
-    }
-
-    private static string? ReadString(JsonElement obj, string name)
-    {
-        if (TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.String)
-        {
-            return prop.GetString();
-        }
-
-        return null;
     }
 
     private static string JsonValueToString(JsonElement value) =>

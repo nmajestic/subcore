@@ -7,14 +7,13 @@
     <PackageReference Include="Lib.Harmony" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="YamlDotNet" />
+    <InternalsVisibleTo Include="subcore" />
+    <InternalsVisibleTo Include="subcore-mcp" />
+    <InternalsVisibleTo Include="Subcore.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Include="../Subcore.Link/LinkMarkers.cs" Link="Mods/LinkMarkers.cs" />
-    <Compile Include="../Subcore.Link/LinkProtocol.cs" Link="Mods/LinkProtocol.cs" />
-    <Compile Include="../Subcore.Link/LiveInspector.cs" Link="Mods/LiveInspector.cs" />
-    <Compile Include="../Subcore.Link/LiveTraceEngine.cs" Link="Mods/LiveTraceEngine.cs" />
-  </ItemGroup>
+  <Import Project="../Subcore.Protocol/Subcore.Protocol.projitems" Label="Shared" />
 
   <!--
     Ships the Subcore Link mod in link/ next to every program that uses this project. The mod is

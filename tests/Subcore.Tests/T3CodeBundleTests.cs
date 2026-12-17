@@ -534,7 +534,7 @@ public class T3CodeBundleTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "Creates POSIX symlinks; Windows junction counterpart runs separately")]
     public void Remove_and_sync_do_not_traverse_symlinked_manifest_target_or_nested_symlink_directory()
     {
         T3CodeBundleSync.Sync(

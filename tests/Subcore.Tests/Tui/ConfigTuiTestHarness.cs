@@ -129,8 +129,9 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
             return;
         }
 
+        var popupScreen = GetScreenText();
         await ClickAsync(option);
-        await Automator.WaitAsync(50);
+        await Automator.WaitUntilAsync(s => s.GetScreenText() != popupScreen, description: $"dropdown '{label}' closes");
     }
 
     public async Task OpenDropdownAsync(string label)
@@ -138,9 +139,62 @@ internal sealed class ConfigTuiTestHarness : IAsyncDisposable
         // Same row, same panel: the text between the label and the arrow may not cross a border.
         var pattern = new Regex($@"{Regex.Escape(label)}\s+[^│▼]*▼");
         await Automator.WaitUntilAsync(s => pattern.IsMatch(s.GetScreenText()), description: $"dropdown '{label}'");
+        var beforeText = GetScreenText();
         var (x, y) = Find(pattern, atEnd: true);
         await Automator.ClickAtAsync(x, y);
-        await Automator.WaitAsync(100);
+        await Automator.WaitUntilAsync(s => s.GetScreenText() != beforeText, description: $"dropdown '{label}' opens");
+        if (GetScreenText().Contains("Find:", StringComparison.Ordinal))
+            await Automator.WaitUntilAsync(IsFilterInputFocused, description: $"dropdown '{label}' filter focused");
+    }
+
+    public int CaptureVisualFingerprint()
+    {
+        using var snapshot = Automator.CreateSnapshot();
+        return VisualFingerprint(snapshot);
+    }
+
+    public static int VisualFingerprint(Hex1bTerminalSnapshot snapshot)
+    {
+        var hash = new HashCode();
+        hash.Add(snapshot.CursorX);
+        hash.Add(snapshot.CursorY);
+        for (var y = 0; y < snapshot.Height; y++)
+        {
+            for (var x = 0; x < snapshot.Width; x++)
+            {
+                var cell = snapshot.GetCell(x, y);
+                hash.Add(cell.Character, StringComparer.Ordinal);
+                hash.Add(cell.Foreground);
+                hash.Add(cell.Background);
+                hash.Add(cell.Attributes);
+            }
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static bool IsFilterInputFocused(Hex1bTerminalSnapshot snapshot)
+    {
+        var lines = snapshot.GetScreenText().Split('\n');
+        for (var y = 0; y < lines.Length; y++)
+        {
+            var idx = lines[y].IndexOf(" Find: ", StringComparison.Ordinal);
+            if (idx < 0)
+                continue;
+
+            var inputX = idx + " Find: ".Length;
+            if (snapshot.CursorY == y && snapshot.CursorX >= inputX)
+                return true;
+
+            if (inputX < snapshot.Width)
+            {
+                var cell = snapshot.GetCell(inputX, y);
+                if (cell.Background is not null || cell.IsReverse)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     public string LineWith(string text) =>

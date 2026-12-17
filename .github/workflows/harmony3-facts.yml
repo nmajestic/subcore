@@ -5,7 +5,12 @@ on:
     branches: [main]
     paths:
       - "tests/Harmony3Facts/**"
-      - "docs/harmony/**"
+      - "src/Subcore.Core/Hosts/Content/skills/harmony/**"
+      - "src/Subcore.Core/Patching/**"
+      - "src/Subcore.Core/Logs/HarmonyLog.cs"
+      - "src/Subcore.Link/Handlers/HarmonyRuntimeHandlers.cs"
+      - "src/Subcore.Cli/Commands/HarmonyCommand.cs"
+      - "src/Subcore.Mcp/Tools/HarmonyTool.cs"
       - "Directory.Build.props"
       - "Directory.Packages.props"
       - "global.json"
@@ -13,7 +18,12 @@ on:
   pull_request:
     paths:
       - "tests/Harmony3Facts/**"
-      - "docs/harmony/**"
+      - "src/Subcore.Core/Hosts/Content/skills/harmony/**"
+      - "src/Subcore.Core/Patching/**"
+      - "src/Subcore.Core/Logs/HarmonyLog.cs"
+      - "src/Subcore.Link/Handlers/HarmonyRuntimeHandlers.cs"
+      - "src/Subcore.Cli/Commands/HarmonyCommand.cs"
+      - "src/Subcore.Mcp/Tools/HarmonyTool.cs"
       - "Directory.Build.props"
       - "Directory.Packages.props"
       - "global.json"
@@ -30,6 +40,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   facts:
     name: Harmony ${{ matrix.harmony }}
@@ -40,12 +54,18 @@ jobs:
         # rc.11: bundled by the RimWorld 1.7 Harmony mod. rc.5: oldest version the doc relies on.
         harmony: ["3.0.0-rc.11", "3.0.0-rc.5"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            tests/Harmony3Facts/Harmony3Facts.csproj
       - name: Test
-        run: dotnet test tests/Harmony3Facts -c Release -p:HarmonyVersion=${{ matrix.harmony }}
+        env:
+          HARMONY_VERSION: ${{ matrix.harmony }}
+        run: dotnet test tests/Harmony3Facts -c Release "-p:HarmonyVersion=$HARMONY_VERSION"
 
   latest:
     name: Harmony latest on NuGet
@@ -53,10 +73,14 @@ jobs:
     # Report only. A new release candidate that breaks a fact means the doc needs an update.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            Directory.Packages.props
+            tests/Harmony3Facts/Harmony3Facts.csproj
       - name: Find the newest Lib.Harmony 3.x
         # The flat container index is in SemVer order, so the last 3.x entry is the newest.
         # sort -V would put a final 3.0.0 before 3.0.0-rc.N.
@@ -64,10 +88,19 @@ jobs:
         env:
           REQUESTED: ${{ github.event.inputs.harmony-version }}
         run: |
-          if [ -n "$REQUESTED" ]; then version="$REQUESTED"; else
+          set -euo pipefail
+          if [ -n "$REQUESTED" ]; then
+            version="$REQUESTED"
+          else
             version=$(curl -fsSL https://api.nuget.org/v3-flatcontainer/lib.harmony/index.json \
               | jq -r '[.versions[] | select(startswith("3."))] | last')
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Invalid Harmony version: $version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Test
-        run: dotnet test tests/Harmony3Facts -c Release -p:HarmonyVersion=${{ steps.latest.outputs.version }}
+        env:
+          HARMONY_VERSION: ${{ steps.latest.outputs.version }}
+        run: dotnet test tests/Harmony3Facts -c Release "-p:HarmonyVersion=$HARMONY_VERSION"

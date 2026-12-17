@@ -52,49 +52,29 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var raw = await client.CallAsync(LinkMethods.CaptureWindowsList, parameters: null, ct: ct)
             .ConfigureAwait(false);
 
-        if (!raw.TryGetProperty("windows", out var windowsProp) || windowsProp.ValueKind != JsonValueKind.Array)
+        var response = raw.ValueKind == JsonValueKind.Object
+            ? raw.Deserialize<CaptureWindowsListResponse>(LinkProtocol.JsonOptions)
+            : null;
+        if (response?.Windows is not { Count: > 0 })
             return [];
 
-        var windows = new List<OpenWindowInfo>();
-        foreach (var item in windowsProp.EnumerateArray())
+        var windows = new List<OpenWindowInfo>(response.Windows.Count);
+        foreach (var item in response.Windows)
         {
-            if (item.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var index = GetInt32(item, "index");
-            var type = GetString(item, "type") ?? string.Empty;
-            var name = GetString(item, "name") ?? string.Empty;
-
-            double x = 0, y = 0, width = 0, height = 0;
-            if (item.TryGetProperty("rect", out var rectProp) && rectProp.ValueKind == JsonValueKind.Object)
-            {
-                x = GetDouble(rectProp, "x");
-                y = GetDouble(rectProp, "y");
-                width = GetDouble(rectProp, "width");
-                height = GetDouble(rectProp, "height");
-            }
-
-            int pixelX = 0, pixelY = 0, pixelWidth = 0, pixelHeight = 0;
-            if (item.TryGetProperty("pixel_rect", out var pixelRectProp) && pixelRectProp.ValueKind == JsonValueKind.Object)
-            {
-                pixelX = GetInt32(pixelRectProp, "x");
-                pixelY = GetInt32(pixelRectProp, "y");
-                pixelWidth = GetInt32(pixelRectProp, "width");
-                pixelHeight = GetInt32(pixelRectProp, "height");
-            }
-
+            var rect = item.Rect;
+            var pixelRect = item.PixelRect;
             windows.Add(new OpenWindowInfo(
-                index,
-                type,
-                name,
-                x,
-                y,
-                width,
-                height,
-                pixelX,
-                pixelY,
-                pixelWidth,
-                pixelHeight));
+                item.Index,
+                item.Type ?? string.Empty,
+                item.Name ?? string.Empty,
+                Math.Round(rect?.X ?? 0.0, 3),
+                Math.Round(rect?.Y ?? 0.0, 3),
+                Math.Round(rect?.Width ?? 0.0, 3),
+                Math.Round(rect?.Height ?? 0.0, 3),
+                pixelRect?.X ?? 0,
+                pixelRect?.Y ?? 0,
+                pixelRect?.Width ?? 0,
+                pixelRect?.Height ?? 0));
         }
 
         return windows;
@@ -112,20 +92,22 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var targetPath = ResolveOutputPath(outputPath, "screen");
         var raw = await client.CallAsync(
             LinkMethods.CaptureScreen,
-            new { output_path = targetPath },
+            new CaptureScreenRequest(OutputPath: targetPath),
             ct: ct).ConfigureAwait(false);
 
-        var actualPath = GetString(raw, "path") ?? targetPath;
+        var response = raw.Deserialize<CaptureScreenResponse>(LinkProtocol.JsonOptions);
+        var actualPath = string.IsNullOrWhiteSpace(response?.Path) ? targetPath : response.Path;
         var image = ProcessCaptureFile(
             actualPath,
             cropRect: null,
             maxWidth: maxWidth > 0 ? maxWidth : null,
             includeBase64: includeBase64);
 
-        var captureMode = GetString(raw, "capture_mode");
+        var captureMode = response?.CaptureMode;
         var modeSuffix = FormatCaptureModeSuffix(captureMode);
+        var ok = raw.TryGetProperty("ok", out _) ? response?.Ok ?? true : true;
         return new VisualCaptureResult(
-            Ok: GetBool(raw, "ok", defaultValue: true),
+            Ok: ok,
             Kind: "screen",
             Images: [image],
             Summary: $"Captured screen ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
@@ -146,22 +128,26 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var targetPath = ResolveOutputPath(outputPath, "window");
         var raw = await client.CallAsync(
             LinkMethods.CaptureWindow,
-            new { output_path = targetPath, window },
+            new CaptureWindowRequest(OutputPath: targetPath, Window: window),
             ct: ct).ConfigureAwait(false);
 
-        var actualPath = GetString(raw, "path") ?? targetPath;
-        var cropRect = TryParseCropRect(raw);
+        var response = raw.Deserialize<CaptureWindowResponse>(LinkProtocol.JsonOptions);
+        var actualPath = string.IsNullOrWhiteSpace(response?.Path) ? targetPath : response.Path;
+        var cropRect = response?.CropRect is { Width: > 0, Height: > 0 } c
+            ? (c.X, c.Y, c.Width, c.Height)
+            : ((int X, int Y, int Width, int Height)?)null;
         var image = ProcessCaptureFile(
             actualPath,
             cropRect: cropRect,
             maxWidth: maxWidth > 0 ? maxWidth : null,
             includeBase64: includeBase64);
 
-        var windowType = GetString(raw, "window_type") ?? window ?? "window";
-        var captureMode = GetString(raw, "capture_mode");
+        var windowType = string.IsNullOrWhiteSpace(response?.WindowType) ? window ?? "window" : response.WindowType;
+        var captureMode = response?.CaptureMode;
         var modeSuffix = FormatCaptureModeSuffix(captureMode);
+        var ok = raw.TryGetProperty("ok", out _) ? response?.Ok ?? true : true;
         return new VisualCaptureResult(
-            Ok: GetBool(raw, "ok", defaultValue: true),
+            Ok: ok,
             Kind: "window",
             Images: [image],
             Summary: $"Captured window '{windowType}' ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
@@ -185,35 +171,34 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var targetPath = ResolveOutputPath(outputPath, $"def-{SanitizeFileSegment(defName)}");
         var raw = await client.CallAsync(
             LinkMethods.CaptureDef,
-            new
-            {
-                def = defName,
-                output_path = targetPath,
-                rotation,
-                all_rotations = allRotations,
-                size,
-            },
+            new CaptureDefRequest(
+                Def: defName,
+                OutputPath: targetPath,
+                Rotation: rotation,
+                AllRotations: allRotations,
+                Size: size),
             ct: ct).ConfigureAwait(false);
 
-        if (!raw.TryGetProperty("paths", out var pathsProp) || pathsProp.ValueKind != JsonValueKind.Object)
+        var response = raw.Deserialize<CaptureDefResponse>(LinkProtocol.JsonOptions);
+        if (response?.Paths is null)
             throw new SubcoreException($"Link RPC '{LinkMethods.CaptureDef}' returned no image paths for '{defName}'.");
 
         var images = new List<CaptureImageResult>();
-        foreach (var entry in pathsProp.EnumerateObject())
+        foreach (var (label, imagePath) in response.Paths)
         {
-            var imagePath = entry.Value.GetString();
             if (string.IsNullOrWhiteSpace(imagePath))
                 continue;
 
-            images.Add(ReadCapturedImage(imagePath, includeBase64, label: entry.Name));
+            images.Add(ReadCapturedImage(imagePath, includeBase64, label: label));
         }
 
         if (images.Count == 0)
             throw new SubcoreException($"Link RPC '{LinkMethods.CaptureDef}' returned empty image paths for '{defName}'.");
 
-        var defKind = GetString(raw, "kind") ?? "def";
+        var defKind = string.IsNullOrWhiteSpace(response.Kind) ? "def" : response.Kind;
+        var ok = raw.TryGetProperty("ok", out _) ? response.Ok : true;
         return new VisualCaptureResult(
-            Ok: GetBool(raw, "ok", defaultValue: true),
+            Ok: ok,
             Kind: "def",
             Images: images,
             Summary: $"Captured {defKind} def '{defName}' ({images.Count} image(s)).",
@@ -235,20 +220,22 @@ public sealed class VisualCaptureService(HostEnvironment host)
         var targetPath = ResolveOutputPath(outputPath, "map");
         var raw = await client.CallAsync(
             LinkMethods.CaptureMap,
-            new { output_path = targetPath, x, z, zoom },
+            new CaptureMapRequest(OutputPath: targetPath, X: x, Z: z, Zoom: zoom),
             ct: ct).ConfigureAwait(false);
 
-        var actualPath = GetString(raw, "path") ?? targetPath;
+        var response = raw.Deserialize<CaptureMapResponse>(LinkProtocol.JsonOptions);
+        var actualPath = string.IsNullOrWhiteSpace(response?.Path) ? targetPath : response.Path;
         var image = ProcessCaptureFile(
             actualPath,
             cropRect: null,
             maxWidth: maxWidth > 0 ? maxWidth : null,
             includeBase64: includeBase64);
 
-        var captureMode = GetString(raw, "capture_mode");
+        var captureMode = response?.CaptureMode;
         var modeSuffix = FormatCaptureModeSuffix(captureMode);
+        var ok = raw.TryGetProperty("ok", out _) ? response?.Ok ?? true : true;
         return new VisualCaptureResult(
-            Ok: GetBool(raw, "ok", defaultValue: true),
+            Ok: ok,
             Kind: "map",
             Images: [image],
             Summary: $"Captured map ({image.Width}x{image.Height}, {image.Bytes} bytes){modeSuffix}.",
@@ -335,22 +322,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
         return new CaptureImageResult(path, width, height, fileLength, Base64Png: null, Label: label);
     }
 
-    private static (int X, int Y, int Width, int Height)? TryParseCropRect(JsonElement raw)
-    {
-        if (!raw.TryGetProperty("crop_rect", out var rect) || rect.ValueKind != JsonValueKind.Object)
-            return null;
-
-        if (!TryGetInt32(rect, "x", out var x)
-            || !TryGetInt32(rect, "y", out var y)
-            || !TryGetInt32(rect, "width", out var width)
-            || !TryGetInt32(rect, "height", out var height))
-        {
-            return null;
-        }
-
-        return width > 0 && height > 0 ? (x, y, width, height) : null;
-    }
-
     private static string SanitizeFileSegment(string value)
     {
         var invalid = Path.GetInvalidFileNameChars();
@@ -370,32 +341,4 @@ public sealed class VisualCaptureService(HostEnvironment host)
         && captureMode.StartsWith("offscreen", StringComparison.OrdinalIgnoreCase)
             ? $" [{captureMode}]"
             : string.Empty;
-
-    private static string? GetString(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
-
-    private static bool GetBool(JsonElement obj, string name, bool defaultValue) =>
-        obj.TryGetProperty(name, out var prop) && prop.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? prop.GetBoolean()
-            : defaultValue;
-
-    private static int GetInt32(JsonElement obj, string name) =>
-        TryGetInt32(obj, name, out var value) ? value : 0;
-
-    private static bool TryGetInt32(JsonElement obj, string name, out int value)
-    {
-        value = 0;
-        return obj.TryGetProperty(name, out var prop)
-            && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetInt32(out value);
-    }
-
-    private static double GetDouble(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var prop)
-        && prop.ValueKind == JsonValueKind.Number
-        && prop.TryGetDouble(out var value)
-            ? value
-            : 0;
 }

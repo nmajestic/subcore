@@ -90,39 +90,33 @@ public class CSharpHotReloadMcpTests
             if (req.Method == LinkMethods.ReloadCapabilities)
             {
                 capabilitiesCalls++;
-                return Task.FromResult<object?>(new
-                {
-                    is_supported = true,
-                    capabilities = new[] { "Baseline", "AddMethodToExistingType", "AddDefinitionToExistingType" },
-                    harmony_regenerate_available = true,
-                    loaded_assemblies = new[]
-                    {
-                        new { mod_package_id = "test.hotmod", name = "HotMod", mvid = baseline.Mvid.ToString("D") },
-                    },
-                });
+                return Task.FromResult<object?>(new ReloadCapabilitiesResult(
+                    IsSupported: true,
+                    Capabilities: ["Baseline", "AddMethodToExistingType", "AddDefinitionToExistingType"],
+                    HarmonyRegenerateAvailable: true,
+                    LoadedAssemblies:
+                    [
+                        new LoadedAssemblyCapability("test.hotmod", "HotMod", baseline.Mvid.ToString("D")),
+                    ]));
             }
 
             if (req.Method == LinkMethods.ReloadCSharp)
             {
-                var p = req.Params!.Value;
-                var asmName = p.GetProperty("assembly_name").GetString()!;
-                var mvid = p.GetProperty("expected_mvid").GetString()!;
-                var md = Convert.FromBase64String(p.GetProperty("metadata_delta_base64").GetString()!);
-                var il = Convert.FromBase64String(p.GetProperty("il_delta_base64").GetString()!);
-                var pdb = Convert.FromBase64String(p.GetProperty("pdb_delta_base64").GetString()!);
-                var tokens = p.GetProperty("updated_method_tokens").GetArrayLength();
-                reloadCSharpCalls.Add((asmName, mvid, md, il, pdb, tokens));
+                var parsed = CSharpHotReloadContracts.ParseReloadRequest(req.Params);
+                reloadCSharpCalls.Add((
+                    parsed.AssemblyName,
+                    parsed.ExpectedMvid.ToString("D"),
+                    parsed.MetadataDelta,
+                    parsed.IlDelta,
+                    parsed.PdbDelta,
+                    parsed.UpdatedMethodTokens.Length));
 
-                return Task.FromResult<object?>(new
-                {
-                    ok = true,
-                    applied = true,
-                    restart_required = false,
-                    regenerated_patches = 1,
-                    elapsed_ms = 4.2,
-                    summary = $"Applied C# delta to '{asmName}' (1 Harmony patch(es) regenerated) in 4.2 ms.",
-                    restart_reason = (string?)null,
-                });
+                return Task.FromResult<object?>(CSharpHotReloadContracts.BuildAppliedResponse(
+                    parsed.AssemblyName,
+                    regeneratedPatches: 1,
+                    restartRequired: false,
+                    restartReason: null,
+                    elapsedMs: 4.2));
             }
 
             return Task.FromResult<object?>(null);

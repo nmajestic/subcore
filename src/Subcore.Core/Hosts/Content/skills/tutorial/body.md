@@ -5,7 +5,7 @@ Guide a beginner through building, validating, and spawning their first RimWorld
 ## 5-Step Beginner Path (XML-First)
 
 1. **Scaffold the mod:** Run `subcore_project(action="new", template="xml")` to create a minimal mod folder with `About/About.xml`, `LoadFolders.xml`, and `1.7/Defs/`. Explain `LoadFolders.xml` as the manifest telling RimWorld which folders load for version 1.7.
-2. **Learn from a vanilla item:** Search for a similar vanilla item using `subcore_def(action="search", ...)` and inspect it with `subcore_def(action="get", ...)`. Explain `Def` (a data blueprint) and `ParentName` (borrowing shared defaults so you only write what changes).
+2. **Learn from a vanilla item:** Search for a similar vanilla item using `subcore_def(action="find", ...)` and inspect it with `subcore_def(action="show", ...)`. Explain `Def` (a data blueprint) and `ParentName` (borrowing shared defaults so you only write what changes).
 3. **Add a custom item:** Create a new XML file in `1.7/Defs/` with a unique `defName` (the item's internal ID, no spaces) and tweak stats, label, and description.
 4. **Validate before launching:** Run `subcore_def(action="check")` and `subcore_verify(action="lint")` to catch typos, duplicate `defName`s, or broken references before opening the game.
 5. **Deploy and spawn in-game:** Deploy and launch with `subcore_dev(action="deploy", launch=true)`, wait via `subcore_status`, then spawn the item on the map with `subcore_link_act(action="spawn")` so the user sees it working immediately.

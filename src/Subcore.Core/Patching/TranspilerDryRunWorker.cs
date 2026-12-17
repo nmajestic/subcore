@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Loader;
+using System.Text;
 using System.Text.Json;
 using HarmonyLib;
 using Subcore.Core.Index;
@@ -44,19 +45,26 @@ public static class TranspilerDryRunWorker
             return FailedResult(request.TargetAssemblyPath, transpilerFullName, ex.GetType().Name, $"Failed to start child dry-run process: {ex.Message}");
         }
 
+        var stdoutBuilder = new StringBuilder();
+        var stderrBuilder = new StringBuilder();
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                stdoutBuilder.AppendLine(e.Data);
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                stderrBuilder.AppendLine(e.Data);
+        };
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+
         var payload = JsonSerializer.Serialize(request);
         proc.StandardInput.Write(payload);
         proc.StandardInput.Close();
 
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        var stderrTask = proc.StandardError.ReadToEndAsync();
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-        try
-        {
-            proc.WaitForExitAsync(cts.Token).GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
+        if (!proc.WaitForExit(TimeSpan.FromSeconds(timeoutSeconds)))
         {
             try
             {
@@ -73,8 +81,10 @@ public static class TranspilerDryRunWorker
                 $"Transpiler dry-run timed out after {timeoutSeconds}s (possible infinite loop in transpiler).");
         }
 
-        var stdout = stdoutTask.GetAwaiter().GetResult();
-        var stderr = stderrTask.GetAwaiter().GetResult();
+        // Parameterless WaitForExit drains asynchronous stdout/stderr callbacks.
+        proc.WaitForExit();
+        var stdout = stdoutBuilder.ToString();
+        var stderr = stderrBuilder.ToString();
 
         if (proc.ExitCode != 0)
         {

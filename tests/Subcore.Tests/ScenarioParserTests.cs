@@ -228,7 +228,401 @@ public class ScenarioParserTests
 
         const string unclosedList = "mods: [Core, Royalty\n";
         var exList = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(unclosedList));
-        Assert.That(exList!.Message, Does.Contain("1"));
+        Assert.That(exList!.Message, Does.Contain("2"));
+    }
+
+    [Test]
+    public void Parse_rejects_case_insensitive_duplicate_keys_at_every_mapping_level()
+    {
+        const string dupTop = "seed: alpha\nSEED: beta\n";
+        var exTop = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(dupTop));
+        Assert.That(exTop!.Message, Does.Contain("2").And.Contain("Duplicate key"));
+
+        const string dupRun = """
+            run:
+              ticks: 100
+              TICKS: 200
+            """;
+        var exRun = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(dupRun));
+        Assert.That(exRun!.Message, Does.Contain("3").And.Contain("Duplicate key"));
+
+        const string dupStep = """
+            setup:
+              - type: spawn
+                def: Steel
+                DEF: WoodLog
+            """;
+        var exStep = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(dupStep));
+        Assert.That(exStep!.Message, Does.Contain("4").And.Contain("Duplicate key"));
+
+        const string dupAssertion = """
+            assertions:
+              - metric: colonists
+                min: 1
+                MIN: 2
+            """;
+        var exAssertion = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(dupAssertion));
+        Assert.That(exAssertion!.Message, Does.Contain("4").And.Contain("Duplicate key"));
+
+        const string dupJson = """{ "seed": "a", "SEED": "b" }""";
+        var exJson = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(dupJson));
+        Assert.That(exJson!.Message, Does.Contain("Duplicate key"));
+    }
+
+    [Test]
+    public void Parse_rejects_quoted_numbers_and_booleans_and_yaml11_quirks()
+    {
+        var cases = new[]
+        {
+            ("repeat: \"3\"\n", "integer"),
+            ("repeat: '3'\n", "integer"),
+            ("map_size: \"100\"\n", "integer"),
+            ("run_days: \"1.5\"\n", "number"),
+            ("run:\n  ticks: \"600\"\n", "integer"),
+            ("run:\n  days: '0.5'\n", "number"),
+            ("fast_mode: \"true\"\n", "boolean"),
+            ("allow_errors: 'false'\n", "boolean"),
+            ("storyteller_only_mode: \"true\"\n", "boolean"),
+            ("fast_mode: yes\n", "boolean"),
+            ("assertions:\n  - metric: colonists\n    min: \"1\"\n", "number"),
+            ("assertions:\n  - metric: colonists\n    between: [\"1\", 5]\n", "number"),
+        };
+
+        foreach (var (yaml, expectedToken) in cases)
+        {
+            var ex = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(yaml), $"Expected failure for:\n{yaml}");
+            Assert.That(ex!.Message, Does.Contain(expectedToken), $"Unexpected error for:\n{yaml}");
+        }
+
+        // Ensure YAML 1.1 octal quirks do NOT apply (010 is decimal 10, not octal 8).
+        var leadingZero = ScenarioParser.Parse("repeat: 010\n");
+        Assert.That(leadingZero.Repeat, Is.EqualTo(10));
+    }
+
+    [Test]
+    public void Parse_rejects_nan_and_infinity_numbers()
+    {
+        var cases = new[]
+        {
+            "run_days: NaN\n",
+            "run_days: Infinity\n",
+            "run_days: -Infinity\n",
+            "run_days: .nan\n",
+            "run_days: .inf\n",
+            "run_days: -.inf\n",
+            "run_days: 1e400\n",
+            "run:\n  days: NaN\n",
+            "assertions:\n  - metric: wealth\n    min: NaN\n",
+            "assertions:\n  - metric: wealth\n    max: Infinity\n",
+            "assertions:\n  - metric: wealth\n    between: [-Infinity, 10]\n",
+        };
+
+        foreach (var yaml in cases)
+        {
+            var ex = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(yaml), $"Expected failure for:\n{yaml}");
+            Assert.That(ex!.Message, Does.Contain("number"), $"Unexpected error for:\n{yaml}");
+        }
+    }
+
+    [Test]
+    public void Parse_accepts_leading_utf8_bom_for_yaml_and_json()
+    {
+        var yamlDef = ScenarioParser.Parse("\uFEFFname: bom-yaml\nseed: s1\nrepeat: 2\n");
+        var jsonDef = ScenarioParser.Parse("\uFEFF{\"name\": \"bom-json\", \"seed\": \"s2\", \"repeat\": 2}");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(yamlDef.Name, Is.EqualTo("bom-yaml"));
+            Assert.That(yamlDef.Seed, Is.EqualTo("s1"));
+            Assert.That(yamlDef.Repeat, Is.EqualTo(2));
+
+            Assert.That(jsonDef.Name, Is.EqualTo("bom-json"));
+            Assert.That(jsonDef.Seed, Is.EqualTo("s2"));
+            Assert.That(jsonDef.Repeat, Is.EqualTo(2));
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"subcore-bom-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var filePath = Path.Combine(tempDir, "bom.yaml");
+            File.WriteAllText(
+                filePath,
+                "name: bom-file\nseed: s3\n",
+                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+            var fileDef = ScenarioParser.ParseFile(filePath);
+            Assert.That(fileDef.Name, Is.EqualTo("bom-file"));
+            Assert.That(fileDef.Seed, Is.EqualTo("s3"));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Test]
+    public void Parse_handles_yaml_nulls_matching_json_and_preserves_quoted_null_strings()
+    {
+        // Nullable string fields: plain null / ~ / empty -> null; step params -> ""
+        const string nullableYaml = """
+            name: null-handling
+            storyteller: null
+            difficulty: ~
+            setup:
+              - type: spawn
+                def: Steel
+                stuff: null
+                quality: ~
+                faction:
+            assertions:
+              - metric: colonists
+                min: 1
+                target: null
+                label: ~
+              - metric: colonists
+                min: 1
+                target:
+                label:
+            """;
+
+        var nullableDef = ScenarioParser.Parse(nullableYaml);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(nullableDef.Storyteller, Is.Null);
+            Assert.That(nullableDef.Difficulty, Is.Null);
+            Assert.That(nullableDef.Setup[0].Params["stuff"], Is.EqualTo(string.Empty));
+            Assert.That(nullableDef.Setup[0].Params["quality"], Is.EqualTo(string.Empty));
+            Assert.That(nullableDef.Setup[0].Params["faction"], Is.EqualTo(string.Empty));
+            Assert.That(nullableDef.Assertions[0].Target, Is.Null);
+            Assert.That(nullableDef.Assertions[0].Label, Is.Null);
+            Assert.That(nullableDef.Assertions[1].Target, Is.Null);
+            Assert.That(nullableDef.Assertions[1].Label, Is.Null);
+        }
+
+        // Quoted "null" and "~" remain literal strings everywhere.
+        const string quotedNullYaml = """
+            name: "null"
+            seed: '~'
+            storyteller: "null"
+            difficulty: "~"
+            mods: ["null", '~']
+            setup:
+              - type: spawn
+                def: "null"
+            assertions:
+              - metric: program_state
+                string_equals: "null"
+                target: "null"
+                label: "~"
+            """;
+
+        var quotedDef = ScenarioParser.Parse(quotedNullYaml);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(quotedDef.Name, Is.EqualTo("null"));
+            Assert.That(quotedDef.Seed, Is.EqualTo("~"));
+            Assert.That(quotedDef.Storyteller, Is.EqualTo("null"));
+            Assert.That(quotedDef.Difficulty, Is.EqualTo("~"));
+            Assert.That(quotedDef.Mods, Is.EqualTo(new[] { "null", "~" }));
+            Assert.That(quotedDef.Setup[0].Params["def"], Is.EqualTo("null"));
+            Assert.That(quotedDef.Assertions[0].StringEquals, Is.EqualTo("null"));
+            Assert.That(quotedDef.Assertions[0].Target, Is.EqualTo("null"));
+            Assert.That(quotedDef.Assertions[0].Label, Is.EqualTo("~"));
+        }
+
+        // Non-nullable string fields reject plain null, ~, and empty (same as ParseJson on JSON null).
+        var rejectedCases = new[]
+        {
+            "name: null\n",
+            "name: ~\n",
+            "name:\n",
+            "seed: null\n",
+            "seed: ~\n",
+            "seed:\n",
+            "mods: [Core, null]\n",
+            "mods:\n  - ~\n",
+            "setup:\n  - type: null\n",
+            "setup:\n  - type:\n",
+            "assertions:\n  - metric: null\n    min: 1\n",
+            "assertions:\n  - metric: program_state\n    string_equals: null\n",
+            "assertions:\n  - metric: def_field\n    target: ThingDef.Steel.label\n    contains: ~\n",
+        };
+
+        foreach (var yaml in rejectedCases)
+        {
+            Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(yaml), $"Expected rejection for:\n{yaml}");
+        }
+    }
+
+    [Test]
+    public void Parse_reports_the_line_of_an_unknown_alias()
+    {
+        var ex = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("name: test\nseed: 1\nmods: *missing\n"));
+        Assert.That(ex!.Message, Does.StartWith("Line 3:").And.Contain("*missing"));
+    }
+
+    [Test]
+    public void Parse_rejects_alias_cycles_and_bounds_billion_laughs_expansion()
+    {
+        const string selfAliasList = "mods: &a [*a]\n";
+        var exListCycle = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(selfAliasList));
+        Assert.That(exListCycle!.Message, Does.Contain("Cyclic"));
+
+        const string selfAliasMap = "run: &a\n  ticks: *a\n";
+        var exMapCycle = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(selfAliasMap));
+        Assert.That(exMapCycle!.Message, Does.Contain("Cyclic"));
+
+        const string selfMerge = """
+            setup:
+              - &a
+                type: spawn
+                <<: *a
+            """;
+        var exMergeCycle = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(selfMerge));
+        Assert.That(exMergeCycle!.Message, Does.Contain("Cyclic"));
+
+        const string cyclicKey = "? &a [*a]\n: 1\n";
+        Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(cyclicKey));
+
+        // Exponential alias DAG ("billion laughs")
+        const string billionLaughsAlias = """
+            setup:
+              - &a [x, x, x, x]
+              - &b [*a, *a, *a, *a]
+              - &c [*b, *b, *b, *b]
+              - &d [*c, *c, *c, *c]
+              - &e [*d, *d, *d, *d]
+              - &f [*e, *e, *e, *e]
+              - &g [*f, *f, *f, *f]
+              - &h [*g, *g, *g, *g]
+            """;
+        var exLaughs = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(billionLaughsAlias));
+        Assert.That(exLaughs!.Message, Does.Contain("limit"));
+
+        // Exponential merge-key expansion
+        const string billionLaughsMerge = """
+            setup:
+              - &a { k1: 1, k2: 2, k3: 3, k4: 4 }
+              - &b { <<: [*a, *a, *a, *a] }
+              - &c { <<: [*b, *b, *b, *b] }
+              - &d { <<: [*c, *c, *c, *c] }
+              - &e { <<: [*d, *d, *d, *d] }
+              - &f { <<: [*e, *e, *e, *e] }
+              - &g { <<: [*f, *f, *f, *f] }
+              - &h { <<: [*g, *g, *g, *g] }
+            """;
+        var exMergeLaughs = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(billionLaughsMerge));
+        Assert.That(exMergeLaughs!.Message, Does.Contain("limit"));
+    }
+
+    [Test]
+    public void Parse_yaml_supports_standard_yaml_features()
+    {
+        const string yaml = """
+            ---
+            name: Bob's colony # Bob's comment with 'apostrophes'
+            seed: >-
+              multi-line
+              folded-seed
+            storyteller: |-
+              Cassandra
+            run: { ticks: 1200, days: 0.5 }
+            setup:
+              - &base_spawn
+                type: spawn
+                def: Steel
+                count: 50
+              - *base_spawn
+              - <<: *base_spawn
+                count: 100
+              - count: 200
+                <<: *base_spawn
+              - { type: time, speed: 3, paused: false }
+            assertions:
+              - &base_assert { metric: colonists, between: [2, 5], label: "base" }
+              - <<: *base_assert
+                label: "overridden"
+            ...
+            """;
+
+        var def = ScenarioParser.Parse(yaml);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(def.Name, Is.EqualTo("Bob's colony"));
+            Assert.That(def.Seed, Is.EqualTo("multi-line folded-seed"));
+            Assert.That(def.Storyteller, Is.EqualTo("Cassandra"));
+            Assert.That(def.RunTicks, Is.EqualTo(1200));
+            Assert.That(def.RunDays, Is.EqualTo(0.5).Within(1e-9));
+
+            Assert.That(def.Setup, Has.Count.EqualTo(5));
+            Assert.That(def.Setup[0].Params["count"], Is.EqualTo("50"));
+            Assert.That(def.Setup[1].Params["def"], Is.EqualTo("Steel"));
+            Assert.That(def.Setup[1].Params["count"], Is.EqualTo("50"));
+            Assert.That(def.Setup[2].Params["def"], Is.EqualTo("Steel"));
+            Assert.That(def.Setup[2].Params["count"], Is.EqualTo("100"));
+            Assert.That(def.Setup[3].Params["def"], Is.EqualTo("Steel"));
+            Assert.That(def.Setup[3].Params["count"], Is.EqualTo("200"));
+            Assert.That(def.Setup[4].Type, Is.EqualTo("time"));
+            Assert.That(def.Setup[4].Params["speed"], Is.EqualTo("3"));
+
+            Assert.That(def.Assertions, Has.Count.EqualTo(2));
+            Assert.That(def.Assertions[0].Label, Is.EqualTo("base"));
+            Assert.That(def.Assertions[1].Min, Is.EqualTo(2));
+            Assert.That(def.Assertions[1].Max, Is.EqualTo(5));
+            Assert.That(def.Assertions[1].Label, Is.EqualTo("overridden"));
+        }
+    }
+
+    [Test]
+    public void Parse_yaml_supports_apostrophes_block_literal_scalar_and_multi_merge()
+    {
+        var simple = ScenarioParser.Parse("name: Bob's colony\n");
+        Assert.That(simple.Name, Is.EqualTo("Bob's colony"));
+
+        const string literal = "name: |\n  Line 1\n  Line 2\n";
+        var literalDef = ScenarioParser.Parse(literal);
+        Assert.That(literalDef.Name, Is.EqualTo("Line 1\nLine 2\n"));
+
+        const string multiMerge = """
+            setup:
+              - &first
+                type: spawn
+                count: 50
+              - &second
+                type: spawn
+                def: Steel
+                count: 75
+              - <<: [*first, *second]
+                x: 10
+            """;
+        var mergeDef = ScenarioParser.Parse(multiMerge);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(mergeDef.Setup, Has.Count.EqualTo(3));
+            Assert.That(mergeDef.Setup[2].Type, Is.EqualTo("spawn"));
+            Assert.That(mergeDef.Setup[2].Params["def"], Is.EqualTo("Steel"));
+            Assert.That(mergeDef.Setup[2].Params["count"], Is.EqualTo("50"));
+            Assert.That(mergeDef.Setup[2].Params["x"], Is.EqualTo("10"));
+        }
+    }
+
+    [Test]
+    public void Parse_yaml_rejects_previously_misread_invalid_inputs()
+    {
+        var exNestedList = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("mods: [Core, [Royalty]]\n"));
+        Assert.That(exNestedList!.Message, Does.Contain("'mods' must be a scalar string."));
+
+        var exAdjacentQuotes = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("name: \"foo\" \"bar\"\n"));
+        Assert.That(exAdjacentQuotes!.Message, Does.Contain("1"));
+
+        var exExactDup = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("seed: a\nseed: b\n"));
+        Assert.That(exExactDup!.Message, Does.Contain("2").And.Contain("Duplicate key"));
+
+        const string multiDoc = "---\nname: first\n---\nname: second\n";
+        var exMultiDoc = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(multiDoc));
+        Assert.That(exMultiDoc!.Message, Does.Contain("single document"));
     }
 
     [Test]

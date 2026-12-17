@@ -183,7 +183,7 @@ Restarting RimWorld every time you tweak a stat, adjust a sprite, or fix a UI bu
 Leave the test game open and push edits automatically every time you save:
 
 ```bash
-subcore deploy --watch --hot-reload
+subcore deploy --watch --hot
 ```
 
 Or push changes on demand with one-shot smart hot reload:
@@ -215,7 +215,7 @@ When logs alone do not explain a bug, inspect live C# objects, evaluate read-onl
 ```bash
 subcore link inspect "map.mapPawns.FreeColonists[0]"
 subcore link eval "game.tickManager.TicksGame"
-subcore link trace RimWorld.Pawn_HealthTracker.AddHediff --limit 10
+subcore link trace Verse.Pawn_HealthTracker.AddHediff --limit 10
 ```
 
 - **`link inspect`** walks live C# object graphs with strict depth, item, cycle, and byte caps so it never freezes the game.
@@ -372,7 +372,7 @@ Keep this table handy whenever you want to jump straight to the right command or
 | Catch XML, patch, Harmony, and C# issues fast | `subcore check --preflight` / `subcore lint --fix` | [Command cheat sheet](08-command-cheat-sheet.md) |
 | Launch a clean, isolated test game | `subcore deploy --launch` | [Live testing and debugging](05-live-testing-and-debugging.md) |
 | Read mod-grouped errors from the last run | `subcore log` / `subcore log --full 1` | [Troubleshooting](09-troubleshooting.md) |
-| Push XML, texture, or C# edits live | `subcore deploy --watch --hot-reload` / `subcore deploy --hot` | [Live testing and debugging](05-live-testing-and-debugging.md) |
+| Push XML, texture, or C# edits live | `subcore deploy --watch --hot` / `subcore deploy --hot` | [Live testing and debugging](05-live-testing-and-debugging.md) |
 | Spawn items, trigger raids, or test save/reload | `subcore link spawn` / `incident` / `save-reload` | [Live testing and debugging](05-live-testing-and-debugging.md) |
 | Inspect live state, UI layout, or PNG renders | `subcore link inspect` / `ui-tree` / `subcore capture def` | [Live testing and debugging](05-live-testing-and-debugging.md) |
 | Dry-run XML patches or Harmony 3.0 patches | `subcore patch test .` / `subcore harmony patch check .` | [Scenarios and compatibility](06-scenarios-and-compatibility.md) |
