@@ -229,31 +229,219 @@ public sealed class LinkTransportException(int code, string message) : Exception
 
 public sealed class LinkSocketTransport : IDisposable
 {
-    private sealed class ClientConnection(Socket socket, StreamWriter writer) : IDisposable
-    {
-        public Socket Socket { get; } = socket;
-        public StreamWriter Writer { get; } = writer;
-        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+    public const int DefaultMaxQueuedEventsPerClient = 256;
 
-        public async Task SendLineAsync(string line, CancellationToken ct)
+    private sealed class ClientConnection
+    {
+        private readonly Socket _socket;
+        private readonly StreamWriter _writer;
+        private readonly CancellationTokenSource _clientCts;
+        private readonly int _maxQueuedEvents;
+        private readonly Action _onClosed;
+        private readonly object _queueLock = new();
+        private readonly Queue<string> _eventQueue = new();
+        private readonly Queue<(string Line, TaskCompletionSource Completion)> _responseQueue = new();
+
+        private TaskCompletionSource? _signal;
+        private Task? _writerTask;
+        private bool _closed;
+
+        public ClientConnection(
+            Socket socket,
+            StreamWriter writer,
+            CancellationTokenSource clientCts,
+            int maxQueuedEvents,
+            Action onClosed)
         {
-            await WriteLock.WaitAsync(ct).ConfigureAwait(false);
+            _socket = socket;
+            _writer = writer;
+            _clientCts = clientCts;
+            _maxQueuedEvents = maxQueuedEvents;
+            _onClosed = onClosed;
+        }
+
+        public void Start()
+        {
+            _writerTask = Task.Run(WriterLoopAsync);
+        }
+
+        public void EnqueueEvent(string line)
+        {
+            TaskCompletionSource? wakeup = null;
+
+            lock (_queueLock)
+            {
+                if (_closed)
+                    return;
+
+                if (_eventQueue.Count >= _maxQueuedEvents)
+                    _eventQueue.Dequeue();
+
+                _eventQueue.Enqueue(line);
+                wakeup = _signal;
+                _signal = null;
+            }
+
+            wakeup?.TrySetResult();
+        }
+
+        public async Task SendResponseAsync(string line, CancellationToken ct)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource? wakeup = null;
+
+            lock (_queueLock)
+            {
+                if (_closed)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    throw new IOException("Client connection closed.");
+                }
+
+                _responseQueue.Enqueue((line, tcs));
+                wakeup = _signal;
+                _signal = null;
+            }
+
+            wakeup?.TrySetResult();
+
             try
             {
-                await Writer.WriteAsync(line.AsMemory(), ct).ConfigureAwait(false);
-                await Writer.FlushAsync(ct).ConfigureAwait(false);
+                await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
             }
-            finally
+            catch
             {
-                WriteLock.Release();
+                ObserveAbandonedTask(tcs.Task);
+                throw;
             }
         }
 
-        public void Dispose()
+        public async Task CloseAndWaitAsync()
         {
-            try { Socket.Dispose(); } catch { }
-            try { Writer.Dispose(); } catch { }
-            WriteLock.Dispose();
+            Abort();
+
+            var writerTask = _writerTask;
+            if (writerTask is not null)
+            {
+                try
+                {
+                    await writerTask.ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private async Task WriterLoopAsync()
+        {
+            var ct = _clientCts.Token;
+            try
+            {
+                while (true)
+                {
+                    string line;
+                    TaskCompletionSource? completion;
+                    Task? waitTask = null;
+
+                    lock (_queueLock)
+                    {
+                        if (_closed)
+                            break;
+
+                        if (_responseQueue.Count > 0)
+                        {
+                            (line, completion) = _responseQueue.Dequeue();
+                        }
+                        else if (_eventQueue.Count > 0)
+                        {
+                            line = _eventQueue.Dequeue();
+                            completion = null;
+                        }
+                        else
+                        {
+                            line = string.Empty;
+                            completion = null;
+                            _signal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            waitTask = _signal.Task;
+                        }
+                    }
+
+                    if (waitTask is not null)
+                    {
+                        await waitTask.WaitAsync(ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    try
+                    {
+                        await _writer.WriteAsync(line.AsMemory(), ct).ConfigureAwait(false);
+                        await _writer.FlushAsync(ct).ConfigureAwait(false);
+                        completion?.TrySetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        completion?.TrySetException(ex);
+                        throw;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+            catch (SocketException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                Abort();
+            }
+        }
+
+        private void Abort()
+        {
+            List<TaskCompletionSource>? pendingResponses = null;
+            TaskCompletionSource? wakeup = null;
+            bool shouldClose;
+
+            lock (_queueLock)
+            {
+                shouldClose = !_closed;
+                _closed = true;
+                _eventQueue.Clear();
+
+                if (_responseQueue.Count > 0)
+                {
+                    pendingResponses = new List<TaskCompletionSource>(_responseQueue.Count);
+                    while (_responseQueue.Count > 0)
+                        pendingResponses.Add(_responseQueue.Dequeue().Completion);
+                }
+
+                wakeup = _signal;
+                _signal = null;
+            }
+
+            wakeup?.TrySetResult();
+
+            if (shouldClose)
+            {
+                try { _onClosed(); } catch { }
+                try { _clientCts.Cancel(); } catch { }
+                try { _socket.Shutdown(SocketShutdown.Both); } catch { }
+            }
+
+            if (pendingResponses is not null)
+            {
+                var closedEx = new IOException("Client connection closed.");
+                foreach (var tcs in pendingResponses)
+                    tcs.TrySetException(closedEx);
+            }
         }
     }
 
@@ -261,6 +449,7 @@ public sealed class LinkSocketTransport : IDisposable
     private readonly Func<(int Frame, long UtcTicks)>? _heartbeatProvider;
     private readonly Action<string>? _logError;
     private readonly ConcurrentDictionary<int, ClientConnection> _clients = new();
+    private readonly ConcurrentDictionary<int, Task> _clientTasks = new();
     private readonly CancellationTokenSource _cts = new();
 
     private Socket? _listener;
@@ -278,6 +467,7 @@ public sealed class LinkSocketTransport : IDisposable
     public TimeSpan StartupGracePeriod { get; }
     public TimeSpan PausedThreshold { get; }
     public TimeSpan WatchdogInterval { get; }
+    public int MaxQueuedEventsPerClient { get; }
 
     public bool HasCompletedStartup
     {
@@ -292,10 +482,12 @@ public sealed class LinkSocketTransport : IDisposable
         TimeSpan? startupGracePeriod = null,
         TimeSpan? pausedThreshold = null,
         TimeSpan? watchdogInterval = null,
-        Action<string>? logError = null)
+        Action<string>? logError = null,
+        int maxQueuedEventsPerClient = DefaultMaxQueuedEventsPerClient)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(socketPath);
         ArgumentNullException.ThrowIfNull(dispatchAsync);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxQueuedEventsPerClient, 1);
 
         SocketPath = socketPath;
         _dispatchAsync = dispatchAsync;
@@ -304,6 +496,7 @@ public sealed class LinkSocketTransport : IDisposable
         PausedThreshold = pausedThreshold ?? TimeSpan.FromSeconds(5);
         WatchdogInterval = watchdogInterval ?? TimeSpan.FromMilliseconds(250);
         _logError = logError;
+        MaxQueuedEventsPerClient = maxQueuedEventsPerClient;
     }
 
     public void Start()
@@ -360,23 +553,8 @@ public sealed class LinkSocketTransport : IDisposable
             LinkProtocol.ToJsonElement(data));
         var line = LinkProtocol.SerializeLine(evt);
 
-        foreach (var (id, client) in _clients)
-        {
-            _ = SendEventSafeAsync(id, client, line);
-        }
-    }
-
-    private async Task SendEventSafeAsync(int clientId, ClientConnection client, string line)
-    {
-        try
-        {
-            await client.SendLineAsync(line, _cts.Token).ConfigureAwait(false);
-        }
-        catch
-        {
-            if (_clients.TryRemove(clientId, out var removed))
-                removed.Dispose();
-        }
+        foreach (var (_, client) in _clients)
+            client.EnqueueEvent(line);
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -406,37 +584,62 @@ public sealed class LinkSocketTransport : IDisposable
             }
 
             var clientId = Interlocked.Increment(ref _nextClientId);
-            _ = Task.Run(() => HandleClientAsync(clientId, clientSocket, ct), ct);
+            var clientTask = Task.Run(() => HandleClientAsync(clientId, clientSocket, ct));
+            _clientTasks[clientId] = clientTask;
+            _ = clientTask.ContinueWith(
+                (t, state) =>
+                {
+                    if (state is int id)
+                        _clientTasks.TryRemove(id, out _);
+                },
+                clientId,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 
     private async Task HandleClientAsync(int clientId, Socket clientSocket, CancellationToken ct)
     {
-        using var stream = new NetworkStream(clientSocket, ownsSocket: false);
+        using var socket = clientSocket;
+        using var stream = new NetworkStream(socket, ownsSocket: false);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-        var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
-        var connection = new ClientConnection(clientSocket, writer);
+        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
+        using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
+        var clientCt = clientCts.Token;
+        var connection = new ClientConnection(
+            socket,
+            writer,
+            clientCts,
+            MaxQueuedEventsPerClient,
+            () => _clients.TryRemove(clientId, out _));
+
+        connection.Start();
         if (!_clients.TryAdd(clientId, connection))
         {
-            connection.Dispose();
+            await connection.CloseAndWaitAsync().ConfigureAwait(false);
             return;
         }
 
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!clientCt.IsCancellationRequested)
             {
                 string? line;
                 try
                 {
-                    line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    line = await reader.ReadLineAsync(clientCt).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
                 catch (IOException)
+                {
+                    break;
+                }
+                catch (SocketException)
                 {
                     break;
                 }
@@ -447,15 +650,18 @@ public sealed class LinkSocketTransport : IDisposable
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
 
-                var response = await ProcessLineAsync(line, ct).ConfigureAwait(false);
+                var response = await ProcessLineAsync(line, clientCt).ConfigureAwait(false);
                 var responseLine = LinkProtocol.SerializeLine(response);
-                await connection.SendLineAsync(responseLine, ct).ConfigureAwait(false);
+                await connection.SendResponseAsync(responseLine, clientCt).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
         {
         }
         catch (IOException)
+        {
+        }
+        catch (SocketException)
         {
         }
         catch (ObjectDisposedException)
@@ -468,7 +674,7 @@ public sealed class LinkSocketTransport : IDisposable
         finally
         {
             _clients.TryRemove(clientId, out _);
-            connection.Dispose();
+            await connection.CloseAndWaitAsync().ConfigureAwait(false);
         }
     }
 
@@ -498,9 +704,11 @@ public sealed class LinkSocketTransport : IDisposable
         if (request.TimeoutMs is int timeoutMs && timeoutMs > 0)
             requestCts.CancelAfter(timeoutMs);
 
+        Task<object?>? dispatchTask = null;
+        var dispatchAwaited = false;
         try
         {
-            var dispatchTask = _dispatchAsync(request, requestCts.Token);
+            dispatchTask = _dispatchAsync(request, requestCts.Token);
             var pausedError = await WaitWithPausedWatchdogAsync(dispatchTask, requestCts.Token).ConfigureAwait(false);
             if (pausedError is not null)
             {
@@ -508,6 +716,7 @@ public sealed class LinkSocketTransport : IDisposable
                 return new LinkRpcResponse(request.Id, Ok: false, Error: pausedError);
             }
 
+            dispatchAwaited = true;
             var result = await dispatchTask.ConfigureAwait(false);
             return new LinkRpcResponse(
                 request.Id,
@@ -521,7 +730,11 @@ public sealed class LinkSocketTransport : IDisposable
                 Ok: false,
                 Error: new LinkRpcError(ex.Code, ex.Message));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && request.TimeoutMs is > 0)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (requestCts.IsCancellationRequested && request.TimeoutMs is > 0)
         {
             return new LinkRpcResponse(
                 request.Id,
@@ -543,50 +756,85 @@ public sealed class LinkSocketTransport : IDisposable
                 Ok: false,
                 Error: new LinkRpcError(LinkErrorCodes.InternalError, ex.Message));
         }
+        finally
+        {
+            if (!dispatchAwaited && dispatchTask is not null)
+                ObserveAbandonedTask(dispatchTask);
+        }
     }
 
     private async Task<LinkRpcError?> WaitWithPausedWatchdogAsync(Task dispatchTask, CancellationToken ct)
     {
         if (_heartbeatProvider is null)
         {
-            await dispatchTask.ConfigureAwait(false);
+            await dispatchTask.WaitAsync(ct).ConfigureAwait(false);
             return null;
         }
 
-        while (!dispatchTask.IsCompleted)
+        if (dispatchTask.IsCompleted)
+            return null;
+
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
         {
-            var completed = await Task.WhenAny(dispatchTask, Task.Delay(WatchdogInterval, ct)).ConfigureAwait(false);
-            if (completed == dispatchTask)
-                break;
-
-            var (frame, _) = _heartbeatProvider();
-            var now = Stopwatch.GetTimestamp();
-            TimeSpan elapsedSinceProgress;
-
-            lock (_heartbeatLock)
+            while (!dispatchTask.IsCompleted)
             {
-                if (frame != _lastObservedFrame)
+                ct.ThrowIfCancellationRequested();
+
+                var completed = await Task.WhenAny(dispatchTask, Task.Delay(WatchdogInterval, delayCts.Token)).ConfigureAwait(false);
+                if (completed == dispatchTask)
+                    break;
+
+                ct.ThrowIfCancellationRequested();
+
+                var (frame, _) = _heartbeatProvider();
+                var now = Stopwatch.GetTimestamp();
+                TimeSpan elapsedSinceProgress;
+
+                lock (_heartbeatLock)
                 {
-                    _lastObservedFrame = frame;
-                    _lastFrameChangedTimestamp = now;
-                    if (frame > 0)
-                        _hasEverTicked = true;
-                    continue;
+                    if (frame != _lastObservedFrame)
+                    {
+                        _lastObservedFrame = frame;
+                        _lastFrameChangedTimestamp = now;
+                        if (frame > 0)
+                            _hasEverTicked = true;
+                        continue;
+                    }
+
+                    elapsedSinceProgress = Stopwatch.GetElapsedTime(_lastFrameChangedTimestamp, now);
                 }
 
-                elapsedSinceProgress = Stopwatch.GetElapsedTime(_lastFrameChangedTimestamp, now);
+                var threshold = _hasCompletedStartup && _hasEverTicked ? PausedThreshold : StartupGracePeriod;
+                if (elapsedSinceProgress >= threshold)
+                {
+                    return new LinkRpcError(
+                        LinkErrorCodes.MainLoopPaused,
+                        $"Game main loop is paused (last frame {elapsedSinceProgress.TotalSeconds:F1}s ago). If the game window is hidden, make it visible or launch with -NoWindow.");
+                }
             }
-
-            var threshold = _hasCompletedStartup && _hasEverTicked ? PausedThreshold : StartupGracePeriod;
-            if (elapsedSinceProgress >= threshold)
-            {
-                return new LinkRpcError(
-                    LinkErrorCodes.MainLoopPaused,
-                    $"Game main loop is paused (last frame {elapsedSinceProgress.TotalSeconds:F1}s ago). If the game window is hidden, make it visible or launch with -NoWindow.");
-            }
+        }
+        finally
+        {
+            delayCts.Cancel();
         }
 
         return null;
+    }
+
+    private static void ObserveAbandonedTask(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            _ = task.Exception;
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static bool TryParseRequestWithCode(
@@ -632,9 +880,15 @@ public sealed class LinkSocketTransport : IDisposable
         try { _cts.Cancel(); } catch { }
         try { _listener?.Dispose(); } catch { }
 
-        foreach (var (_, client) in _clients)
-            client.Dispose();
-        _clients.Clear();
+        var tasksToWait = new List<Task>();
+        if (_acceptTask is not null)
+            tasksToWait.Add(_acceptTask);
+        tasksToWait.AddRange(_clientTasks.Values);
+
+        if (tasksToWait.Count > 0)
+        {
+            try { Task.WhenAll(tasksToWait).Wait(TimeSpan.FromMilliseconds(500)); } catch { }
+        }
 
         try
         {
@@ -645,7 +899,6 @@ public sealed class LinkSocketTransport : IDisposable
         {
         }
 
-        try { _acceptTask?.Wait(TimeSpan.FromMilliseconds(250)); } catch { }
         _cts.Dispose();
     }
 }
