@@ -1,6 +1,8 @@
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using ModelContextProtocol.Client;
 using NUnit.Framework;
 using Subcore.Core;
@@ -52,12 +54,20 @@ public class TokenBudgetV160Tests
     }
 
     [Test]
-    public void Version_markers_are_aligned_to_1_8_1()
+    public void Version_markers_match_directory_build_props()
     {
+        var expectedVersion = XDocument.Load(Path.Combine(Repo.Root, "Directory.Build.props"))
+            .Descendants("Version")
+            .Single()
+            .Value;
+
+        var probeVersion = JsonNode.Parse(McpStartupProbe.InitializeRequest)?["params"]?["clientInfo"]?["version"]?.GetValue<string>();
+
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(SubcoreVersion.Current, Is.EqualTo("1.8.2"));
-            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo("1.8.2"));
+            Assert.That(SubcoreVersion.Current, Is.EqualTo(expectedVersion));
+            Assert.That(LinkMarkers.LinkVersion, Is.EqualTo(expectedVersion));
+            Assert.That(probeVersion, Is.EqualTo(expectedVersion));
         }
     }
 

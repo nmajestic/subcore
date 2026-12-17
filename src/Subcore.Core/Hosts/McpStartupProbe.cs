@@ -11,8 +11,22 @@ public static class McpStartupProbe
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
-    private const string InitializeRequest =
-        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"subcore-doctor","version":"0.4.0"}}}""";
+    public static string InitializeRequest { get; } = JsonSerializer.Serialize(new
+    {
+        jsonrpc = "2.0",
+        id = 1,
+        method = "initialize",
+        @params = new
+        {
+            protocolVersion = "2025-03-26",
+            capabilities = new { },
+            clientInfo = new
+            {
+                name = "subcore-doctor",
+                version = SubcoreVersion.Current,
+            },
+        },
+    });
 
     private const string InitializedNotification =
         """{"jsonrpc":"2.0","method":"notifications/initialized"}""";

@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Subcore.Link;
 
 /// <summary>
@@ -32,5 +34,6 @@ public static class LinkMarkers
 
     public const int ProtocolVersion = 1;
 
-    public const string LinkVersion = "1.8.2";
+    public static string LinkVersion { get; } =
+        typeof(LinkMarkers).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 }

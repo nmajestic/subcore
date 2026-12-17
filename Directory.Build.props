@@ -7,6 +7,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.8.2</Version>
     <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!--
+      Required so IDE0005 (warning in .editorconfig) runs during build without emitting XML
+      files to bin/ or 1.7/Assemblies/ or requiring doc comments on every public member.
+    -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <CopyDocumentationFileToOutputDirectory>false</CopyDocumentationFileToOutputDirectory>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <!--
       The SDK reads the git repo to stamp commit ids, and fails on this repo's SHA-256 format.
       EnableSourceLink=false is not enough: the query runs before that setting is checked.

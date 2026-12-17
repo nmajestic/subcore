@@ -187,7 +187,7 @@ public class WindowsPlatformTests
     }
 
     [Test]
-    public void HostDetector_resolves_all_8_windows_config_paths_and_pathext_binaries()
+    public void HostDetector_resolves_all_9_windows_config_paths_and_pathext_binaries()
     {
         var binDir1 = Path.Combine(_root, "bin1");
         var binDir2 = Path.Combine(_root, "bin2");
