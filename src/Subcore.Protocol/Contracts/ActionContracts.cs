@@ -72,9 +72,10 @@ public sealed record TimeAdvanceResult(
 public sealed record PawnActionRequest(
     string Action,
     string Target,
-    double Amount = 10.0,
-    string DamageDef = "Blunt",
-    string? Hediff = null);
+    double? Amount = null,
+    string? DamageDef = null,
+    string? Hediff = null,
+    double? Severity = null);
 
 public sealed record PawnActionResult(
     bool Ok,
@@ -118,6 +119,8 @@ public static class ActionContracts
     public const int MaxSpawnCount = 100;
     public const int MaxListedDebugActions = 50;
     public const string DefaultSaveName = "subcore_roundtrip";
+    public const double DefaultPawnDamageAmount = 10.0;
+    public const string DefaultPawnDamageDef = "Blunt";
 
     private static readonly string[] ValidTimeSpeedNames =
     [
@@ -351,35 +354,164 @@ public static class ActionContracts
 
     public static PawnActionRequest ParsePawn(JsonElement? parameters)
     {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj)
+        {
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Null)
+                    continue;
+
+                if (prop.Name is not ("action" or "target" or "amount" or "damage_def" or "hediff" or "severity"))
+                {
+                    throw new LinkTransportException(
+                        LinkErrorCodes.InvalidParams,
+                        $"Unknown pawn parameter '{prop.Name}'.");
+                }
+            }
+        }
+
         var action = LinkJsonParams.GetString(parameters, "action");
         var target = LinkJsonParams.GetString(parameters, "target");
+        var hediff = LinkJsonParams.GetString(parameters, "hediff");
+        var damageDef = LinkJsonParams.GetString(parameters, "damage_def");
+
+        double? amount = null;
+        if (TryGetNonNullProperty(parameters, "amount", out var amountProp))
+        {
+            if (amountProp.ValueKind != JsonValueKind.Number || !amountProp.TryGetDouble(out var parsedAmount))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    "Parameter 'amount' must be a finite number greater than 0.");
+            }
+
+            amount = parsedAmount;
+        }
+
+        double? severity = null;
+        if (TryGetNonNullProperty(parameters, "severity", out var severityProp))
+        {
+            if (severityProp.ValueKind != JsonValueKind.Number || !severityProp.TryGetDouble(out var parsedSeverity))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    "Parameter 'severity' must be a finite number greater than 0.");
+            }
+
+            severity = parsedSeverity;
+        }
+
+        return ValidatePawnAction(action, target, amount, damageDef, hediff, severity);
+    }
+
+    public static PawnActionRequest ValidatePawnAction(
+        string? action,
+        string? target,
+        double? amount = null,
+        string? damageDef = null,
+        string? hediff = null,
+        double? severity = null)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Parameter 'target' is required.");
 
         if (string.IsNullOrWhiteSpace(action))
             throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Parameter 'action' is required.");
 
-        if (string.IsNullOrWhiteSpace(target))
-            throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Parameter 'target' is required.");
-
         var normalizedAction = action.Trim().ToLowerInvariant();
-        if (normalizedAction is not ("damage" or "heal" or "kill" or "add_hediff" or "remove_hediff"))
+        if (normalizedAction is not ("damage" or "heal" or "kill" or "add_hediff" or "remove_hediff" or "draft" or "undraft"))
         {
             throw new LinkTransportException(
                 LinkErrorCodes.InvalidParams,
-                $"Unknown pawn action '{action}'. Expected damage, heal, kill, add_hediff, or remove_hediff.");
+                $"Unknown pawn action '{action}'. Expected damage, heal, kill, add_hediff, remove_hediff, draft, or undraft.");
         }
 
-        var hediff = LinkJsonParams.GetString(parameters, "hediff");
-        if (normalizedAction is "add_hediff" or "remove_hediff" && string.IsNullOrWhiteSpace(hediff))
+        if (normalizedAction is "add_hediff" or "remove_hediff")
+        {
+            if (string.IsNullOrWhiteSpace(hediff))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    $"Parameter 'hediff' is required for '{normalizedAction}'.");
+            }
+        }
+        else if (hediff is not null)
         {
             throw new LinkTransportException(
                 LinkErrorCodes.InvalidParams,
-                $"Parameter 'hediff' is required for '{normalizedAction}'.");
+                $"Parameter 'hediff' is only valid for 'add_hediff' or 'remove_hediff', not '{normalizedAction}'.");
         }
 
-        var amount = LinkJsonParams.GetDouble(parameters, "amount", 10.0);
-        var damageDef = LinkJsonParams.GetString(parameters, "damage_def") ?? "Blunt";
+        if (severity.HasValue)
+        {
+            if (normalizedAction != "add_hediff")
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    $"Parameter 'severity' is only valid for 'add_hediff', not '{normalizedAction}'.");
+            }
 
-        return new PawnActionRequest(normalizedAction, target, amount, damageDef, hediff);
+            if (!double.IsFinite(severity.Value) || severity.Value <= 0.0 || !float.IsFinite((float)severity.Value))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    "Parameter 'severity' must be a finite number greater than 0.");
+            }
+        }
+
+        if (normalizedAction != "damage")
+        {
+            if (amount.HasValue)
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    $"Parameter 'amount' is only valid for 'damage', not '{normalizedAction}'.");
+            }
+
+            if (damageDef is not null)
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    $"Parameter 'damage_def' is only valid for 'damage', not '{normalizedAction}'.");
+            }
+        }
+        else
+        {
+            if (amount.HasValue && (!double.IsFinite(amount.Value) || amount.Value <= 0.0 || !float.IsFinite((float)amount.Value)))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    "Parameter 'amount' must be a finite number greater than 0.");
+            }
+
+            if (damageDef is not null && string.IsNullOrWhiteSpace(damageDef))
+            {
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    "Parameter 'damage_def' cannot be empty.");
+            }
+        }
+
+        return new PawnActionRequest(
+            Action: normalizedAction,
+            Target: target.Trim(),
+            Amount: normalizedAction == "damage" ? (amount ?? DefaultPawnDamageAmount) : null,
+            DamageDef: normalizedAction == "damage" ? (damageDef?.Trim() ?? DefaultPawnDamageDef) : null,
+            Hediff: hediff?.Trim(),
+            Severity: severity);
+    }
+
+    private static bool TryGetNonNullProperty(JsonElement? parameters, string name, out JsonElement value)
+    {
+        if (parameters is { ValueKind: JsonValueKind.Object } obj
+            && obj.TryGetProperty(name, out value)
+            && value.ValueKind != JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 
     public static PawnActionResult BuildPawnResult(

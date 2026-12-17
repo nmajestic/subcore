@@ -218,6 +218,13 @@ public class LinkHandlerContractTests
         var pawnReq = ActionContracts.ParsePawn(Serialize(new PawnActionRequest("add_hediff", "Bob", Hediff: "Flu")));
         Assert.That(pawnReq.Action, Is.EqualTo("add_hediff"));
         Assert.That(pawnReq.Hediff, Is.EqualTo("Flu"));
+        Assert.That(pawnReq.Severity, Is.Null);
+        var pawnWithSeverity = ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":0.4}"""));
+        Assert.That(pawnWithSeverity.Severity, Is.EqualTo(0.4).Within(1e-6));
+        var pawnDraft = ActionContracts.ParsePawn(ParseJson("""{"action":"draft","target":"Bob"}"""));
+        Assert.That(pawnDraft.Action, Is.EqualTo("draft"));
+        var pawnUndraft = ActionContracts.ParsePawn(ParseJson("""{"action":"undraft","target":"Bob"}"""));
+        Assert.That(pawnUndraft.Action, Is.EqualTo("undraft"));
         var pawnWire = Serialize(ActionContracts.BuildPawnResult("Added hediff Flu to Bob", 42, "Bob", false, false, 0.95f));
         using (Assert.EnterMultipleScope())
         {
@@ -230,6 +237,17 @@ public class LinkHandlerContractTests
         }
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob"}""")));
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"fly","target":"Bob"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":0}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":-0.2}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ValidatePawnAction("add_hediff", "Bob", hediff: "Flu", severity: double.NaN));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ValidatePawnAction("add_hediff", "Bob", hediff: "Flu", severity: double.PositiveInfinity));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","severity":0.4}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"remove_hediff","target":"Bob","hediff":"Flu","severity":0.4}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"draft","target":"Bob","hediff":"Flu"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","amount":5}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","damage_def":"Cut"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","job":"Wait"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","x":10}""")));
 
         var devList = ActionContracts.ParseDevAction(ParseJson("""{"list":true}"""));
         Assert.That(devList.List, Is.True);

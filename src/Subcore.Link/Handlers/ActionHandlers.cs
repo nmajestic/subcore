@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using LudeonTK;
 using RimWorld;
@@ -173,12 +174,18 @@ internal sealed class ActionCommandModule : ILinkCommandModule
             {
                 case "damage":
                     {
-                        var amount = (float)req.Amount;
-                        var dmgDef = DefDatabase<DamageDef>.GetNamedSilentFail(req.DamageDef)
-                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown DamageDef '{req.DamageDef}'.");
+                        var amount = (float)(req.Amount ?? ActionContracts.DefaultPawnDamageAmount);
+                        var damageDefName = req.DamageDef ?? ActionContracts.DefaultPawnDamageDef;
+                        var dmgDef = DefDatabase<DamageDef>.GetNamedSilentFail(damageDefName)
+                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown DamageDef '{damageDefName}'.");
 
                         pawn.TakeDamage(new DamageInfo(dmgDef, amount));
-                        actionSummary = $"Applied {amount:F1} {dmgDef.defName} damage to {pawn.LabelShortCap}";
+                        actionSummary = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Applied {0:F1} {1} damage to {2}",
+                            amount,
+                            dmgDef.defName,
+                            pawn.LabelShortCap);
                         break;
                     }
                 case "heal":
@@ -199,8 +206,19 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                         var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(req.Hediff!)
                             ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown HediffDef '{req.Hediff}'.");
 
-                        pawn.health.AddHediff(hediffDef);
-                        actionSummary = $"Added hediff {hediffDef.defName} to {pawn.LabelShortCap}";
+                        var hediff = HediffMaker.MakeHediff(hediffDef, pawn);
+                        if (req.Severity is { } severity)
+                            hediff.Severity = (float)severity;
+
+                        pawn.health.AddHediff(hediff);
+                        actionSummary = req.Severity.HasValue
+                            ? string.Format(
+                                CultureInfo.InvariantCulture,
+                                "Added hediff {0} (severity {1:0.###}) to {2}",
+                                hediffDef.defName,
+                                hediff.Severity,
+                                pawn.LabelShortCap)
+                            : $"Added hediff {hediffDef.defName} to {pawn.LabelShortCap}";
                         break;
                     }
                 case "remove_hediff":
@@ -221,10 +239,75 @@ internal sealed class ActionCommandModule : ILinkCommandModule
 
                         break;
                     }
+                case "draft":
+                case "undraft":
+                    {
+                        var draft = req.Action == "draft";
+                        var verb = draft ? "drafted" : "undrafted";
+
+                        if (pawn.Dead)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be {verb} because it is dead.");
+                        }
+
+                        if (pawn.drafter is null)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be {verb} because it has no draft controller.");
+                        }
+
+                        if (!pawn.IsColonistPlayerControlled && !pawn.IsColonyMech && !pawn.IsColonySubhumanPlayerControlled)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be {verb} because it is not a player-controlled colonist.");
+                        }
+
+                        if (draft && !pawn.drafter.ShowDraftGizmo)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be drafted right now.");
+                        }
+
+                        if (draft && pawn.Downed)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be drafted because it is downed.");
+                        }
+
+                        if (draft && pawn.Deathresting)
+                        {
+                            throw new LinkCommandException(
+                                LinkErrorCodes.InvalidParams,
+                                $"Pawn '{pawn.LabelShortCap}' cannot be drafted because it is deathresting.");
+                        }
+
+                        if (draft && ModsConfig.BiotechActive && pawn.IsColonyMech)
+                        {
+                            var report = MechanitorUtility.CanDraftMech(pawn);
+                            if (!report.Accepted)
+                            {
+                                throw new LinkCommandException(
+                                    LinkErrorCodes.InvalidParams,
+                                    $"Pawn '{pawn.LabelShortCap}' cannot be drafted: {report.Reason}");
+                            }
+                        }
+
+                        pawn.drafter.Drafted = draft;
+                        actionSummary = draft
+                            ? $"Drafted {pawn.LabelShortCap}"
+                            : $"Undrafted {pawn.LabelShortCap}";
+                        break;
+                    }
                 default:
                     throw new LinkCommandException(
                         LinkErrorCodes.InvalidParams,
-                        $"Unknown pawn action '{req.Action}'. Expected damage, heal, kill, add_hediff, or remove_hediff.");
+                        $"Unknown pawn action '{req.Action}'. Expected damage, heal, kill, add_hediff, remove_hediff, draft, or undraft.");
             }
         }
         catch (LinkCommandException)

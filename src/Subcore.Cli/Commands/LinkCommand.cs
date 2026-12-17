@@ -362,28 +362,22 @@ public static class LinkCommand
     private static Command CreatePawn()
     {
         var targetArg = new Argument<string>("idOrName") { Description = "Target pawn thingIDNumber, name, or colonist index." };
-        var actionOpt = new Option<string?>("--action") { Description = "Pawn action (damage, heal, kill, add_hediff, remove_hediff).", HelpName = "op" };
-        var xOpt = new Option<int?>("--x") { Description = "Map X coordinate.", HelpName = "x" };
-        var zOpt = new Option<int?>("--z") { Description = "Map Z coordinate.", HelpName = "z" };
-        var hediffOpt = new Option<string?>("--hediff") { Description = "HediffDef defName.", HelpName = "def" };
-        var severityOpt = new Option<double?>("--severity") { Description = "Hediff severity.", HelpName = "f" };
-        var damageOpt = new Option<string?>("--damage") { Description = "DamageDef defName.", HelpName = "def" };
-        var amountOpt = new Option<double?>("--amount") { Description = "Damage amount.", HelpName = "f" };
-        var jobOpt = new Option<string?>("--job") { Description = "JobDef defName.", HelpName = "def" };
-        var draftOpt = new Option<bool>("--draft") { Description = "Draft the pawn." };
-        var undraftOpt = new Option<bool>("--undraft") { Description = "Undraft the pawn." };
+        var actionOpt = new Option<string?>("--action") { Description = "Pawn action (damage, heal, kill, add_hediff, remove_hediff, draft, undraft).", HelpName = "op" };
+        var hediffOpt = new Option<string?>("--hediff") { Description = "HediffDef defName (for add_hediff or remove_hediff).", HelpName = "def" };
+        var severityOpt = new Option<double?>("--severity") { Description = "Initial hediff severity > 0 (for add_hediff).", HelpName = "f" };
+        var damageOpt = new Option<string?>("--damage") { Description = "DamageDef defName (for damage).", HelpName = "def" };
+        var amountOpt = new Option<double?>("--amount") { Description = "Damage amount > 0 (for damage).", HelpName = "f" };
+        var draftOpt = new Option<bool>("--draft") { Description = "Draft the pawn (shorthand for --action draft)." };
+        var undraftOpt = new Option<bool>("--undraft") { Description = "Undraft the pawn (shorthand for --action undraft)." };
 
         var sub = new Command("pawn", "Perform an action on a pawn.")
         {
             targetArg,
             actionOpt,
-            xOpt,
-            zOpt,
             hediffOpt,
             severityOpt,
             damageOpt,
             amountOpt,
-            jobOpt,
             draftOpt,
             undraftOpt,
         };
@@ -395,31 +389,59 @@ public static class LinkCommand
             if (draft && undraft)
                 throw new SubcoreException("Cannot specify both --draft and --undraft.");
 
-            var action = a.GetValue(actionOpt);
-            if (string.IsNullOrWhiteSpace(action))
+            var rawAction = a.GetValue(actionOpt);
+            string? action;
+            if (!string.IsNullOrWhiteSpace(rawAction))
             {
-                if (draft)
-                    action = "draft";
-                else if (undraft)
-                    action = "undraft";
+                var trimmedAction = rawAction.Trim();
+                if (draft && !string.Equals(trimmedAction, "draft", StringComparison.OrdinalIgnoreCase))
+                    throw new SubcoreException($"Cannot combine --draft with --action '{trimmedAction}'.");
+                if (undraft && !string.Equals(trimmedAction, "undraft", StringComparison.OrdinalIgnoreCase))
+                    throw new SubcoreException($"Cannot combine --undraft with --action '{trimmedAction}'.");
+                action = trimmedAction;
+            }
+            else if (draft)
+            {
+                action = "draft";
+            }
+            else if (undraft)
+            {
+                action = "undraft";
+            }
+            else
+            {
+                action = null;
+            }
+
+            var damageDef = a.GetValue(damageOpt);
+            var amount = a.GetValue(amountOpt);
+            PawnActionRequest validated;
+            try
+            {
+                validated = ActionContracts.ValidatePawnAction(
+                    action: action,
+                    target: a.GetValue(targetArg),
+                    amount: amount,
+                    damageDef: damageDef,
+                    hediff: a.GetValue(hediffOpt),
+                    severity: a.GetValue(severityOpt));
+            }
+            catch (LinkTransportException ex)
+            {
+                throw new SubcoreException(ex.Message);
             }
 
             var p = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["target"] = a.GetValue(targetArg),
+                ["target"] = validated.Target,
+                ["action"] = validated.Action,
             };
-            AddIfNotNull(p, "action", action);
-            AddIfHasValue(p, "x", a.GetValue(xOpt));
-            AddIfHasValue(p, "z", a.GetValue(zOpt));
-            AddIfNotNull(p, "hediff", a.GetValue(hediffOpt));
-            AddIfHasValue(p, "severity", a.GetValue(severityOpt));
-            AddIfNotNull(p, "damage_def", a.GetValue(damageOpt));
-            AddIfHasValue(p, "amount", a.GetValue(amountOpt));
-            AddIfNotNull(p, "job", a.GetValue(jobOpt));
-            if (draft)
-                p["draft"] = true;
-            if (undraft)
-                p["undraft"] = true;
+            AddIfNotNull(p, "hediff", validated.Hediff);
+            AddIfHasValue(p, "severity", validated.Severity);
+            if (damageDef is not null)
+                AddIfNotNull(p, "damage_def", validated.DamageDef);
+            if (amount.HasValue)
+                AddIfHasValue(p, "amount", validated.Amount);
             return p;
         }, ct));
 

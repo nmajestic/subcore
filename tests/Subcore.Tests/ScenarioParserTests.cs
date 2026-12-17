@@ -645,6 +645,19 @@ public class ScenarioParserTests
             """;
         var exMetric = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse(badMetric));
         Assert.That(exMetric!.Message, Does.Contain("3").And.Contain("mood_average"));
+
+        const string draftScenario = """
+            name: draft-pawn
+            setup:
+              - type: pawn
+                action: draft
+                target: Colonist_1
+              - type: pawn
+                action: undraft
+                target: Colonist_1
+            """;
+        var parsedDraft = ScenarioParser.Parse(draftScenario);
+        Assert.That(parsedDraft.Setup.Select(s => s.Params["action"]), Is.EqualTo(new[] { "draft", "undraft" }));
     }
 
     [Test]
