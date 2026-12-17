@@ -28,30 +28,20 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         var req = ActionContracts.ParseSpawn(ctx.Params);
         var cell = ResolveSpawnCell(req, map);
 
-        PawnKindDef? pawnKind = null;
-        ThingDef? thingDef = null;
-
-        if (!string.IsNullOrWhiteSpace(req.Kind))
-        {
-            pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(req.Kind)
-                ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown PawnKindDef '{req.Kind}'.");
-        }
-        else
-        {
-            thingDef = DefDatabase<ThingDef>.GetNamedSilentFail(req.Def!);
-            if (thingDef is null)
-            {
-                pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(req.Def!)
-                    ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown ThingDef or PawnKindDef '{req.Def}'.");
-            }
-        }
+        var target = ActionContracts.ResolveSpawnTarget(
+            req,
+            DefDatabase<ThingDef>.GetNamedSilentFail,
+            static td => td.race is not null,
+            DefDatabase<PawnKindDef>.GetNamedSilentFail,
+            static pk => pk.race,
+            static () => DefDatabase<PawnKindDef>.AllDefsListForReading);
 
         try
         {
-            if (pawnKind is not null)
-                return SpawnPawns(req, map, cell, pawnKind);
+            if (target.PawnKindDef is not null)
+                return SpawnPawns(req, map, cell, target.PawnKindDef);
 
-            return SpawnThings(req, map, cell, thingDef!);
+            return SpawnThings(req, map, cell, target.ThingDef!);
         }
         catch (LinkCommandException)
         {

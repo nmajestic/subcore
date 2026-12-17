@@ -71,6 +71,90 @@ public class LinkHandlerContractTests
         Assert.That(partialCoords!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
     }
 
+    private sealed record FakeThingDef(string DefName, bool IsRace);
+
+    private sealed record FakePawnKindDef(string DefName, FakeThingDef? Race);
+
+    [Test]
+    public void ActionContracts_resolve_spawn_target_handles_races_items_kinds_and_errors()
+    {
+        var steel = new FakeThingDef("Steel", IsRace: false);
+        var muffaloRace = new FakeThingDef("Muffalo", IsRace: true);
+        var humanRace = new FakeThingDef("Human", IsRace: true);
+        var weirdRace = new FakeThingDef("WeirdAnimal", IsRace: true);
+        var orphanRace = new FakeThingDef("OrphanRace", IsRace: true);
+
+        var thingDefs = new Dictionary<string, FakeThingDef>(StringComparer.Ordinal)
+        {
+            [steel.DefName] = steel,
+            [muffaloRace.DefName] = muffaloRace,
+            [humanRace.DefName] = humanRace,
+            [weirdRace.DefName] = weirdRace,
+            [orphanRace.DefName] = orphanRace,
+        };
+
+        var muffaloAltKind = new FakePawnKindDef("MuffaloCaravan", muffaloRace);
+        var muffaloKind = new FakePawnKindDef("Muffalo", muffaloRace);
+        var colonistKind = new FakePawnKindDef("Colonist", humanRace);
+        var weirdWrongKind = new FakePawnKindDef("WeirdAnimal", humanRace);
+        var weirdActualKind = new FakePawnKindDef("WeirdAnimal_Wild", weirdRace);
+
+        FakePawnKindDef[] allKinds = [muffaloAltKind, muffaloKind, colonistKind, weirdWrongKind, weirdActualKind];
+        var kindsByName = allKinds.ToDictionary(static k => k.DefName, StringComparer.Ordinal);
+
+        SpawnTargetResolution<FakeThingDef, FakePawnKindDef> Resolve(SpawnRequest request) =>
+            ActionContracts.ResolveSpawnTarget(
+                request,
+                name => thingDefs.GetValueOrDefault(name),
+                static td => td.IsRace,
+                name => kindsByName.GetValueOrDefault(name),
+                static pk => pk.Race,
+                () => allKinds);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Animal whose ThingDef and PawnKindDef share a name picks the same-named PawnKindDef (not ThingDef or an earlier kind).
+            var muffalo = Resolve(ActionContracts.ParseSpawn(ParseJson("""{"def":"Muffalo","count":3}""")));
+            Assert.That(muffalo.ThingDef, Is.Null);
+            Assert.That(muffalo.PawnKindDef, Is.EqualTo(muffaloKind));
+
+            // Race ThingDef without a same-named PawnKindDef falls back to the first PawnKindDef with that race.
+            var human = Resolve(new SpawnRequest(Def: "Human"));
+            Assert.That(human.ThingDef, Is.Null);
+            Assert.That(human.PawnKindDef, Is.EqualTo(colonistKind));
+
+            // Same-named PawnKindDef with a different race is skipped in favor of the first PawnKindDef whose race matches.
+            var weird = Resolve(new SpawnRequest(Def: "WeirdAnimal"));
+            Assert.That(weird.ThingDef, Is.Null);
+            Assert.That(weird.PawnKindDef, Is.EqualTo(weirdActualKind));
+
+            // Regular item ThingDef stays a ThingDef.
+            var item = Resolve(new SpawnRequest(Def: "Steel", Count: 50));
+            Assert.That(item.ThingDef, Is.EqualTo(steel));
+            Assert.That(item.PawnKindDef, Is.Null);
+
+            // PawnKindDef without a matching ThingDef name resolves as a pawn.
+            var colonist = Resolve(new SpawnRequest(Def: "Colonist"));
+            Assert.That(colonist.ThingDef, Is.Null);
+            Assert.That(colonist.PawnKindDef, Is.EqualTo(colonistKind));
+
+            // Explicit kind parameter resolves directly to that PawnKindDef.
+            var explicitKind = Resolve(new SpawnRequest(Def: "Steel", Kind: "MuffaloCaravan"));
+            Assert.That(explicitKind.ThingDef, Is.Null);
+            Assert.That(explicitKind.PawnKindDef, Is.EqualTo(muffaloAltKind));
+        }
+
+        var orphanErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Def: "OrphanRace")));
+        Assert.That(orphanErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+        Assert.That(orphanErr.Message, Does.Contain("OrphanRace"));
+
+        var unknownKindErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Kind: "NoSuchKind")));
+        Assert.That(unknownKindErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+
+        var unknownDefErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Def: "NoSuchDef")));
+        Assert.That(unknownDefErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+    }
+
     [Test]
     public void ActionContracts_incident_time_pawn_dev_action_and_save_reload_preserve_wire_format_and_reject_invalid()
     {

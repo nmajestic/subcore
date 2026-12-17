@@ -21,6 +21,12 @@ public sealed record SpawnResult(
     LinkGridPoint Position,
     string Def);
 
+public readonly record struct SpawnTargetResolution<TThingDef, TPawnKindDef>(
+    TThingDef? ThingDef,
+    TPawnKindDef? PawnKindDef)
+    where TThingDef : class
+    where TPawnKindDef : class;
+
 public sealed record IncidentRequest(
     string Def,
     bool Forced = true,
@@ -150,6 +156,57 @@ public static class ActionContracts
             Faction: LinkJsonParams.GetString(parameters, "faction"),
             Stuff: LinkJsonParams.GetString(parameters, "stuff"),
             Quality: LinkJsonParams.GetString(parameters, "quality"));
+    }
+
+    public static SpawnTargetResolution<TThingDef, TPawnKindDef> ResolveSpawnTarget<TThingDef, TPawnKindDef>(
+        SpawnRequest req,
+        Func<string, TThingDef?> findThingDef,
+        Func<TThingDef, bool> isRaceThingDef,
+        Func<string, TPawnKindDef?> findPawnKindDef,
+        Func<TPawnKindDef, TThingDef?> getPawnKindRace,
+        Func<IEnumerable<TPawnKindDef>> getAllPawnKindDefs)
+        where TThingDef : class
+        where TPawnKindDef : class
+    {
+        if (!string.IsNullOrWhiteSpace(req.Kind))
+        {
+            var explicitKind = findPawnKindDef(req.Kind)
+                ?? throw new LinkTransportException(LinkErrorCodes.InvalidParams, $"Unknown PawnKindDef '{req.Kind}'.");
+            return new SpawnTargetResolution<TThingDef, TPawnKindDef>(null, explicitKind);
+        }
+
+        var defName = req.Def;
+        if (string.IsNullOrWhiteSpace(defName))
+            throw new LinkTransportException(LinkErrorCodes.InvalidParams, "Parameter 'def' or 'kind' is required.");
+
+        var thingDef = findThingDef(defName);
+        if (thingDef is not null)
+        {
+            if (isRaceThingDef(thingDef))
+            {
+                var sameNameKind = findPawnKindDef(defName);
+                if (sameNameKind is not null
+                    && EqualityComparer<TThingDef>.Default.Equals(getPawnKindRace(sameNameKind), thingDef))
+                {
+                    return new SpawnTargetResolution<TThingDef, TPawnKindDef>(null, sameNameKind);
+                }
+
+                var matchingRaceKind = getAllPawnKindDefs()
+                    .FirstOrDefault(k => EqualityComparer<TThingDef>.Default.Equals(getPawnKindRace(k), thingDef));
+                if (matchingRaceKind is not null)
+                    return new SpawnTargetResolution<TThingDef, TPawnKindDef>(null, matchingRaceKind);
+
+                throw new LinkTransportException(
+                    LinkErrorCodes.InvalidParams,
+                    $"ThingDef '{defName}' is a race, but no PawnKindDef with that race was found.");
+            }
+
+            return new SpawnTargetResolution<TThingDef, TPawnKindDef>(thingDef, null);
+        }
+
+        var pawnKind = findPawnKindDef(defName)
+            ?? throw new LinkTransportException(LinkErrorCodes.InvalidParams, $"Unknown ThingDef or PawnKindDef '{defName}'.");
+        return new SpawnTargetResolution<TThingDef, TPawnKindDef>(null, pawnKind);
     }
 
     public static SpawnResult BuildSpawnResult(
