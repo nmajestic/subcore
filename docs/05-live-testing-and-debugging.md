@@ -178,8 +178,8 @@ Instead of clicking through Dev Mode menus over and over to recreate the same sc
 subcore link spawn Gun_AssaultRifle --quality Masterwork --x 120 --z 120
 subcore link spawn Mech_Scyther --count 2 --faction mechanoid
 
-# Trigger any IncidentDef (with optional threat points or --force)
-subcore link incident RaidEnemy --points 800 --force
+# Trigger any IncidentDef (forced by default; pass --no-force to check normal conditions)
+subcore link incident RaidEnemy --points 800
 
 # Control time or fast-forward simulation ticks/days
 subcore link time --pause
@@ -301,7 +301,8 @@ subcore capture map --x 120 --z 115 --zoom 18 --out base.png
 **Headless and background captures:**
 
 - `subcore capture def` renders defs directly and **works even when the game was launched with `--window hidden`**.
-- For full-screen, window, and map captures on Linux without opening a desktop window, launch with `--window virtual` (Subcore runs Xvfb automatically) or rely on Subcore's offscreen rendering fallback.
+- `subcore capture map` and `subcore capture screen` also work in a hidden game, but the picture shows only the map, without the interface.
+- `subcore capture window` needs a drawn interface. On Linux, launch with `--window virtual` (Subcore runs Xvfb automatically) to get one without opening a desktop window. Otherwise use `--window visible`.
 
 ### Catch overlapping or clipped widgets with `ui-tree`
 

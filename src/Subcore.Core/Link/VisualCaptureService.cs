@@ -339,6 +339,6 @@ public sealed class VisualCaptureService(HostEnvironment host)
     private static string FormatCaptureModeSuffix(string? captureMode) =>
         !string.IsNullOrWhiteSpace(captureMode)
         && captureMode.StartsWith("offscreen", StringComparison.OrdinalIgnoreCase)
-            ? $" [{captureMode}]"
+            ? " [offscreen, without the interface]"
             : string.Empty;
 }

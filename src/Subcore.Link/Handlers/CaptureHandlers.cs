@@ -65,6 +65,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             req.OutputPath,
             req.WaitFrames,
             req.TimeoutMs,
+            needsUi: false,
             onCapture: null,
             buildResult: captured => new CaptureScreenResponse(
                 Ok: true,
@@ -79,6 +80,13 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
     private static ILinkMultiTickOperation CreateCaptureWindowOperation(LinkCommandContext ctx)
     {
         var req = CaptureContracts.ParseWindow(ctx.Params);
+        if (IsHeadlessOrNoWindow())
+        {
+            throw new LinkCommandException(
+                LinkErrorCodes.NotAvailable,
+                $"Cannot capture a game window while the game itself is hidden, because the interface is not drawn then. {VisibleWindowHint}");
+        }
+
         var targetWindow = FindTargetWindow(req.Window);
         PrepareOutputFile(req.OutputPath);
 
@@ -90,6 +98,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             req.OutputPath,
             waitFrames: 1,
             req.TimeoutMs,
+            needsUi: true,
             onCapture: () =>
             {
                 var currentWindow = FindTargetWindowOrNull(req.Window, targetWindow);
@@ -159,6 +168,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             req.OutputPath,
             waitFrames: 2,
             req.TimeoutMs,
+            needsUi: false,
             onCapture: null,
             buildResult: captured => new CaptureMapResponse(
                 Ok: true,
@@ -437,130 +447,62 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         return false;
     }
 
-    private static Camera? ResolveActiveCamera()
-    {
-        if (Camera.main is { } main && main.isActiveAndEnabled)
-            return main;
-
-        if (Find.Camera is { } gameCamera && gameCamera.isActiveAndEnabled)
-            return gameCamera;
-
-        var cameras = Camera.allCameras;
-        if (cameras is not null)
-        {
-            Camera? best = null;
-            for (var i = 0; i < cameras.Length; i++)
-            {
-                var candidate = cameras[i];
-                if (candidate is null || !candidate.isActiveAndEnabled)
-                    continue;
-
-                if (best is null || candidate.depth > best.depth)
-                    best = candidate;
-            }
-
-            if (best is not null)
-                return best;
-        }
-
-        return Camera.main ?? Find.Camera;
-    }
-
-    private static bool TryCaptureOffscreenCamera(
-        string outputPath,
-        string captureMode,
-        out ScreenshotCaptureResult capture,
-        out string failureReason)
-    {
-        capture = default;
-        failureReason = string.Empty;
-
-        var camera = ResolveActiveCamera();
-        if (camera is null)
-        {
-            failureReason =
-                "Headless/no-window capture unavailable: no active camera (Camera.main is null) and no swapchain framebuffer is present. "
-                + "Launch with --window virtual (Xvfb) or --window visible for full screen/UI capture, or use 'subcore link ui-tree' to inspect UI layout.";
-            return false;
-        }
-
-        var width = Screen.width > 0
-            ? Screen.width
-            : (camera.pixelWidth > 0 ? camera.pixelWidth : DefaultOffscreenWidth);
-        var height = Screen.height > 0
-            ? Screen.height
-            : (camera.pixelHeight > 0 ? camera.pixelHeight : DefaultOffscreenHeight);
-        width = Math.Clamp(width, MinOffscreenDimension, MaxOffscreenDimension);
-        height = Math.Clamp(height, MinOffscreenDimension, MaxOffscreenDimension);
-
-        var prevTarget = camera.targetTexture;
-        var prevActive = RenderTexture.active;
-        RenderTexture? rt = null;
-        Texture2D? tex2d = null;
-
-        try
-        {
-            rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
-            camera.targetTexture = rt;
-            camera.Render();
-
-            RenderTexture.active = rt;
-            tex2d = new Texture2D(width, height, TextureFormat.RGBA32, mipChain: false);
-            tex2d.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-            tex2d.Apply();
-
-            var pngBytes = ImageConversion.EncodeToPNG(tex2d);
-            if (pngBytes is null || pngBytes.Length == 0)
-            {
-                failureReason =
-                    "Offscreen RenderTexture camera fallback produced empty PNG data. "
-                    + "Launch with --window virtual (Xvfb) or --window visible for full capture, or use 'subcore link ui-tree' to inspect UI layout.";
-                return false;
-            }
-
-            WriteBytesAtomically(outputPath, pngBytes);
-            capture = new ScreenshotCaptureResult(pngBytes.Length, width, height, captureMode);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            failureReason =
-                $"Offscreen RenderTexture camera fallback failed ({ex.GetType().Name}: {ex.Message}). "
-                + "Launch with --window virtual (Xvfb) or --window visible for full capture, or use 'subcore link ui-tree' to inspect UI layout.";
-            return false;
-        }
-        finally
-        {
-            camera.targetTexture = prevTarget;
-            RenderTexture.active = prevActive;
-
-            if (rt is not null)
-                RenderTexture.ReleaseTemporary(rt);
-
-            if (tex2d is not null)
-                UnityEngine.Object.Destroy(tex2d);
-        }
-    }
+    private const string VisibleWindowHint =
+        "Launch with --window virtual (Xvfb) or --window visible, or use 'subcore link ui-tree' to inspect the interface.";
 
     private sealed class ScreenshotCaptureOperation(
         string outputPath,
         int waitFrames,
         int timeoutMs,
+        bool needsUi,
         Action? onCapture,
         Func<ScreenshotCaptureResult, object?> buildResult) : ILinkMultiTickOperation
     {
         private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         private static readonly byte[] PngIendTrailer = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
 
+        private int _width;
+        private int _height;
         private int _remainingWaitFrames = waitFrames;
         private bool _captureTriggered;
-        private bool _fallbackAttempted;
+        private OffscreenRenderer? _offscreen;
+        private Stopwatch? _offscreenTimer;
         private string? _fallbackFailure;
         private Stopwatch? _writeTimer;
 
         public bool Step(Stopwatch frameBudget, out object? result)
         {
             result = null;
+
+            if (_offscreen is not null && _fallbackFailure is null)
+            {
+                if (!_offscreen.IsDone)
+                {
+                    // A scene change destroys the renderer before it can finish.
+                    if (_offscreenTimer!.ElapsedMilliseconds < timeoutMs)
+                        return false;
+
+                    throw new LinkCommandException(
+                        LinkErrorCodes.Timeout,
+                        $"The game did not draw the picture within {timeoutMs} ms.");
+                }
+
+                if (_offscreen.Png is { } png)
+                {
+                    WriteBytesAtomically(outputPath, png);
+                    result = buildResult(new ScreenshotCaptureResult(
+                        png.Length, _width, _height, _captureTriggered ? "offscreen_fallback" : "offscreen_camera"));
+                    return true;
+                }
+
+                _fallbackFailure = _offscreen.Failure ?? "unknown error";
+                if (!_captureTriggered)
+                {
+                    throw new LinkCommandException(
+                        LinkErrorCodes.NotAvailable,
+                        $"Cannot capture while the game window is hidden: {_fallbackFailure}. {VisibleWindowHint}");
+                }
+            }
 
             if (!_captureTriggered)
             {
@@ -582,13 +524,8 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
 
                 if (IsHeadlessOrNoWindow())
                 {
-                    if (TryCaptureOffscreenCamera(outputPath, "offscreen_camera", out var offscreen, out var reason))
-                    {
-                        result = buildResult(offscreen);
-                        return true;
-                    }
-
-                    throw new LinkCommandException(LinkErrorCodes.NotAvailable, reason);
+                    StartOffscreen();
+                    return false;
                 }
 
                 ScreenCapture.CaptureScreenshot(outputPath);
@@ -605,17 +542,8 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
 
             var elapsedMs = _writeTimer?.ElapsedMilliseconds ?? 0;
             var fallbackAfterMs = Math.Min(timeoutMs / 2, 1500);
-            if (!_fallbackAttempted && elapsedMs >= fallbackAfterMs)
-            {
-                _fallbackAttempted = true;
-                if (TryCaptureOffscreenCamera(outputPath, "offscreen_fallback", out var fallback, out var reason))
-                {
-                    result = buildResult(fallback);
-                    return true;
-                }
-
-                _fallbackFailure = reason;
-            }
+            if (!needsUi && _offscreen is null && elapsedMs >= fallbackAfterMs)
+                StartOffscreen();
 
             if (elapsedMs >= timeoutMs)
             {
@@ -628,6 +556,14 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             }
 
             return false;
+        }
+
+        private void StartOffscreen()
+        {
+            _width = Math.Clamp(Screen.width > 0 ? Screen.width : DefaultOffscreenWidth, MinOffscreenDimension, MaxOffscreenDimension);
+            _height = Math.Clamp(Screen.height > 0 ? Screen.height : DefaultOffscreenHeight, MinOffscreenDimension, MaxOffscreenDimension);
+            _offscreen = OffscreenRenderer.Start(_width, _height);
+            _offscreenTimer = Stopwatch.StartNew();
         }
 
         private static bool TryGetCompletePngSize(string path, out long bytes)

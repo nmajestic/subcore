@@ -106,19 +106,21 @@ Each item in `setup` specifies a `type` along with parameters for that action:
 | Step `type` | What it does | Common parameters |
 | --- | --- | --- |
 | `spawn` | Spawns items (`ThingDef`) or pawns (`PawnKindDef`) on the active map. | `def` (or `kind`), `count` (1 to 100), `x`, `z`, `stuff`, `quality`, `faction` |
-| `incident` | Triggers a RimWorld `IncidentDef` immediately. | `def` (such as `RaidEnemy`), `points`, `forced` (`true`/`false`), `faction` |
+| `incident` | Triggers a RimWorld `IncidentDef` immediately. | `def` (such as `RaidEnemy`), `points`, `forced` (`true`/`false`, defaults to `true`), `faction` |
 | `time` | Changes playback speed/pause state or advances time mid-setup. | `speed` (`0` to `4`), `paused` (`true`/`false`), `ticks`, `days` |
 | `pawn` | Modifies a specific pawn on the map. | `target` (name, label, or ID), `action`, plus action-specific params (below) |
 | `dev_action` | Invokes any parameterless `[DebugAction]` by name or substring. | `name` (such as `HealAll`) |
 | `save_and_reload` | Saves the game and immediately reloads it to test `ExposeData()` serialization. | `save_name` (defaults to `subcore_roundtrip`) |
 
-The `pawn` step supports five `action` values:
+The `pawn` step supports seven `action` values:
 
 - **`damage`:** applies damage to `target` (optional `amount` and `damage_def`, such as `Cut` or `Blunt`).
 - **`heal`:** heals non-permanent injuries and restores legs on `target`.
 - **`kill`:** kills `target` immediately.
-- **`add_hediff`:** adds the `HediffDef` named in `hediff` to `target`.
+- **`add_hediff`:** adds the `HediffDef` named in `hediff` to `target` (optional `severity` > 0; uses the def's default severity when omitted).
 - **`remove_hediff`:** removes the first matching `HediffDef` named in `hediff` from `target`.
+- **`draft`:** drafts a player-controlled pawn.
+- **`undraft`:** undrafts a player-controlled pawn.
 
 ### `assertions` metrics and operators
 

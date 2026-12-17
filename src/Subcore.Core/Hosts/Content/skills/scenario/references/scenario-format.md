@@ -28,9 +28,9 @@ Scenarios live in `Scenarios/<name>.yaml` (or `.json`) and are parsed by `Scenar
 Every step requires `type` plus scalar key/value parameters:
 
 - `spawn`: Spawn items, buildings, or pawns (e.g., `def`, `count`, `x`, `z`).
-- `incident`: Trigger an incident (e.g., `def`, `points`, `forced`).
+- `incident`: Trigger an incident (e.g., `def`, `points`, `forced` defaulting to `true`).
 - `time`: Set game speed or pause state (e.g., `speed`, `paused`).
-- `pawn`: Mutate a pawn (`action`: `damage`, `heal`, `kill`, `add_hediff`, `remove_hediff`; plus `target`, `amount`, `damage_def`, `hediff`, etc.).
+- `pawn`: Mutate a pawn (`action`: `damage`, `heal`, `kill`, `add_hediff`, `remove_hediff`, `draft`, `undraft`; plus `target`, `amount`, `damage_def`, `hediff`, `severity`).
 - `dev_action`: Invoke a RimWorld dev action by `name`.
 - `save_and_reload`: Save and reload mid-scenario (e.g., `save_name`) to verify serialization persistence.
 

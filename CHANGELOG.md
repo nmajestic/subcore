@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-17
+
+Fixes for live game actions and for screenshots of hidden test games. Version 1.9.0 was never released on its own, so this update also brings everything listed under 1.9.0.
+
+**After updating:** restart running assistants and any running test game.
+
+### Added
+
+- **Draft and undraft pawns:** `subcore link pawn <name> --draft` and `--undraft` now work. MCP `subcore_link_act` and scenario `pawn` steps accept `draft` and `undraft` too.
+- **Set how severe a health condition starts:** `--severity` now works with `--action add_hediff`, and MCP and scenarios have a matching `severity` parameter.
+- **Incidents that follow the normal rules:** `subcore link incident <name> --no-force` runs an incident only if the game would allow it right now, and says so when it does not. In MCP, pass `force=false`.
+
+### Changed
+
+- **Incidents are forced by default everywhere:** This is how they already behaved, but the options now say so. `--force` is still accepted. Scenario steps with `forced: false` were ignored before and now skip incidents that the game would not allow.
+- **Pawn options must fit the action:** Options that do not belong to the chosen action now give an error instead of being ignored.
+- **Window captures need a drawn interface:** `subcore capture window` in a hidden game now explains that you need `--window virtual` or `--window visible`.
+
+### Removed
+
+- **`--job`, `--x`, and `--z` on `subcore link pawn`:** They never did anything.
+
+### Fixed
+
+- **Blank pictures from hidden games:** `subcore capture map` and `subcore capture screen` now show the real map when the game window is hidden. The interface is not in the picture. If nothing could be drawn, you get an error instead of a blank image.
+- **Spawning animals:** `subcore link spawn Muffalo` and other animals work instead of failing with an internal error. `subcore link spawn Human` spawns a colonist.
+
 ## [1.9.0] - 2026-12-16
 
 A reliability and safety release. Live game calls, file locks, background builds, and MCP tools fail less and explain more, and assistants get correct instructions for every tool.
@@ -212,8 +239,9 @@ First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating mile
 - **Skills, Specialist Subagents & Eval Suite (`v0.9.0`, `v1.0.0`):** 24 RimWorld modding skills, 7 specialist subagents, and a 15-task modding evaluation suite with headless CLI harness and GUI host runbook.
 - **Licensing, Safety & Release Governance (`v1.0.0`):** MIT License, full git-history IP and untrusted-mod safety audit, GitHub issue forms, and public documentation (`docs/`).
 
-[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.0...HEAD
-[1.9.0]: https://github.com/nmajestic/subcore/compare/v1.8.2...v1.9.0
+[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/nmajestic/subcore/compare/v1.8.2...v1.9.1
+[1.9.0]: https://github.com/nmajestic/subcore/commit/dffdfe6
 [1.8.2]: https://github.com/nmajestic/subcore/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/nmajestic/subcore/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/nmajestic/subcore/compare/v1.7.0...v1.8.0

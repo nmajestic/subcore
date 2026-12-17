@@ -71,20 +71,156 @@ public class LinkHandlerContractTests
         Assert.That(partialCoords!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
     }
 
+    private sealed record FakeThingDef(string DefName, bool IsRace);
+
+    private sealed record FakePawnKindDef(string DefName, FakeThingDef? Race);
+
+    [Test]
+    public void ActionContracts_resolve_spawn_target_handles_races_items_kinds_and_errors()
+    {
+        var steel = new FakeThingDef("Steel", IsRace: false);
+        var muffaloRace = new FakeThingDef("Muffalo", IsRace: true);
+        var humanRace = new FakeThingDef("Human", IsRace: true);
+        var weirdRace = new FakeThingDef("WeirdAnimal", IsRace: true);
+        var orphanRace = new FakeThingDef("OrphanRace", IsRace: true);
+
+        var thingDefs = new Dictionary<string, FakeThingDef>(StringComparer.Ordinal)
+        {
+            [steel.DefName] = steel,
+            [muffaloRace.DefName] = muffaloRace,
+            [humanRace.DefName] = humanRace,
+            [weirdRace.DefName] = weirdRace,
+            [orphanRace.DefName] = orphanRace,
+        };
+
+        var muffaloAltKind = new FakePawnKindDef("MuffaloCaravan", muffaloRace);
+        var muffaloKind = new FakePawnKindDef("Muffalo", muffaloRace);
+        var colonistKind = new FakePawnKindDef("Colonist", humanRace);
+        var weirdWrongKind = new FakePawnKindDef("WeirdAnimal", humanRace);
+        var weirdActualKind = new FakePawnKindDef("WeirdAnimal_Wild", weirdRace);
+
+        FakePawnKindDef[] allKinds = [muffaloAltKind, muffaloKind, colonistKind, weirdWrongKind, weirdActualKind];
+        var kindsByName = allKinds.ToDictionary(static k => k.DefName, StringComparer.Ordinal);
+
+        SpawnTargetResolution<FakeThingDef, FakePawnKindDef> Resolve(SpawnRequest request) =>
+            ActionContracts.ResolveSpawnTarget(
+                request,
+                name => thingDefs.GetValueOrDefault(name),
+                static td => td.IsRace,
+                name => kindsByName.GetValueOrDefault(name),
+                static pk => pk.Race,
+                () => allKinds);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // Animal whose ThingDef and PawnKindDef share a name picks the same-named PawnKindDef (not ThingDef or an earlier kind).
+            var muffalo = Resolve(ActionContracts.ParseSpawn(ParseJson("""{"def":"Muffalo","count":3}""")));
+            Assert.That(muffalo.ThingDef, Is.Null);
+            Assert.That(muffalo.PawnKindDef, Is.EqualTo(muffaloKind));
+
+            // Race ThingDef without a same-named PawnKindDef falls back to the first PawnKindDef with that race.
+            var human = Resolve(new SpawnRequest(Def: "Human"));
+            Assert.That(human.ThingDef, Is.Null);
+            Assert.That(human.PawnKindDef, Is.EqualTo(colonistKind));
+
+            // Same-named PawnKindDef with a different race is skipped in favor of the first PawnKindDef whose race matches.
+            var weird = Resolve(new SpawnRequest(Def: "WeirdAnimal"));
+            Assert.That(weird.ThingDef, Is.Null);
+            Assert.That(weird.PawnKindDef, Is.EqualTo(weirdActualKind));
+
+            // Regular item ThingDef stays a ThingDef.
+            var item = Resolve(new SpawnRequest(Def: "Steel", Count: 50));
+            Assert.That(item.ThingDef, Is.EqualTo(steel));
+            Assert.That(item.PawnKindDef, Is.Null);
+
+            // PawnKindDef without a matching ThingDef name resolves as a pawn.
+            var colonist = Resolve(new SpawnRequest(Def: "Colonist"));
+            Assert.That(colonist.ThingDef, Is.Null);
+            Assert.That(colonist.PawnKindDef, Is.EqualTo(colonistKind));
+
+            // Explicit kind parameter resolves directly to that PawnKindDef.
+            var explicitKind = Resolve(new SpawnRequest(Def: "Steel", Kind: "MuffaloCaravan"));
+            Assert.That(explicitKind.ThingDef, Is.Null);
+            Assert.That(explicitKind.PawnKindDef, Is.EqualTo(muffaloAltKind));
+        }
+
+        var orphanErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Def: "OrphanRace")));
+        Assert.That(orphanErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+        Assert.That(orphanErr.Message, Does.Contain("OrphanRace"));
+
+        var unknownKindErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Kind: "NoSuchKind")));
+        Assert.That(unknownKindErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+
+        var unknownDefErr = Assert.Throws<LinkTransportException>(() => Resolve(new SpawnRequest(Def: "NoSuchDef")));
+        Assert.That(unknownDefErr!.Code, Is.EqualTo(LinkErrorCodes.InvalidParams));
+    }
+
     [Test]
     public void ActionContracts_incident_time_pawn_dev_action_and_save_reload_preserve_wire_format_and_reject_invalid()
     {
         var incReq = ActionContracts.ParseIncident(Serialize(new IncidentRequest("RaidEnemy", Forced: false, Points: 450.5, Faction: "hostile")));
         Assert.That(incReq, Is.EqualTo(new IncidentRequest("RaidEnemy", false, 450.5, "hostile")));
+        var incDefaultReq = ActionContracts.ParseIncident(ParseJson("""{"def":"RaidEnemy"}"""));
+        Assert.That(incDefaultReq.Forced, Is.True);
         var incWire = Serialize(ActionContracts.BuildIncidentResult("RaidEnemy", true, 450f));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(incWire.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(incWire.GetProperty("executed").GetBoolean(), Is.True);
+            Assert.That(incWire.GetProperty("allowed").GetBoolean(), Is.True);
             Assert.That(incWire.GetProperty("def").GetString(), Is.EqualTo("RaidEnemy"));
             Assert.That(incWire.GetProperty("points").GetSingle(), Is.EqualTo(450f));
             Assert.That(incWire.GetProperty("summary").GetString(), Does.Contain("RaidEnemy"));
         }
+
+        // Unforced incident checks CanFireNow first and reports clearly when disallowed without calling TryExecute.
+        var unforcedTryExecuteCalled = false;
+        var blocked = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: false),
+            "RaidEnemy",
+            450f,
+            canFireNow: () => false,
+            tryExecute: () =>
+            {
+                unforcedTryExecuteCalled = true;
+                return true;
+            });
+        var blockedWire = Serialize(blocked);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unforcedTryExecuteCalled, Is.False);
+            Assert.That(blockedWire.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(blockedWire.GetProperty("executed").GetBoolean(), Is.False);
+            Assert.That(blockedWire.GetProperty("allowed").GetBoolean(), Is.False);
+            Assert.That(blockedWire.GetProperty("reason").GetString(), Does.Contain("CanFireNow"));
+            Assert.That(blockedWire.GetProperty("summary").GetString(), Does.Contain("not allowed").And.Contain("not executed"));
+        }
+
+        // Unforced incident executes when CanFireNow allows it.
+        var allowed = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: false),
+            "RaidEnemy",
+            450f,
+            canFireNow: () => true,
+            tryExecute: () => true);
+        Assert.That(allowed.Executed, Is.True);
+        Assert.That(allowed.Allowed, Is.True);
+
+        // Forced incident skips CanFireNow and calls TryExecute directly.
+        var forcedCanFireChecked = false;
+        var forced = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: true),
+            "RaidEnemy",
+            450f,
+            canFireNow: () =>
+            {
+                forcedCanFireChecked = true;
+                return false;
+            },
+            tryExecute: () => true);
+        Assert.That(forcedCanFireChecked, Is.False);
+        Assert.That(forced.Executed, Is.True);
+
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParseIncident(ParseJson("{}")));
 
         var instantTime = ActionContracts.ParseTime(ParseJson("""{"speed":"Superfast","paused":false}"""));
@@ -134,6 +270,13 @@ public class LinkHandlerContractTests
         var pawnReq = ActionContracts.ParsePawn(Serialize(new PawnActionRequest("add_hediff", "Bob", Hediff: "Flu")));
         Assert.That(pawnReq.Action, Is.EqualTo("add_hediff"));
         Assert.That(pawnReq.Hediff, Is.EqualTo("Flu"));
+        Assert.That(pawnReq.Severity, Is.Null);
+        var pawnWithSeverity = ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":0.4}"""));
+        Assert.That(pawnWithSeverity.Severity, Is.EqualTo(0.4).Within(1e-6));
+        var pawnDraft = ActionContracts.ParsePawn(ParseJson("""{"action":"draft","target":"Bob"}"""));
+        Assert.That(pawnDraft.Action, Is.EqualTo("draft"));
+        var pawnUndraft = ActionContracts.ParsePawn(ParseJson("""{"action":"undraft","target":"Bob"}"""));
+        Assert.That(pawnUndraft.Action, Is.EqualTo("undraft"));
         var pawnWire = Serialize(ActionContracts.BuildPawnResult("Added hediff Flu to Bob", 42, "Bob", false, false, 0.95f));
         using (Assert.EnterMultipleScope())
         {
@@ -146,6 +289,17 @@ public class LinkHandlerContractTests
         }
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob"}""")));
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"fly","target":"Bob"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":0}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"add_hediff","target":"Bob","hediff":"Flu","severity":-0.2}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ValidatePawnAction("add_hediff", "Bob", hediff: "Flu", severity: double.NaN));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ValidatePawnAction("add_hediff", "Bob", hediff: "Flu", severity: double.PositiveInfinity));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","severity":0.4}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"remove_hediff","target":"Bob","hediff":"Flu","severity":0.4}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"draft","target":"Bob","hediff":"Flu"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","amount":5}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","damage_def":"Cut"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","job":"Wait"}""")));
+        Assert.Throws<LinkTransportException>(() => ActionContracts.ParsePawn(ParseJson("""{"action":"heal","target":"Bob","x":10}""")));
 
         var devList = ActionContracts.ParseDevAction(ParseJson("""{"list":true}"""));
         Assert.That(devList.List, Is.True);
@@ -291,6 +445,12 @@ public class LinkHandlerContractTests
         Assert.That(mapReq.Z, Is.EqualTo(60));
         Assert.That(mapReq.Zoom, Is.EqualTo(18.5f));
     }
+
+    [TestCase(new[] { 7, 7, 7 }, true)]
+    [TestCase(new[] { 7, 7, 8 }, false)]
+    [TestCase(new int[0], true)]
+    public void IsSingleColor_spots_blank_pictures(int[] colors, bool expected) =>
+        Assert.That(CaptureContracts.IsSingleColor(colors), Is.EqualTo(expected));
 
     [Test]
     public void XmlAndCSharpHotReloadContracts_parse_validate_and_round_trip_wire_format()

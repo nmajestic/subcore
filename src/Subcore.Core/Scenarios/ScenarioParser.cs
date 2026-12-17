@@ -23,7 +23,9 @@ public static class ScenarioParser
         "heal",
         "kill",
         "add_hediff",
-        "remove_hediff"
+        "remove_hediff",
+        "draft",
+        "undraft"
     };
 
     private static readonly HashSet<string> SupportedMetrics = new(StringComparer.OrdinalIgnoreCase)
