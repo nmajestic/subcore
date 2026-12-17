@@ -1,6 +1,7 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
+using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 
 namespace Subcore.Core.Scenarios;
 
@@ -65,6 +66,11 @@ public static class ScenarioParser
         if (content is null)
         {
             throw new SubcoreException("Scenario content cannot be null.");
+        }
+
+        if (content.Length > 0 && content[0] == '\uFEFF')
+        {
+            content = content[1..];
         }
 
         var trimmed = content.AsSpan().TrimStart();
@@ -145,9 +151,15 @@ public static class ScenarioParser
         var runDays = 0.0;
         var setup = new List<ScenarioStep>();
         var assertions = new List<ScenarioAssertion>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var prop in root.EnumerateObject())
         {
+            if (!seenKeys.Add(prop.Name))
+            {
+                throw Error(sourcePath, 1, $"Duplicate key '{prop.Name}'.");
+            }
+
             var key = prop.Name.ToLowerInvariant();
             var val = prop.Value;
             switch (key)
@@ -200,8 +212,14 @@ public static class ScenarioParser
                         throw Error(sourcePath, 1, "'run' must be an object.");
                     }
 
+                    var seenRunKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var runProp in val.EnumerateObject())
                     {
+                        if (!seenRunKeys.Add(runProp.Name))
+                        {
+                            throw Error(sourcePath, 1, $"Duplicate key '{runProp.Name}'.");
+                        }
+
                         var rKey = runProp.Name.ToLowerInvariant();
                         switch (rKey)
                         {
@@ -281,9 +299,15 @@ public static class ScenarioParser
     {
         string? type = null;
         var stepParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var prop in obj.EnumerateObject())
         {
+            if (!seenKeys.Add(prop.Name))
+            {
+                throw Error(sourcePath, line, $"Duplicate key '{prop.Name}'.");
+            }
+
             var key = prop.Name.ToLowerInvariant();
             if (key == "type")
             {
@@ -308,9 +332,15 @@ public static class ScenarioParser
         string? stringEquals = null;
         string? contains = null;
         string? label = null;
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var prop in obj.EnumerateObject())
         {
+            if (!seenKeys.Add(prop.Name))
+            {
+                throw Error(sourcePath, line, $"Duplicate key '{prop.Name}'.");
+            }
+
             var key = prop.Name.ToLowerInvariant();
             switch (key)
             {
@@ -367,7 +397,7 @@ public static class ScenarioParser
             : throw Error(sourcePath, line, $"'{key}' must be an integer.");
 
     private static double ReadJsonDouble(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val)
+        el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val) && double.IsFinite(val)
             ? val
             : throw Error(sourcePath, line, $"'{key}' must be a number.");
 
@@ -407,530 +437,13 @@ public static class ScenarioParser
 
     #region YAML Parsing
 
-    private readonly record struct SourceLine(int LineNumber, int Indent, string Text);
-
-    private abstract record YamlNode(int Line);
-
-    private sealed record YamlScalar(string Value, bool IsQuoted, int Line) : YamlNode(Line);
-
-    private sealed record YamlList(IReadOnlyList<YamlNode> Items, int Line) : YamlNode(Line);
-
-    private sealed record YamlMap(
-        IReadOnlyList<KeyValuePair<string, YamlNode>> Entries,
-        int Line) : YamlNode(Line);
-
     private static ScenarioDefinition ParseYaml(string content, string? sourcePath)
     {
-        var lines = PreprocessYamlLines(content, sourcePath);
-        if (lines.Count == 0)
-        {
-            throw Error(sourcePath, 1, "Scenario YAML contains no data.");
-        }
-
-        var index = 0;
-        var root = ParseYamlMapping(lines, ref index, lines[0].Indent, sourcePath);
-        if (index < lines.Count)
-        {
-            throw Error(sourcePath, lines[index].LineNumber, "Unexpected trailing content.");
-        }
-
+        var root = ScenarioYamlLoader.LoadSingleMapping(content, sourcePath);
         return BuildFromYaml(root, sourcePath);
     }
 
-    private static List<SourceLine> PreprocessYamlLines(string content, string? sourcePath)
-    {
-        var result = new List<SourceLine>();
-        var rawLines = content.Split('\n');
-
-        for (var i = 0; i < rawLines.Length; i++)
-        {
-            var lineNumber = i + 1;
-            var raw = rawLines[i].TrimEnd('\r');
-
-            var indent = 0;
-            while (indent < raw.Length)
-            {
-                if (raw[indent] == ' ')
-                {
-                    indent++;
-                }
-                else if (raw[indent] == '\t')
-                {
-                    throw Error(sourcePath, lineNumber, "Tabs are not allowed for YAML indentation.");
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            if (indent == raw.Length)
-            {
-                continue;
-            }
-
-            var contentSpan = StripYamlComment(raw.AsSpan(indent), lineNumber, sourcePath).TrimEnd();
-            if (contentSpan.Length == 0)
-            {
-                continue;
-            }
-
-            result.Add(new SourceLine(lineNumber, indent, contentSpan));
-        }
-
-        return result;
-    }
-
-    private static string StripYamlComment(ReadOnlySpan<char> span, int lineNumber, string? sourcePath)
-    {
-        var inSingle = false;
-        var inDouble = false;
-
-        for (var i = 0; i < span.Length; i++)
-        {
-            var c = span[i];
-            if (inDouble)
-            {
-                if (c == '\\')
-                {
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inDouble = false;
-                }
-            }
-            else if (inSingle)
-            {
-                if (c == '\'')
-                {
-                    if (i + 1 < span.Length && span[i + 1] == '\'')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inSingle = false;
-                    }
-                }
-            }
-            else
-            {
-                if (c == '"')
-                {
-                    inDouble = true;
-                }
-                else if (c == '\'')
-                {
-                    inSingle = true;
-                }
-                else if (c == '#' && (i == 0 || char.IsWhiteSpace(span[i - 1])))
-                {
-                    return span[..i].ToString();
-                }
-            }
-        }
-
-        if (inDouble || inSingle)
-        {
-            throw Error(sourcePath, lineNumber, "Unterminated quoted string.");
-        }
-
-        return span.ToString();
-    }
-
-    private static bool IsSequenceItem(string text) =>
-        text == "-" || text.StartsWith("- ", StringComparison.Ordinal);
-
-    private static YamlNode ParseYamlBlock(List<SourceLine> lines, ref int index, int expectedIndent, string? sourcePath)
-    {
-        var line = lines[index];
-        return IsSequenceItem(line.Text)
-            ? ParseYamlSequence(lines, ref index, line.Indent, sourcePath)
-            : ParseYamlMapping(lines, ref index, expectedIndent, sourcePath);
-    }
-
-    private static YamlMap ParseYamlMapping(List<SourceLine> lines, ref int index, int expectedIndent, string? sourcePath)
-    {
-        var entries = new List<KeyValuePair<string, YamlNode>>();
-        var startLine = lines[index].LineNumber;
-
-        while (index < lines.Count)
-        {
-            var line = lines[index];
-            if (line.Indent < expectedIndent)
-            {
-                break;
-            }
-
-            if (line.Indent > expectedIndent)
-            {
-                throw Error(sourcePath, line.LineNumber, $"Unexpected indentation (expected {expectedIndent} spaces, found {line.Indent}).");
-            }
-
-            if (IsSequenceItem(line.Text))
-            {
-                throw Error(sourcePath, line.LineNumber, "Unexpected list item '-' inside mapping.");
-            }
-
-            if (!TrySplitKeyValue(line.Text, line.LineNumber, sourcePath, out var key, out var valueText))
-            {
-                throw Error(sourcePath, line.LineNumber, "Expected 'key: value' mapping entry.");
-            }
-
-            index++;
-            var valueNode = ParseMappingValue(lines, ref index, expectedIndent, valueText, line.LineNumber, sourcePath);
-            entries.Add(new KeyValuePair<string, YamlNode>(key, valueNode));
-        }
-
-        return new YamlMap(entries, startLine);
-    }
-
-    private static YamlNode ParseMappingValue(
-        List<SourceLine> lines,
-        ref int index,
-        int keyIndent,
-        string valueText,
-        int lineNumber,
-        string? sourcePath)
-    {
-        if (valueText.Length > 0)
-        {
-            return ParseInlineValue(valueText, lineNumber, sourcePath);
-        }
-
-        if (index < lines.Count)
-        {
-            var next = lines[index];
-            if (next.Indent >= keyIndent && IsSequenceItem(next.Text))
-            {
-                return ParseYamlSequence(lines, ref index, next.Indent, sourcePath);
-            }
-
-            if (next.Indent > keyIndent)
-            {
-                return ParseYamlBlock(lines, ref index, next.Indent, sourcePath);
-            }
-        }
-
-        return new YamlScalar(string.Empty, false, lineNumber);
-    }
-
-    private static YamlList ParseYamlSequence(List<SourceLine> lines, ref int index, int seqIndent, string? sourcePath)
-    {
-        var items = new List<YamlNode>();
-        var startLine = lines[index].LineNumber;
-
-        while (index < lines.Count)
-        {
-            var line = lines[index];
-            if (line.Indent < seqIndent)
-            {
-                break;
-            }
-
-            if (line.Indent > seqIndent)
-            {
-                throw Error(sourcePath, line.LineNumber, $"Unexpected indentation in list (expected {seqIndent} spaces, found {line.Indent}).");
-            }
-
-            if (!IsSequenceItem(line.Text))
-            {
-                break;
-            }
-
-            var rawAfterDash = line.Text.Length == 1 ? string.Empty : line.Text[1..];
-            var trimmedAfterDash = rawAfterDash.TrimStart();
-            var itemCol = line.Indent + 1 + (rawAfterDash.Length - trimmedAfterDash.Length);
-            index++;
-
-            if (trimmedAfterDash.Length == 0)
-            {
-                if (index < lines.Count && lines[index].Indent > seqIndent)
-                {
-                    items.Add(ParseYamlBlock(lines, ref index, lines[index].Indent, sourcePath));
-                }
-                else
-                {
-                    items.Add(new YamlScalar(string.Empty, false, line.LineNumber));
-                }
-            }
-            else if (TrySplitKeyValue(trimmedAfterDash, line.LineNumber, sourcePath, out var firstKey, out var firstVal))
-            {
-                var mapEntries = new List<KeyValuePair<string, YamlNode>>();
-                var firstNode = ParseMappingValue(lines, ref index, itemCol, firstVal, line.LineNumber, sourcePath);
-                mapEntries.Add(new KeyValuePair<string, YamlNode>(firstKey, firstNode));
-
-                while (index < lines.Count)
-                {
-                    var next = lines[index];
-                    if (next.Indent < itemCol)
-                    {
-                        break;
-                    }
-
-                    if (next.Indent > itemCol)
-                    {
-                        throw Error(sourcePath, next.LineNumber, $"Unexpected indentation (expected {itemCol} spaces, found {next.Indent}).");
-                    }
-
-                    if (IsSequenceItem(next.Text))
-                    {
-                        throw Error(sourcePath, next.LineNumber, "Unexpected list item '-' inside mapping.");
-                    }
-
-                    if (!TrySplitKeyValue(next.Text, next.LineNumber, sourcePath, out var siblingKey, out var siblingVal))
-                    {
-                        throw Error(sourcePath, next.LineNumber, "Expected 'key: value' mapping entry.");
-                    }
-
-                    index++;
-                    var siblingNode = ParseMappingValue(lines, ref index, itemCol, siblingVal, next.LineNumber, sourcePath);
-                    mapEntries.Add(new KeyValuePair<string, YamlNode>(siblingKey, siblingNode));
-                }
-
-                items.Add(new YamlMap(mapEntries, line.LineNumber));
-            }
-            else
-            {
-                items.Add(ParseInlineValue(trimmedAfterDash, line.LineNumber, sourcePath));
-            }
-        }
-
-        return new YamlList(items, startLine);
-    }
-
-    private static bool TrySplitKeyValue(
-        string text,
-        int lineNumber,
-        string? sourcePath,
-        out string key,
-        out string value)
-    {
-        var inSingle = false;
-        var inDouble = false;
-
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (inDouble)
-            {
-                if (c == '\\')
-                {
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inDouble = false;
-                }
-            }
-            else if (inSingle)
-            {
-                if (c == '\'')
-                {
-                    if (i + 1 < text.Length && text[i + 1] == '\'')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inSingle = false;
-                    }
-                }
-            }
-            else
-            {
-                if (c == '"')
-                {
-                    inDouble = true;
-                }
-                else if (c == '\'')
-                {
-                    inSingle = true;
-                }
-                else if (c == ':' && (i + 1 == text.Length || char.IsWhiteSpace(text[i + 1])))
-                {
-                    var rawKey = text[..i].Trim();
-                    if (rawKey.Length == 0)
-                    {
-                        throw Error(sourcePath, lineNumber, "Empty mapping key.");
-                    }
-
-                    key = UnquoteScalar(rawKey, lineNumber, sourcePath, out _);
-                    value = text[(i + 1)..].Trim();
-                    return true;
-                }
-            }
-        }
-
-        key = string.Empty;
-        value = string.Empty;
-        return false;
-    }
-
-    private static YamlNode ParseInlineValue(string text, int lineNumber, string? sourcePath)
-    {
-        if (text.StartsWith('['))
-        {
-            if (!text.EndsWith(']'))
-            {
-                throw Error(sourcePath, lineNumber, "Unterminated inline list '['.");
-            }
-
-            var inner = text[1..^1].Trim();
-            var items = new List<YamlNode>();
-            if (inner.Length > 0)
-            {
-                foreach (var element in SplitInlineList(inner, lineNumber, sourcePath))
-                {
-                    var unquoted = UnquoteScalar(element, lineNumber, sourcePath, out var isQuoted);
-                    items.Add(new YamlScalar(unquoted, isQuoted, lineNumber));
-                }
-            }
-
-            return new YamlList(items, lineNumber);
-        }
-
-        var scalar = UnquoteScalar(text, lineNumber, sourcePath, out var quoted);
-        return new YamlScalar(scalar, quoted, lineNumber);
-    }
-
-    private static List<string> SplitInlineList(string inner, int lineNumber, string? sourcePath)
-    {
-        var parts = new List<string>();
-        var start = 0;
-        var inSingle = false;
-        var inDouble = false;
-
-        for (var i = 0; i < inner.Length; i++)
-        {
-            var c = inner[i];
-            if (inDouble)
-            {
-                if (c == '\\')
-                {
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    inDouble = false;
-                }
-            }
-            else if (inSingle)
-            {
-                if (c == '\'')
-                {
-                    if (i + 1 < inner.Length && inner[i + 1] == '\'')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inSingle = false;
-                    }
-                }
-            }
-            else
-            {
-                if (c == '"')
-                {
-                    inDouble = true;
-                }
-                else if (c == '\'')
-                {
-                    inSingle = true;
-                }
-                else if (c == ',')
-                {
-                    var item = inner[start..i].Trim();
-                    if (item.Length == 0)
-                    {
-                        throw Error(sourcePath, lineNumber, "Empty element in inline list.");
-                    }
-
-                    parts.Add(item);
-                    start = i + 1;
-                }
-            }
-        }
-
-        var last = inner[start..].Trim();
-        if (last.Length == 0)
-        {
-            throw Error(sourcePath, lineNumber, "Trailing comma in inline list.");
-        }
-
-        parts.Add(last);
-        return parts;
-    }
-
-    private static string UnquoteScalar(string raw, int lineNumber, string? sourcePath, out bool isQuoted)
-    {
-        if (raw.Length >= 2 && raw[0] == '"')
-        {
-            if (raw[^1] != '"')
-            {
-                throw Error(sourcePath, lineNumber, "Unterminated double-quoted string.");
-            }
-
-            isQuoted = true;
-            var sb = new StringBuilder(raw.Length - 2);
-            for (var i = 1; i < raw.Length - 1; i++)
-            {
-                var c = raw[i];
-                if (c == '\\' && i + 1 < raw.Length - 1)
-                {
-                    i++;
-                    sb.Append(raw[i] switch
-                    {
-                        'n' => '\n',
-                        'r' => '\r',
-                        't' => '\t',
-                        '"' => '"',
-                        '\\' => '\\',
-                        var other => other
-                    });
-                }
-                else
-                {
-                    sb.Append(c);
-                }
-            }
-
-            return sb.ToString();
-        }
-
-        if (raw.Length >= 2 && raw[0] == '\'')
-        {
-            if (raw[^1] != '\'')
-            {
-                throw Error(sourcePath, lineNumber, "Unterminated single-quoted string.");
-            }
-
-            isQuoted = true;
-            var sb = new StringBuilder(raw.Length - 2);
-            for (var i = 1; i < raw.Length - 1; i++)
-            {
-                var c = raw[i];
-                if (c == '\'' && i + 1 < raw.Length - 1 && raw[i + 1] == '\'')
-                {
-                    i++;
-                    sb.Append('\'');
-                }
-                else
-                {
-                    sb.Append(c);
-                }
-            }
-
-            return sb.ToString();
-        }
-
-        isQuoted = false;
-        return raw;
-    }
-
-    private static ScenarioDefinition BuildFromYaml(YamlMap root, string? sourcePath)
+    private static ScenarioDefinition BuildFromYaml(YamlMappingNode root, string? sourcePath)
     {
         var name = DefaultName(sourcePath);
         var seed = "subcore-seed-1";
@@ -948,9 +461,16 @@ public static class ScenarioParser
         var runDays = 0.0;
         var setup = new List<ScenarioStep>();
         var assertions = new List<ScenarioAssertion>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (rawKey, node) in root.Entries)
+        foreach (var (keyNode, node) in root.Children)
         {
+            var rawKey = ReadYamlMappingKey(keyNode, sourcePath);
+            if (!seenKeys.Add(rawKey))
+            {
+                throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), $"Duplicate key '{rawKey}'.");
+            }
+
             var key = rawKey.ToLowerInvariant();
             switch (key)
             {
@@ -997,13 +517,20 @@ public static class ScenarioParser
                     runDays = ReadYamlDouble(node, key, sourcePath);
                     break;
                 case "run":
-                    if (node is not YamlMap runMap)
+                    if (node is not YamlMappingNode runMap)
                     {
-                        throw Error(sourcePath, node.Line, "'run' must be a mapping.");
+                        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), "'run' must be a mapping.");
                     }
 
-                    foreach (var (rRawKey, rNode) in runMap.Entries)
+                    var seenRunKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (rKeyNode, rNode) in runMap.Children)
                     {
+                        var rRawKey = ReadYamlMappingKey(rKeyNode, sourcePath);
+                        if (!seenRunKeys.Add(rRawKey))
+                        {
+                            throw Error(sourcePath, ScenarioYamlLoader.LineOf(rKeyNode), $"Duplicate key '{rRawKey}'.");
+                        }
+
                         var rKey = rRawKey.ToLowerInvariant();
                         switch (rKey)
                         {
@@ -1014,54 +541,54 @@ public static class ScenarioParser
                                 runDays = ReadYamlDouble(rNode, "run.days", sourcePath);
                                 break;
                             default:
-                                throw Error(sourcePath, rNode.Line, $"Unknown key '{rRawKey}' in 'run' block.");
+                                throw Error(sourcePath, ScenarioYamlLoader.LineOf(rKeyNode), $"Unknown key '{rRawKey}' in 'run' block.");
                         }
                     }
                     break;
                 case "setup":
-                    if (node is YamlScalar emptySetup && emptySetup.Value.Length == 0 && !emptySetup.IsQuoted)
+                    if (node is YamlScalarNode emptySetup && IsYamlEmpty(emptySetup))
                     {
                         break;
                     }
 
-                    if (node is not YamlList setupList)
+                    if (node is not YamlSequenceNode setupList)
                     {
-                        throw Error(sourcePath, node.Line, "'setup' must be a list.");
+                        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), "'setup' must be a list.");
                     }
 
-                    foreach (var item in setupList.Items)
+                    foreach (var item in setupList.Children)
                     {
-                        if (item is not YamlMap stepMap)
+                        if (item is not YamlMappingNode stepMap)
                         {
-                            throw Error(sourcePath, item.Line, "Each 'setup' item must be a mapping.");
+                            throw Error(sourcePath, ScenarioYamlLoader.LineOf(item), "Each 'setup' item must be a mapping.");
                         }
 
                         setup.Add(ParseYamlStep(stepMap, sourcePath));
                     }
                     break;
                 case "assertions":
-                    if (node is YamlScalar emptyAssertions && emptyAssertions.Value.Length == 0 && !emptyAssertions.IsQuoted)
+                    if (node is YamlScalarNode emptyAssertions && IsYamlEmpty(emptyAssertions))
                     {
                         break;
                     }
 
-                    if (node is not YamlList assertList)
+                    if (node is not YamlSequenceNode assertList)
                     {
-                        throw Error(sourcePath, node.Line, "'assertions' must be a list.");
+                        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), "'assertions' must be a list.");
                     }
 
-                    foreach (var item in assertList.Items)
+                    foreach (var item in assertList.Children)
                     {
-                        if (item is not YamlMap assertMap)
+                        if (item is not YamlMappingNode assertMap)
                         {
-                            throw Error(sourcePath, item.Line, "Each 'assertions' item must be a mapping.");
+                            throw Error(sourcePath, ScenarioYamlLoader.LineOf(item), "Each 'assertions' item must be a mapping.");
                         }
 
                         assertions.Add(ParseYamlAssertion(assertMap, sourcePath));
                     }
                     break;
                 default:
-                    throw Error(sourcePath, node.Line, $"Unknown scenario key '{rawKey}'.");
+                    throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), $"Unknown scenario key '{rawKey}'.");
             }
         }
 
@@ -1085,33 +612,42 @@ public static class ScenarioParser
             assertions);
     }
 
-    private static ScenarioStep ParseYamlStep(YamlMap map, string? sourcePath)
+    private static ScenarioStep ParseYamlStep(YamlMappingNode map, string? sourcePath)
     {
         string? type = null;
         var stepParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (rawKey, node) in map.Entries)
+        foreach (var (keyNode, node) in map.Children)
         {
-            var key = rawKey.ToLowerInvariant();
-            if (node is not YamlScalar scalar)
+            var rawKey = ReadYamlMappingKey(keyNode, sourcePath);
+            if (!seenKeys.Add(rawKey))
             {
-                throw Error(sourcePath, node.Line, $"Step parameter '{rawKey}' must be a scalar value.");
+                throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), $"Duplicate key '{rawKey}'.");
+            }
+
+            var key = rawKey.ToLowerInvariant();
+            if (node is not YamlScalarNode scalar)
+            {
+                throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"Step parameter '{rawKey}' must be a scalar value.");
             }
 
             if (key == "type")
             {
-                type = scalar.Value;
+                type = ReadYamlString(scalar, "type", sourcePath);
             }
             else
             {
-                stepParams[key] = scalar.Value;
+                stepParams[key] = ScenarioYamlLoader.IsYamlNull(scalar)
+                    ? string.Empty
+                    : scalar.Value ?? string.Empty;
             }
         }
 
-        return ValidateAndBuildStep(type, stepParams, sourcePath, map.Line);
+        return ValidateAndBuildStep(type, stepParams, sourcePath, ScenarioYamlLoader.LineOf(map));
     }
 
-    private static ScenarioAssertion ParseYamlAssertion(YamlMap map, string? sourcePath)
+    private static ScenarioAssertion ParseYamlAssertion(YamlMappingNode map, string? sourcePath)
     {
         string? metric = null;
         string? target = null;
@@ -1121,9 +657,16 @@ public static class ScenarioParser
         string? stringEquals = null;
         string? contains = null;
         string? label = null;
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (rawKey, node) in map.Entries)
+        foreach (var (keyNode, node) in map.Children)
         {
+            var rawKey = ReadYamlMappingKey(keyNode, sourcePath);
+            if (!seenKeys.Add(rawKey))
+            {
+                throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), $"Duplicate key '{rawKey}'.");
+            }
+
             var key = rawKey.ToLowerInvariant();
             switch (key)
             {
@@ -1144,13 +687,13 @@ public static class ScenarioParser
                     max = ReadYamlDouble(node, key, sourcePath);
                     break;
                 case "between":
-                    if (node is not YamlList rangeList || rangeList.Items.Count != 2)
+                    if (node is not YamlSequenceNode rangeList || rangeList.Children.Count != 2)
                     {
-                        throw Error(sourcePath, node.Line, "'between' must be a 2-element list [min, max].");
+                        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), "'between' must be a 2-element list [min, max].");
                     }
 
-                    min = ReadYamlDouble(rangeList.Items[0], "between[0]", sourcePath);
-                    max = ReadYamlDouble(rangeList.Items[1], "between[1]", sourcePath);
+                    min = ReadYamlDouble(rangeList.Children[0], "between[0]", sourcePath);
+                    max = ReadYamlDouble(rangeList.Children[1], "between[1]", sourcePath);
                     break;
                 case "string_equals":
                     stringEquals = ReadYamlString(node, key, sourcePath);
@@ -1162,74 +705,111 @@ public static class ScenarioParser
                     label = ReadYamlNullableString(node, key, sourcePath);
                     break;
                 default:
-                    throw Error(sourcePath, node.Line, $"Unknown assertion key '{rawKey}'.");
+                    throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), $"Unknown assertion key '{rawKey}'.");
             }
         }
 
-        return ValidateAndBuildAssertion(metric, target, equalTo, min, max, stringEquals, contains, label, sourcePath, map.Line);
+        return ValidateAndBuildAssertion(
+            metric,
+            target,
+            equalTo,
+            min,
+            max,
+            stringEquals,
+            contains,
+            label,
+            sourcePath,
+            ScenarioYamlLoader.LineOf(map));
     }
 
-    private static string ReadYamlString(YamlNode node, string key, string? sourcePath) =>
-        node is YamlScalar s
-            ? s.Value
-            : throw Error(sourcePath, node.Line, $"'{key}' must be a scalar string.");
+    private static string ReadYamlMappingKey(YamlNode keyNode, string? sourcePath)
+    {
+        if (keyNode is not YamlScalarNode scalar || string.IsNullOrEmpty(scalar.Value))
+        {
+            throw Error(sourcePath, ScenarioYamlLoader.LineOf(keyNode), "Empty mapping key.");
+        }
+
+        return scalar.Value;
+    }
+
+    private static bool IsYamlEmpty(YamlScalarNode scalar) =>
+        scalar.Style == ScalarStyle.Plain
+        && scalar.Tag.IsEmpty
+        && string.IsNullOrEmpty(scalar.Value);
+
+    private static string ReadYamlString(YamlNode node, string key, string? sourcePath)
+    {
+        if (node is not YamlScalarNode s || ScenarioYamlLoader.IsYamlNull(s))
+        {
+            throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a scalar string.");
+        }
+
+        return s.Value ?? string.Empty;
+    }
 
     private static string? ReadYamlNullableString(YamlNode node, string key, string? sourcePath)
     {
-        if (node is not YamlScalar s)
+        if (node is not YamlScalarNode s)
         {
-            throw Error(sourcePath, node.Line, $"'{key}' must be a scalar string.");
+            throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a scalar string.");
         }
 
-        return !s.IsQuoted && (s.Value.Length == 0 || s.Value.Equals("null", StringComparison.OrdinalIgnoreCase) || s.Value == "~")
+        return ScenarioYamlLoader.IsYamlNull(s)
             ? null
-            : s.Value;
+            : s.Value ?? string.Empty;
     }
 
     private static int ReadYamlInt(YamlNode node, string key, string? sourcePath)
     {
-        if (node is YamlScalar s && int.TryParse(s.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        if (node is YamlScalarNode s
+            && s.Style == ScalarStyle.Plain
+            && int.TryParse(s.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
         {
             return val;
         }
 
-        throw Error(sourcePath, node.Line, $"'{key}' must be an integer.");
+        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be an integer.");
     }
 
     private static double ReadYamlDouble(YamlNode node, string key, string? sourcePath)
     {
-        if (node is YamlScalar s && double.TryParse(s.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
+        if (node is YamlScalarNode s
+            && s.Style == ScalarStyle.Plain
+            && double.TryParse(s.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val)
+            && double.IsFinite(val))
         {
             return val;
         }
 
-        throw Error(sourcePath, node.Line, $"'{key}' must be a number.");
+        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a number.");
     }
 
     private static bool ReadYamlBool(YamlNode node, string key, string? sourcePath)
     {
-        if (node is YamlScalar s && bool.TryParse(s.Value, out var val))
+        if (node is YamlScalarNode s
+            && s.Style == ScalarStyle.Plain
+            && bool.TryParse(s.Value, out var val))
         {
             return val;
         }
 
-        throw Error(sourcePath, node.Line, $"'{key}' must be a boolean (true/false).");
+        throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a boolean (true/false).");
     }
 
     private static List<string> ReadYamlStringList(YamlNode node, string key, string? sourcePath)
     {
-        if (node is YamlScalar empty && empty.Value.Length == 0 && !empty.IsQuoted)
+        if (node is YamlScalarNode empty && IsYamlEmpty(empty))
         {
             return [];
         }
 
-        if (node is not YamlList list)
+        if (node is not YamlSequenceNode list)
         {
-            throw Error(sourcePath, node.Line, $"'{key}' must be a list.");
+            throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a list.");
         }
 
-        var result = new List<string>(list.Items.Count);
-        foreach (var item in list.Items)
+        var result = new List<string>(list.Children.Count);
+        foreach (var item in list.Children)
         {
             result.Add(ReadYamlString(item, key, sourcePath));
         }
