@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Subcore.Core.Build;
 using Subcore.Core.Configuration;
 
 namespace Subcore.Core.Scaffold;
@@ -789,7 +790,7 @@ public static partial class ModAdoptService
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
 
-        using var process = Process.Start(psi)
+        using var process = ChildProcess.StartWithoutInput(psi)
             ?? throw new InvalidOperationException("Failed to start git process.");
         var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();

@@ -154,7 +154,7 @@ internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
     {
         try
         {
-            var pe = new PEFile(path);
+            var pe = PeFiles.Open(path);
             lock (_ownedLock)
                 _ownedFiles.Add(pe);
             return pe;
@@ -234,7 +234,7 @@ public static class IlIndexer
         var fullPath = Path.GetFullPath(assemblyPath);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fullPath)));
 
-        using var peFile = new PEFile(fullPath);
+        using var peFile = PeFiles.Open(fullPath);
         using var resolver = new IndexAssemblyResolver(fullPath, redirects, additionalSearchDirs);
         var typeSystem = new DecompilerTypeSystem(peFile, resolver);
         var mainModule = typeSystem.MainModule;

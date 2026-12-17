@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
+using Subcore.Core.Build;
 
 namespace Subcore.Core.HotReload;
 
@@ -416,7 +417,7 @@ public sealed class CSharpHotReloadSession : IDisposable
     {
         var (fullProjectPath, effectiveTimeout, psi) = BuildCompilerInspectionStartInfo(projectPath, configuration, timeout);
 
-        using var process = Process.Start(psi)
+        using var process = ChildProcess.StartWithoutInput(psi)
             ?? throw new SubcoreException("Failed to start 'dotnet msbuild' for C# hot-reload inspection.");
 
         var stdoutBuilder = new StringBuilder();
@@ -455,7 +456,7 @@ public sealed class CSharpHotReloadSession : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var (fullProjectPath, effectiveTimeout, psi) = BuildCompilerInspectionStartInfo(projectPath, configuration, timeout);
 
-        using var process = Process.Start(psi)
+        using var process = ChildProcess.StartWithoutInput(psi)
             ?? throw new SubcoreException("Failed to start 'dotnet msbuild' for C# hot-reload inspection.");
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);

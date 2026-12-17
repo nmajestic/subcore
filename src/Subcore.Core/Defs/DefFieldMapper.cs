@@ -1253,7 +1253,7 @@ public sealed class DefFieldMapper : IDisposable
         {
             try
             {
-                peFile = new PEFile(path);
+                peFile = PeFiles.Open(path);
             }
             catch
             {

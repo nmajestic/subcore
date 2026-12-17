@@ -27,7 +27,7 @@ internal sealed class TargetAssemblyCache : IDisposable
         if (_loaded.TryGetValue(full, out var existing))
             return (existing.Pe, existing.Ts);
 
-        var pe = new PEFile(full);
+        var pe = PeFiles.Open(full);
         var resolver = new IndexAssemblyResolver(full, _redirects, _searchDirs);
         var ts = new DecompilerTypeSystem(pe, resolver);
         _loaded[full] = (pe, ts, resolver);

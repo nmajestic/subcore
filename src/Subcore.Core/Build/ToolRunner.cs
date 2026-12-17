@@ -44,7 +44,7 @@ public sealed class ToolRunner(bool capture, CancellationToken defaultCancellati
 
         var output = new StringBuilder();
         var stdout = new StringBuilder();
-        using var process = Process.Start(start)!;
+        using var process = (redirect ? ChildProcess.StartWithoutInput(start) : Process.Start(start))!;
         using var cancelRegistration = ct.Register(static state =>
         {
             var running = (Process)state!;

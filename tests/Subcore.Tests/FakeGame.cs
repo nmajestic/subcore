@@ -148,7 +148,7 @@ internal sealed class FakeGame : IDisposable
         Write($"{folder}/About/About.xml", $"""
             <ModMetaData><packageId>{id}</packageId><supportedVersions><li>1.7</li></supportedVersions></ModMetaData>
             """);
-        return Path.Combine(Temp, folder);
+        return Path.GetFullPath(Path.Combine(Temp, folder));
     }
 
     public string Write(string path, string text)

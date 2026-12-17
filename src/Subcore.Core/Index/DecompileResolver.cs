@@ -179,7 +179,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
     {
         try
         {
-            var peFile = new PEFile(path);
+            var peFile = PeFiles.Open(path);
             _ownedPeFiles.Add(peFile);
             return peFile;
         }

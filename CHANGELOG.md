@@ -37,6 +37,7 @@ A reliability and safety release. Live game calls, file locks, background builds
 - **File locks:** Waiting for a lock now stops after 5 minutes, and the error names the lock. On Windows, only real "file in use" errors are retried.
 - **Wrong tool calls in skills and agents:** Skills and helper agents no longer tell assistants to use parameters that do not exist. A new test checks every example against the real tools.
 - **MCP server under load:** Builds and launches no longer block other calls, stuck `dotnet` processes are stopped, and background operations always report how they ended.
+- **Windows:** `subcore launch` and `subcore deploy --launch` no longer keep the caller waiting until the game closes when their output is captured. MCP calls that run `git` or `dotnet`, such as `adopt`, no longer hang. Files that are not valid assemblies are no longer left locked after a scan.
 - **Large source queries and conflict scans:** Queries with many results no longer hit the SQLite parameter limit, and the Harmony scan cache has a size limit.
 - **`subcore lint` false alarms:** Code checks now resolve the real type behind a name, so your own class with the same name as a RimWorld class is no longer mistaken for it. Base classes found through `<Using>` items in project files are recognized too.
 - **`subcore link eval`:** Passing something other than a lambda to `Where`, `Select`, and similar calls now gives a clear error.

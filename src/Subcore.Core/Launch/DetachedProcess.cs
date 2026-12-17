@@ -1,6 +1,4 @@
 using System.Collections;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -31,7 +29,11 @@ internal static class DetachedProcess
         SafeFileHandle shared)
     {
         if (OperatingSystem.IsWindows())
-            return StartWindows(file, args, workingDir, environment);
+        {
+            var argList = args.ToList();
+            var noWindow = argList.Contains("-NoWindow", StringComparer.OrdinalIgnoreCase);
+            return WindowsProcess.Start(file, argList, workingDir, environment, noWindow);
+        }
 
         var variables = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
             .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value);
@@ -75,36 +77,6 @@ internal static class DetachedProcess
         {
             if (error != 0)
                 throw new SubcoreException($"Could not start {file} in {workingDir}: {Marshal.GetPInvokeErrorMessage(error)}.");
-        }
-    }
-
-    private static int StartWindows(
-        string file,
-        IEnumerable<string> args,
-        string workingDir,
-        IReadOnlyDictionary<string, string> environment)
-    {
-        var argList = args.ToList();
-        var startInfo = new ProcessStartInfo(file)
-        {
-            WorkingDirectory = workingDir,
-            UseShellExecute = false,
-            CreateNoWindow = argList.Contains("-NoWindow", StringComparer.OrdinalIgnoreCase),
-        };
-        foreach (var arg in argList)
-            startInfo.ArgumentList.Add(arg);
-        foreach (var (name, value) in environment)
-            startInfo.Environment[name] = value;
-
-        try
-        {
-            using var process = Process.Start(startInfo)
-                ?? throw new SubcoreException($"Could not start {file} in {workingDir}.");
-            return process.Id;
-        }
-        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException)
-        {
-            throw new SubcoreException($"Could not start {file} in {workingDir}: {ex.Message}.");
         }
     }
 

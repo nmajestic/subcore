@@ -110,7 +110,7 @@ public static partial class PatchSkeletonGenerator
             }
 
             var searchDirs = CollectAssemblySearchDirs(conns);
-            using var peFile = new PEFile(candidate.AssemblyPath);
+            using var peFile = PeFiles.Open(candidate.AssemblyPath);
             using var resolver = new DecompileResolver(candidate.AssemblyPath, redirects, searchDirs);
             var typeSystem = new DecompilerTypeSystem(peFile, resolver);
             var mainModule = typeSystem.MainModule;

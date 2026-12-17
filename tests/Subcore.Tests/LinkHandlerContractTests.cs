@@ -272,9 +272,10 @@ public class LinkHandlerContractTests
             Assert.That(defReq.Size, Is.EqualTo(CaptureContracts.MaxDefSize));
         }
 
+        var folder = Path.GetFullPath("/tmp");
         Assert.That(
-            CaptureContracts.GetRotationOutputPath("/tmp/table.png", "north", allRotations: true),
-            Is.EqualTo(Path.Combine("/tmp", "table_north.png")));
+            CaptureContracts.GetRotationOutputPath(Path.Combine(folder, "table.png"), "north", allRotations: true),
+            Is.EqualTo(Path.Combine(folder, "table_north.png")));
         Assert.That(
             CaptureContracts.GetRotationOutputPath("/tmp/table.png", "south", allRotations: false),
             Is.EqualTo("/tmp/table.png"));
