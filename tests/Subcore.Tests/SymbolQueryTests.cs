@@ -535,4 +535,116 @@ public class SymbolQueryTests
         Assert.That(uncapped.LeftOut, Is.EqualTo(0));
         Assert.That(uncapped.Breakdown, Is.Null);
     }
+
+    [Test]
+    public void Chunked_sqlite_in_queries_handle_over_1000_ids_for_subtypes_edges_members_and_types()
+    {
+        const int directCount = 1100;
+        const int grandChildCount = 30;
+
+        using (var conn = SymbolGraphSchema.Open(_symbolsDbPath))
+        {
+            SymbolGraphSchema.Initialize(conn);
+            var now = DateTimeOffset.UtcNow;
+            var asm = new AssemblyRow("GameAsm", "1.0.0.0", "mvid-big", "sha-big", "/game/GameAsm.dll", null, now);
+
+            var types = new List<TypeRow>(directCount + grandChildCount + 10)
+            {
+                new("T:Big.Root", "GameAsm", "Big", "Root", "Big.Root", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 1, "Big/Root.cs", 1, 10),
+                new("T:Big.IRoot", "GameAsm", "Big", "IRoot", "Big.IRoot", TypeKinds.Interface, "public", true, false, false, null, "[]", null, 2, "Big/IRoot.cs", 1, 5),
+                new("T:Big.Target", "GameAsm", "Big", "Target", "Big.Target", TypeKinds.Class, "public", false, false, false, "T:System.Object", "[]", null, 3, "Big/Target.cs", 1, 20),
+            };
+            var typeIfaces = new List<(string TypeId, string InterfaceId)>
+            {
+                ("T:Big.Root", "T:Big.IRoot"),
+            };
+            var members = new List<MemberRow>(directCount + 10)
+            {
+                new("M:Big.Target.Ping", "T:Big.Target", "GameAsm", MemberKinds.Method, "Ping", "void Ping()", "T:System.Void", "void", "public", false, false, false, false, 10, null, "Big/Target.cs", 5, 10),
+                new("F:Big.Target.Flag", "T:Big.Target", "GameAsm", MemberKinds.Field, "Flag", "int Flag", "T:System.Int32", "int", "public", false, false, false, false, 11, null, "Big/Target.cs", 3, 3),
+            };
+            var edges = new List<EdgeRow>(directCount * 2 + 10);
+
+            var token = 100;
+            for (var i = 0; i < directCount; i++)
+            {
+                var name = $"Child_{i:D4}";
+                var typeId = $"T:Big.{name}";
+                types.Add(new TypeRow(
+                    typeId, "GameAsm", "Big", name, $"Big.{name}",
+                    TypeKinds.Class, "public", false, false, false,
+                    "T:Big.Root", "[]", null, token++, $"Big/{name}.cs", 1, 20));
+
+                if (i % 250 == 0)
+                    typeIfaces.Add((typeId, "T:Big.IRoot"));
+
+                var callerId = $"M:Big.{name}.CallPing";
+                members.Add(new MemberRow(
+                    callerId, typeId, "GameAsm", MemberKinds.Method, "CallPing", "void CallPing()",
+                    "T:System.Void", "void", "public", false, false, false, false,
+                    token++, null, $"Big/{name}.cs", 5, 10));
+
+                edges.Add(new EdgeRow(callerId, "M:Big.Target.Ping", EdgeKinds.Call, null));
+                edges.Add(new EdgeRow(i < 600 ? callerId : typeId, "F:Big.Target.Flag", EdgeKinds.FieldRead, null));
+            }
+
+            // Spread grandchildren across chunk boundaries (0, 500, 1000, etc.) so hop-2 frontier > 1,000 IDs.
+            for (var g = 0; g < grandChildCount; g++)
+            {
+                var parentIdx = (g * 37) % directCount;
+                var name = $"GrandChild_{g:D4}";
+                var typeId = $"T:Big.{name}";
+                types.Add(new TypeRow(
+                    typeId, "GameAsm", "Big", name, $"Big.{name}",
+                    TypeKinds.Class, "public", false, false, false,
+                    $"T:Big.Child_{parentIdx:D4}", "[]", null, token++, $"Big/{name}.cs", 1, 15));
+
+                if (g < 3)
+                {
+                    var hop2CallerId = $"M:Big.{name}.OuterCall";
+                    members.Add(new MemberRow(
+                        hop2CallerId, typeId, "GameAsm", MemberKinds.Method, "OuterCall", "void OuterCall()",
+                        "T:System.Void", "void", "public", false, false, false, false,
+                        token++, null, $"Big/{name}.cs", 4, 8));
+                    var hop1Idx = g * 500;
+                    edges.Add(new EdgeRow(hop2CallerId, $"M:Big.Child_{hop1Idx:D4}.CallPing", EdgeKinds.Call, null));
+                }
+            }
+
+            SymbolGraphSchema.InsertBatch(conn, asm, types, typeIfaces, members, edges, []);
+        }
+
+        var handle = CreateHandle();
+
+        var subtypes = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Subtypes, "Big.Root", Limit: 20));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(subtypes.Ok, Is.True);
+            Assert.That(subtypes.Total, Is.EqualTo(directCount + grandChildCount));
+            Assert.That(subtypes.LeftOut, Is.EqualTo(directCount + grandChildCount - 20));
+            Assert.That(subtypes.Results, Has.Count.EqualTo(20));
+            Assert.That(subtypes.Results[0], Does.Contain("Big.Child_0000"));
+            Assert.That(subtypes.Results[19], Does.Contain("Big.Child_0019"));
+        }
+
+        var callers = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Callers, "Big.Target.Ping", Depth: 2, Limit: 15));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(callers.Ok, Is.True);
+            Assert.That(callers.Total, Is.EqualTo(directCount + 3));
+            Assert.That(callers.LeftOut, Is.EqualTo(directCount + 3 - 15));
+            Assert.That(callers.Results, Has.Count.EqualTo(15));
+            Assert.That(callers.Results[0], Does.Contain("Big.Child_0000.void CallPing()"));
+        }
+
+        var refs = SymbolQueryService.Query(handle, new SourceQueryRequest(SourceQueryActions.Refs, "Big.Target.Flag", Limit: 10));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(refs.Ok, Is.True);
+            Assert.That(refs.Total, Is.EqualTo(directCount));
+            Assert.That(refs.LeftOut, Is.EqualTo(directCount - 10));
+            Assert.That(refs.Results, Has.Count.EqualTo(10));
+            Assert.That(refs.Results[0], Does.Contain("field_read | Big.Child_0000.void CallPing()"));
+        }
+    }
 }

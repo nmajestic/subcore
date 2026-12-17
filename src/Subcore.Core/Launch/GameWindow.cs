@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Subcore.Core.Build;
 
@@ -57,15 +58,25 @@ internal sealed class GameWindow(int pid)
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             })!;
+            var output = new StringBuilder();
+            niri.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is not null)
+                    output.AppendLine(e.Data);
+            };
             niri.ErrorDataReceived += (_, _) => { }; // Read, so that niri never waits for it.
+            niri.BeginOutputReadLine();
             niri.BeginErrorReadLine();
-            var output = niri.StandardOutput.ReadToEndAsync();
-            if (output.Wait(Limit) && niri.WaitForExit(Limit))
-                return niri.ExitCode == 0 ? output.Result : null;
+            if (niri.WaitForExit(Limit))
+            {
+                niri.WaitForExit(); // Drain async output readers.
+                return niri.ExitCode == 0 ? output.ToString() : null;
+            }
+
             niri.Kill(entireProcessTree: true);
             return null;
         }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or AggregateException)
         {
             return null;
         }

@@ -3,8 +3,10 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Subcore.Core;
+using Subcore.Core.Build;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
 using Subcore.Core.Index;
@@ -1034,6 +1036,150 @@ public class GatewayConcurrencyTests
         }
     }
 
+    [Test]
+    public void BackgroundOperations_Dispose_drains_workers_and_disposes_shutdown_safely()
+    {
+        var store = new RuntimeSessionStore(_host);
+        using var gate = new ManualResetEventSlim(false);
+        var provider = new BlockingIndexProvider(_temp, gate);
+        var ops = new BackgroundOperations(_host, store, provider);
+
+        var op = ops.StartIndex("drain-test", includeMods: false);
+        Assert.That(OperationStates.IsTerminal(store.GetOperation(op.Id)!.State), Is.False);
+
+        // Dispose should cancel the worker, wait for it to drain, and dispose _shutdown cleanly.
+        ops.Dispose();
+        Assert.DoesNotThrow(() => ops.Dispose());
+
+        var shutdownField = typeof(BackgroundOperations).GetField("_shutdown", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var shutdownCts = (CancellationTokenSource)shutdownField.GetValue(ops)!;
+        Assert.That(() => _ = shutdownCts.Token, Throws.TypeOf<ObjectDisposedException>());
+
+        var finalOp = store.GetOperation(op.Id);
+        Assert.That(finalOp, Is.Not.Null);
+        Assert.That(finalOp!.State, Is.EqualTo(OperationStates.Failed));
+        Assert.That(finalOp.Error, Does.Contain("cancelled"));
+    }
+
+    [Test]
+    public void BackgroundOperations_Dispose_bounds_drain_wait_for_stuck_worker_and_still_disposes_shutdown()
+    {
+        var store = new RuntimeSessionStore(_host);
+        using var started = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var provider = new UncancellableIndexProvider(_temp, started, release);
+        var logger = new RecordingLogger<BackgroundOperations>();
+        var ctor = typeof(BackgroundOperations).GetConstructor(
+            BindingFlags.Instance | BindingFlags.NonPublic,
+            [typeof(HostEnvironment), typeof(RuntimeSessionStore), typeof(ISourceIndexProvider), typeof(ILogger<BackgroundOperations>), typeof(TimeSpan)])!;
+        var ops = (BackgroundOperations)ctor.Invoke([_host, store, provider, logger, TimeSpan.FromMilliseconds(150)]);
+
+        try
+        {
+            _ = ops.StartIndex("stuck-worker", includeMods: false);
+            Assert.That(started.Wait(TimeSpan.FromSeconds(5)), Is.True);
+
+            var sw = Stopwatch.StartNew();
+            ops.Dispose();
+            sw.Stop();
+
+            var shutdownField = typeof(BackgroundOperations).GetField("_shutdown", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var shutdownCts = (CancellationTokenSource)shutdownField.GetValue(ops)!;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
+                Assert.That(() => _ = shutdownCts.Token, Throws.TypeOf<ObjectDisposedException>());
+                Assert.That(logger.Entries.Any(e => e.Level == LogLevel.Warning && e.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase)), Is.True);
+            }
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Test]
+    public async Task BackgroundOperations_logs_catch_block_UpdateOp_failure_and_marks_operation_failed()
+    {
+        var store = new RuntimeSessionStore(_host);
+        using var started = new ManualResetEventSlim(false);
+        using var gate = new ManualResetEventSlim(false);
+        var provider = new FailingIndexProvider(started, gate, new InvalidOperationException("simulated index boom"));
+        var logger = new RecordingLogger<BackgroundOperations>();
+        using var ops = new BackgroundOperations(_host, store, provider, logger);
+
+        var op = ops.StartIndex("fail-update-test", includeMods: false);
+        Assert.That(started.Wait(TimeSpan.FromSeconds(5)), Is.True);
+
+        // Replace session.json with a directory so UpdateOp inside the worker's catch block throws.
+        File.Delete(store.SessionPath);
+        Directory.CreateDirectory(store.SessionPath);
+        try
+        {
+            gate.Set();
+            var finalOp = await ops.WaitForOperationAsync(op.Id, waitSeconds: 5, CancellationToken.None);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(finalOp, Is.Not.Null);
+                Assert.That(finalOp!.State, Is.EqualTo(OperationStates.Failed));
+                Assert.That(finalOp.Error, Does.Contain("simulated index boom"));
+                Assert.That(logger.Entries.Any(e => e.Level == LogLevel.Error && e.Exception is InvalidOperationException), Is.True);
+                Assert.That(logger.Entries.Any(e => e.Level == LogLevel.Error && e.Message.Contains("Failed to persist failure record", StringComparison.Ordinal)), Is.True);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(store.SessionPath))
+                Directory.Delete(store.SessionPath, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task DevTool_cancelling_sync_deploy_propagates_cancellation_and_releases_lease()
+    {
+        var gameDir = Path.Combine(_temp, "game");
+        var modsDir = Directory.CreateDirectory(Path.Combine(gameDir, "Mods")).FullName;
+        var modRepo = WriteMod(Path.Combine(_temp, "mod-cancel"), "test.cancel.mod");
+
+        var host = CreateIsolatedHost(name => name switch
+        {
+            "SUBCORE_GAME_DIR" => gameDir,
+            "SUBCORE_MODS_DIR" => modsDir,
+            "SUBCORE_PROJECTS_DIR" => _temp,
+            _ => null,
+        });
+        var store = new RuntimeSessionStore(host);
+        using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(_temp, new ManualResetEventSlim(true)));
+        var tool = new DevTool(host, ops);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.ThrowsAsync<TaskCanceledException>(async () =>
+            await tool.Dev(action: "deploy", mod: modRepo, launch: false, no_build: true, no_test: true, cancellationToken: cts.Token));
+
+        // The deploy lease must not be left stuck non-terminal after cancellation.
+        Assert.That(store.Read().Operations.Where(o => !OperationStates.IsTerminal(o.State)), Is.Empty);
+    }
+
+    [Test]
+    public void ToolRunner_cancellation_kills_running_child_process()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var runner = new ToolRunner(capture: true, cts.Token);
+        var (fileName, args) = OperatingSystem.IsWindows()
+            ? ("cmd.exe", new[] { "/c", "ping -n 30 127.0.0.1 >nul" })
+            : ("/bin/sh", new[] { "-c", "exec sleep 30" });
+
+        var sw = Stopwatch.StartNew();
+        Assert.Throws<OperationCanceledException>(() => runner.Run(fileName, args, _temp));
+        sw.Stop();
+
+        Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)));
+    }
+
     private static string WriteMod(string root, string packageId)
     {
         var aboutDir = Directory.CreateDirectory(Path.Combine(root, "About")).FullName;
@@ -1060,5 +1206,61 @@ public class GatewayConcurrencyTests
         }
 
         public bool IsBuildIndexed(string? buildKey = null) => false;
+    }
+
+    private sealed class UncancellableIndexProvider(
+        string root,
+        ManualResetEventSlim started,
+        ManualResetEventSlim release) : ISourceIndexProvider
+    {
+        public SourceIndexHandle EnsureReady(
+            string? buildKey = null,
+            bool includeMods = false,
+            CancellationToken cancellationToken = default)
+        {
+            started.Set();
+            release.Wait();
+            var key = string.IsNullOrWhiteSpace(buildKey) ? "game" : buildKey;
+            return new SourceIndexHandle(key, Path.Combine(root, $"{key}.db"), Path.Combine(root, key), null, null);
+        }
+
+        public bool IsBuildIndexed(string? buildKey = null) => false;
+    }
+
+    private sealed class FailingIndexProvider(
+        ManualResetEventSlim started,
+        ManualResetEventSlim gate,
+        Exception failure) : ISourceIndexProvider
+    {
+        public SourceIndexHandle EnsureReady(
+            string? buildKey = null,
+            bool includeMods = false,
+            CancellationToken cancellationToken = default)
+        {
+            started.Set();
+            gate.Wait(cancellationToken);
+            throw failure;
+        }
+
+        public bool IsBuildIndexed(string? buildKey = null) => false;
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Enqueue((logLevel, formatter(state, exception), exception));
+        }
     }
 }

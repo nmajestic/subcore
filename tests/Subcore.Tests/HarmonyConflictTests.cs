@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using NUnit.Framework;
 using Subcore.Core.Index;
 using Subcore.Core.Patching;
@@ -380,6 +381,144 @@ public class HarmonyConflictTests
 
         Assert.That(corruptReport.Ok, Is.True);
         Assert.That(corruptReport.Warnings.Any(w => w.Contains("corrupt.dll", StringComparison.Ordinal)), Is.True);
+    }
+
+    [Test]
+    public void ScanCache_bounds_capacity_drops_stale_entries_and_is_thread_safe()
+    {
+        var cacheType = typeof(HarmonyConflictDetector).GetNestedType("BoundedScanCache", BindingFlags.NonPublic);
+        Assert.That(cacheType, Is.Not.Null);
+
+        var cache = Activator.CreateInstance(cacheType!, 4)!;
+        var tryGetMethod = cacheType!.GetMethod("TryGet")!;
+        var setMethod = cacheType.GetMethod("Set")!;
+        var countProp = cacheType.GetProperty("Count")!;
+
+        int GetCount() => (int)countProp.GetValue(cache)!;
+        bool TryGet(string path, string key, out AssemblyPatchScan? scan)
+        {
+            object?[] args = [path, key, null];
+            var found = (bool)tryGetMethod.Invoke(cache, args)!;
+            scan = (AssemblyPatchScan?)args[2];
+            return found;
+        }
+
+        void Set(string path, string key, AssemblyPatchScan scan) =>
+            setMethod.Invoke(cache, [path, key, scan]);
+
+        static AssemblyPatchScan MakeScan(string path, string modId) =>
+            new(modId, Path.GetFileNameWithoutExtension(path), path, [], [], []);
+
+        // Fill up to capacity 4.
+        for (var i = 0; i < 4; i++)
+            Set($"/mods/m{i}.dll", "k1", MakeScan($"/mods/m{i}.dll", $"mod.{i}"));
+        Assert.That(GetCount(), Is.EqualTo(4));
+
+        // Touch m0 so m1 becomes LRU.
+        Assert.That(TryGet("/mods/m0.dll", "k1", out var m0Scan), Is.True);
+        Assert.That(m0Scan!.ModPackageId, Is.EqualTo("mod.0"));
+
+        // Adding m4 should evict m1 (LRU) and keep m0.
+        Set("/mods/m4.dll", "k1", MakeScan("/mods/m4.dll", "mod.4"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(GetCount(), Is.EqualTo(4));
+            Assert.That(TryGet("/mods/m1.dll", "k1", out _), Is.False);
+            Assert.That(TryGet("/mods/m0.dll", "k1", out _), Is.True);
+            Assert.That(TryGet("/mods/m4.dll", "k1", out _), Is.True);
+        }
+
+        // Changing CacheKey on TryGet drops the stale entry for that FullPath.
+        Assert.That(TryGet("/mods/m0.dll", "k2", out _), Is.False);
+        Assert.That(GetCount(), Is.EqualTo(3));
+
+        // Setting an existing FullPath with a new CacheKey replaces it without growing Count.
+        Set("/mods/m4.dll", "k2", MakeScan("/mods/m4.dll", "mod.4.v2"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(GetCount(), Is.EqualTo(3));
+            Assert.That(TryGet("/mods/m4.dll", "k1", out _), Is.False);
+            Assert.That(GetCount(), Is.EqualTo(2));
+        }
+
+        // Concurrent read/write stress test.
+        var stressCache = Activator.CreateInstance(cacheType, 16)!;
+        Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8 }, worker =>
+        {
+            for (var step = 0; step < 50; step++)
+            {
+                var path = $"/mods/stress_{(worker + step) % 32}.dll";
+                var key = $"v{step % 5}";
+                object?[] args = [path, key, null];
+                if (!(bool)tryGetMethod.Invoke(stressCache, args)!)
+                {
+                    setMethod.Invoke(stressCache, [path, key, MakeScan(path, $"mod.{worker}")]);
+                }
+            }
+        });
+
+        Assert.That((int)countProp.GetValue(stressCache)!, Is.LessThanOrEqualTo(16));
+    }
+
+    [Test]
+    public void ScanCache_replaces_stale_entry_when_assembly_rebuilt_at_same_path()
+    {
+        var scanCacheField = typeof(HarmonyConflictDetector).GetField("ScanCache", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var scanCache = scanCacheField.GetValue(null)!;
+        var clearMethod = scanCache.GetType().GetMethod("Clear")!;
+        var countProp = scanCache.GetType().GetProperty("Count")!;
+        clearMethod.Invoke(scanCache, null);
+
+        var harmonyDll = CompileAssembly("0Harmony", HarmonyStubsSource);
+        var gameDll = CompileAssembly("Assembly-CSharp", SyntheticGameSource);
+
+        var v1Source = """
+            using HarmonyLib;
+            using RimWorld;
+
+            namespace RebuildMod
+            {
+                [HarmonyPatch(typeof(Pawn), nameof(Pawn.MethodA))]
+                public static class PatchV1
+                {
+                    public static void Postfix(ref int __result) { __result += 1; }
+                }
+            }
+            """;
+
+        var v2Source = """
+            using HarmonyLib;
+            using RimWorld;
+
+            namespace RebuildMod
+            {
+                [HarmonyPatch(typeof(Pawn), nameof(Pawn.MethodB))]
+                public static class PatchV2
+                {
+                    public static void Postfix(ref int __result) { __result += 2; }
+                }
+            }
+            """;
+
+        var modDll = CompileAssembly("RebuildMod", v1Source, subDir: "RebuildMod", references: [harmonyDll, gameDll]);
+        var handle = IndexGameAndMods(gameDll, [("author.rebuild", modDll)]);
+
+        var report1 = HarmonyConflictDetector.AnalyzeAll(handle, assembliesOverride: [("author.rebuild", modDll)]);
+        Assert.That(report1.HotMethods.Select(m => m.TargetDisplay), Does.Contain("RimWorld.Pawn.MethodA(Int32)"));
+        Assert.That((int)countProp.GetValue(scanCache)!, Is.EqualTo(1));
+
+        // Rebuild at the exact same path with different patch target and bumped mtime so CacheKey changes.
+        var rebuiltDll = CompileAssembly("RebuildMod", v2Source, subDir: "RebuildMod", references: [harmonyDll, gameDll]);
+        Assert.That(rebuiltDll, Is.EqualTo(modDll));
+        File.SetLastWriteTimeUtc(rebuiltDll, File.GetLastWriteTimeUtc(rebuiltDll).AddSeconds(5));
+
+        var report2 = HarmonyConflictDetector.AnalyzeAll(handle, assembliesOverride: [("author.rebuild", rebuiltDll)]);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report2.HotMethods.Select(m => m.TargetDisplay), Does.Contain("RimWorld.Pawn.MethodB(Int32)"));
+            Assert.That(report2.HotMethods.Select(m => m.TargetDisplay), Does.Not.Contain("RimWorld.Pawn.MethodA(Int32)"));
+            Assert.That((int)countProp.GetValue(scanCache)!, Is.EqualTo(1));
+        }
     }
 
     private SourceIndexHandle IndexGameAndMods(

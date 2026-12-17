@@ -123,15 +123,16 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
     }
 
     private readonly ConcurrentDictionary<SessionKey, ManagedSession> _sessions = new();
-    private readonly Func<string, CSharpCompilerInputs> _compilerInputsResolver;
+    private readonly Func<string, CancellationToken, Task<CSharpCompilerInputs>> _compilerInputsResolver;
     private bool _disposed;
 
     public static CSharpHotReloadCoordinator Shared { get; } = new();
 
     public CSharpHotReloadCoordinator(Func<string, CSharpCompilerInputs>? compilerInputsResolver = null)
     {
-        _compilerInputsResolver = compilerInputsResolver
-            ?? (projectPath => CSharpHotReloadSession.ExtractCompilerInputs(projectPath, "Release"));
+        _compilerInputsResolver = compilerInputsResolver is not null
+            ? (projectPath, _) => Task.FromResult(compilerInputsResolver(projectPath))
+            : (projectPath, ct) => CSharpHotReloadSession.ExtractCompilerInputsAsync(projectPath, "Release", cancellationToken: ct);
     }
 
     public static string GetProfileHotReloadDir(HostEnvironment host, string? profileName)
@@ -659,7 +660,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             {
                 try
                 {
-                    var extracted = _compilerInputsResolver(fullProjectPath);
+                    var extracted = await _compilerInputsResolver(fullProjectPath, ct).ConfigureAwait(false);
                     meta.CompilerInputs = ToPersistedCompilerInputs(extracted);
                     SaveMetadata(sessionDir, meta);
                 }

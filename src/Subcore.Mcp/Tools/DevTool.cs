@@ -74,8 +74,12 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         var config = SubcoreConfig.Load(SubcoreConfig.FilePath(host));
         var paths = new PathResolver(host, config, new PathOverrides());
         var modRepo = await OpenModAsync(server, mod, paths, actionName, cancellationToken).ConfigureAwait(false);
-        var tasks = CreateTasks(modRepo, paths, gameRefs);
-        var steps = CollectSteps(tasks, execute(tasks));
+        var steps = await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var tasks = CreateTasks(modRepo, paths, gameRefs, cancellationToken);
+            return CollectSteps(tasks, execute(tasks), cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
         var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result.Name).ToList();
         var ok = failed.Count == 0;
         var error = ok ? null : BuildStepError(steps);
@@ -128,15 +132,22 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
 
         var modsDir = paths.ModsDir().Path;
         using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir);
-        var tasks = CreateTasks(modRepo, paths, gameRefs);
-        var steps = CollectSteps(tasks, tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover));
-        var stepsOk = steps.All(s => !s.Result.Failed);
-        if (stepsOk)
+        var steps = await Task.Run(() =>
         {
-            var deployedModDir = Path.Combine(modsDir, modRepo.FolderName);
-            CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
-            SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            var tasks = CreateTasks(modRepo, paths, gameRefs, cancellationToken);
+            var collected = CollectSteps(tasks, tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover), cancellationToken);
+            if (collected.All(s => !s.Result.Failed))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var deployedModDir = Path.Combine(modsDir, modRepo.FolderName);
+                CSharpHotReloadCoordinator.TryCaptureDeployBaselines(host, modRepo, deployedModDir);
+                SmartSyncService.TrySaveSyncMarker(host, modRepo, profileName);
+            }
+
+            return collected;
+        }, cancellationToken).ConfigureAwait(false);
+        var stepsOk = steps.All(s => !s.Result.Failed);
 
         var error = stepsOk ? null : BuildStepError(steps);
         deployLease.Complete(stepsOk, error);
@@ -177,7 +188,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
             config,
             paths,
             fallbackRunner: (syncMod, syncOpts, _, ct) =>
-                Task.FromResult(RunSyncFallback(syncMod, syncOpts, profileName, config, paths, ct)));
+                Task.Run(() => RunSyncFallback(syncMod, syncOpts, profileName, config, paths, ct), ct));
         var options = new SmartSyncOptions(
             Profile: profileName,
             SocketPath: socket,
@@ -225,15 +236,17 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
             var modsDir = paths.ModsDir().Path;
             using var deployLease = ops.ReserveSyncDeploy(modRepo, modsDir, launch: true, profileName: profileName);
             var outcomeOk = false;
             string? outcomeError = null;
             try
             {
-                var tasks = CreateTasks(modRepo, paths, opts.GameRefs);
+                var tasks = CreateTasks(modRepo, paths, opts.GameRefs, ct);
                 foreach (var step in tasks.Deploy(modsDir, build: !opts.NoBuild, test: !opts.NoTest, takeover: opts.Takeover))
                 {
+                    ct.ThrowIfCancellationRequested();
                     if (step.Failed)
                     {
                         var detail = step.Detail ?? step.Output;
@@ -249,6 +262,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
                     }
                 }
 
+                ct.ThrowIfCancellationRequested();
                 var deployedModDir = Path.Combine(modsDir, modRepo.FolderName);
                 CSharpHotReloadCoordinator.Shared.CaptureDeployBaselines(host, modRepo, deployedModDir);
 
@@ -393,15 +407,20 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
     private static string ResolveProfile(string? profile) =>
         string.IsNullOrWhiteSpace(profile) ? TestProfile.DefaultName : profile;
 
-    private static ModTasks CreateTasks(ModRepo modRepo, PathResolver paths, bool gameRefs) =>
-        new(modRepo, new ToolRunner(capture: true), gameRefs ? GameReferences.Find(paths) : null, () => TryGameShaders(paths));
+    private static ModTasks CreateTasks(ModRepo modRepo, PathResolver paths, bool gameRefs, CancellationToken cancellationToken = default) =>
+        new(modRepo, new ToolRunner(capture: true, cancellationToken), gameRefs ? GameReferences.Find(paths) : null, () => TryGameShaders(paths));
 
-    private static List<(StepResult Result, double Seconds)> CollectSteps(ModTasks _, IEnumerable<StepResult> steps)
+    private static List<(StepResult Result, double Seconds)> CollectSteps(
+        ModTasks _,
+        IEnumerable<StepResult> steps,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var results = new List<(StepResult Result, double Seconds)>();
         var watch = Stopwatch.StartNew();
         foreach (var step in steps)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             results.Add((step, Math.Round(watch.Elapsed.TotalSeconds, 1)));
             watch.Restart();
         }

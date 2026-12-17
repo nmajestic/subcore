@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Subcore.Core;
 using Subcore.Core.Build;
 using Subcore.Core.Configuration;
@@ -13,20 +14,52 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Mcp;
 
-public sealed class BackgroundOperations(
-    HostEnvironment host,
-    RuntimeSessionStore sessionStore,
-    ISourceIndexProvider indexProvider) : IDisposable
+public sealed class BackgroundOperations : IDisposable
 {
     private static readonly TimeSpan PollSlice = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan DefaultDisposeDrainTimeout = TimeSpan.FromSeconds(5);
+    private const int MaxFallbackTerminalOps = 64;
 
     private sealed record ActiveOperation(CancellationTokenSource Cts, TaskCompletionSource Done);
 
+    private readonly HostEnvironment host;
+    private readonly RuntimeSessionStore sessionStore;
+    private readonly ISourceIndexProvider indexProvider;
+    private readonly ILogger<BackgroundOperations>? _logger;
+    private readonly TimeSpan _disposeDrainTimeout;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly CancellationToken _shutdownToken;
     private readonly ConcurrentDictionary<string, ActiveOperation> _activeOps = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, OperationRecord> _fallbackTerminalOps = new(StringComparer.Ordinal);
+    private readonly Lock _lifecycleLock = new();
+    private readonly Dictionary<string, Task> _workerTasks = new(StringComparer.Ordinal);
     private readonly Lock _signalLock = new();
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private int _disposed;
+    private bool _disposed;
+
+    public BackgroundOperations(
+        HostEnvironment host,
+        RuntimeSessionStore sessionStore,
+        ISourceIndexProvider indexProvider,
+        ILogger<BackgroundOperations>? logger = null)
+        : this(host, sessionStore, indexProvider, logger, DefaultDisposeDrainTimeout)
+    {
+    }
+
+    internal BackgroundOperations(
+        HostEnvironment host,
+        RuntimeSessionStore sessionStore,
+        ISourceIndexProvider indexProvider,
+        ILogger<BackgroundOperations>? logger,
+        TimeSpan disposeDrainTimeout)
+    {
+        this.host = host;
+        this.sessionStore = sessionStore;
+        this.indexProvider = indexProvider;
+        _logger = logger;
+        _disposeDrainTimeout = disposeDrainTimeout > TimeSpan.Zero ? disposeDrainTimeout : DefaultDisposeDrainTimeout;
+        _shutdownToken = _shutdown.Token;
+    }
 
     public OperationRecord StartLaunch(
         ModRepo modRepo,
@@ -37,7 +70,7 @@ public sealed class BackgroundOperations(
         bool showWindow,
         int timeoutSeconds)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         if (timeoutSeconds <= 0)
             throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
 
@@ -52,7 +85,7 @@ public sealed class BackgroundOperations(
             throw new SubcoreException($"{modRepo.PackageId} is not in {catalog.ModsDir}. Run subcore_dev(action='deploy') first.");
 
         var opId = NewOpId();
-        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var opCts = CreateLinkedOperationCts();
         var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? priorDoneTask = null;
 
@@ -143,7 +176,7 @@ public sealed class BackgroundOperations(
         }
 
         NotifyChanged();
-        _ = Task.Run(() => RunLaunchAsync(op, opCts, doneTcs, priorDoneTask, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds));
+        StartWorker(op.Id, () => RunLaunchAsync(op, opCts, doneTcs, priorDoneTask, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds));
         return op;
     }
 
@@ -160,7 +193,7 @@ public sealed class BackgroundOperations(
         bool showWindow,
         int timeoutSeconds)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         if (launch && timeoutSeconds <= 0)
             throw new SubcoreException("timeout_seconds must be more than 0 seconds.");
 
@@ -179,7 +212,7 @@ public sealed class BackgroundOperations(
             : OperationStates.Deploying;
 
         var opId = NewOpId();
-        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var opCts = CreateLinkedOperationCts();
         var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         OperationRecord op;
@@ -226,17 +259,17 @@ public sealed class BackgroundOperations(
         }
 
         NotifyChanged();
-        _ = Task.Run(() => RunDeployAsync(
+        StartWorker(op.Id, () => RunDeploy(
             op, opCts, doneTcs, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds));
         return op;
     }
 
     public OperationRecord StartIndex(string? buildKey, bool includeMods)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         var modKey = string.IsNullOrWhiteSpace(buildKey) ? "game" : buildKey;
         var opId = NewOpId();
-        var opCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        var opCts = CreateLinkedOperationCts();
         var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         OperationRecord op;
@@ -283,7 +316,7 @@ public sealed class BackgroundOperations(
         if (startedNew)
         {
             NotifyChanged();
-            _ = Task.Run(() => RunIndexAsync(op, opCts, doneTcs, buildKey, includeMods));
+            StartWorker(op.Id, () => RunIndex(op, opCts, doneTcs, buildKey, includeMods));
         }
         else
         {
@@ -295,7 +328,7 @@ public sealed class BackgroundOperations(
 
     public void EnsureNoLiveLaunch()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         var state = sessionStore.Read();
         if (FindLiveLaunchOp(state.Operations) is { } live)
         {
@@ -306,7 +339,7 @@ public sealed class BackgroundOperations(
 
     public void EnsureNoConflictingDeploy(ModRepo modRepo, string modsDir)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         var state = sessionStore.Read();
         ThrowIfConflictingDeploy(state.Operations, modRepo, modsDir);
     }
@@ -317,7 +350,7 @@ public sealed class BackgroundOperations(
         bool launch = false,
         string? profileName = null)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ThrowIfDisposed();
         var op = sessionStore.Update(state =>
         {
             if (launch && FindLiveLaunchOp(state.Operations) is { } live)
@@ -389,13 +422,13 @@ public sealed class BackgroundOperations(
     {
         var clamped = Math.Clamp(waitSeconds, 0, 15);
         var changeTask = GetChangeTask();
-        var op = sessionStore.GetOperation(opId);
-        if (op is null || OperationStates.IsTerminal(op.State) || clamped == 0)
+        var op = ReadOperation(opId);
+        if ((op is null && !_activeOps.ContainsKey(opId)) || (op is not null && OperationStates.IsTerminal(op.State)) || clamped == 0)
             return op;
 
         var limit = TimeSpan.FromSeconds(clamped);
         var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < limit && !ct.IsCancellationRequested && !_shutdown.IsCancellationRequested)
+        while (watch.Elapsed < limit && !ct.IsCancellationRequested && !_shutdownToken.IsCancellationRequested)
         {
             var remaining = limit - watch.Elapsed;
             if (remaining <= TimeSpan.Zero)
@@ -411,20 +444,31 @@ public sealed class BackgroundOperations(
             }
 
             changeTask = GetChangeTask();
-            op = sessionStore.GetOperation(opId);
-            if (op is null || OperationStates.IsTerminal(op.State))
+            op = ReadOperation(opId);
+            if ((op is null && !_activeOps.ContainsKey(opId)) || (op is not null && OperationStates.IsTerminal(op.State)))
                 return op;
         }
 
-        return sessionStore.GetOperation(opId);
+        return ReadOperation(opId);
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+        }
 
-        _shutdown.Cancel();
+        try
+        {
+            _shutdown.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         foreach (var entry in _activeOps)
         {
             if (_activeOps.TryRemove(entry.Key, out var active))
@@ -439,7 +483,32 @@ public sealed class BackgroundOperations(
                 }
             }
         }
+
         NotifyChanged();
+
+        Task[] workers;
+        lock (_lifecycleLock)
+            workers = [.. _workerTasks.Values];
+
+        if (workers.Length > 0)
+        {
+            try
+            {
+                if (!Task.WaitAll(workers, _disposeDrainTimeout))
+                {
+                    _logger?.LogWarning(
+                        "BackgroundOperations.Dispose timed out after {TimeoutSeconds:0.#}s waiting for {WorkerCount} worker(s) to drain.",
+                        _disposeDrainTimeout.TotalSeconds,
+                        workers.Length);
+                }
+            }
+            catch (AggregateException ex)
+            {
+                _logger?.LogError(ex, "One or more background workers faulted while draining during Dispose.");
+            }
+        }
+
+        _shutdown.Dispose();
     }
 
     private async Task RunLaunchAsync(
@@ -461,7 +530,7 @@ public sealed class BackgroundOperations(
         try
         {
             if (priorDoneTask is not null)
-                await priorDoneTask.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                await priorDoneTask.WaitAsync(opCts.Token).ConfigureAwait(false);
             opCts.Token.ThrowIfCancellationRequested();
 
             var launcher = new GameLauncher(host, config, paths, warnings.Add);
@@ -515,43 +584,42 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
+            var cancelled = e is OperationCanceledException && opCts.IsCancellationRequested;
             var launchDetails = e as LaunchException;
-            var error = e is OperationCanceledException && opCts.IsCancellationRequested
-                ? "Operation cancelled."
-                : McpErrors.OneLine(e.Message);
-            if (error.Contains("already running", StringComparison.OrdinalIgnoreCase)
-                && !error.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase))
-            {
-                error += " Stop it with subcore_dev(action='stop') or pass restart=true.";
-            }
-
-            var result = ToElement(new
-            {
-                Ok = false,
-                Action = "launch",
-                Error = error,
-                Hint = "See the `loop` skill.",
-                Mod = McpFormat.Mod(modRepo),
-                Profile = profileName,
-                Pid = (int?)null,
-                LoadSeconds = (double?)null,
-                Log = launchDetails?.Log,
-                launchDetails?.CrashReport,
-                ActiveMods = (IReadOnlyList<string>?)null,
-                Warnings = warnings,
-            });
-
-            var now = DateTimeOffset.UtcNow;
-            UpdateOp(initial.Id, o => o with
-            {
-                State = OperationStates.Failed,
-                Error = error,
-                Hint = "See the `loop` skill.",
-                Summary = $"failed: {error}",
-                UpdatedAt = now,
-                FinishedAt = now,
-                Result = result,
-            });
+            RecordWorkerFailure(
+                initial,
+                action: "launch",
+                hint: "See the `loop` skill.",
+                failure: e,
+                cancelled: cancelled,
+                formatError: raw => raw.Contains("already running", StringComparison.OrdinalIgnoreCase)
+                    && !raw.Contains("subcore_dev", StringComparison.OrdinalIgnoreCase)
+                        ? raw + " Stop it with subcore_dev(action='stop') or pass restart=true."
+                        : raw,
+                buildFailureRecord: (error, now, o) => o with
+                {
+                    State = OperationStates.Failed,
+                    Error = error,
+                    Hint = "See the `loop` skill.",
+                    Summary = $"failed: {error}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = false,
+                        Action = "launch",
+                        Error = error,
+                        Hint = "See the `loop` skill.",
+                        Mod = McpFormat.Mod(modRepo),
+                        Profile = profileName,
+                        Pid = (int?)null,
+                        LoadSeconds = (double?)null,
+                        Log = launchDetails?.Log,
+                        launchDetails?.CrashReport,
+                        ActiveMods = (IReadOnlyList<string>?)null,
+                        Warnings = warnings,
+                    }),
+                });
         }
         finally
         {
@@ -561,7 +629,7 @@ public sealed class BackgroundOperations(
         }
     }
 
-    private void RunDeployAsync(
+    private void RunDeploy(
         OperationRecord initial,
         CancellationTokenSource opCts,
         TaskCompletionSource doneTcs,
@@ -584,7 +652,7 @@ public sealed class BackgroundOperations(
             opCts.Token.ThrowIfCancellationRequested();
             var tasks = new ModTasks(
                 modRepo,
-                new ToolRunner(capture: true),
+                new ToolRunner(capture: true, opCts.Token),
                 gameRefs ? GameReferences.Find(paths) : null,
                 () => TryGameShaders(paths));
 
@@ -779,27 +847,30 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = e is OperationCanceledException && opCts.IsCancellationRequested
-                ? "Operation cancelled."
-                : McpErrors.OneLine(e.Message);
-            var now = DateTimeOffset.UtcNow;
-            UpdateOp(initial.Id, o => o with
-            {
-                State = OperationStates.Failed,
-                Error = error,
-                Hint = "See the `loop` skill.",
-                Summary = $"failed: {error}",
-                UpdatedAt = now,
-                FinishedAt = now,
-                Result = ToElement(new
+            var cancelled = e is OperationCanceledException && opCts.IsCancellationRequested;
+            RecordWorkerFailure(
+                initial,
+                action: "deploy",
+                hint: "See the `loop` skill.",
+                failure: e,
+                cancelled: cancelled,
+                buildFailureRecord: (error, now, o) => o with
                 {
-                    Ok = false,
-                    Action = "deploy",
+                    State = OperationStates.Failed,
                     Error = error,
                     Hint = "See the `loop` skill.",
-                    Mod = McpFormat.Mod(modRepo),
-                }),
-            });
+                    Summary = $"failed: {error}",
+                    UpdatedAt = now,
+                    FinishedAt = now,
+                    Result = ToElement(new
+                    {
+                        Ok = false,
+                        Action = "deploy",
+                        Error = error,
+                        Hint = "See the `loop` skill.",
+                        Mod = McpFormat.Mod(modRepo),
+                    }),
+                });
         }
         finally
         {
@@ -809,7 +880,7 @@ public sealed class BackgroundOperations(
         }
     }
 
-    private void RunIndexAsync(
+    private void RunIndex(
         OperationRecord initial,
         CancellationTokenSource opCts,
         TaskCompletionSource doneTcs,
@@ -842,26 +913,13 @@ public sealed class BackgroundOperations(
         }
         catch (Exception e)
         {
-            var error = e is OperationCanceledException && opCts.IsCancellationRequested
-                ? "Operation cancelled."
-                : McpErrors.OneLine(e.Message);
-            var finishedAt = DateTimeOffset.UtcNow;
-            UpdateOp(initial.Id, o => o with
-            {
-                State = OperationStates.Failed,
-                Error = error,
-                Hint = "See the `source` skill.",
-                Summary = $"failed: {error}",
-                UpdatedAt = finishedAt,
-                FinishedAt = finishedAt,
-                Result = ToElement(new
-                {
-                    Ok = false,
-                    Action = "index",
-                    Error = error,
-                    Hint = "See the `source` skill.",
-                }),
-            });
+            var cancelled = e is OperationCanceledException && opCts.IsCancellationRequested;
+            RecordWorkerFailure(
+                initial,
+                action: "index",
+                hint: "See the `source` skill.",
+                failure: e,
+                cancelled: cancelled);
         }
         finally
         {
@@ -870,6 +928,189 @@ public sealed class BackgroundOperations(
             doneTcs.TrySetResult();
         }
     }
+
+    private void ThrowIfDisposed()
+    {
+        lock (_lifecycleLock)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    private CancellationTokenSource CreateLinkedOperationCts()
+    {
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+        }
+    }
+
+    private void StartWorker(string opId, Func<Task> worker)
+    {
+        Task task;
+        lock (_lifecycleLock)
+        {
+            task = Task.Run(async () =>
+            {
+                try
+                {
+                    await worker().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "Unhandled exception escaped background worker for operation {OpId}.", opId);
+                }
+            });
+            _workerTasks[opId] = task;
+        }
+
+        DetachWorkerOnCompletion(opId, task);
+    }
+
+    private void StartWorker(string opId, Action worker)
+    {
+        Task task;
+        lock (_lifecycleLock)
+        {
+            task = Task.Run(() =>
+            {
+                try
+                {
+                    worker();
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "Unhandled exception escaped background worker for operation {OpId}.", opId);
+                }
+            });
+            _workerTasks[opId] = task;
+        }
+
+        DetachWorkerOnCompletion(opId, task);
+    }
+
+    private void DetachWorkerOnCompletion(string opId, Task task)
+    {
+        _ = task.ContinueWith(
+            static (_, state) =>
+            {
+                var (self, id) = ((BackgroundOperations, string))state!;
+                lock (self._lifecycleLock)
+                    self._workerTasks.Remove(id);
+            },
+            (this, opId),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void RecordWorkerFailure(
+        OperationRecord initial,
+        string action,
+        string hint,
+        Exception failure,
+        bool cancelled,
+        Func<string, string>? formatError = null,
+        Func<string, DateTimeOffset, OperationRecord, OperationRecord>? buildFailureRecord = null)
+    {
+        var rawError = cancelled
+            ? "Operation cancelled."
+            : McpErrors.OneLine(failure.Message);
+        var error = formatError is not null ? formatError(rawError) : rawError;
+
+        if (!cancelled)
+            _logger?.LogError(failure, "Background {Action} operation {OpId} failed.", action, initial.Id);
+
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            UpdateOp(initial.Id, o => buildFailureRecord is not null
+                ? buildFailureRecord(error, now, o)
+                : MarkFailed(o, action, error, hint, now));
+            return;
+        }
+        catch (Exception updateEx)
+        {
+            _logger?.LogError(
+                updateEx,
+                "Failed to persist failure record for background {Action} operation {OpId}; retrying minimal failure update.",
+                action,
+                initial.Id);
+        }
+
+        var fallbackNow = DateTimeOffset.UtcNow;
+        try
+        {
+            UpdateOp(initial.Id, o => MarkFailed(o, action, error, hint, fallbackNow));
+            return;
+        }
+        catch (Exception retryEx)
+        {
+            _logger?.LogError(
+                retryEx,
+                "Minimal failure persistence also failed for background {Action} operation {OpId}; recording in-memory fallback failure.",
+                action,
+                initial.Id);
+        }
+
+        RecordFallbackTerminalOp(MarkFailed(initial, action, error, hint, fallbackNow));
+        NotifyChanged();
+    }
+
+    private void RecordFallbackTerminalOp(OperationRecord failed)
+    {
+        if (_fallbackTerminalOps.Count >= MaxFallbackTerminalOps)
+        {
+            var oldestKey = _fallbackTerminalOps
+                .OrderBy(kv => kv.Value.FinishedAt ?? kv.Value.UpdatedAt)
+                .Select(kv => kv.Key)
+                .FirstOrDefault();
+            if (oldestKey is not null)
+                _fallbackTerminalOps.TryRemove(oldestKey, out _);
+        }
+
+        _fallbackTerminalOps[failed.Id] = failed;
+    }
+
+    private OperationRecord? ReadOperation(string opId)
+    {
+        OperationRecord? stored = null;
+        try
+        {
+            stored = sessionStore.GetOperation(opId);
+        }
+        catch (Exception ex) when (_fallbackTerminalOps.ContainsKey(opId))
+        {
+            _logger?.LogWarning(ex, "Failed to read operation {OpId} from session store; returning in-memory terminal fallback.", opId);
+        }
+
+        if (stored is not null && OperationStates.IsTerminal(stored.State))
+            return stored;
+
+        return _fallbackTerminalOps.TryGetValue(opId, out var fallback) ? fallback : stored;
+    }
+
+    private static OperationRecord MarkFailed(
+        OperationRecord o,
+        string action,
+        string error,
+        string hint,
+        DateTimeOffset now) =>
+        o with
+        {
+            State = OperationStates.Failed,
+            Error = error,
+            Hint = hint,
+            Summary = $"failed: {error}",
+            UpdatedAt = now,
+            FinishedAt = now,
+            Result = ToElement(new
+            {
+                Ok = false,
+                Action = action,
+                Error = error,
+                Hint = hint,
+            }),
+        };
 
     private void UpdateOp(string opId, Func<OperationRecord, OperationRecord> mutate)
     {

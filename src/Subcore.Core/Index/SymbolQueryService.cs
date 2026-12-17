@@ -1603,6 +1603,8 @@ public static class SymbolQueryService
         return list;
     }
 
+    private const int MaxSqliteInParameters = 500;
+
     private static List<TypeInfo> QueryDirectSubtypes(IReadOnlyList<SqliteConnection> conns, IReadOnlyList<string> typeIds)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -1610,11 +1612,13 @@ public static class SymbolQueryService
         if (typeIds.Count == 0)
             return list;
 
-        var inClause = BuildInClause("$t", typeIds.Count);
         foreach (var conn in conns)
         {
-            using (var cmd = conn.CreateCommand())
+            for (var offset = 0; offset < typeIds.Count; offset += MaxSqliteInParameters)
             {
+                var count = Math.Min(MaxSqliteInParameters, typeIds.Count - offset);
+                var inClause = BuildInClause("$t", count);
+                using var cmd = conn.CreateCommand();
                 cmd.CommandText = $"""
                     SELECT id, assembly, namespace, name, full_name, kind, accessibility,
                            is_abstract, is_sealed, is_static, base_type_id, declaring_type_id,
@@ -1622,12 +1626,15 @@ public static class SymbolQueryService
                     FROM types
                     WHERE base_type_id IN ({inClause});
                     """;
-                AddInParameters(cmd, "$t", typeIds);
+                AddInParameters(cmd, "$t", typeIds, offset, count);
                 ReadTypesInto(cmd, seen, list);
             }
 
-            using (var cmd = conn.CreateCommand())
+            for (var offset = 0; offset < typeIds.Count; offset += MaxSqliteInParameters)
             {
+                var count = Math.Min(MaxSqliteInParameters, typeIds.Count - offset);
+                var inClause = BuildInClause("$t", count);
+                using var cmd = conn.CreateCommand();
                 cmd.CommandText = $"""
                     SELECT t.id, t.assembly, t.namespace, t.name, t.full_name, t.kind, t.accessibility,
                            t.is_abstract, t.is_sealed, t.is_static, t.base_type_id, t.declaring_type_id,
@@ -1636,7 +1643,7 @@ public static class SymbolQueryService
                     JOIN types t ON ti.type_id = t.id
                     WHERE ti.interface_id IN ({inClause});
                     """;
-                AddInParameters(cmd, "$t", typeIds);
+                AddInParameters(cmd, "$t", typeIds, offset, count);
                 ReadTypesInto(cmd, seen, list);
             }
         }
@@ -1667,30 +1674,35 @@ public static class SymbolQueryService
             return list;
 
         var seen = new HashSet<(string SourceId, string TargetId, string Kind)>();
-        var idClause = BuildInClause("$id", ids.Count);
+        var idChunkSize = Math.Max(1, MaxSqliteInParameters - kinds.Count);
         var kindClause = BuildInClause("$k", kinds.Count);
 
         foreach (var conn in conns)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"""
-                SELECT source_id, target_id, kind, via_compiler_generated
-                FROM edges
-                WHERE {columnName} IN ({idClause})
-                  AND kind IN ({kindClause});
-                """;
-            AddInParameters(cmd, "$id", ids);
-            AddInParameters(cmd, "$k", kinds);
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            for (var offset = 0; offset < ids.Count; offset += idChunkSize)
             {
-                var sourceId = reader.GetString(0);
-                var targetId = reader.GetString(1);
-                var kind = reader.GetString(2);
-                var via = reader.IsDBNull(3) ? null : reader.GetString(3);
-                if (seen.Add((sourceId, targetId, kind)))
-                    list.Add(new EdgeRow(sourceId, targetId, kind, via));
+                var count = Math.Min(idChunkSize, ids.Count - offset);
+                var idClause = BuildInClause("$id", count);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"""
+                    SELECT source_id, target_id, kind, via_compiler_generated
+                    FROM edges
+                    WHERE {columnName} IN ({idClause})
+                      AND kind IN ({kindClause});
+                    """;
+                AddInParameters(cmd, "$id", ids, offset, count);
+                AddInParameters(cmd, "$k", kinds);
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var sourceId = reader.GetString(0);
+                    var targetId = reader.GetString(1);
+                    var kind = reader.GetString(2);
+                    var via = reader.IsDBNull(3) ? null : reader.GetString(3);
+                    if (seen.Add((sourceId, targetId, kind)))
+                        list.Add(new EdgeRow(sourceId, targetId, kind, via));
+                }
             }
         }
 
@@ -1733,27 +1745,31 @@ public static class SymbolQueryService
         if (ids.Count == 0)
             return map;
 
-        var inClause = BuildInClause("$id", ids.Count);
         foreach (var conn in conns)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"""
-                SELECT m.id, m.type_id, m.assembly, m.kind, m.name, m.signature,
-                       m.return_type_id, m.return_type_name, m.accessibility,
-                       m.is_static, m.is_virtual, m.is_override, m.is_abstract,
-                       m.source_file, m.start_line, m.end_line,
-                       t.full_name, t.namespace, t.name
-                FROM members m
-                JOIN types t ON m.type_id = t.id
-                WHERE m.id IN ({inClause});
-                """;
-            AddInParameters(cmd, "$id", ids);
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            for (var offset = 0; offset < ids.Count; offset += MaxSqliteInParameters)
             {
-                var m = ReadMemberInfo(reader);
-                map.TryAdd(m.Id, m);
+                var count = Math.Min(MaxSqliteInParameters, ids.Count - offset);
+                var inClause = BuildInClause("$id", count);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"""
+                    SELECT m.id, m.type_id, m.assembly, m.kind, m.name, m.signature,
+                           m.return_type_id, m.return_type_name, m.accessibility,
+                           m.is_static, m.is_virtual, m.is_override, m.is_abstract,
+                           m.source_file, m.start_line, m.end_line,
+                           t.full_name, t.namespace, t.name
+                    FROM members m
+                    JOIN types t ON m.type_id = t.id
+                    WHERE m.id IN ({inClause});
+                    """;
+                AddInParameters(cmd, "$id", ids, offset, count);
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var m = ReadMemberInfo(reader);
+                    map.TryAdd(m.Id, m);
+                }
             }
         }
 
@@ -1768,24 +1784,28 @@ public static class SymbolQueryService
         if (ids.Count == 0)
             return map;
 
-        var inClause = BuildInClause("$id", ids.Count);
         foreach (var conn in conns)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"""
-                SELECT id, assembly, namespace, name, full_name, kind, accessibility,
-                       is_abstract, is_sealed, is_static, base_type_id, declaring_type_id,
-                       source_file, start_line, end_line
-                FROM types
-                WHERE id IN ({inClause});
-                """;
-            AddInParameters(cmd, "$id", ids);
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            for (var offset = 0; offset < ids.Count; offset += MaxSqliteInParameters)
             {
-                var t = ReadTypeInfo(reader);
-                map.TryAdd(t.Id, t);
+                var count = Math.Min(MaxSqliteInParameters, ids.Count - offset);
+                var inClause = BuildInClause("$id", count);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"""
+                    SELECT id, assembly, namespace, name, full_name, kind, accessibility,
+                           is_abstract, is_sealed, is_static, base_type_id, declaring_type_id,
+                           source_file, start_line, end_line
+                    FROM types
+                    WHERE id IN ({inClause});
+                    """;
+                AddInParameters(cmd, "$id", ids, offset, count);
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var t = ReadTypeInfo(reader);
+                    map.TryAdd(t.Id, t);
+                }
             }
         }
 
@@ -1993,10 +2013,13 @@ public static class SymbolQueryService
     private static string BuildInClause(string prefix, int count) =>
         string.Join(", ", Enumerable.Range(0, count).Select(i => $"{prefix}{i}"));
 
-    private static void AddInParameters(SqliteCommand cmd, string prefix, IReadOnlyList<string> values)
+    private static void AddInParameters(SqliteCommand cmd, string prefix, IReadOnlyList<string> values) =>
+        AddInParameters(cmd, prefix, values, 0, values.Count);
+
+    private static void AddInParameters(SqliteCommand cmd, string prefix, IReadOnlyList<string> values, int offset, int count)
     {
-        for (var i = 0; i < values.Count; i++)
-            cmd.Parameters.AddWithValue($"{prefix}{i}", values[i]);
+        for (var i = 0; i < count; i++)
+            cmd.Parameters.AddWithValue($"{prefix}{i}", values[offset + i]);
     }
 
     private static void ReadTypesInto(

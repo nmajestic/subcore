@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Subcore.Core.Configuration;
@@ -9,7 +10,7 @@ public sealed record ToolResult(int ExitCode, string Output, string StandardOutp
     public bool Failed => ExitCode != 0;
 }
 
-public sealed class ToolRunner(bool capture)
+public sealed class ToolRunner(bool capture, CancellationToken defaultCancellationToken = default)
 {
     // `dotnet run` and `dotnet test` set these for their children. They would point a nested
     // build at Subcore's SDK instead of the one the mod's global.json asks for.
@@ -18,8 +19,19 @@ public sealed class ToolRunner(bool capture)
 
     public bool Captures => capture;
 
-    public ToolResult Run(string tool, IEnumerable<string> args, string workingDir, bool alwaysCapture = false)
+    public ToolResult Run(
+        string tool,
+        IEnumerable<string> args,
+        string workingDir,
+        bool alwaysCapture = false,
+        CancellationToken cancellationToken = default)
     {
+        using var linkedCts = defaultCancellationToken.CanBeCanceled && cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(defaultCancellationToken, cancellationToken)
+            : null;
+        var ct = linkedCts?.Token ?? (cancellationToken.CanBeCanceled ? cancellationToken : defaultCancellationToken);
+        ct.ThrowIfCancellationRequested();
+
         var redirect = capture || alwaysCapture;
         var start = new ProcessStartInfo(tool, args)
         {
@@ -33,6 +45,18 @@ public sealed class ToolRunner(bool capture)
         var output = new StringBuilder();
         var stdout = new StringBuilder();
         using var process = Process.Start(start)!;
+        using var cancelRegistration = ct.Register(static state =>
+        {
+            var running = (Process)state!;
+            try
+            {
+                running.Kill(entireProcessTree: true);
+            }
+            catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException)
+            {
+            }
+        }, process);
+
         if (redirect)
         {
             process.OutputDataReceived += (_, e) => Collect(e.Data, isStdout: true);
@@ -42,6 +66,7 @@ public sealed class ToolRunner(bool capture)
         }
 
         process.WaitForExit();
+        ct.ThrowIfCancellationRequested();
         return new ToolResult(process.ExitCode, output.ToString().Trim(), stdout.ToString().Trim());
 
         void Collect(string? line, bool isStdout)

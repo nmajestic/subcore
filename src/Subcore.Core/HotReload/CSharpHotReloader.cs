@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -413,6 +414,78 @@ public sealed class CSharpHotReloadSession : IDisposable
         string configuration = "Debug",
         TimeSpan? timeout = null)
     {
+        var (fullProjectPath, effectiveTimeout, psi) = BuildCompilerInspectionStartInfo(projectPath, configuration, timeout);
+
+        using var process = Process.Start(psi)
+            ?? throw new SubcoreException("Failed to start 'dotnet msbuild' for C# hot-reload inspection.");
+
+        var stdoutBuilder = new StringBuilder();
+        var stderrBuilder = new StringBuilder();
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                stdoutBuilder.AppendLine(e.Data);
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                stderrBuilder.AppendLine(e.Data);
+        };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        var timeoutMs = (int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 1000, int.MaxValue);
+        if (!process.WaitForExit(timeoutMs))
+        {
+            TryKillProcessTree(process);
+            throw new SubcoreException($"MSBuild compiler inspection timed out after {effectiveTimeout.TotalSeconds:F0}s for '{Path.GetFileName(fullProjectPath)}'.");
+        }
+
+        // Parameterless WaitForExit drains asynchronous stdout/stderr callbacks.
+        process.WaitForExit();
+        return ParseExtractedCompilerInputs(fullProjectPath, process.ExitCode, stdoutBuilder.ToString(), stderrBuilder.ToString());
+    }
+
+    public static async Task<CSharpCompilerInputs> ExtractCompilerInputsAsync(
+        string projectPath,
+        string configuration = "Debug",
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (fullProjectPath, effectiveTimeout, psi) = BuildCompilerInspectionStartInfo(projectPath, configuration, timeout);
+
+        using var process = Process.Start(psi)
+            ?? throw new SubcoreException("Failed to start 'dotnet msbuild' for C# hot-reload inspection.");
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        try
+        {
+            await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(cancellationToken);
+
+            throw new SubcoreException($"MSBuild compiler inspection timed out after {effectiveTimeout.TotalSeconds:F0}s for '{Path.GetFileName(fullProjectPath)}'.");
+        }
+
+        var stdout = await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+        return ParseExtractedCompilerInputs(fullProjectPath, process.ExitCode, stdout, stderr);
+    }
+
+    private static (string FullProjectPath, TimeSpan Timeout, ProcessStartInfo StartInfo) BuildCompilerInspectionStartInfo(
+        string projectPath,
+        string configuration,
+        TimeSpan? timeout)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectPath);
         var fullProjectPath = Path.GetFullPath(projectPath);
         if (!File.Exists(fullProjectPath))
@@ -438,36 +511,21 @@ public sealed class CSharpHotReloadSession : IDisposable
         psi.ArgumentList.Add("/p:DebugType=portable");
         psi.ArgumentList.Add("/p:ProduceReferenceAssembly=false");
         psi.ArgumentList.Add("-getItem:CscCommandLineArgs");
+        return (fullProjectPath, effectiveTimeout, psi);
+    }
 
-        using var process = Process.Start(psi)
-            ?? throw new SubcoreException("Failed to start 'dotnet msbuild' for C# hot-reload inspection.");
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-
-        var timeoutMs = (int)Math.Clamp(effectiveTimeout.TotalMilliseconds, 1000, int.MaxValue);
-        if (!process.WaitForExit(timeoutMs))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-            }
-
-            throw new SubcoreException($"MSBuild compiler inspection timed out after {effectiveTimeout.TotalSeconds:F0}s for '{Path.GetFileName(fullProjectPath)}'.");
-        }
-
-        var stdout = stdoutTask.GetAwaiter().GetResult();
-        var stderr = stderrTask.GetAwaiter().GetResult();
-
-        if (process.ExitCode != 0)
+    private static CSharpCompilerInputs ParseExtractedCompilerInputs(
+        string fullProjectPath,
+        int exitCode,
+        string stdout,
+        string stderr)
+    {
+        if (exitCode != 0)
         {
             var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
             var firstLine = detail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault()
-                ?? $"exit code {process.ExitCode}";
-            throw new SubcoreException($"MSBuild compiler inspection failed (exit {process.ExitCode}): {firstLine}");
+                ?? $"exit code {exitCode}";
+            throw new SubcoreException($"MSBuild compiler inspection failed (exit {exitCode}): {firstLine}");
         }
 
         var projectDir = Path.GetDirectoryName(fullProjectPath)!;
@@ -478,6 +536,17 @@ public sealed class CSharpHotReloadSession : IDisposable
             throw new SubcoreException($"MSBuild returned no compiler references for '{Path.GetFileName(fullProjectPath)}'.");
 
         return parsed;
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException)
+        {
+        }
     }
 
     public static CSharpCompilerInputs ParseCscCommandLineArgs(string msbuildDiagOutput, string projectDir)
