@@ -924,6 +924,106 @@ public class SemanticLintTests
     }
 
     [Test]
+    public void Project_file_usings_resolve_base_classes_from_other_namespaces()
+    {
+        var modRoot = CreateValidMod("ProjectUsingsMod");
+        WriteFile(modRoot, "Source/ProjectUsingsMod/ProjectUsingsMod.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <Using Include="ProjectUsingsMod.Core" />
+                <Using Include="ProjectUsingsMod.Core.AliasedBase" Alias="ShortBase" />
+              </ItemGroup>
+            </Project>
+            """);
+        WriteFile(modRoot, "Source/ProjectUsingsMod/Bases.cs", """
+            namespace ProjectUsingsMod.Core;
+
+            public abstract class SavedBase : Verse.IExposable
+            {
+                public virtual void ExposeData() { }
+            }
+
+            public abstract class AliasedBase : Verse.IExposable
+            {
+                public virtual void ExposeData() { }
+            }
+            """);
+        WriteFile(modRoot, "Source/ProjectUsingsMod/Derived.cs", """
+            namespace ProjectUsingsMod.Features;
+
+            public class Imported : SavedBase
+            {
+                private int missedImported;
+                public override void ExposeData() { }
+            }
+
+            public class Aliased : ShortBase
+            {
+                private int missedAliased;
+                public override void ExposeData() { }
+            }
+            """);
+
+        var messages = ModLinter.Lint(modRoot).Issues
+            .Where(i => i.Code == "missing_expose_data_field")
+            .Select(i => i.Message)
+            .ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(messages, Has.Some.Contains("missedImported"));
+            Assert.That(messages, Has.Some.Contains("missedAliased"));
+        }
+    }
+
+    [Test]
+    public void Nested_base_classes_inherited_by_the_outer_class_are_resolved()
+    {
+        var modRoot = CreateValidMod("InheritedNestedMod");
+        WriteFile(modRoot, "Source/InheritedNestedMod/Types.cs", """
+            namespace InheritedNestedMod.Features
+            {
+                public class Holder : InheritedNestedMod.Core.HolderBase
+                {
+                    public class Saved : SavedBase
+                    {
+                        private int missedInherited;
+                        public override void ExposeData() { }
+                    }
+                }
+
+                public class Outside : Holder.SavedBase
+                {
+                    private int missedQualified;
+                    public override void ExposeData() { }
+                }
+            }
+
+            namespace InheritedNestedMod.Core
+            {
+                public class HolderBase
+                {
+                    public abstract class SavedBase : Verse.IExposable
+                    {
+                        public virtual void ExposeData() { }
+                    }
+                }
+            }
+            """);
+
+        var messages = ModLinter.Lint(modRoot).Issues
+            .Where(i => i.Code == "missing_expose_data_field")
+            .Select(i => i.Message)
+            .ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(messages, Has.Some.Contains("missedInherited"));
+            Assert.That(messages, Has.Some.Contains("missedQualified"));
+        }
+    }
+
+    [Test]
     public void Partial_and_nested_classes_resolve_bases_within_their_namespace_and_enclosing_types()
     {
         var modRoot = CreateValidMod("PartialNestedMod");

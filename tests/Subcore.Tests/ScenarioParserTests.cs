@@ -456,6 +456,13 @@ public class ScenarioParserTests
     }
 
     [Test]
+    public void Parse_reports_the_line_of_an_unknown_alias()
+    {
+        var ex = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("name: test\nseed: 1\nmods: *missing\n"));
+        Assert.That(ex!.Message, Does.StartWith("Line 3:").And.Contain("*missing"));
+    }
+
+    [Test]
     public void Parse_rejects_alias_cycles_and_bounds_billion_laughs_expansion()
     {
         const string selfAliasList = "mods: &a [*a]\n";

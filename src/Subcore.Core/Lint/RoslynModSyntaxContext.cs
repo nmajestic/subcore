@@ -81,6 +81,8 @@ internal static class RoslynModSyntaxContext
         "Verse.ModSettings",
     };
 
+    private const int MaxBaseResolutionPasses = 8;
+
     private static readonly HashSet<string> KnownExternalTypeKeys = BuildKnownExternalTypeKeys();
 
     private static readonly Dictionary<string, string> KnownExternalSimpleNameToKey =
@@ -180,20 +182,33 @@ internal static class RoslynModSyntaxContext
             globalUsingNamespaces,
             globalAliases);
 
-        foreach (var (typeDecl, fullKey) in typesWithBases)
+        // A base type can be a nested type that is itself inherited, so it may only resolve once the
+        // bases of its outer type are known. Repeat until nothing changes.
+        for (var pass = 0; pass < MaxBaseResolutionPasses; pass++)
         {
-            if (!baseTypesByTypeKey.TryGetValue(fullKey, out var bases))
+            var changed = false;
+            foreach (var typeGroup in typesWithBases.GroupBy(t => t.FullKey, StringComparer.Ordinal))
             {
-                bases = new HashSet<string>(StringComparer.Ordinal);
-                baseTypesByTypeKey[fullKey] = bases;
+                var bases = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (typeDecl, _) in typeGroup)
+                {
+                    foreach (var bt in typeDecl.BaseList!.Types)
+                    {
+                        var resolvedBase = ResolveTypeKey(bt.Type, typeDecl, context, excludeSelfType: true);
+                        if (!string.IsNullOrEmpty(resolvedBase))
+                            bases.Add(resolvedBase);
+                    }
+                }
+
+                if (baseTypesByTypeKey.TryGetValue(typeGroup.Key, out var previous) && previous.SetEquals(bases))
+                    continue;
+
+                baseTypesByTypeKey[typeGroup.Key] = bases;
+                changed = true;
             }
 
-            foreach (var bt in typeDecl.BaseList!.Types)
-            {
-                var resolvedBase = ResolveTypeKey(bt.Type, typeDecl, context, excludeSelfType: true);
-                if (!string.IsNullOrEmpty(resolvedBase))
-                    bases.Add(resolvedBase);
-            }
+            if (!changed)
+                break;
         }
 
         return context;
@@ -497,6 +512,33 @@ internal static class RoslynModSyntaxContext
     {
         if (context.DeclaredTypeKinds.ContainsKey(fullKey) || KnownExternalTypeKeys.Contains(fullKey))
             return fullKey;
+
+        // Outer.Inner also names a nested type that Outer inherits from one of its base types.
+        var dot = fullKey.LastIndexOf('.');
+        if (dot <= 0 || TryLookupKnownType(fullKey[..dot], context) is not { } ownerKey)
+            return null;
+
+        var memberName = fullKey[(dot + 1)..];
+        var visited = new HashSet<string>(StringComparer.Ordinal) { ownerKey };
+        var pending = new Queue<string>();
+        pending.Enqueue(ownerKey);
+        while (pending.TryDequeue(out var current))
+        {
+            if (!context.BaseTypesByTypeKey.TryGetValue(current, out var bases))
+                continue;
+
+            foreach (var baseKey in bases)
+            {
+                if (!visited.Add(baseKey))
+                    continue;
+
+                var candidate = $"{baseKey}.{memberName}";
+                if (context.DeclaredTypeKinds.ContainsKey(candidate))
+                    return candidate;
+
+                pending.Enqueue(baseKey);
+            }
+        }
 
         return null;
     }

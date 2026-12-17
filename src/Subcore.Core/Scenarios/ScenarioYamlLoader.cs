@@ -280,7 +280,11 @@ internal static class ScenarioYamlLoader
                 }
             }
 
-            var weight = _anchorWeights.GetValueOrDefault(alias.Value, 1);
+            if (!_anchorWeights.TryGetValue(alias.Value, out var weight))
+            {
+                throw Error(_sourcePath, LineOf(alias), $"Unknown YAML alias '*{alias.Value}'.");
+            }
+
             AddExpandedNodes(weight, alias);
 
             if (_frames.Count == 0)

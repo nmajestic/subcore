@@ -33,6 +33,7 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
     private long _nextRequestId;
     private int _activeOperations;
     private bool _disposing;
+    private bool _writeInterrupted;
     private Task? _disposeTask;
 
     private LinkClient(Socket socket)
@@ -352,8 +353,21 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
                     if (_disposeToken.IsCancellationRequested)
                         throw CreateDisposedException();
 
-                    await _writer.WriteAsync(line.AsMemory(), callCts.Token).ConfigureAwait(false);
-                    await _writer.FlushAsync(callCts.Token).ConfigureAwait(false);
+                    if (_writeInterrupted)
+                        throw CreateClosedException();
+
+                    callCts.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await _writer.WriteAsync(line.AsMemory(), callCts.Token).ConfigureAwait(false);
+                        await _writer.FlushAsync(callCts.Token).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Part of the line may already be sent, and the next request would be appended to it.
+                        CloseAfterInterruptedWrite();
+                        throw;
+                    }
                 }
                 finally
                 {
@@ -436,9 +450,24 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
             FailAllPending(
                 _disposeToken.IsCancellationRequested
                     ? CreateDisposedException()
-                    : new SubcoreException("Subcore Link connection closed."));
+                    : CreateClosedException());
         }
     }
+
+    private void CloseAfterInterruptedWrite()
+    {
+        _writeInterrupted = true;
+        try
+        {
+            _socket.Shutdown(SocketShutdown.Both);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static SubcoreException CreateClosedException() =>
+        new("Subcore Link connection closed.");
 
     private void FailAllPending(Exception ex)
     {

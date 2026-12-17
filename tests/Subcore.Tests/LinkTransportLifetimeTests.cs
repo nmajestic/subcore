@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using NUnit.Framework;
+using Subcore.Core;
 using Subcore.Core.Link;
 using Subcore.Link;
 
@@ -207,6 +208,38 @@ public class LinkTransportLifetimeTests
             Assert.That(line, Is.Null, "Shutdown should close the connection rather than emitting a Cancelled/Timeout RPC reply.");
             Assert.That(Volatile.Read(ref heartbeatCalls), Is.LessThan(50));
         }
+    }
+
+    [Test]
+    public async Task Client_closes_the_connection_when_a_request_is_only_partly_sent()
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(_socketPath));
+        listener.Listen(1);
+
+        // Answers the handshake and then stops reading, like a frozen game.
+        var acceptTask = Task.Run(async () =>
+        {
+            var server = await listener.AcceptAsync();
+            var stream = new NetworkStream(server, ownsSocket: true);
+            var reader = new StreamReader(stream);
+            var request = JsonDocument.Parse((await reader.ReadLineAsync())!).RootElement;
+            var reply = $$"""{"id":"{{request.GetProperty("id").GetString()}}","ok":true,"result":{"protocol_version":1} }""" + "\n";
+            await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(reply));
+            return stream;
+        });
+
+        await using var client = await LinkClient.ConnectAsync(_socketPath);
+        await using var serverStream = await acceptTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var tooLargeForTheSocketBuffer = new { text = new string('x', 32 * 1024 * 1024) };
+        Assert.That(
+            async () => await client.CallAsync("test.large", tooLargeForTheSocketBuffer, TimeSpan.FromMilliseconds(300)),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        var next = Assert.ThrowsAsync<SubcoreException>(
+            async () => await client.CallAsync("test.next", timeout: TimeSpan.FromSeconds(5)));
+        Assert.That(next!.Message, Does.Contain("connection closed"));
     }
 
     [Test]

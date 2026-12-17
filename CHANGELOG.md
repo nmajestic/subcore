@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 A reliability and safety release. Live game calls, file locks, background builds, and MCP tools fail less and explain more, and assistants get correct instructions for every tool.
 
-**After updating:** restart running assistants and any running test game. If you call the MCP tools from your own scripts, read **Changed** first: `adopt`, `new`, and `subcore_capture` behave differently. Scenario files now go through a stricter YAML parser.
+**After updating:** restart running assistants and any running test game. If you call the MCP tools from your own scripts, read **Changed** first: `adopt`, `new`, `docs_sync`, and `subcore_capture` behave differently. Scenario files now go through a stricter YAML parser.
 
 ### Added
 
@@ -24,20 +24,21 @@ A reliability and safety release. Live game calls, file locks, background builds
 ### Changed
 
 - **MCP `adopt` previews first:** `dry_run` now defaults to `true`. Pass `dry_run=false` to write files.
-- **MCP `new` matches `subcore new`:** The default template is `xml` (was `csharp`), the author falls back to your system user name, and the folder uses the mod name (was lowercase with dashes).
+- **MCP `new` matches `subcore new`:** The default template is `xml` (was `csharp`), the author falls back to your system user name, and the folder uses the mod name (was lowercase with dashes). `dir` is now the parent folder, so the mod is created in `<dir>/<name>` instead of directly in `dir`.
+- **MCP `docs_sync` uses your configured site:** Without `site`, it now syncs to the `docs_site_path` from your config.
 - **`subcore_capture` only writes PNG files in safe places:** `out_path` must end in `.png` and be inside your projects folder or the capture cache. Set `SUBCORE_ALLOW_OUTSIDE_PROJECTS=1` to allow other folders.
 - **Honest tool safety hints:** `subcore_capture` and `subcore_link_read` are no longer marked read-only, because they can write files or run code in the game. Your assistant may ask for approval more often.
-- **Stricter scenario files:** Duplicate keys, quoted numbers or booleans, `NaN` or infinite values, and files with more than one YAML document are now errors. Very deep or very large files are rejected too.
+- **Stricter scenario files:** Duplicate keys, quoted numbers or booleans, `NaN` or infinite values, and files with more than one YAML document are now errors, and so is an empty `seed:`. Very deep or very large files are rejected too. Put quotes around text that contains `: ` or starts with a special character such as `@`, `%`, `*`, `>`, `|`, `{`, `!`, or `&`. Inside double quotes, a backslash is now an escape, so write Windows paths in single quotes.
 - **`subcore deploy --hot` works with `--watch`:** `--hot-reload` still works but is no longer listed in the help.
 
 ### Fixed
 
-- **Live game connection:** A timed-out call no longer keeps a CPU core busy, and closing the connection during a call no longer causes random errors.
+- **Live game connection:** A timed-out call no longer keeps a CPU core busy, and closing the connection during a call no longer causes random errors. A request that was only partly sent now closes the connection instead of corrupting the next request.
 - **File locks:** Waiting for a lock now stops after 5 minutes, and the error names the lock. On Windows, only real "file in use" errors are retried.
 - **Wrong tool calls in skills and agents:** Skills and helper agents no longer tell assistants to use parameters that do not exist. A new test checks every example against the real tools.
 - **MCP server under load:** Builds and launches no longer block other calls, stuck `dotnet` processes are stopped, and background operations always report how they ended.
 - **Large source queries and conflict scans:** Queries with many results no longer hit the SQLite parameter limit, and the Harmony scan cache has a size limit.
-- **`subcore lint` false alarms:** Code checks now resolve the real type behind a name, so your own class with the same name as a RimWorld class is no longer mistaken for it.
+- **`subcore lint` false alarms:** Code checks now resolve the real type behind a name, so your own class with the same name as a RimWorld class is no longer mistaken for it. Base classes found through `<Using>` items in project files are recognized too.
 - **`subcore link eval`:** Passing something other than a lambda to `Where`, `Select`, and similar calls now gives a clear error.
 - **Release pipeline:** Closed a way to run shell commands through workflow inputs, limited workflow permissions, and added a Windows check of `subcore update` before each release.
 - **Documentation:** Corrected platform support, quick start, supported AI tools, and older changelog entries.

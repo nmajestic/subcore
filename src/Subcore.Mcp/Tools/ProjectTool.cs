@@ -43,7 +43,7 @@ public sealed class ProjectTool(HostEnvironment host)
         [Description("Preview only (def: true adopt, false sync/publish; always true agents_check).")] bool? dry_run = null,
         [Description("docs_sync/agents_*: all mods.")] bool all = false,
         [Description("new: overwrite files; agents_sync: overwrite shims.")] bool overwrite = false,
-        [Description("new: write .t3/presets.json.")] bool t3 = false,
+        [Description("new: write t3.json.")] bool t3 = false,
         McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
