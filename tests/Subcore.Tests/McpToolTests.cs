@@ -64,14 +64,14 @@ public class McpToolTests
         var byName = tools.ToDictionary(t => t.Name);
         using (Assert.EnterMultipleScope())
         {
-            AssertAnnotations(byName["subcore_capture"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_capture"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_config"], readOnly: false, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_def"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_dev"], readOnly: false, destructive: true, idempotent: false);
             AssertAnnotations(byName["subcore_diff"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_harmony"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_link_act"], readOnly: false, destructive: true, idempotent: false);
-            AssertAnnotations(byName["subcore_link_read"], readOnly: true, destructive: false, idempotent: true);
+            AssertAnnotations(byName["subcore_link_read"], readOnly: false, destructive: false, idempotent: false);
             AssertAnnotations(byName["subcore_log"], readOnly: true, destructive: false, idempotent: true);
             AssertAnnotations(byName["subcore_project"], readOnly: false, destructive: true, idempotent: false);
             AssertAnnotations(byName["subcore_scenario"], readOnly: false, destructive: false, idempotent: false);

@@ -688,6 +688,232 @@ public class SecuritySafetyTests
         }
     }
 
+    [Test]
+    public void CaptureTool_out_path_allows_png_inside_projects_dir_capture_cache_and_linked_worktree()
+    {
+        var mcpHome = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-home")).FullName;
+        var mcpConfig = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-config")).FullName;
+        var mcpCache = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-cache")).FullName;
+
+        var vars = new Dictionary<string, string>
+        {
+            ["XDG_CONFIG_HOME"] = mcpConfig,
+            ["XDG_CACHE_HOME"] = mcpCache,
+            ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
+            ["SUBCORE_GAME_DIR"] = _game.Folder,
+        };
+        var host = new HostEnvironment(mcpHome, name => vars.GetValueOrDefault(name));
+        var paths = new PathResolver(host, new SubcoreConfig(), new PathOverrides());
+        var captureCacheDir = Path.Combine(host.SubcoreCacheDir, "captures");
+
+        var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "cap-mod")).FullName;
+        var worktreeDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "worktrees", "cap-wt")).FullName;
+        CreateLinkedWorktreeMetadata(repoDir, worktreeDir, "cap-wt");
+
+        var inProjectNewSubdir = Path.Combine(repoDir, "shots", "new-dir", "screen.png");
+        var inCaptureCache = Path.Combine(captureCacheDir, "nested", "window.PNG");
+        var inLinkedWorktree = Path.Combine(worktreeDir, "shots", "map.png");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                CaptureTool.ValidateOutPath(inProjectNewSubdir, host, paths, captureCacheDir),
+                Is.EqualTo(ProjectsBoundary.Canonicalize(inProjectNewSubdir)));
+            Assert.That(
+                CaptureTool.ValidateOutPath(inCaptureCache, host, paths, captureCacheDir),
+                Is.EqualTo(ProjectsBoundary.Canonicalize(inCaptureCache)));
+            Assert.That(
+                CaptureTool.ValidateOutPath(inLinkedWorktree, host, paths, captureCacheDir),
+                Is.EqualTo(ProjectsBoundary.Canonicalize(inLinkedWorktree)));
+        }
+    }
+
+    [Test]
+    public async Task CaptureTool_out_path_rejects_adversarial_escapes_symlinks_nonexistent_linked_parents_and_non_png()
+    {
+        var mcpHome = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-adv-home")).FullName;
+        var mcpConfig = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-adv-config")).FullName;
+        var mcpCache = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-adv-cache")).FullName;
+
+        var vars = new Dictionary<string, string>
+        {
+            ["XDG_CONFIG_HOME"] = mcpConfig,
+            ["XDG_CACHE_HOME"] = mcpCache,
+            ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
+            ["SUBCORE_GAME_DIR"] = _game.Folder,
+        };
+        var host = new HostEnvironment(mcpHome, name => vars.GetValueOrDefault(name));
+        var paths = new PathResolver(host, new SubcoreConfig(), new PathOverrides());
+        var captureCacheDir = Path.Combine(host.SubcoreCacheDir, "captures");
+
+        var modDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "adv-mod")).FullName;
+        var sourceDir = Directory.CreateDirectory(Path.Combine(modDir, "Source")).FullName;
+        var modCs = Path.Combine(sourceDir, "Mod.cs");
+        File.WriteAllText(modCs, "// keep intact");
+
+        var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-cap")).FullName;
+        var outsideNested = Directory.CreateDirectory(Path.Combine(outsideDir, "nested")).FullName;
+        var siblingProjects = Directory.CreateDirectory(Path.Combine(_game.Temp, "projects2")).FullName;
+
+        // Symlink to existing outside directory
+        var linkToOutside = Path.Combine(modDir, "link_outside");
+        Directory.CreateSymbolicLink(linkToOutside, outsideDir);
+
+        // Symlink to nested outside directory (for link/../escape.png)
+        var linkToOutsideNested = Path.Combine(modDir, "link_outside_nested");
+        Directory.CreateSymbolicLink(linkToOutsideNested, outsideNested);
+
+        // Dangling symlink pointing to an outside parent directory that does not exist yet
+        var nonexistentOutsideParent = Path.Combine(_game.Temp, "outside-future-parent");
+        var danglingParentLink = Path.Combine(modDir, "dangling_parent");
+        Directory.CreateSymbolicLink(danglingParentLink, nonexistentOutsideParent);
+
+        // File symlink escaping outside (target does not exist yet)
+        var escapingFileLink = Path.Combine(modDir, "escape_file.png");
+        File.CreateSymbolicLink(escapingFileLink, Path.Combine(outsideDir, "pwned.png"));
+
+        // File symlink inside projects_dir targeting a .cs source file
+        var sourceFileLink = Path.Combine(modDir, "fake_shot.png");
+        File.CreateSymbolicLink(sourceFileLink, modCs);
+
+        // Directory named with .png suffix
+        var dirNamedPng = Directory.CreateDirectory(Path.Combine(modDir, "folder.png")).FullName;
+
+        // Rotation sibling symlink escape for action="def", all_rotations=true
+        var rotEscapeLink = Path.Combine(modDir, "rot_shot_north.png");
+        File.CreateSymbolicLink(rotEscapeLink, Path.Combine(outsideDir, "rot_pwned.png"));
+
+        var tool = new CaptureTool(host);
+
+        var boundaryCases = new[]
+        {
+            Path.Combine(outsideDir, "direct.png"),
+            Path.Combine(_projectsDir, "..", "outside-cap", "dotdot.png"),
+            Path.Combine(siblingProjects, "sibling.png"),
+            Path.Combine(host.SubcoreCacheDir, "profiles", "default", "outside-captures.png"),
+            Path.Combine(linkToOutside, "escaped.png"),
+            Path.Combine(linkToOutside, "future_child", "escaped.png"),
+            Path.Combine(danglingParentLink, "escaped.png"),
+            Path.Combine(danglingParentLink, "future_child", "escaped.png"),
+            Path.Combine(linkToOutsideNested, "..", "escaped.png"),
+            escapingFileLink,
+        };
+
+        var extensionCases = new[]
+        {
+            modCs,
+            Path.Combine(modDir, "About.xml"),
+            Path.Combine(modDir, "shot.jpg"),
+            Path.Combine(modDir, "shot"),
+            Path.Combine(modDir, ".png"),
+            Path.Combine(modDir, "shot.png") + Path.DirectorySeparatorChar,
+            sourceFileLink,
+            dirNamedPng,
+        };
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var badPath in boundaryCases)
+            {
+                var ex = Assert.Throws<SubcoreException>(
+                    () => CaptureTool.ValidateOutPath(badPath, host, paths, captureCacheDir),
+                    $"Expected boundary rejection for '{badPath}'");
+                Assert.That(ex!.Message, Does.Contain("outside allowed roots"), $"Path: {badPath}");
+
+                // Also verify end-to-end through CaptureTool.Capture fails closed before connecting or creating dirs
+                var blocks = await tool.Capture("screen", out_path: badPath);
+                var text = blocks.OfType<TextContentBlock>().Single().Text;
+                using var doc = JsonDocument.Parse(text);
+                Assert.That(doc.RootElement.GetProperty("ok").GetBoolean(), Is.False, $"Capture should fail for '{badPath}': {text}");
+                Assert.That(doc.RootElement.GetProperty("error").GetString(), Does.Contain("outside allowed roots"));
+            }
+
+            foreach (var badExtPath in extensionCases)
+            {
+                var ex = Assert.Throws<SubcoreException>(
+                    () => CaptureTool.ValidateOutPath(badExtPath, host, paths, captureCacheDir),
+                    $"Expected extension rejection for '{badExtPath}'");
+                Assert.That(ex!.Message, Does.Contain(".png"), $"Path: {badExtPath}");
+            }
+
+            Assert.Throws<SubcoreException>(() =>
+                CaptureTool.ValidateOutPath(
+                    Path.Combine(modDir, "rot_shot.png"),
+                    host,
+                    paths,
+                    captureCacheDir,
+                    validateAllRotations: true));
+
+            // Without a configured projects_dir, arbitrary paths outside capture cache are still rejected
+            var noProjVars = new Dictionary<string, string>
+            {
+                ["XDG_CONFIG_HOME"] = Directory.CreateDirectory(Path.Combine(_game.Temp, "cap-noproj-config")).FullName,
+                ["XDG_CACHE_HOME"] = mcpCache,
+            };
+            var noProjHost = new HostEnvironment(mcpHome, name => noProjVars.GetValueOrDefault(name));
+            var noProjPaths = new PathResolver(noProjHost, new SubcoreConfig(), new PathOverrides());
+            Assert.Throws<SubcoreException>(() =>
+                CaptureTool.ValidateOutPath(Path.Combine(outsideDir, "noproj.png"), noProjHost, noProjPaths, captureCacheDir));
+            Assert.DoesNotThrow(() =>
+                CaptureTool.ValidateOutPath(Path.Combine(captureCacheDir, "allowed.png"), noProjHost, noProjPaths, captureCacheDir));
+
+            // None of the rejected paths created directories or touched Mod.cs
+            Assert.That(Directory.Exists(nonexistentOutsideParent), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(outsideDir, "future_child")), Is.False);
+            Assert.That(File.ReadAllText(modCs), Is.EqualTo("// keep intact"));
+        }
+    }
+
+    [Test]
+    public async Task Subcore_project_adopt_defaults_to_dry_run_and_applies_only_with_explicit_false()
+    {
+        var modDir = _game.WriteMod("projects/adopt-safe", "author.adoptsafe");
+        var legacyFile = Path.Combine(modDir, "CLAUDE.md");
+        File.WriteAllText(legacyFile, "# legacy instructions\n");
+
+        RunGit(modDir, "init");
+        RunGit(modDir, "config", "user.email", "test@example.com");
+        RunGit(modDir, "config", "user.name", "Test");
+        RunGit(modDir, "add", ".");
+        RunGit(modDir, "-c", "commit.gpgsign=false", "commit", "-m", "init");
+
+        await using var client = await ConnectAsync();
+
+        // Omitting dry_run must preview without mutating disk or creating a branch
+        var preview = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
+        {
+            ["action"] = "adopt",
+            ["mod"] = modDir,
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(preview.GetProperty("ok").GetBoolean(), Is.True, preview.ToString());
+            Assert.That(preview.GetProperty("dry_run").GetBoolean(), Is.True, preview.ToString());
+            Assert.That(preview.GetProperty("next_step").GetString(), Does.Contain("dry_run=false"));
+            Assert.That(preview.TryGetProperty("branch_name", out _), Is.False, preview.ToString());
+            Assert.That(preview.GetProperty("deleted_paths").GetArrayLength(), Is.EqualTo(0));
+            Assert.That(File.ReadAllText(legacyFile), Is.EqualTo("# legacy instructions\n"));
+        }
+
+        // Explicit dry_run=false applies the adoption
+        var applied = await CallJsonAsync(client, "subcore_project", new Dictionary<string, object?>
+        {
+            ["action"] = "adopt",
+            ["mod"] = modDir,
+            ["dry_run"] = false,
+        });
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(applied.GetProperty("ok").GetBoolean(), Is.True, applied.ToString());
+            Assert.That(applied.GetProperty("dry_run").GetBoolean(), Is.False, applied.ToString());
+            Assert.That(applied.TryGetProperty("next_step", out _), Is.False, applied.ToString());
+            Assert.That(applied.GetProperty("branch_name").GetString(), Is.EqualTo("subcore/adopt"));
+            Assert.That(File.Exists(Path.Combine(modDir, "AGENTS.md")), Is.True);
+        }
+    }
+
     private PathResolver CreatePathResolver(string projectsDir, IReadOnlyList<string>? ignoreProjects = null)
     {
         var host = new HostEnvironment(_game.Temp, _ => null);

@@ -473,8 +473,9 @@ It activates only when `subcore launch` passes `SUBCORE_LINK=1` and `SUBCORE_LIN
 
 Every Subcore MCP tool declares standard MCP safety annotations (`readOnlyHint` and `destructiveHint`) so your AI client can separate safe lookups from state-changing actions:
 
-- **Read-only tools** (`subcore_src`, `subcore_def`, `subcore_harmony`, `subcore_log`, `subcore_status`, `subcore_diff`, `subcore_verify`, `subcore_capture`, `subcore_link_read`) declare `readOnlyHint: true` and `destructiveHint: false`, so you can auto-approve them comfortably.
-- **State-changing tools** (`subcore_dev`, `subcore_project`, `subcore_link_act`, `subcore_scenario`, `subcore_config`) declare `readOnlyHint: false` (and `destructiveHint: true` where they modify files, processes, or live colony state) so your client can ask before builds, launches, or in-game actions.
+- **Read-only tools** (`subcore_src`, `subcore_def`, `subcore_harmony`, `subcore_log`, `subcore_status`, `subcore_diff`, `subcore_verify`) declare `readOnlyHint: true` and `destructiveHint: false`, so you can auto-approve them comfortably.
+- **Live-inspection and capture tools** (`subcore_link_read`, `subcore_capture`) declare `readOnlyHint: false` and `destructiveHint: false`: `subcore_link_read` attaches temporary Harmony patches for `trace` and executes live expressions for `eval`, while `subcore_capture` writes `.png` files inside your configured `projects_dir` or Subcore's capture cache (and repositions the camera for `map`).
+- **State-changing tools** (`subcore_dev`, `subcore_project`, `subcore_link_act`, `subcore_scenario`, `subcore_config`) declare `readOnlyHint: false` (and `destructiveHint: true` where they modify files, processes, or live colony state) so your client can ask before builds, launches, or in-game actions. `subcore_project(action="adopt")` previews changes by default (`dry_run` defaults to `true`) and requires an explicit `dry_run: false` to apply.
 
 In addition, high-impact slash commands `/adopt` and `/publish` are marked user-only (`disable-model-invocation: true`). An AI assistant cannot run repository migrations or release staging unless you invoke them yourself.
 

@@ -41,7 +41,7 @@ public sealed class ProjectTool(HostEnvironment host)
         [Description("mcp|cli|both")] string? mode = null,
         string? shims = null,
         bool workspace = false,
-        bool dry_run = false,
+        bool? dry_run = null,
         bool all = false,
         bool overwrite = false,
         McpServer? server = null,
@@ -65,10 +65,10 @@ public sealed class ProjectTool(HostEnvironment host)
             return normalized switch
             {
                 "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite),
-                "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run, cancellationToken).ConfigureAwait(false),
-                "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run, all, cancellationToken).ConfigureAwait(false),
-                "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run, cancellationToken).ConfigureAwait(false),
-                "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run, all, overwrite, cancellationToken).ConfigureAwait(false),
+                "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run ?? true, cancellationToken).ConfigureAwait(false),
+                "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run ?? false, all, cancellationToken).ConfigureAwait(false),
+                "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run ?? false, cancellationToken).ConfigureAwait(false),
+                "agents_sync" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dry_run ?? false, all, overwrite, cancellationToken).ConfigureAwait(false),
                 "agents_check" => await RunAgentsAsync(server, config, paths, normalized, mod, dir, mode, shims, workspace, dryRun: true, all, overwrite: false, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
@@ -160,6 +160,9 @@ public sealed class ProjectTool(HostEnvironment host)
             result.RepoRoot,
             result.PackageId,
             result.DryRun,
+            NextStep = result.DryRun
+                ? "Preview only (no files were modified). Call subcore_project(action=\"adopt\", dry_run=false) to apply."
+                : null,
             result.BranchName,
             result.Plan,
             result.DeletedPaths,

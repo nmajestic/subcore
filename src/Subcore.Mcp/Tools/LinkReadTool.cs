@@ -18,7 +18,7 @@ public sealed class LinkReadTool(HostEnvironment host)
         "inspect", "eval", "trace", "ui_tree",
     };
 
-    [McpServerTool(Name = "subcore_link_read", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "subcore_link_read", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Live RimWorld state, inspect/eval/trace, ui_tree, TPS, or patches.")]
     public async Task<string> LinkRead(
         [Description("ping|status|overview|pawns|things|def|storyteller|messages|perf|patches|capabilities|inspect|eval|trace|ui_tree")] string action,
