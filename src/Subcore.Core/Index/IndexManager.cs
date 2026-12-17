@@ -15,7 +15,8 @@ public sealed record IndexBuildResult(
     DefsSnapshotSummary? DefsSnapshot,
     DecompileSummary? Decompile,
     ModIndexSummary? Mods,
-    double TotalSeconds);
+    double TotalSeconds,
+    IReadOnlyList<string>? Warnings = null);
 
 public sealed record IndexedBuildInfo(
     string BuildKey,
@@ -147,6 +148,7 @@ public sealed class IndexManager : ISourceIndexProvider
                     .Where(a => File.Exists(Path.Combine(install.Dir, a)))
                     .ToList();
                 var indexedAssemblyNames = new List<string>(targetAssemblies.Count);
+                var ilWarnings = new List<string>();
 
                 int typeCount;
                 int memberCount;
@@ -168,6 +170,8 @@ public sealed class IndexManager : ISourceIndexProvider
                         var asmPath = Path.Combine(install.Dir, asm);
                         var res = IlIndexer.IndexAssembly(asmPath, db, redirects, additionalSearchDirs: [install.Dir]);
                         indexedAssemblyNames.Add(res.AssemblyName);
+                        foreach (var skipped in res.SkippedAssemblies)
+                            ilWarnings.Add($"{res.AssemblyName}: {skipped.FormatWarning()}");
                     }
 
                     ilSw.Stop();
@@ -208,7 +212,8 @@ public sealed class IndexManager : ISourceIndexProvider
                     typeCount,
                     memberCount,
                     edgeCount,
-                    indexedAssemblyNames);
+                    indexedAssemblyNames,
+                    ilWarnings.Count > 0 ? ilWarnings : null);
 
                 ConfigFile.Save(paths.ManifestPath, manifest);
             }
@@ -227,6 +232,7 @@ public sealed class IndexManager : ISourceIndexProvider
         }
 
         sw.Stop();
+        var combinedWarnings = CombineWarnings(manifest.Warnings, modsSummary?.Warnings);
         return new IndexBuildResult(
             manifest,
             paths,
@@ -234,7 +240,8 @@ public sealed class IndexManager : ISourceIndexProvider
             defsSnapshot,
             decompileSummary,
             modsSummary,
-            sw.Elapsed.TotalSeconds);
+            sw.Elapsed.TotalSeconds,
+            combinedWarnings);
     }
 
     public SourceIndexHandle EnsureReady(
@@ -267,29 +274,43 @@ public sealed class IndexManager : ISourceIndexProvider
             }
 
             string? oldModsDb = null;
+            IReadOnlyList<string>? oldModWarnings = null;
             if (includeMods)
             {
                 if (current is not null)
-                    IndexModsForInstall(current.Value.Install.Dir, cancellationToken);
+                    oldModWarnings = IndexModsForInstall(current.Value.Install.Dir, cancellationToken).Warnings;
 
                 var modsPath = BuildCache.ModsSymbolsDbPath(_host);
                 if (File.Exists(modsPath))
                     oldModsDb = modsPath;
             }
 
-            return new SourceIndexHandle(buildKey, paths.SymbolsDb, paths.SourceDir, oldModsDb, ensureOldDecompiled);
+            return new SourceIndexHandle(
+                buildKey,
+                paths.SymbolsDb,
+                paths.SourceDir,
+                oldModsDb,
+                ensureOldDecompiled,
+                CombineWarnings(manifest?.Warnings, oldModWarnings));
         }
 
         var resolved = current ?? ResolveCurrentBuild();
+        IReadOnlyList<string>? buildWarnings;
         if (!IsBuildIndexed(resolved.BuildKey))
         {
-            BuildIndex(fullDecompile: false, force: false, includeMods: false, cancellationToken: cancellationToken);
+            var built = BuildIndex(fullDecompile: false, force: false, includeMods: false, cancellationToken: cancellationToken);
+            buildWarnings = built.Manifest.Warnings;
+        }
+        else
+        {
+            buildWarnings = ReadManifest(resolved.Paths.ManifestPath)?.Warnings;
         }
 
         string? modsDb = null;
+        IReadOnlyList<string>? modWarnings = null;
         if (includeMods)
         {
-            IndexModsForInstall(resolved.Install.Dir, cancellationToken);
+            modWarnings = IndexModsForInstall(resolved.Install.Dir, cancellationToken).Warnings;
             var modsPath = BuildCache.ModsSymbolsDbPath(_host);
             if (File.Exists(modsPath))
                 modsDb = modsPath;
@@ -300,7 +321,8 @@ public sealed class IndexManager : ISourceIndexProvider
             resolved.Paths.SymbolsDb,
             resolved.Paths.SourceDir,
             modsDb,
-            CreateOnDemandDecompiler(resolved.Paths, resolved.Install.Dir));
+            CreateOnDemandDecompiler(resolved.Paths, resolved.Install.Dir),
+            CombineWarnings(buildWarnings, modWarnings));
     }
 
     public IReadOnlyList<IndexedBuildInfo> ListBuilds()
@@ -407,16 +429,31 @@ public sealed class IndexManager : ISourceIndexProvider
         }
     }
 
-    private void IndexModsForInstall(string gameDir, CancellationToken cancellationToken)
+    private ModIndexSummary IndexModsForInstall(string gameDir, CancellationToken cancellationToken)
     {
         var effectiveConfig = GetConfig();
         var resolver = new PathResolver(_host, effectiveConfig, _overrides ?? new PathOverrides());
-        ModAssemblyIndexer.IndexMods(
+        return ModAssemblyIndexer.IndexMods(
             _host,
             gameDir,
             TryProjectsDir(resolver),
             effectiveConfig.IgnoreProjects,
             cancellationToken);
+    }
+
+    private static IReadOnlyList<string>? CombineWarnings(
+        IReadOnlyList<string>? primary,
+        IReadOnlyList<string>? secondary)
+    {
+        if (primary is not { Count: > 0 } && secondary is not { Count: > 0 })
+            return null;
+
+        var combined = new List<string>((primary?.Count ?? 0) + (secondary?.Count ?? 0));
+        if (primary is { Count: > 0 })
+            combined.AddRange(primary);
+        if (secondary is { Count: > 0 })
+            combined.AddRange(secondary);
+        return combined;
     }
 
     private static Func<string, string?> CreateOnDemandDecompiler(BuildCachePaths paths, string gameDir)

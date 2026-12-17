@@ -38,19 +38,19 @@ public static class RoslynModAnalyzer
         "Dictionary",
     };
 
-    private static readonly HashSet<string> ExposableBaseTypes = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> ExposableBaseTypeKeys = new(StringComparer.Ordinal)
     {
-        "IExposable",
-        "ModSettings",
-        "ThingComp",
-        "MapComponent",
-        "GameComponent",
-        "WorldComponent",
-        "HediffComp",
-        "Hediff",
-        "Thing",
-        "Building",
-        "JobDriver",
+        "Verse.IExposable",
+        "Verse.ModSettings",
+        "Verse.ThingComp",
+        "Verse.MapComponent",
+        "Verse.GameComponent",
+        "RimWorld.Planet.WorldComponent",
+        "Verse.HediffComp",
+        "Verse.Hediff",
+        "Verse.Thing",
+        "Verse.Building",
+        "Verse.AI.JobDriver",
     };
 
     private static readonly HashSet<string> ExposeMethodNames = new(StringComparer.Ordinal)
@@ -59,9 +59,9 @@ public static class RoslynModAnalyzer
         "PostExposeData",
     };
 
-    private static readonly HashSet<string> HarmonyBaseTypes = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> HarmonyBaseTypeKeys = new(StringComparer.Ordinal)
     {
-        "Harmony",
+        "HarmonyLib.Harmony",
     };
 
     private static readonly HashSet<string> HarmonyPatchMethodNames = new(StringComparer.Ordinal)
@@ -87,35 +87,60 @@ public static class RoslynModAnalyzer
         "__runOriginal",
     };
 
-    private static readonly HashSet<string> KnownReferenceTypes = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> KnownReferenceTypeKeys = new(StringComparer.Ordinal)
     {
-        "object",
-        "Object",
-        "string",
-        "String",
-        "Pawn",
-        "Thing",
-        "ThingWithComps",
-        "ThingComp",
-        "Map",
-        "Game",
-        "Building",
-        "Hediff",
-        "HediffComp",
-        "Faction",
-        "Window",
-        "MapComponent",
-        "GameComponent",
-        "WorldComponent",
-        "JobDriver",
-        "CompProperties",
-        "Def",
-        "ThingDef",
-        "IncidentWorker",
-        "StorytellerComp",
-        "Mod",
-        "ModSettings",
+        "System.Object",
+        "System.String",
+        "Verse.Pawn",
+        "Verse.Thing",
+        "Verse.ThingWithComps",
+        "Verse.ThingComp",
+        "Verse.Map",
+        "Verse.Game",
+        "Verse.Building",
+        "Verse.Hediff",
+        "Verse.HediffComp",
+        "RimWorld.Faction",
+        "Verse.Window",
+        "Verse.MapComponent",
+        "Verse.GameComponent",
+        "RimWorld.Planet.WorldComponent",
+        "Verse.AI.JobDriver",
+        "Verse.CompProperties",
+        "Verse.Def",
+        "Verse.ThingDef",
+        "RimWorld.IncidentWorker",
+        "RimWorld.StorytellerComp",
+        "Verse.Mod",
+        "Verse.ModSettings",
     };
+
+    private static readonly HashSet<string> KnownExternalTypeKeys = BuildKnownExternalTypeKeys();
+
+    private static readonly Dictionary<string, string> KnownExternalSimpleNameToKey =
+        BuildKnownExternalSimpleNameMap(KnownExternalTypeKeys);
+
+    private static HashSet<string> BuildKnownExternalTypeKeys()
+    {
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        all.UnionWith(ExposableBaseTypeKeys);
+        all.UnionWith(HarmonyBaseTypeKeys);
+        all.UnionWith(KnownReferenceTypeKeys);
+        return all;
+    }
+
+    private static Dictionary<string, string> BuildKnownExternalSimpleNameMap(HashSet<string> fullKeys)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var fullKey in fullKeys)
+        {
+            var dot = fullKey.LastIndexOf('.');
+            var simple = dot >= 0 ? fullKey[(dot + 1)..] : fullKey;
+            map[simple] = fullKey;
+        }
+
+        return map;
+    }
 
     public static void Analyze(string modRoot, List<LintIssue> issues)
     {
@@ -159,7 +184,7 @@ public static class RoslynModAnalyzer
         foreach (var classGroup in context.ClassGroups.Values)
         {
             AnalyzeExposableFields(classGroup, context, issues);
-            AnalyzeDefOfHygiene(classGroup, issues);
+            AnalyzeDefOfHygiene(classGroup, context, issues);
             AnalyzeHarmonyPatchClass(classGroup, context, issues);
         }
     }
@@ -208,65 +233,103 @@ public static class RoslynModAnalyzer
     private static ModAnalysisContext BuildModContext(List<ParsedFile> files)
     {
         var classGroups = new Dictionary<string, ClassGroup>(StringComparer.Ordinal);
-        var baseTypesBySimpleName = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var declaredClassNames = new HashSet<string>(StringComparer.Ordinal);
+        var baseTypesByTypeKey = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var declaredTypeKinds = new Dictionary<string, DeclaredTypeKind>(StringComparer.Ordinal);
         var typeKeysWithParameterlessPatchAll = new HashSet<string>(StringComparer.Ordinal);
-        var typeSimpleNamesWithParameterlessPatchAll = new HashSet<string>(StringComparer.Ordinal);
+        var globalUsingNamespaces = new List<string>();
+        var globalAliases = new Dictionary<string, AliasEntry>(StringComparer.Ordinal);
+        var typesWithBases = new List<(TypeDeclarationSyntax Decl, string FullKey)>();
 
         foreach (var file in files)
         {
-            foreach (var classDecl in file.Root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            foreach (var usingDirective in file.Root.Usings)
             {
-                var simpleName = classDecl.Identifier.ValueText;
-                var fullKey = GetTypeKey(classDecl);
-                declaredClassNames.Add(simpleName);
+                if (!usingDirective.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword))
+                    continue;
 
-                if (!classGroups.TryGetValue(fullKey, out var group))
+                if (usingDirective.Alias is not null)
                 {
-                    group = new ClassGroup(simpleName, fullKey);
-                    classGroups[fullKey] = group;
+                    if (usingDirective.NamespaceOrType is not null
+                        && TryExtractParsedTypeName(usingDirective.NamespaceOrType, out var aliasTarget))
+                    {
+                        globalAliases[usingDirective.Alias.Name.Identifier.ValueText] = new AliasEntry(aliasTarget, usingDirective);
+                    }
                 }
-
-                group.Declarations.Add((file, classDecl));
-
-                if (classDecl.BaseList is not null)
+                else if (usingDirective.NamespaceOrType is not null
+                    && TryExtractParsedTypeName(usingDirective.NamespaceOrType, out var nsTarget))
                 {
-                    if (!baseTypesBySimpleName.TryGetValue(simpleName, out var bases))
-                    {
-                        bases = new HashSet<string>(StringComparer.Ordinal);
-                        baseTypesBySimpleName[simpleName] = bases;
-                    }
-
-                    foreach (var bt in classDecl.BaseList.Types)
-                    {
-                        var baseName = ExtractSimpleTypeName(bt.Type);
-                        if (!string.IsNullOrEmpty(baseName))
-                            bases.Add(baseName);
-                    }
+                    globalUsingNamespaces.Add(string.Join(".", nsTarget.Segments));
                 }
             }
 
-            foreach (var typeDecl in file.Root.DescendantNodes().OfType<TypeDeclarationSyntax>())
+            foreach (var baseTypeDecl in file.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
             {
-                var hasParameterlessPatchAll = typeDecl.Members
-                    .OfType<MethodDeclarationSyntax>()
-                    .Any(m => m.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal)
-                        && m.ParameterList.Parameters.Count == 0);
-                if (hasParameterlessPatchAll)
+                var fullKey = GetTypeKey(baseTypeDecl);
+                declaredTypeKinds[fullKey] = ClassifyDeclaredType(baseTypeDecl);
+
+                if (baseTypeDecl is ClassDeclarationSyntax classDecl)
                 {
-                    typeKeysWithParameterlessPatchAll.Add(GetTypeKey(typeDecl));
-                    typeSimpleNamesWithParameterlessPatchAll.Add(typeDecl.Identifier.ValueText);
+                    var simpleName = classDecl.Identifier.ValueText;
+                    if (!classGroups.TryGetValue(fullKey, out var group))
+                    {
+                        group = new ClassGroup(simpleName, fullKey);
+                        classGroups[fullKey] = group;
+                    }
+
+                    group.Declarations.Add((file, classDecl));
+                }
+
+                if (baseTypeDecl is TypeDeclarationSyntax typeDecl)
+                {
+                    if (typeDecl.BaseList is not null)
+                        typesWithBases.Add((typeDecl, fullKey));
+
+                    var hasParameterlessPatchAll = typeDecl.Members
+                        .OfType<MethodDeclarationSyntax>()
+                        .Any(m => m.Identifier.ValueText.Equals("PatchAll", StringComparison.Ordinal)
+                            && m.ParameterList.Parameters.Count == 0);
+                    if (hasParameterlessPatchAll)
+                        typeKeysWithParameterlessPatchAll.Add(fullKey);
                 }
             }
         }
 
-        return new ModAnalysisContext(
+        var context = new ModAnalysisContext(
             classGroups,
-            baseTypesBySimpleName,
-            declaredClassNames,
+            baseTypesByTypeKey,
+            declaredTypeKinds,
             typeKeysWithParameterlessPatchAll,
-            typeSimpleNamesWithParameterlessPatchAll);
+            globalUsingNamespaces,
+            globalAliases);
+
+        foreach (var (typeDecl, fullKey) in typesWithBases)
+        {
+            if (!baseTypesByTypeKey.TryGetValue(fullKey, out var bases))
+            {
+                bases = new HashSet<string>(StringComparer.Ordinal);
+                baseTypesByTypeKey[fullKey] = bases;
+            }
+
+            foreach (var bt in typeDecl.BaseList!.Types)
+            {
+                var resolvedBase = ResolveTypeKey(bt.Type, typeDecl, context, excludeSelfType: true);
+                if (!string.IsNullOrEmpty(resolvedBase))
+                    bases.Add(resolvedBase);
+            }
+        }
+
+        return context;
     }
+
+    private static DeclaredTypeKind ClassifyDeclaredType(BaseTypeDeclarationSyntax decl) =>
+        decl switch
+        {
+            ClassDeclarationSyntax or InterfaceDeclarationSyntax => DeclaredTypeKind.ReferenceType,
+            RecordDeclarationSyntax rec => rec.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword)
+                ? DeclaredTypeKind.ValueType
+                : DeclaredTypeKind.ReferenceType,
+            _ => DeclaredTypeKind.ValueType,
+        };
 
     private static void AnalyzePerTickAllocations(ParsedFile file, List<LintIssue> issues)
     {
@@ -793,7 +856,7 @@ public static class RoslynModAnalyzer
 
     private static void AnalyzeExposableFields(ClassGroup group, ModAnalysisContext context, List<LintIssue> issues)
     {
-        if (!InheritsAny(group.SimpleName, ExposableBaseTypes, context.BaseTypesBySimpleName))
+        if (!InheritsAny(group.FullKey, ExposableBaseTypeKeys, context.BaseTypesByTypeKey))
             return;
 
         var exposeMethods = new List<MethodDeclarationSyntax>();
@@ -923,7 +986,7 @@ public static class RoslynModAnalyzer
         }
     }
 
-    private static void AnalyzeDefOfHygiene(ClassGroup group, List<LintIssue> issues)
+    private static void AnalyzeDefOfHygiene(ClassGroup group, ModAnalysisContext context, List<LintIssue> issues)
     {
         if (!group.Declarations.Any(d => HasAttribute(d.Decl.AttributeLists, "DefOf")))
             return;
@@ -942,7 +1005,7 @@ public static class RoslynModAnalyzer
 
                 foreach (var inv in body.DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
-                    if (IsDefOfEnsureInitializedCall(inv, group.SimpleName))
+                    if (IsDefOfEnsureInitializedCall(inv, group, context))
                     {
                         hasValidInit = true;
                         break;
@@ -993,7 +1056,10 @@ public static class RoslynModAnalyzer
         }
     }
 
-    private static bool IsDefOfEnsureInitializedCall(InvocationExpressionSyntax invocation, string className)
+    private static bool IsDefOfEnsureInitializedCall(
+        InvocationExpressionSyntax invocation,
+        ClassGroup group,
+        ModAnalysisContext context)
     {
         var methodName = invocation.Expression switch
         {
@@ -1018,7 +1084,11 @@ public static class RoslynModAnalyzer
         if (UnwrapParentheses(invocation.ArgumentList.Arguments[0].Expression) is not TypeOfExpressionSyntax typeOfExpr)
             return false;
 
-        return ExtractSimpleTypeName(typeOfExpr.Type).Equals(className, StringComparison.Ordinal);
+        var resolvedType = ResolveTypeKey(typeOfExpr.Type, typeOfExpr, context);
+        if (!string.IsNullOrEmpty(resolvedType) && context.DeclaredTypeKinds.ContainsKey(resolvedType))
+            return resolvedType.Equals(group.FullKey, StringComparison.Ordinal);
+
+        return ExtractSimpleTypeName(typeOfExpr.Type).Equals(group.SimpleName, StringComparison.Ordinal);
     }
 
     private static void AnalyzeHarmonyPatchClass(ClassGroup group, ModAnalysisContext context, List<LintIssue> issues)
@@ -1067,7 +1137,7 @@ public static class RoslynModAnalyzer
                     }
                     else if (paramName.Equals("__instance", StringComparison.Ordinal)
                         && param.Type is not null
-                        && IsKnownReferenceType(param.Type, context.DeclaredClassNames))
+                        && IsKnownReferenceType(param.Type, param, context))
                     {
                         issues.Add(new LintIssue(
                             LintSeverity.Error,
@@ -1103,7 +1173,7 @@ public static class RoslynModAnalyzer
                 if (context.TypeKeysWithParameterlessPatchAll.Contains(enclosingKey))
                     continue;
 
-                if (!InheritsAny(enclosingType.Identifier.ValueText, HarmonyBaseTypes, context.BaseTypesBySimpleName))
+                if (!InheritsAny(enclosingKey, HarmonyBaseTypeKeys, context.BaseTypesByTypeKey))
                     continue;
 
                 issues.Add(new LintIssue(
@@ -1148,52 +1218,52 @@ public static class RoslynModAnalyzer
             if (enclosingType is null)
                 return false;
 
+            var enclosingKey = GetTypeKey(enclosingType);
             if (receiver is ThisExpressionSyntax
-                && context.TypeKeysWithParameterlessPatchAll.Contains(GetTypeKey(enclosingType)))
+                && context.TypeKeysWithParameterlessPatchAll.Contains(enclosingKey))
             {
                 return true;
             }
 
-            return !InheritsAny(enclosingType.Identifier.ValueText, HarmonyBaseTypes, context.BaseTypesBySimpleName);
+            return !InheritsAny(enclosingKey, HarmonyBaseTypeKeys, context.BaseTypesByTypeKey);
         }
 
         if (receiver is ObjectCreationExpressionSyntax creation)
         {
-            var createdType = ExtractSimpleTypeName(creation.Type);
-            return !string.IsNullOrEmpty(createdType)
-                && !IsHarmonyTypeName(createdType, context)
-                && (context.TypeSimpleNamesWithParameterlessPatchAll.Contains(createdType)
-                    || context.DeclaredClassNames.Contains(createdType));
-        }
-
-        var simpleReceiver = ExtractSimpleReceiverName(receiver);
-        if (!string.IsNullOrEmpty(simpleReceiver)
-            && !IsHarmonyTypeName(simpleReceiver, context)
-            && context.TypeSimpleNamesWithParameterlessPatchAll.Contains(simpleReceiver))
-        {
-            return true;
+            var createdTypeKey = ResolveTypeKey(creation.Type, creation, context);
+            return !string.IsNullOrEmpty(createdTypeKey)
+                && !IsHarmonyTypeKey(createdTypeKey, context)
+                && (context.TypeKeysWithParameterlessPatchAll.Contains(createdTypeKey)
+                    || context.DeclaredTypeKinds.ContainsKey(createdTypeKey));
         }
 
         if (receiver is IdentifierNameSyntax id)
         {
-            var declaredType = TryResolveReceiverTypeName(id.Identifier.ValueText, invocation, context);
-            if (!string.IsNullOrEmpty(declaredType)
-                && !IsHarmonyTypeName(declaredType, context)
-                && (context.TypeSimpleNamesWithParameterlessPatchAll.Contains(declaredType)
-                    || context.DeclaredClassNames.Contains(declaredType)))
+            var declaredTypeKey = TryResolveReceiverTypeKey(id.Identifier.ValueText, invocation, context);
+            if (!string.IsNullOrEmpty(declaredTypeKey))
             {
-                return true;
+                return !IsHarmonyTypeKey(declaredTypeKey, context)
+                    && (context.TypeKeysWithParameterlessPatchAll.Contains(declaredTypeKey)
+                        || context.DeclaredTypeKinds.ContainsKey(declaredTypeKey));
             }
+        }
+
+        var staticReceiverTypeKey = ResolveExpressionAsTypeKey(receiver, invocation, context);
+        if (!string.IsNullOrEmpty(staticReceiverTypeKey)
+            && !IsHarmonyTypeKey(staticReceiverTypeKey, context)
+            && context.TypeKeysWithParameterlessPatchAll.Contains(staticReceiverTypeKey))
+        {
+            return true;
         }
 
         return false;
     }
 
-    private static bool IsHarmonyTypeName(string typeName, ModAnalysisContext context) =>
-        typeName.Equals("Harmony", StringComparison.Ordinal)
-        || InheritsAny(typeName, HarmonyBaseTypes, context.BaseTypesBySimpleName);
+    private static bool IsHarmonyTypeKey(string typeKey, ModAnalysisContext context) =>
+        HarmonyBaseTypeKeys.Contains(typeKey)
+        || InheritsAny(typeKey, HarmonyBaseTypeKeys, context.BaseTypesByTypeKey);
 
-    private static string? TryResolveReceiverTypeName(
+    private static string? TryResolveReceiverTypeKey(
         string identifierName,
         InvocationExpressionSyntax invocation,
         ModAnalysisContext context)
@@ -1204,7 +1274,7 @@ public static class RoslynModAnalyzer
             foreach (var param in enclosingMethod.ParameterList.Parameters)
             {
                 if (param.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal) && param.Type is not null)
-                    return ExtractSimpleTypeName(param.Type);
+                    return ResolveTypeKey(param.Type, param, context);
             }
 
             SyntaxNode? body = (SyntaxNode?)enclosingMethod.Body ?? enclosingMethod.ExpressionBody;
@@ -1218,15 +1288,15 @@ public static class RoslynModAnalyzer
                             continue;
 
                         if (!decl.Type.IsVar)
-                            return ExtractSimpleTypeName(decl.Type);
+                            return ResolveTypeKey(decl.Type, decl, context);
 
                         if (variable.Initializer is not null)
                         {
                             var initExpr = UnwrapParentheses(variable.Initializer.Value);
                             if (initExpr is ObjectCreationExpressionSyntax objCreate)
-                                return ExtractSimpleTypeName(objCreate.Type);
+                                return ResolveTypeKey(objCreate.Type, objCreate, context);
                             if (initExpr is CastExpressionSyntax cast)
-                                return ExtractSimpleTypeName(cast.Type);
+                                return ResolveTypeKey(cast.Type, cast, context);
                         }
                     }
                 }
@@ -1246,13 +1316,13 @@ public static class RoslynModAnalyzer
                 foreach (var field in decl.Members.OfType<FieldDeclarationSyntax>())
                 {
                     if (field.Declaration.Variables.Any(v => v.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal)))
-                        return ExtractSimpleTypeName(field.Declaration.Type);
+                        return ResolveTypeKey(field.Declaration.Type, field, context);
                 }
 
                 foreach (var prop in decl.Members.OfType<PropertyDeclarationSyntax>())
                 {
                     if (prop.Identifier.ValueText.Equals(identifierName, StringComparison.Ordinal))
-                        return ExtractSimpleTypeName(prop.Type);
+                        return ResolveTypeKey(prop.Type, prop, context);
                 }
             }
         }
@@ -1418,13 +1488,13 @@ public static class RoslynModAnalyzer
     }
 
     private static bool InheritsAny(
-        string className,
-        HashSet<string> targetBases,
-        Dictionary<string, HashSet<string>> baseTypesBySimpleName)
+        string typeKey,
+        HashSet<string> targetBaseKeys,
+        Dictionary<string, HashSet<string>> baseTypesByTypeKey)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var stack = new Stack<string>();
-        stack.Push(className);
+        stack.Push(typeKey);
 
         while (stack.Count > 0)
         {
@@ -1432,12 +1502,12 @@ public static class RoslynModAnalyzer
             if (!visited.Add(current))
                 continue;
 
-            if (!baseTypesBySimpleName.TryGetValue(current, out var bases))
+            if (!baseTypesByTypeKey.TryGetValue(current, out var bases))
                 continue;
 
             foreach (var b in bases)
             {
-                if (targetBases.Contains(b))
+                if (targetBaseKeys.Contains(b))
                     return true;
                 stack.Push(b);
             }
@@ -1446,16 +1516,334 @@ public static class RoslynModAnalyzer
         return false;
     }
 
-    private static bool IsKnownReferenceType(TypeSyntax type, HashSet<string> declaredClassNames)
+    private static bool IsKnownReferenceType(TypeSyntax type, SyntaxNode contextNode, ModAnalysisContext context)
     {
-        if (type is NullableTypeSyntax nullable)
+        while (type is NullableTypeSyntax nullable)
             type = nullable.ElementType;
 
         if (type is ArrayTypeSyntax)
             return true;
 
-        var simple = ExtractSimpleTypeName(type);
-        return KnownReferenceTypes.Contains(simple) || declaredClassNames.Contains(simple);
+        var resolvedKey = ResolveTypeKey(type, contextNode, context);
+        if (string.IsNullOrEmpty(resolvedKey))
+            return false;
+
+        if (context.DeclaredTypeKinds.TryGetValue(resolvedKey, out var declaredKind))
+            return declaredKind == DeclaredTypeKind.ReferenceType;
+
+        return KnownReferenceTypeKeys.Contains(resolvedKey);
+    }
+
+    private static string? ResolveTypeKey(
+        TypeSyntax type,
+        SyntaxNode contextNode,
+        ModAnalysisContext context,
+        bool excludeSelfType = false)
+    {
+        while (type is NullableTypeSyntax nullable)
+            type = nullable.ElementType;
+
+        if (type is PredefinedTypeSyntax pre)
+        {
+            return pre.Keyword.ValueText switch
+            {
+                "object" => "System.Object",
+                "string" => "System.String",
+                var kw => kw,
+            };
+        }
+
+        if (!TryExtractParsedTypeName(type, out var parsed))
+            return null;
+
+        return ResolveParsedTypeName(parsed, contextNode, context, excludeSelfType);
+    }
+
+    private static string? ResolveExpressionAsTypeKey(
+        ExpressionSyntax expr,
+        SyntaxNode contextNode,
+        ModAnalysisContext context)
+    {
+        if (!TryExtractExpressionTypeName(expr, out var parsed))
+            return null;
+
+        return ResolveParsedTypeName(parsed, contextNode, context, excludeSelfType: false);
+    }
+
+    private static string? ResolveParsedTypeName(
+        ParsedTypeName parsed,
+        SyntaxNode contextNode,
+        ModAnalysisContext context,
+        bool excludeSelfType)
+    {
+        var segments = parsed.Segments;
+        var isGlobal = parsed.IsGlobalQualified;
+        var effectiveScopeNode = contextNode;
+        var aliasExpanded = false;
+
+        if (!isGlobal && segments.Count > 0 && TryFindAlias(segments[0], contextNode, context, out var aliasEntry))
+        {
+            var combined = new List<string>(aliasEntry.Target.Segments.Count + segments.Count - 1);
+            combined.AddRange(aliasEntry.Target.Segments);
+            for (var i = 1; i < segments.Count; i++)
+                combined.Add(segments[i]);
+
+            segments = combined;
+            isGlobal = aliasEntry.Target.IsGlobalQualified;
+            effectiveScopeNode = aliasEntry.Directive;
+            aliasExpanded = true;
+        }
+
+        var joined = string.Join(".", segments);
+        if (isGlobal)
+            return TryLookupKnownType(joined, context) ?? joined;
+
+        if (!aliasExpanded)
+        {
+            foreach (var enclosingType in effectiveScopeNode.AncestorsAndSelf().OfType<TypeDeclarationSyntax>())
+            {
+                if (excludeSelfType && enclosingType == contextNode)
+                    continue;
+
+                var encKey = GetTypeKey(enclosingType);
+                if (TryLookupKnownType($"{encKey}.{joined}", context) is { } nestedHit)
+                    return nestedHit;
+
+                if (segments.Count == 1
+                    && segments[0].Equals(enclosingType.Identifier.ValueText, StringComparison.Ordinal))
+                {
+                    return encKey;
+                }
+
+                if (segments.Count > 1
+                    && segments[0].Equals(enclosingType.Identifier.ValueText, StringComparison.Ordinal))
+                {
+                    var rest = string.Join(".", segments.Skip(1));
+                    if (TryLookupKnownType($"{encKey}.{rest}", context) is { } selfNestedHit)
+                        return selfNestedHit;
+                }
+            }
+        }
+
+        var enclosingNamespaces = effectiveScopeNode.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse().ToList();
+        var nsPrefixStack = new List<(BaseNamespaceDeclarationSyntax Decl, List<string> Prefixes)>(enclosingNamespaces.Count);
+        var currentPrefixParts = new List<string>();
+        foreach (var nsDecl in enclosingNamespaces)
+        {
+            var nsSegs = ExtractNameSegments(nsDecl.Name);
+            var prefixesForDecl = new List<string>(nsSegs.Count);
+            foreach (var seg in nsSegs)
+            {
+                currentPrefixParts.Add(seg);
+                prefixesForDecl.Add(string.Join(".", currentPrefixParts));
+            }
+
+            nsPrefixStack.Add((nsDecl, prefixesForDecl));
+        }
+
+        for (var i = nsPrefixStack.Count - 1; i >= 0; i--)
+        {
+            var (nsDecl, prefixes) = nsPrefixStack[i];
+            var innermostNs = prefixes[^1];
+
+            if (TryLookupKnownType($"{innermostNs}.{joined}", context) is { } nsHit)
+                return nsHit;
+
+            if (!aliasExpanded && TryResolveViaUsings(nsDecl.Usings, joined, innermostNs, context) is { } nsUsingHit)
+                return nsUsingHit;
+
+            for (var p = prefixes.Count - 2; p >= 0; p--)
+            {
+                if (TryLookupKnownType($"{prefixes[p]}.{joined}", context) is { } parentNsHit)
+                    return parentNsHit;
+            }
+        }
+
+        if (TryLookupKnownType(joined, context) is { } globalHit)
+            return globalHit;
+
+        if (!aliasExpanded)
+        {
+            if (effectiveScopeNode.SyntaxTree.GetCompilationUnitRoot() is { } root
+                && TryResolveViaUsings(root.Usings, joined, currentNamespace: null, context) is { } fileUsingHit)
+            {
+                return fileUsingHit;
+            }
+
+            foreach (var globalNs in context.GlobalUsingNamespaces)
+            {
+                if (TryLookupKnownType($"{globalNs}.{joined}", context) is { } globalUsingHit)
+                    return globalUsingHit;
+            }
+        }
+
+        if (segments.Count == 1 && KnownExternalSimpleNameToKey.TryGetValue(segments[0], out var knownExternalKey))
+            return knownExternalKey;
+
+        return joined;
+    }
+
+    private static bool TryFindAlias(
+        string aliasName,
+        SyntaxNode contextNode,
+        ModAnalysisContext context,
+        out AliasEntry entry)
+    {
+        foreach (var nsDecl in contextNode.Ancestors().OfType<BaseNamespaceDeclarationSyntax>())
+        {
+            if (TryFindAliasInUsings(nsDecl.Usings, aliasName, out entry))
+                return true;
+        }
+
+        if (contextNode.SyntaxTree.GetCompilationUnitRoot() is { } root
+            && TryFindAliasInUsings(root.Usings, aliasName, out entry))
+        {
+            return true;
+        }
+
+        return context.GlobalAliases.TryGetValue(aliasName, out entry!);
+    }
+
+    private static bool TryFindAliasInUsings(
+        SyntaxList<UsingDirectiveSyntax> usings,
+        string aliasName,
+        out AliasEntry entry)
+    {
+        foreach (var u in usings)
+        {
+            if (u.Alias is not null
+                && u.Alias.Name.Identifier.ValueText.Equals(aliasName, StringComparison.Ordinal)
+                && u.NamespaceOrType is not null
+                && TryExtractParsedTypeName(u.NamespaceOrType, out var target))
+            {
+                entry = new AliasEntry(target, u);
+                return true;
+            }
+        }
+
+        entry = null!;
+        return false;
+    }
+
+    private static string? TryResolveViaUsings(
+        SyntaxList<UsingDirectiveSyntax> usings,
+        string joined,
+        string? currentNamespace,
+        ModAnalysisContext context)
+    {
+        foreach (var u in usings)
+        {
+            if (u.Alias is not null || u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) || u.NamespaceOrType is null)
+                continue;
+
+            if (!TryExtractParsedTypeName(u.NamespaceOrType, out var target))
+                continue;
+
+            var targetName = string.Join(".", target.Segments);
+            if (!target.IsGlobalQualified && !string.IsNullOrEmpty(currentNamespace))
+            {
+                if (TryLookupKnownType($"{currentNamespace}.{targetName}.{joined}", context) is { } relativeHit)
+                    return relativeHit;
+            }
+
+            if (TryLookupKnownType($"{targetName}.{joined}", context) is { } directHit)
+                return directHit;
+        }
+
+        return null;
+    }
+
+    private static string? TryLookupKnownType(string fullKey, ModAnalysisContext context)
+    {
+        if (context.DeclaredTypeKinds.ContainsKey(fullKey) || KnownExternalTypeKeys.Contains(fullKey))
+            return fullKey;
+
+        return null;
+    }
+
+    private static bool TryExtractParsedTypeName(TypeSyntax type, out ParsedTypeName parsed)
+    {
+        while (type is NullableTypeSyntax nullable)
+            type = nullable.ElementType;
+
+        if (type is not NameSyntax name)
+        {
+            parsed = null!;
+            return false;
+        }
+
+        var segments = new List<string>();
+        var isGlobal = false;
+        if (!AppendNameSegments(name, segments, ref isGlobal) || segments.Count == 0)
+        {
+            parsed = null!;
+            return false;
+        }
+
+        parsed = new ParsedTypeName(segments, isGlobal);
+        return true;
+    }
+
+    private static bool TryExtractExpressionTypeName(ExpressionSyntax expr, out ParsedTypeName parsed)
+    {
+        expr = UnwrapParentheses(expr);
+        var segments = new List<string>();
+        var isGlobal = false;
+
+        if (!AppendExpressionNameSegments(expr, segments, ref isGlobal) || segments.Count == 0)
+        {
+            parsed = null!;
+            return false;
+        }
+
+        parsed = new ParsedTypeName(segments, isGlobal);
+        return true;
+    }
+
+    private static bool AppendNameSegments(NameSyntax name, List<string> segments, ref bool isGlobal)
+    {
+        switch (name)
+        {
+            case IdentifierNameSyntax id:
+                segments.Add(id.Identifier.ValueText);
+                return true;
+            case GenericNameSyntax gen:
+                segments.Add(gen.Identifier.ValueText);
+                return true;
+            case QualifiedNameSyntax qual:
+                return AppendNameSegments(qual.Left, segments, ref isGlobal)
+                    && AppendNameSegments(qual.Right, segments, ref isGlobal);
+            case AliasQualifiedNameSyntax alias:
+                if (alias.Alias.Identifier.ValueText.Equals("global", StringComparison.Ordinal))
+                    isGlobal = true;
+                else
+                    segments.Add(alias.Alias.Identifier.ValueText);
+                return AppendNameSegments(alias.Name, segments, ref isGlobal);
+            default:
+                return false;
+        }
+    }
+
+    private static bool AppendExpressionNameSegments(ExpressionSyntax expr, List<string> segments, ref bool isGlobal)
+    {
+        switch (expr)
+        {
+            case NameSyntax name:
+                return AppendNameSegments(name, segments, ref isGlobal);
+            case MemberAccessExpressionSyntax ma:
+                return AppendExpressionNameSegments(ma.Expression, segments, ref isGlobal)
+                    && AppendNameSegments(ma.Name, segments, ref isGlobal);
+            default:
+                return false;
+        }
+    }
+
+    private static List<string> ExtractNameSegments(NameSyntax name)
+    {
+        var segments = new List<string>();
+        var ignoredGlobal = false;
+        AppendNameSegments(name, segments, ref ignoredGlobal);
+        return segments;
     }
 
     private static string ExtractSimpleTypeName(TypeSyntax type)
@@ -1522,7 +1910,7 @@ public static class RoslynModAnalyzer
         }
     }
 
-    private static string GetTypeKey(TypeDeclarationSyntax typeDecl)
+    private static string GetTypeKey(BaseTypeDeclarationSyntax typeDecl)
     {
         var parts = new List<string> { typeDecl.Identifier.ValueText };
         var parent = typeDecl.Parent;
@@ -1534,7 +1922,9 @@ public static class RoslynModAnalyzer
                     parts.Add(outerType.Identifier.ValueText);
                     break;
                 case BaseNamespaceDeclarationSyntax ns:
-                    parts.Add(ns.Name.ToString());
+                    var nsSegs = ExtractNameSegments(ns.Name);
+                    for (var i = nsSegs.Count - 1; i >= 0; i--)
+                        parts.Add(nsSegs[i]);
                     break;
             }
 
@@ -1551,7 +1941,17 @@ public static class RoslynModAnalyzer
     private static int LineOf(SyntaxToken token) =>
         token.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 
+    private enum DeclaredTypeKind
+    {
+        ReferenceType,
+        ValueType,
+    }
+
     private sealed record ParsedFile(string RelPath, SyntaxTree Tree, CompilationUnitSyntax Root);
+
+    private sealed record ParsedTypeName(IReadOnlyList<string> Segments, bool IsGlobalQualified);
+
+    private sealed record AliasEntry(ParsedTypeName Target, UsingDirectiveSyntax Directive);
 
     private sealed class ClassGroup(string simpleName, string fullKey)
     {
@@ -1562,8 +1962,9 @@ public static class RoslynModAnalyzer
 
     private sealed record ModAnalysisContext(
         Dictionary<string, ClassGroup> ClassGroups,
-        Dictionary<string, HashSet<string>> BaseTypesBySimpleName,
-        HashSet<string> DeclaredClassNames,
+        Dictionary<string, HashSet<string>> BaseTypesByTypeKey,
+        Dictionary<string, DeclaredTypeKind> DeclaredTypeKinds,
         HashSet<string> TypeKeysWithParameterlessPatchAll,
-        HashSet<string> TypeSimpleNamesWithParameterlessPatchAll);
+        IReadOnlyList<string> GlobalUsingNamespaces,
+        Dictionary<string, AliasEntry> GlobalAliases);
 }

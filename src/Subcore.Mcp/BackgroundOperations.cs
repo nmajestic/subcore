@@ -820,10 +820,14 @@ public sealed class BackgroundOperations(
         {
             var handle = indexProvider.EnsureReady(buildKey, includeMods, opCts.Token);
             var finishedAt = DateTimeOffset.UtcNow;
+            var warnings = handle.Warnings is { Count: > 0 } ? handle.Warnings : null;
+            var summary = warnings is null
+                ? $"ready: indexed {handle.BuildKey}"
+                : $"ready: indexed {handle.BuildKey} ({warnings.Count} warning(s))";
             UpdateOp(initial.Id, o => o with
             {
                 State = OperationStates.Ready,
-                Summary = $"ready: indexed {handle.BuildKey}",
+                Summary = summary,
                 UpdatedAt = finishedAt,
                 FinishedAt = finishedAt,
                 Result = ToElement(new
@@ -832,6 +836,7 @@ public sealed class BackgroundOperations(
                     Action = "index",
                     BuildKey = handle.BuildKey,
                     SymbolsDb = handle.SymbolsDbPath,
+                    Warnings = warnings,
                 }),
             });
         }

@@ -624,6 +624,39 @@ public class SemanticLintTests
         }
     }
 
+    [TestCase("WorldComponent")]
+    [TestCase("RimWorld.Planet.WorldComponent")]
+    public void WorldComponent_unscribed_field_is_found_for_short_and_full_base_names(string baseName)
+    {
+        var modRoot = CreateValidMod("WorldComponentMod");
+        WriteFile(modRoot, "Source/WorldComponentMod/Tracker.cs", $$"""
+            using RimWorld.Planet;
+            using Verse;
+
+            namespace WorldComponentMod;
+
+            public class Tracker : {{baseName}}
+            {
+                private int saved;
+                private int forgotten;
+
+                public Tracker(World world) : base(world) { }
+
+                public override void ExposeData()
+                {
+                    Scribe_Values.Look(ref saved, "saved");
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+
+        Assert.That(
+            report.Issues.Where(i => i.Code == "missing_expose_data_field").Select(i => i.Message),
+            Has.Exactly(1).Contains("forgotten"),
+            () => ModLinter.FormatReport(report));
+    }
+
     [Test]
     public void Scoped_PatchAll_helper_does_not_suppress_real_harmony_PatchAll()
     {
@@ -741,6 +774,264 @@ public class SemanticLintTests
             Assert.That(perfIssues, Has.Count.EqualTo(2), () => ModLinter.FormatReport(report));
             Assert.That(perfIssues.Select(i => i.Message), Has.One.Contains("CompTickRare()"));
             Assert.That(perfIssues.Select(i => i.Message), Has.One.Contains("string interpolation").And.One.Contains("CompTick()"));
+        }
+    }
+
+    [Test]
+    public void Cross_namespace_same_simple_name_avoids_false_positives_and_false_negatives()
+    {
+        var modRoot = CreateValidMod("NamespaceCollisionMod");
+        WriteFile(modRoot, "Source/NamespaceCollisionMod/Alpha.cs", """
+            using HarmonyLib;
+            using Verse;
+
+            namespace NamespaceCollisionMod.Alpha;
+
+            public class SharedBase : IExposable
+            {
+                public virtual void ExposeData()
+                {
+                }
+            }
+
+            public class PatchRunner : Harmony
+            {
+                public PatchRunner(string id) : base(id)
+                {
+                }
+            }
+
+            public class TargetType
+            {
+            }
+
+            public class IntVec3
+            {
+            }
+            """);
+
+        WriteFile(modRoot, "Source/NamespaceCollisionMod/Beta.cs", """
+            using HarmonyLib;
+
+            namespace NamespaceCollisionMod.Beta;
+
+            public class SharedBase
+            {
+            }
+
+            public class PlainChild : SharedBase
+            {
+                private int notExposableField;
+
+                public void ExposeData()
+                {
+                }
+            }
+
+            public class PatchRunner
+            {
+                public void PatchAll()
+                {
+                }
+            }
+
+            public class NonHarmonyCaller
+            {
+                public void Run()
+                {
+                    var runner = new PatchRunner();
+                    runner.PatchAll();
+                    new PatchRunner().PatchAll();
+                }
+            }
+
+            public struct TargetType
+            {
+            }
+
+            [HarmonyPatch(typeof(TargetType), "Run")]
+            public static class StructTargetPatch
+            {
+                public static void Prefix(ref TargetType __instance)
+                {
+                }
+            }
+            """);
+
+        WriteFile(modRoot, "Source/NamespaceCollisionMod/Gamma.cs", """
+            using HarmonyLib;
+            using Verse;
+            using AlphaBase = NamespaceCollisionMod.Alpha.SharedBase;
+            using AlphaNs = NamespaceCollisionMod.Alpha;
+
+            namespace NamespaceCollisionMod.Gamma;
+
+            public class AliasedExposableChild : AlphaBase
+            {
+                private int missedAliasedField;
+
+                public override void ExposeData()
+                {
+                    base.ExposeData();
+                }
+            }
+
+            public class RealHarmonyCaller
+            {
+                public void Run()
+                {
+                    var runner = new AlphaNs.PatchRunner("gamma.harmony");
+                    runner.PatchAll();
+                }
+            }
+
+            [HarmonyPatch(typeof(AlphaNs.TargetType), "Run")]
+            public static class RefTargetPatch
+            {
+                public static void Prefix(ref AlphaNs.TargetType __instance)
+                {
+                }
+            }
+
+            [HarmonyPatch(typeof(IntVec3), "ToString")]
+            public static class VerseIntVec3Patch
+            {
+                public static void Prefix(ref IntVec3 __instance)
+                {
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+        var exposeIssues = report.Issues.Where(i => i.Code == "missing_expose_data_field").ToList();
+        var patchAllIssues = report.Issues.Where(i => i.Code == "harmony_parameterless_patchall").ToList();
+        var instanceIssues = report.Issues.Where(i => i.Code == "harmony_invalid_instance_param").ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exposeIssues, Has.Count.EqualTo(1), () => ModLinter.FormatReport(report));
+            Assert.That(exposeIssues[0].Message, Does.Contain("missedAliasedField"));
+            Assert.That(exposeIssues[0].Message, Does.Not.Contain("notExposableField"));
+
+            Assert.That(patchAllIssues, Has.Count.EqualTo(1), () => ModLinter.FormatReport(report));
+            Assert.That(patchAllIssues[0].File, Is.EqualTo("Source/NamespaceCollisionMod/Gamma.cs"));
+
+            Assert.That(instanceIssues, Has.Count.EqualTo(1), () => ModLinter.FormatReport(report));
+            Assert.That(instanceIssues[0].Message, Does.Contain("RefTargetPatch"));
+            Assert.That(instanceIssues[0].Message, Does.Not.Contain("StructTargetPatch"));
+            Assert.That(instanceIssues[0].Message, Does.Not.Contain("VerseIntVec3Patch"));
+        }
+    }
+
+    [Test]
+    public void Partial_and_nested_classes_resolve_bases_within_their_namespace_and_enclosing_types()
+    {
+        var modRoot = CreateValidMod("PartialNestedMod");
+        WriteFile(modRoot, "Source/PartialNestedMod/PartA1.cs", """
+            using Verse;
+
+            namespace PartialNestedMod.Alpha;
+
+            public partial class SplitData : IExposable
+            {
+                private int savedVal;
+            }
+
+            public partial class Outer
+            {
+                public class InnerBase : IExposable
+                {
+                    public virtual void ExposeData()
+                    {
+                    }
+                }
+            }
+            """);
+
+        WriteFile(modRoot, "Source/PartialNestedMod/PartA2.cs", """
+            namespace PartialNestedMod.Alpha;
+
+            public partial class SplitData
+            {
+                private int missedSplitField;
+
+                public void ExposeData()
+                {
+                    Scribe_Values.Look(ref savedVal, "savedVal");
+                }
+            }
+
+            public partial class Outer
+            {
+                public class NestedDerived : InnerBase
+                {
+                    private int missedNestedField;
+
+                    public override void ExposeData()
+                    {
+                    }
+                }
+            }
+
+            public class SiblingDerived : Outer.InnerBase
+            {
+                private int missedSiblingField;
+
+                public override void ExposeData()
+                {
+                }
+            }
+            """);
+
+        WriteFile(modRoot, "Source/PartialNestedMod/PartB.cs", """
+            namespace PartialNestedMod.Beta;
+
+            public partial class SplitData
+            {
+                private int ignoredSplitField;
+
+                public void ExposeData()
+                {
+                }
+            }
+
+            public class Outer
+            {
+                public class InnerBase
+                {
+                }
+
+                public class NestedDerived : InnerBase
+                {
+                    private int ignoredNestedField;
+
+                    public void ExposeData()
+                    {
+                    }
+                }
+            }
+
+            public class SiblingDerived : Outer.InnerBase
+            {
+                private int ignoredSiblingField;
+
+                public void ExposeData()
+                {
+                }
+            }
+            """);
+
+        var report = ModLinter.Lint(modRoot);
+        var exposeIssues = report.Issues.Where(i => i.Code == "missing_expose_data_field").ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(exposeIssues, Has.Count.EqualTo(3), () => ModLinter.FormatReport(report));
+            Assert.That(exposeIssues.Select(i => i.Message),
+                Has.One.Contains("missedSplitField")
+                .And.One.Contains("missedNestedField")
+                .And.One.Contains("missedSiblingField"));
+            Assert.That(exposeIssues.Select(i => i.File), Has.None.EqualTo("Source/PartialNestedMod/PartB.cs"));
         }
     }
 

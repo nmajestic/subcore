@@ -113,4 +113,5 @@ public sealed record BuildManifest(
     [property: JsonPropertyName("type_count")] int TypeCount,
     [property: JsonPropertyName("member_count")] int MemberCount,
     [property: JsonPropertyName("edge_count")] int EdgeCount,
-    [property: JsonPropertyName("assemblies")] IReadOnlyList<string> Assemblies);
+    [property: JsonPropertyName("assemblies")] IReadOnlyList<string> Assemblies,
+    [property: JsonPropertyName("warnings")] IReadOnlyList<string>? Warnings = null);

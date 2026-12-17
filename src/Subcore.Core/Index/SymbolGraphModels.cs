@@ -104,7 +104,8 @@ public sealed record SourceIndexHandle(
     string SymbolsDbPath,
     string SourceDir,
     string? ModsSymbolsDbPath,
-    Func<string, string?>? EnsureTypeDecompiled);
+    Func<string, string?>? EnsureTypeDecompiled,
+    IReadOnlyList<string>? Warnings = null);
 
 public interface ISourceIndexProvider
 {

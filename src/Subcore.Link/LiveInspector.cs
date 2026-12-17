@@ -3157,7 +3157,9 @@ public static class LiveExpressionEvaluator
         if (node is LambdaNode lambda)
             return lambda;
 
-        return new LambdaNode("_", node);
+        throw new LinkTransportException(
+            LinkErrorCodes.InvalidParams,
+            $"'{opName}' requires a lambda argument (e.g. x => ...).");
     }
 
     private static int EvaluateIntArg(ExprNode arg, string opName, EvalContext ctx, EvalScope? scope)
