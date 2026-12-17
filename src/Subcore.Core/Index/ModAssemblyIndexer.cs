@@ -169,7 +169,7 @@ public static class ModAssemblyIndexer
         if (!string.IsNullOrEmpty(lockDir))
             Directory.CreateDirectory(lockDir);
 
-        using var _ = FileLock.WaitForFile(lockPath);
+        using var _ = FileLock.WaitForFile(lockPath, cancellationToken: cancellationToken);
         using var db = SymbolGraphSchema.Open(BuildCache.ModsSymbolsDbPath(host));
         SymbolGraphSchema.Initialize(db);
 

@@ -98,7 +98,7 @@ public sealed class IndexManager : ISourceIndexProvider
         DefsSnapshotSummary? defsSnapshot = null;
         DecompileSummary? decompileSummary = null;
 
-        using (var buildLock = FileLock.WaitForFile(paths.LockPath))
+        using (var buildLock = FileLock.WaitForFile(paths.LockPath, cancellationToken: cancellationToken))
         {
             var existing = ReadManifest(paths.ManifestPath);
             if (!force && File.Exists(paths.SymbolsDb) && existing is not null)

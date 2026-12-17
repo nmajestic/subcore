@@ -75,7 +75,7 @@ public sealed class DefDatabaseManager(
         int gameLangCount;
         int totalDefRefs;
 
-        using (var gameLock = FileLock.WaitForFile(gameLockPath))
+        using (var gameLock = FileLock.WaitForFile(gameLockPath, cancellationToken: cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             UpdateGameDatabase(
@@ -110,7 +110,7 @@ public sealed class DefDatabaseManager(
             var modsLockPath = DefCachePaths.ModsDefsLockPath(_host);
             Directory.CreateDirectory(Path.GetDirectoryName(modsLockPath)!);
 
-            using var modsLock = FileLock.WaitForFile(modsLockPath);
+            using var modsLock = FileLock.WaitForFile(modsLockPath, cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             var discoveredMods = DiscoverMods(effectiveConfig, resolver, catalog, extraModPaths);
