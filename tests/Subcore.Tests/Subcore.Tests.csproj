@@ -9,6 +9,7 @@
     <ProjectReference Include="../../src/Subcore.Cli/Subcore.Cli.csproj" />
     <ProjectReference Include="../../src/Subcore.Core/Subcore.Core.csproj" />
     <ProjectReference Include="../../src/Subcore.Mcp/Subcore.Mcp.csproj" />
+    <ProjectReference Include="../FakeRimWorld/FakeRimWorld.csproj" />
   </ItemGroup>
 
   <!-- Build the fixture mods first, without referencing them, so the tests can check their output. -->

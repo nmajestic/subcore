@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -72,8 +71,6 @@ public class TokenBudgetV160Tests
     }
 
     [Test]
-    [Platform("Linux")]
-    [SupportedOSPlatform("linux")]
     public async Task Mcp_tools_count_and_schema_and_instructions_stay_within_v160_budget()
     {
         using var game = new FakeGame();
@@ -86,16 +83,7 @@ public class TokenBudgetV160Tests
             Name = "subcore-v160-audit",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = game.Temp,
-                ["XDG_RUNTIME_DIR"] = game.Temp,
-                ["SUBCORE_GAME_DIR"] = game.Folder,
-                ["SUBCORE_MODS_DIR"] = modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = projectsDir,
-            },
+            EnvironmentVariables = game.McpEnvironment(modsDir, projectsDir),
         });
 
         await using var client = await McpClient.CreateAsync(transport);

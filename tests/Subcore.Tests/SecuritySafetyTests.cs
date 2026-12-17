@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Client;
@@ -11,8 +10,6 @@ using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class SecuritySafetyTests
 {
     private FakeGame _game = null!;
@@ -35,6 +32,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void IsInsideRoot_allows_exact_and_descendant_and_rejects_traversal_prefix_and_symlink_escape()
     {
         var root = Directory.CreateDirectory(Path.Combine(_game.Temp, "projects")).FullName;
@@ -241,6 +239,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_symlink_escapes_and_symlinked_dot_git_in_worktree()
     {
         var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "sym-mod")).FullName;
@@ -313,6 +312,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_intermediate_symlink_escapes_when_outside_targets_exist()
     {
         var outsideDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-existing")).FullName;
@@ -337,6 +337,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_intermediate_symlink_escapes_in_linked_worktree_when_targets_exist()
     {
         var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "wt-sym-mod")).FullName;
@@ -362,6 +363,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_forged_worktree_via_intermediate_symlink_under_projects_dir()
     {
         var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-evil-root")).FullName;
@@ -387,6 +389,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_allows_mod_and_worktree_under_symlinked_projects_dir()
     {
         var realProjectsDir = Directory.CreateDirectory(Path.Combine(_game.Temp, "real-projects")).FullName;
@@ -412,6 +415,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void Canonicalize_detects_symlink_cycles_without_hanging_or_overflowing()
     {
         var linkA = Path.Combine(_projectsDir, "loop-a");
@@ -429,6 +433,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_symlink_target_dotdot_lexical_collapse_under_projects_dir()
     {
         var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "rogue-mod")).FullName;
@@ -455,6 +460,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_symlink_target_dotdot_lexical_collapse_inside_linked_worktree()
     {
         var repoDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "wt-dotdot-mod")).FullName;
@@ -482,6 +488,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_rejects_unnormalized_symlink_dotdot_input()
     {
         var outsideRoot = Directory.CreateDirectory(Path.Combine(_game.Temp, "outside-unnorm")).FullName;
@@ -504,6 +511,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void RequireInsideProjectsRoot_allows_legitimate_relative_symlink_with_dotdot_staying_inside_projects_dir()
     {
         var modASub = Directory.CreateDirectory(Path.Combine(_projectsDir, "modA", "sub")).FullName;
@@ -558,6 +566,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void Canonicalize_resolves_posix_symlink_relative_parent_traversal()
     {
         var modDir = Directory.CreateDirectory(Path.Combine(_projectsDir, "mod")).FullName;
@@ -588,6 +597,7 @@ public class SecuritySafetyTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void LogTool_save_file_allows_symlink_relative_parent_path_inside_projects_dir()
     {
         var mcpHome = Directory.CreateDirectory(Path.Combine(_game.Temp, "mcp-home")).FullName;
@@ -996,16 +1006,7 @@ public class SecuritySafetyTests
             Name = "subcore-security-test",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
         return McpClient.CreateAsync(transport);
     }

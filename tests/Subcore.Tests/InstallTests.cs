@@ -122,18 +122,18 @@ public class InstallTests
 
         var agPluginManifest = Path.Combine(_home, ".gemini", "config", "plugins", "subcore", "plugin.json");
         var ccPluginManifest = Path.Combine(_home, ".claude", "skills", "subcore", ".claude-plugin", "plugin.json");
-        var firstAgTime = File.GetLastWriteTimeUtc(agPluginManifest);
-        var firstCcTime = File.GetLastWriteTimeUtc(ccPluginManifest);
+        var sentinelTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(agPluginManifest, sentinelTime);
+        File.SetLastWriteTimeUtc(ccPluginManifest, sentinelTime);
 
-        Thread.Sleep(20);
         var second = HostInstaller.InstallAll(Host(), new SubcoreConfig(), mcp, FakeSystem());
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(second.Where(r => r.Found).All(r => r.Status == InstallStatus.UpToDate), Is.True);
             Assert.That(second.Where(r => !r.Found).All(r => r.Status == InstallStatus.Skipped), Is.True);
-            Assert.That(File.GetLastWriteTimeUtc(agPluginManifest), Is.EqualTo(firstAgTime));
-            Assert.That(File.GetLastWriteTimeUtc(ccPluginManifest), Is.EqualTo(firstCcTime));
+            Assert.That(File.GetLastWriteTimeUtc(agPluginManifest), Is.EqualTo(sentinelTime));
+            Assert.That(File.GetLastWriteTimeUtc(ccPluginManifest), Is.EqualTo(sentinelTime));
             Assert.That(File.ReadAllText(geminiConfig), Is.EqualTo("{\"sentinel\":\"gemini\"}\n"));
             Assert.That(File.ReadAllText(geminiMcp), Is.EqualTo("{\"sentinel\":\"mcp\"}\n"));
             Assert.That(File.ReadAllText(claudeSettings), Is.EqualTo("{\"sentinel\":\"claude\"}\n"));

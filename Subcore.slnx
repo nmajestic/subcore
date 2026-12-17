@@ -9,6 +9,7 @@
     <Project Path="evals/Subcore.Evals/Subcore.Evals.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FakeRimWorld/FakeRimWorld.csproj" />
     <Project Path="tests/Harmony3Facts/Harmony3Facts.csproj" />
     <Project Path="tests/Subcore.Tests/Subcore.Tests.csproj" />
   </Folder>

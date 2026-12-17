@@ -685,8 +685,7 @@ public class LinkInspectTraceTests
         using (var session = LiveTraceEngine.StartTrace(voidTarget, new TraceOptions(Limit: 10, TimeoutMs: 60)))
         {
             TraceTargetFixture.NotifyVoid("hello");
-            Thread.Sleep(80);
-            Assert.That(session.IsTimedOut, Is.True);
+            Assert.That(() => session.IsTimedOut, Is.True.After(5000, 10));
             var res = session.CompleteAndBuildResult();
 
             using (Assert.EnterMultipleScope())

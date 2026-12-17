@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Client;
@@ -8,8 +7,6 @@ using Subcore.Core.Configuration;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class McpToolTests
 {
     private FakeGame _game = null!;
@@ -383,16 +380,7 @@ public class McpToolTests
             Name = "subcore-test",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
         return McpClient.CreateAsync(transport);
     }

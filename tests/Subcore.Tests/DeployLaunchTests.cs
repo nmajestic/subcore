@@ -1,13 +1,10 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using NUnit.Framework;
 using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class DeployLaunchTests
 {
     private FakeGame _game = null!;
@@ -68,6 +65,7 @@ public class DeployLaunchTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Sends POSIX SIGINT via kill -INT")]
     public void Watching_restarts_the_game_after_a_change_while_it_loads_and_closes_it_at_the_end()
     {
         _game.Does($"touch '{_game.Temp}/loading'; sleep 1\n{FakeGame.Ready}");
@@ -92,6 +90,7 @@ public class DeployLaunchTests
     }
 
     [Test]
+    [Platform("Linux", Reason = "Sends POSIX SIGINT via kill -INT")]
     public void Closes_the_game_when_interrupted_before_the_log_is_read()
     {
         _game.Does(FakeGame.Ready);

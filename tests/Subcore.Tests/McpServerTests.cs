@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -10,8 +9,6 @@ using Subcore.Core.Mods;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class McpServerTests
 {
     private FakeGame _game = null!;
@@ -60,7 +57,7 @@ public class McpServerTests
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;
 
-        var logPath = Path.Combine(_game.Temp, "subcore", "mcp.log");
+        var logPath = Path.Combine(_game.Host.SubcoreCacheDir, "mcp.log");
         using (Assert.EnterMultipleScope())
         {
             Assert.That(root.GetProperty("ok").GetBoolean(), Is.True);
@@ -117,16 +114,7 @@ public class McpServerTests
             Name = "subcore-test",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
         return McpClient.CreateAsync(transport);
     }

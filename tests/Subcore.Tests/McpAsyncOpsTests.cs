@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -8,8 +7,6 @@ using Subcore.Core.LoadOrder;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class McpAsyncOpsTests
 {
     private FakeGame _game = null!;
@@ -167,7 +164,7 @@ public class McpAsyncOpsTests
             pid = opDone.GetProperty("pid").GetInt32();
         }
 
-        var sessionPath = Path.Combine(_game.Temp, "subcore", "session.json");
+        var sessionPath = Path.Combine(_game.Host.SubcoreRuntimeDir, "session.json");
         Assert.That(File.Exists(sessionPath), Is.True);
 
         await using var client2 = await ConnectAsync();
@@ -300,16 +297,7 @@ public class McpAsyncOpsTests
             Name = "subcore-test",
             Command = "dotnet",
             Arguments = [serverDll],
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
         return McpClient.CreateAsync(transport);
     }

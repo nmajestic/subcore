@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -8,8 +7,6 @@ using NUnit.Framework;
 namespace Subcore.Tests;
 
 #pragma warning disable MCP9005 // Testing MCP roots capability support.
-[SupportedOSPlatform("linux")]
-[Platform("Linux")]
 public class McpGatewayResolutionTests
 {
     private FakeGame _game = null!;
@@ -594,16 +591,7 @@ public class McpGatewayResolutionTests
             Command = "dotnet",
             Arguments = [serverDll],
             WorkingDirectory = workingDirectory,
-            EnvironmentVariables = new Dictionary<string, string?>
-            {
-                ["HOME"] = _game.Temp,
-                ["XDG_CONFIG_HOME"] = Path.Combine(_game.Temp, "config"),
-                ["XDG_CACHE_HOME"] = _game.Temp,
-                ["XDG_RUNTIME_DIR"] = _game.Temp,
-                ["SUBCORE_GAME_DIR"] = _game.Folder,
-                ["SUBCORE_MODS_DIR"] = _modsDir,
-                ["SUBCORE_PROJECTS_DIR"] = _projectsDir,
-            },
+            EnvironmentVariables = _game.McpEnvironment(_modsDir, _projectsDir),
         });
 
         var options = rootsHandler is null

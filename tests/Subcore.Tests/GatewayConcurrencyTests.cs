@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
@@ -51,7 +50,7 @@ public class GatewayConcurrencyTests
         }
 
         File.SetAttributes(_temp, FileAttributes.Normal);
-        Directory.Delete(_temp, recursive: true);
+        FakeGame.DeleteDirectoryWithRetry(_temp);
     }
 
     private HostEnvironment CreateIsolatedHost(Func<string, string?>? overrides = null, bool? isWindows = null)
@@ -132,7 +131,6 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
     public async Task RuntimeSessionStore_handles_concurrent_updates_and_profile_scoped_clear_isolation()
     {
         var profileA = TestProfile.Open(_host, "alpha");
@@ -143,7 +141,7 @@ public class GatewayConcurrencyTests
         {
             using (var heldA = profileA.TryLock()!)
             {
-                gamePid = heldA.Start("/bin/sh", ["-c", "exec sleep 60"], _temp);
+                gamePid = FakeGame.StartIdleProcess(heldA, _temp);
             }
 
             var primaryStore = new RuntimeSessionStore(_host);
@@ -194,15 +192,13 @@ public class GatewayConcurrencyTests
         {
             if (gamePid is { } pid)
             {
-                using var kill = Process.Start("/bin/sh", ["-c", $"kill -s KILL -- -{pid}"]);
-                kill.WaitForExit();
+                FakeGame.KillProcess(pid);
                 Assert.That(() => profileA.InUse, Is.False.After(5000, 20));
             }
         }
     }
 
     [Test]
-    [Platform("Linux")]
     public void ProfileLock_contention_diagnostics_name_profile_holder_and_resolution()
     {
         var profile = TestProfile.Open(_host, TestProfile.DefaultName);
@@ -219,7 +215,7 @@ public class GatewayConcurrencyTests
                     Assert.That(preStartEx.Message, Does.Contain("profile"));
                 }
 
-                gamePid = held.Start("/bin/sh", ["-c", "exec sleep 60"], _temp);
+                gamePid = FakeGame.StartIdleProcess(held, _temp);
             }
 
             var runningEx = Assert.Throws<SubcoreException>(() => profile.LockOrThrow());
@@ -235,16 +231,13 @@ public class GatewayConcurrencyTests
         {
             if (gamePid is { } pid)
             {
-                using var kill = Process.Start("/bin/sh", ["-c", $"kill -s KILL -- -{pid}"]);
-                kill.WaitForExit();
+                FakeGame.KillProcess(pid);
                 Assert.That(() => profile.InUse, Is.False.After(5000, 20));
             }
         }
     }
 
     [Test]
-    [Platform("Linux")]
-    [SupportedOSPlatform("linux")]
     public void BackgroundOperations_StartLaunch_reports_actionable_diagnostics_on_external_profile_lock_and_live_launch()
     {
         using var game = new FakeGame();
@@ -258,6 +251,8 @@ public class GatewayConcurrencyTests
             "SUBCORE_MODS_DIR" => modsDir,
             "XDG_CACHE_HOME" => game.Temp,
             "XDG_RUNTIME_DIR" => game.Temp,
+            "APPDATA" => game.Temp,
+            "LOCALAPPDATA" => game.Temp,
             _ => null,
         });
         var store = new RuntimeSessionStore(host);
@@ -421,8 +416,6 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
-    [SupportedOSPlatform("linux")]
     public void GameLauncher_Start_lock_contention_uses_FormatLockConflict()
     {
         using var game = new FakeGame();
@@ -605,8 +598,6 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
-    [SupportedOSPlatform("linux")]
     public void StartLaunch_restart_cancels_local_inflight_launch_and_rejects_foreign_process_launch()
     {
         using var game = new FakeGame();
@@ -621,12 +612,14 @@ public class GatewayConcurrencyTests
             "SUBCORE_MODS_DIR" => modsDir,
             "XDG_CACHE_HOME" => game.Temp,
             "XDG_RUNTIME_DIR" => game.Temp,
+            "APPDATA" => game.Temp,
+            "LOCALAPPDATA" => game.Temp,
             _ => null,
         });
         var store = new RuntimeSessionStore(host);
         using var ops = new BackgroundOperations(host, store, new BlockingIndexProvider(game.Temp, new ManualResetEventSlim(true)));
 
-        using var foreignProc = Process.Start("/bin/sh", ["-c", "exec sleep 60"])!;
+        using var foreignProc = FakeGame.StartIdleProcess();
         try
         {
             var now = DateTimeOffset.UtcNow;
@@ -694,8 +687,6 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
-    [SupportedOSPlatform("linux")]
     public void StartLaunch_restart_rejects_cancelling_active_deploy_launch_while_deploying()
     {
         using var game = new FakeGame();
@@ -710,6 +701,8 @@ public class GatewayConcurrencyTests
             "SUBCORE_MODS_DIR" => modsDir,
             "XDG_CACHE_HOME" => game.Temp,
             "XDG_RUNTIME_DIR" => game.Temp,
+            "APPDATA" => game.Temp,
+            "LOCALAPPDATA" => game.Temp,
             _ => null,
         });
         var store = new RuntimeSessionStore(host);
@@ -747,7 +740,7 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "Creates POSIX symlinks")]
     public void FindConflictingDeployOp_canonicalizes_symlink_aliases_for_ModsDir_and_ModRoot()
     {
         var gameDir = Path.Combine(_temp, "game");
@@ -883,8 +876,6 @@ public class GatewayConcurrencyTests
     }
 
     [Test]
-    [Platform("Linux")]
-    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
     public void ReserveSyncDeploy_launch_records_deploy_launch_and_blocks_concurrent_launch_and_sync_fallback()
     {
         using var game = new FakeGame();

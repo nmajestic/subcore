@@ -250,7 +250,7 @@ public class ConfigRolesCliTests
     }
 
     [Test]
-    [Platform("Linux")]
+    [Platform("Linux", Reason = "CLI global --sync uses SpecialFolder.UserProfile which ignores HOME/USERPROFILE on Windows")]
     public void Global_sync_updates_fake_global_host()
     {
         // Global --sync: create fake Claude Code state in temp HOME.

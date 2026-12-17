@@ -1,10 +1,10 @@
-using System.Runtime.Versioning;
+using System.Diagnostics;
+using System.Text.Json;
 using Subcore.Core.Configuration;
 using Subcore.Core.Launch;
 
 namespace Subcore.Tests;
 
-[SupportedOSPlatform("linux")]
 internal sealed class FakeGame : IDisposable
 {
     public const string Ready = """
@@ -13,6 +13,8 @@ internal sealed class FakeGame : IDisposable
         log 12.300 "[Subcore Link] map-ready"
         exec sleep 60
         """;
+
+    private const string StubBaseName = "RimWorldWin64";
 
     private int _hour = 10;
 
@@ -30,17 +32,106 @@ internal sealed class FakeGame : IDisposable
 
     public HostEnvironment Host { get; }
 
+    public static string StubExecutablePath =>
+        Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? $"{StubBaseName}.exe" : StubBaseName);
+
+    public Dictionary<string, string?> McpEnvironment(string modsDir, string projectsDir) => new()
+    {
+        ["HOME"] = Temp,
+        ["USERPROFILE"] = Temp,
+        ["XDG_CONFIG_HOME"] = Path.Combine(Temp, "config"),
+        ["APPDATA"] = Path.Combine(Temp, "config"),
+        ["XDG_CACHE_HOME"] = Temp,
+        ["XDG_RUNTIME_DIR"] = Temp,
+        ["LOCALAPPDATA"] = Temp,
+        ["SUBCORE_GAME_DIR"] = Folder,
+        ["SUBCORE_MODS_DIR"] = modsDir,
+        ["SUBCORE_PROJECTS_DIR"] = projectsDir,
+    };
+
+    public static int StartIdleProcess(ProfileLock held, string workingDir, int seconds = 60) =>
+        held.Start(StubExecutablePath, ["--sleep-seconds", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)], workingDir);
+
+    public static Process StartIdleProcess(int seconds = 60)
+    {
+        var psi = new ProcessStartInfo(StubExecutablePath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("--sleep-seconds");
+        psi.ArgumentList.Add(seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return Process.Start(psi)!;
+    }
+
+    public static void KillProcess(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+        }
+    }
+
+    public static void InstallStubInto(string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+        string[] files =
+        [
+            OperatingSystem.IsWindows() ? $"{StubBaseName}.exe" : StubBaseName,
+            $"{StubBaseName}.dll",
+            $"{StubBaseName}.runtimeconfig.json",
+            $"{StubBaseName}.deps.json",
+        ];
+
+        foreach (var fileName in files)
+        {
+            var source = Path.Combine(AppContext.BaseDirectory, fileName);
+            var target = Path.Combine(destinationDir, fileName);
+            if (File.Exists(source) && !File.Exists(target))
+                File.Copy(source, target);
+        }
+    }
+
+    public static void WriteStubScript(string destinationDir, int year, int hour, bool writeLogHeader, string before, string script)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            Year = year,
+            Hour = hour,
+            WriteLogHeader = writeLogHeader,
+            Before = before,
+            Script = script,
+        });
+
+        var scriptPath = Path.Combine(destinationDir, "fake-game-script.json");
+        var tempPath = Path.Combine(destinationDir, $"fake-game-script-{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(tempPath, payload);
+        File.Move(tempPath, scriptPath, overwrite: true);
+    }
+
     public void Dispose()
     {
         foreach (var profile in TestProfile.Running(Host))
             GameStopper.Stop(profile);
-        Directory.Delete(Temp, recursive: true);
+        DeleteDirectoryWithRetry(Temp);
     }
 
     // Default year is in the far future because logs older than the run start are ignored.
     public void Does(string script, bool log = true, string before = "", int year = 2999)
     {
         _hour++;
+        if (OperatingSystem.IsWindows())
+        {
+            InstallStubInto(Folder);
+            WriteStubScript(Folder, year, _hour, log, before, script);
+            return;
+        }
+
         var file = Write("game/RimWorld", $$"""
             #!/bin/sh
             log() { echo "{{year}}-12-14 {{_hour}}:00:$1 ${4:- INFO} [${3:-Verse}] $2" >> Player.log; }
@@ -66,5 +157,45 @@ internal sealed class FakeGame : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, text);
         return file;
+    }
+
+    internal static void DeleteDirectoryWithRetry(string path)
+    {
+        if (!Directory.Exists(path))
+            return;
+
+        var deadline = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                ClearReadOnlyAttributes(path);
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && deadline.Elapsed < TimeSpan.FromSeconds(3))
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    private static void ClearReadOnlyAttributes(string rootDir)
+    {
+        if (!Directory.Exists(rootDir))
+            return;
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(rootDir, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var attrs = File.GetAttributes(entry);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 }
