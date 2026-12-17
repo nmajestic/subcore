@@ -203,7 +203,7 @@ With `Subcore.Link` connected, you do not have to click through Dev Mode menus b
 ```bash
 subcore link overview
 subcore link spawn TrailRations_Packet --count 10
-subcore link incident RaidEnemy --points 500 --force
+subcore link incident RaidEnemy --points 500
 subcore link time --ticks 2500
 subcore link save-reload
 ```

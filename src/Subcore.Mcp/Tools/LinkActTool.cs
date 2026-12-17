@@ -35,7 +35,7 @@ public sealed class LinkActTool(HostEnvironment host)
         [Description("time: Paused|Normal|Fast|Superfast|Ultrafast or 0-4.")] string? speed = null,
         bool? pause = null,
         [Description("incident: threat points (def: colony).")] double? points = null,
-        [Description("incident: forced=true.")] bool force = false,
+        [Description("incident: force execution (def: true); false checks normal conditions.")] bool force = true,
         [Description("reload_xml: packageId; reload_csharp: mod path/id.")] string? mod = null,
         [Description("reload_xml: XML paths.")] string[]? files = null,
         McpServer? server = null,
@@ -159,11 +159,13 @@ public sealed class LinkActTool(HostEnvironment host)
                 {
                     if (string.IsNullOrWhiteSpace(target))
                         return (null, null, "target is required for action 'incident'.");
-                    var p = new Dictionary<string, object?>(StringComparer.Ordinal) { ["def"] = target.Trim() };
+                    var p = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["def"] = target.Trim(),
+                        ["forced"] = force,
+                    };
                     if (points.HasValue)
                         p["points"] = points.Value;
-                    if (force)
-                        p["forced"] = true;
                     return (LinkMethods.ActIncident, p, null);
                 }
             case "time":

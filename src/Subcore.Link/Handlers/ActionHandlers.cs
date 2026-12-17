@@ -145,8 +145,12 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                 parms.faction = ResolveFaction(req.Faction, null)
                     ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown Faction '{req.Faction}'.");
 
-            var executed = incidentDef.Worker.TryExecute(parms);
-            return ActionContracts.BuildIncidentResult(incidentDef.defName, executed, parms.points);
+            return ActionContracts.ExecuteIncident(
+                req,
+                incidentDef.defName,
+                parms.points,
+                () => incidentDef.Worker.CanFireNow(parms),
+                () => incidentDef.Worker.TryExecute(parms));
         }
         catch (LinkCommandException)
         {

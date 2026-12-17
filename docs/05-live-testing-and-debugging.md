@@ -178,8 +178,8 @@ Instead of clicking through Dev Mode menus over and over to recreate the same sc
 subcore link spawn Gun_AssaultRifle --quality Masterwork --x 120 --z 120
 subcore link spawn Mech_Scyther --count 2 --faction mechanoid
 
-# Trigger any IncidentDef (with optional threat points or --force)
-subcore link incident RaidEnemy --points 800 --force
+# Trigger any IncidentDef (forced by default; pass --no-force to check normal conditions)
+subcore link incident RaidEnemy --points 800
 
 # Control time or fast-forward simulation ticks/days
 subcore link time --pause

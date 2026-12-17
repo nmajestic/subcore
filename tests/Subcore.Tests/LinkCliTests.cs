@@ -257,6 +257,61 @@ public class LinkCliTests
         }
     }
 
+    [Test]
+    public async Task LinkCommand_incident_defaults_to_forced_supports_no_force_hides_force_and_rejects_both()
+    {
+        var host = new HostEnvironment(_temp, name => name == "XDG_RUNTIME_DIR" ? _temp : null);
+        var socketPath = LinkSocketPaths.CreateSocketPath(host, "cli-incident");
+        var recorded = new ConcurrentQueue<(string Method, JsonElement? Params)>();
+
+        using var transport = CreateMockTransport(socketPath, recorded);
+        transport.Start();
+
+        var (defaultCode, _, _) = await InvokeAsync(
+            ["link", "--socket", socketPath, "--json", "incident", "RaidEnemy", "--points", "500"]);
+
+        var (noForceCode, _, _) = await InvokeAsync(
+            ["link", "--socket", socketPath, "--json", "incident", "RaidEnemy", "--no-force"]);
+
+        var (legacyForceCode, _, _) = await InvokeAsync(
+            ["link", "--socket", socketPath, "--json", "incident", "RaidEnemy", "--force"]);
+
+        var (bothCode, _, bothErr) = await InvokeAsync(
+            ["link", "--socket", socketPath, "incident", "RaidEnemy", "--force", "--no-force"]);
+
+        var (helpCode, helpOut, _) = await InvokeAsync(
+            ["link", "incident", "--help"]);
+
+        var requests = recorded.Where(r => r.Method == LinkMethods.ActIncident).ToList();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defaultCode, Is.EqualTo(0));
+            Assert.That(noForceCode, Is.EqualTo(0));
+            Assert.That(legacyForceCode, Is.EqualTo(0));
+            Assert.That(requests, Has.Count.EqualTo(3));
+
+            var defaultParams = requests[0].Params!.Value;
+            Assert.That(defaultParams.GetProperty("def").GetString(), Is.EqualTo("RaidEnemy"));
+            Assert.That(defaultParams.GetProperty("forced").GetBoolean(), Is.True);
+            Assert.That(defaultParams.GetProperty("points").GetDouble(), Is.EqualTo(500.0));
+
+            var noForceParams = requests[1].Params!.Value;
+            Assert.That(noForceParams.GetProperty("forced").GetBoolean(), Is.False);
+
+            var legacyForceParams = requests[2].Params!.Value;
+            Assert.That(legacyForceParams.GetProperty("forced").GetBoolean(), Is.True);
+
+            Assert.That(bothCode, Is.Not.EqualTo(0));
+            Assert.That(bothErr, Does.Contain("--force").And.Contain("--no-force"));
+
+            Assert.That(helpCode, Is.EqualTo(0));
+            Assert.That(helpOut, Does.Contain("--no-force"));
+            Assert.That(helpOut, Does.Contain("normal conditions"));
+            Assert.That(helpOut, Does.Not.Contain("--force "));
+        }
+    }
+
     private static async Task<(int ExitCode, string StdOut, string StdErr)> InvokeAsync(string[] args)
     {
         var root = new RootCommand("Test root");
@@ -310,6 +365,7 @@ public class LinkCliTests
                             LinkMethods.StateOverview,
                             LinkMethods.StateDef,
                             LinkMethods.ActSpawn,
+                            LinkMethods.ActIncident,
                             LinkMethods.ActPawn,
                             LinkMethods.ActTime,
                             LinkMethods.HarmonyPatches,
@@ -341,6 +397,16 @@ public class LinkCliTests
                         ok = true,
                         summary = $"Spawned {(clonedParams?.TryGetProperty("count", out var c) == true ? c.GetInt32() : 1)}x {clonedParams?.GetProperty("def").GetString()} at (10, 20)",
                         count = 2,
+                    },
+                    LinkMethods.ActIncident => new
+                    {
+                        ok = true,
+                        executed = true,
+                        allowed = true,
+                        def = clonedParams?.GetProperty("def").GetString() ?? "RaidEnemy",
+                        forced = clonedParams?.TryGetProperty("forced", out var f) == true && f.GetBoolean(),
+                        points = clonedParams?.TryGetProperty("points", out var pts) == true ? pts.GetDouble() : 0.0,
+                        summary = $"Triggered incident {clonedParams?.GetProperty("def").GetString()}",
                     },
                     LinkMethods.ActPawn => new
                     {

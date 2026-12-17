@@ -38,7 +38,9 @@ public sealed record IncidentResult(
     bool Executed,
     string Def,
     float Points,
-    string Summary);
+    string Summary,
+    bool Allowed = true,
+    string? Reason = null);
 
 public sealed record ActTimeRequest(
     int? Ticks = null,
@@ -241,18 +243,61 @@ public static class ActionContracts
         return new IncidentRequest(defName, forced, points, faction);
     }
 
-    public static IncidentResult BuildIncidentResult(string defName, bool executed, float points) =>
+    public static IncidentResult ExecuteIncident(
+        IncidentRequest req,
+        string resolvedDefName,
+        float resolvedPoints,
+        Func<bool> canFireNow,
+        Func<bool> tryExecute)
+    {
+        if (!req.Forced && !canFireNow())
+            return BuildIncidentNotAllowedResult(resolvedDefName, resolvedPoints);
+
+        var executed = tryExecute();
+        return BuildIncidentResult(resolvedDefName, executed, resolvedPoints);
+    }
+
+    public static IncidentResult BuildIncidentNotAllowedResult(string defName, float points)
+    {
+        const string reason = "Normal incident conditions were not met (CanFireNow returned false).";
+        return new IncidentResult(
+            Ok: true,
+            Executed: false,
+            Def: defName,
+            Points: points,
+            Summary: string.Format(
+                CultureInfo.InvariantCulture,
+                "Incident {0} is not allowed under current conditions (points={1:F0}); not executed.",
+                defName,
+                points),
+            Allowed: false,
+            Reason: reason);
+    }
+
+    public static IncidentResult BuildIncidentResult(
+        string defName,
+        bool executed,
+        float points,
+        bool allowed = true,
+        string? reason = null) =>
         new(
             Ok: true,
             Executed: executed,
             Def: defName,
             Points: points,
-            Summary: string.Format(
-                CultureInfo.InvariantCulture,
-                "Triggered incident {0} (points={1:F0}): executed={2}",
-                defName,
-                points,
-                executed));
+            Summary: executed
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Triggered incident {0} (points={1:F0}): executed=True",
+                    defName,
+                    points)
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Incident {0} did not execute (points={1:F0}): executed=False",
+                    defName,
+                    points),
+            Allowed: allowed,
+            Reason: reason);
 
     public static ParsedActTimeRequest ParseTime(JsonElement? parameters)
     {

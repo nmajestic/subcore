@@ -297,24 +297,37 @@ public static class LinkCommand
     {
         var defArg = new Argument<string>("defName") { Description = "IncidentDef defName to trigger." };
         var pointsOpt = new Option<double?>("--points") { Description = "Threat points for the incident.", HelpName = "n" };
-        var forceOpt = new Option<bool>("--force") { Description = "Force incident execution." };
+        var noForceOpt = new Option<bool>("--no-force")
+        {
+            Description = "Run the incident only if its normal conditions allow it (incidents are forced by default).",
+        };
+        var forceOpt = new Option<bool>("--force")
+        {
+            Description = "Force incident execution (default).",
+            Hidden = true,
+        };
 
-        var sub = new Command("incident", "Trigger an IncidentDef on the active map.")
+        var sub = new Command("incident", "Trigger an IncidentDef on the active map (forced by default).")
         {
             defArg,
             pointsOpt,
+            noForceOpt,
             forceOpt,
         };
 
         sub.SetAction((args, ct) => ExecuteAsync(args, LinkMethods.ActIncident, a =>
         {
+            var force = a.GetValue(forceOpt);
+            var noForce = a.GetValue(noForceOpt);
+            if (force && noForce)
+                throw new SubcoreException("Cannot specify both --force and --no-force.");
+
             var p = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["def"] = a.GetValue(defArg),
+                ["forced"] = !noForce,
             };
             AddIfHasValue(p, "points", a.GetValue(pointsOpt));
-            if (a.GetValue(forceOpt))
-                p["forced"] = true;
             return p;
         }, ct));
 

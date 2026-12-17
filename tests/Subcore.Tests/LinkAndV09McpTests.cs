@@ -136,6 +136,54 @@ public class LinkAndV09McpTests
                 pawnBadSeverityValue.GetProperty("error").GetString(),
                 Is.EqualTo("Parameter 'severity' must be a finite number greater than 0."));
         }
+
+        var incidentDefault = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "incident",
+            ["socket"] = _socketPath,
+            ["target"] = "RaidEnemy",
+            ["points"] = 500,
+        });
+        var incidentUnforced = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "incident",
+            ["socket"] = _socketPath,
+            ["target"] = "RaidEnemy",
+            ["force"] = false,
+        });
+        var incidentForced = await CallJsonAsync(client, "subcore_link_act", new Dictionary<string, object?>
+        {
+            ["action"] = "incident",
+            ["socket"] = _socketPath,
+            ["target"] = "RaidEnemy",
+            ["force"] = true,
+        });
+
+        var tools = await client.ListToolsAsync();
+        var linkActSchema = tools.Single(t => t.Name == "subcore_link_act").ProtocolTool.InputSchema.GetProperty("properties");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(incidentDefault.GetProperty("ok").GetBoolean(), Is.True, incidentDefault.ToString());
+            Assert.That(incidentDefault.GetProperty("result").GetProperty("def").GetString(), Is.EqualTo("RaidEnemy"));
+            Assert.That(incidentDefault.GetProperty("result").GetProperty("forced").GetBoolean(), Is.True);
+
+            Assert.That(incidentUnforced.GetProperty("ok").GetBoolean(), Is.True, incidentUnforced.ToString());
+            Assert.That(incidentUnforced.GetProperty("result").GetProperty("forced").GetBoolean(), Is.False);
+
+            Assert.That(incidentForced.GetProperty("ok").GetBoolean(), Is.True, incidentForced.ToString());
+            Assert.That(incidentForced.GetProperty("result").GetProperty("forced").GetBoolean(), Is.True);
+
+            var forceProp = linkActSchema.GetProperty("force");
+            Assert.That(forceProp.GetProperty("default").GetBoolean(), Is.True);
+            Assert.That(forceProp.GetProperty("description").GetString(), Does.Contain("true"));
+
+            var opProp = linkActSchema.GetProperty("op");
+            Assert.That(opProp.GetProperty("description").GetString(), Does.Contain("draft").And.Contain("undraft"));
+
+            var severityProp = linkActSchema.GetProperty("severity");
+            Assert.That(severityProp.GetProperty("description").GetString(), Is.Not.Empty);
+        }
     }
 
     [Test]
@@ -329,6 +377,7 @@ public class LinkAndV09McpTests
                             LinkMethods.StateOverview,
                             LinkMethods.StateStoryteller,
                             LinkMethods.ActSpawn,
+                            LinkMethods.ActIncident,
                             LinkMethods.ActPawn,
                             LinkMethods.SimSetup,
                             LinkMethods.SimAdvance,
@@ -361,6 +410,12 @@ public class LinkAndV09McpTests
                         ok = true,
                         def = req.Params!.Value.GetProperty("def").GetString(),
                         count = req.Params.Value.TryGetProperty("count", out var c) ? c.GetInt32() : 1,
+                    },
+                    LinkMethods.ActIncident => new
+                    {
+                        ok = true,
+                        def = req.Params!.Value.GetProperty("def").GetString(),
+                        forced = req.Params.Value.GetProperty("forced").GetBoolean(),
                     },
                     LinkMethods.ActPawn => new
                     {

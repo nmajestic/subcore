@@ -160,15 +160,67 @@ public class LinkHandlerContractTests
     {
         var incReq = ActionContracts.ParseIncident(Serialize(new IncidentRequest("RaidEnemy", Forced: false, Points: 450.5, Faction: "hostile")));
         Assert.That(incReq, Is.EqualTo(new IncidentRequest("RaidEnemy", false, 450.5, "hostile")));
+        var incDefaultReq = ActionContracts.ParseIncident(ParseJson("""{"def":"RaidEnemy"}"""));
+        Assert.That(incDefaultReq.Forced, Is.True);
         var incWire = Serialize(ActionContracts.BuildIncidentResult("RaidEnemy", true, 450f));
         using (Assert.EnterMultipleScope())
         {
             Assert.That(incWire.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(incWire.GetProperty("executed").GetBoolean(), Is.True);
+            Assert.That(incWire.GetProperty("allowed").GetBoolean(), Is.True);
             Assert.That(incWire.GetProperty("def").GetString(), Is.EqualTo("RaidEnemy"));
             Assert.That(incWire.GetProperty("points").GetSingle(), Is.EqualTo(450f));
             Assert.That(incWire.GetProperty("summary").GetString(), Does.Contain("RaidEnemy"));
         }
+
+        // Unforced incident checks CanFireNow first and reports clearly when disallowed without calling TryExecute.
+        var unforcedTryExecuteCalled = false;
+        var blocked = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: false),
+            "RaidEnemy",
+            450f,
+            canFireNow: () => false,
+            tryExecute: () =>
+            {
+                unforcedTryExecuteCalled = true;
+                return true;
+            });
+        var blockedWire = Serialize(blocked);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unforcedTryExecuteCalled, Is.False);
+            Assert.That(blockedWire.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(blockedWire.GetProperty("executed").GetBoolean(), Is.False);
+            Assert.That(blockedWire.GetProperty("allowed").GetBoolean(), Is.False);
+            Assert.That(blockedWire.GetProperty("reason").GetString(), Does.Contain("CanFireNow"));
+            Assert.That(blockedWire.GetProperty("summary").GetString(), Does.Contain("not allowed").And.Contain("not executed"));
+        }
+
+        // Unforced incident executes when CanFireNow allows it.
+        var allowed = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: false),
+            "RaidEnemy",
+            450f,
+            canFireNow: () => true,
+            tryExecute: () => true);
+        Assert.That(allowed.Executed, Is.True);
+        Assert.That(allowed.Allowed, Is.True);
+
+        // Forced incident skips CanFireNow and calls TryExecute directly.
+        var forcedCanFireChecked = false;
+        var forced = ActionContracts.ExecuteIncident(
+            new IncidentRequest("RaidEnemy", Forced: true),
+            "RaidEnemy",
+            450f,
+            canFireNow: () =>
+            {
+                forcedCanFireChecked = true;
+                return false;
+            },
+            tryExecute: () => true);
+        Assert.That(forcedCanFireChecked, Is.False);
+        Assert.That(forced.Executed, Is.True);
+
         Assert.Throws<LinkTransportException>(() => ActionContracts.ParseIncident(ParseJson("{}")));
 
         var instantTime = ActionContracts.ParseTime(ParseJson("""{"speed":"Superfast","paused":false}"""));

@@ -106,7 +106,7 @@ Each item in `setup` specifies a `type` along with parameters for that action:
 | Step `type` | What it does | Common parameters |
 | --- | --- | --- |
 | `spawn` | Spawns items (`ThingDef`) or pawns (`PawnKindDef`) on the active map. | `def` (or `kind`), `count` (1 to 100), `x`, `z`, `stuff`, `quality`, `faction` |
-| `incident` | Triggers a RimWorld `IncidentDef` immediately. | `def` (such as `RaidEnemy`), `points`, `forced` (`true`/`false`), `faction` |
+| `incident` | Triggers a RimWorld `IncidentDef` immediately. | `def` (such as `RaidEnemy`), `points`, `forced` (`true`/`false`, defaults to `true`), `faction` |
 | `time` | Changes playback speed/pause state or advances time mid-setup. | `speed` (`0` to `4`), `paused` (`true`/`false`), `ticks`, `days` |
 | `pawn` | Modifies a specific pawn on the map. | `target` (name, label, or ID), `action`, plus action-specific params (below) |
 | `dev_action` | Invokes any parameterless `[DebugAction]` by name or substring. | `name` (such as `HealAll`) |
