@@ -283,7 +283,7 @@ public class ConfigMcpRoleRoutingTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(toolsArrayBytes, Is.LessThan(14500));
+            Assert.That(toolsArrayBytes, Is.LessThan(TokenBudgetTests.McpToolsMaxBytes));
             Assert.That(instructionsBytes, Is.LessThan(1400));
             Assert.That(paramNames, Is.EqualTo(new[]
             {

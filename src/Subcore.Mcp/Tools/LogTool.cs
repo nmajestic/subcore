@@ -15,12 +15,12 @@ public sealed class LogTool(HostEnvironment host)
     [McpServerTool(Name = "subcore_log", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read test game log errors/warnings (summary, delta via since, entry_id, or .rws save_file).")]
     public string Log(
-        [Description("Profile (default: newest).")] string? profile = null,
-        [Description("Mod packageId or name.")] string? mod = null,
-        [Description("Summary item # for detail.")] int? entry_id = null,
-        [Description("Return all items.")] bool all = false,
-        [Description("Cursor for delta.")] string? since = null,
-        [Description(".rws save to inspect.")] string? save_file = null)
+        [Description("Profile (def: newest; ignored w/ save_file).")] string? profile = null,
+        [Description("Filter log or save_file by mod packageId/name.")] string? mod = null,
+        [Description("1-based item # for stack trace (ignores since/all).")] int? entry_id = null,
+        [Description("All items (ignored w/ entry_id/save_file).")] bool all = false,
+        [Description("Delta cursor (ignored w/ entry_id/save_file).")] string? since = null,
+        [Description(".rws/.rws.old path (projects/Saves/cache) for save forensics; ignores profile/entry_id/all/since (honors mod).")] string? save_file = null)
     {
         try
         {

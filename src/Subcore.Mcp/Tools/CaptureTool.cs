@@ -20,18 +20,18 @@ public sealed class CaptureTool(HostEnvironment host)
     [Description("Capture RimWorld screen, window, def, or map PNG.")]
     public async Task<IReadOnlyList<ContentBlock>> Capture(
         [Description("windows|screen|window|def|map")] string action,
-        [Description("Window or defName.")] string? target = null,
+        [Description("def: ThingDef/PawnKindDef (req); window: type/title.")] string? target = null,
         string? profile = null,
         string? socket = null,
-        [Description("north|south|east|west")] string? rotation = null,
+        [Description("def: north|south|east|west (def: south).")] string? rotation = null,
         bool all_rotations = false,
         int size = 256,
         int? x = null,
         int? z = null,
-        float? zoom = null,
-        int max_width = 1280,
-        string? out_path = null,
-        bool inline = false,
+        [Description("map: camera root size (smaller zooms in).")] float? zoom = null,
+        [Description("screen/window/map: max px (0 off).")] int max_width = 1280,
+        [Description(".png under projects_dir or cache (def: auto).")] string? out_path = null,
+        [Description("Return inline PNG blocks.")] bool inline = false,
         CancellationToken cancellationToken = default)
     {
         var normalized = action?.Trim().ToLowerInvariant() ?? string.Empty;

@@ -30,14 +30,14 @@ public sealed class VerifyTool(
     public async Task<string> Verify(
         [Description("preflight|patch_test|lint|compat|docs_check")] string action,
         string? mod = null,
-        string? patch_file = null,
-        bool include_mods = true,
-        bool include_conflicts = false,
-        string? only = null,
-        string? skip = null,
-        string? site = null,
-        string? slug = null,
-        bool strict = false,
+        [Description("patch_test: single XML patch path (omit for all).")] string? patch_file = null,
+        [Description("All except docs_check: include installed mods.")] bool include_mods = true,
+        [Description("preflight/compat: cross-mod Harmony conflicts.")] bool include_conflicts = false,
+        [Description("lint: CSV areas (about,layout,assemblies,csharp,performance,defs,patches,harmony,textures,shaders,translations,docs); compat: CSV profiles.")] string? only = null,
+        [Description("lint: exclude CSV areas.")] string? skip = null,
+        [Description("docs_check: Starlight path (def: config).")] string? site = null,
+        [Description("docs_check: docs_slug override.")] string? slug = null,
+        [Description("All except patch_test: fail on warnings.")] bool strict = false,
         McpServer? server = null,
         CancellationToken cancellationToken = default)
     {

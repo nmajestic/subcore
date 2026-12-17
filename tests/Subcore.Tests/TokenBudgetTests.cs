@@ -14,11 +14,12 @@ using Subcore.Mcp;
 namespace Subcore.Tests;
 
 [NonParallelizable]
-public class TokenBudgetV160Tests
+public class TokenBudgetTests
 {
     private const int ManagedAgentsMaxBytes = 3200;
     private const int McpToolsExpectedCount = 14;
-    private const int McpToolsMaxBytes = 14500;
+    // Raised from 14500 (ENG-1081) for concise [Description] contracts on overloaded mega-tool parameters.
+    internal const int McpToolsMaxBytes = 19500;
     private const int McpInstructionsMaxBytes = 1400;
     private const int McpInstructionsStrictMaxBytes = 1024;
 
@@ -71,7 +72,7 @@ public class TokenBudgetV160Tests
     }
 
     [Test]
-    public async Task Mcp_tools_count_and_schema_and_instructions_stay_within_v160_budget()
+    public async Task Mcp_tools_count_and_schema_and_instructions_stay_within_budget()
     {
         using var game = new FakeGame();
         var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
@@ -80,7 +81,7 @@ public class TokenBudgetV160Tests
         var serverDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
-            Name = "subcore-v160-audit",
+            Name = "subcore-token-budget",
             Command = "dotnet",
             Arguments = [serverDll],
             EnvironmentVariables = game.McpEnvironment(modsDir, projectsDir),
@@ -106,6 +107,67 @@ public class TokenBudgetV160Tests
             Assert.That(instructionsBytes, Is.LessThan(McpInstructionsMaxBytes));
             Assert.That(instructionsBytes, Is.LessThan(McpInstructionsStrictMaxBytes));
             Assert.That(staticInstructionsBytes, Is.LessThan(McpInstructionsStrictMaxBytes));
+        }
+    }
+
+    [Test]
+    public async Task Overloaded_mcp_tool_parameters_have_descriptions()
+    {
+        using var game = new FakeGame();
+        var modsDir = Directory.CreateDirectory(Path.Combine(game.Folder, "Mods")).FullName;
+        var projectsDir = Directory.CreateDirectory(Path.Combine(game.Temp, "projects")).FullName;
+
+        var serverDll = Path.Combine(AppContext.BaseDirectory, "subcore-mcp.dll");
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Name = "subcore-param-descriptions",
+            Command = "dotnet",
+            Arguments = [serverDll],
+            EnvironmentVariables = game.McpEnvironment(modsDir, projectsDir),
+        });
+
+        await using var client = await McpClient.CreateAsync(transport);
+        var tools = (await client.ListToolsAsync()).ToDictionary(t => t.Name, StringComparer.Ordinal);
+
+        var requiredDescribedParams = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["subcore_dev"] = ["profile", "launch", "no_build", "no_test", "takeover", "game_refs", "code_style", "check_only", "require_shaders", "no_map", "strict", "restart", "socket", "no_restart"],
+            ["subcore_link_read"] = ["filter", "def", "def_type", "field", "id", "mod", "limit", "ticks", "profile_methods", "depth", "max_bytes", "timeout_ms"],
+            ["subcore_link_act"] = ["target", "op", "hediff", "count", "x", "z", "speed", "points", "force", "mod", "files"],
+            ["subcore_project"] = ["template", "package_id", "dir", "site", "slug", "bump", "version", "mode", "shims", "workspace", "dry_run", "all", "overwrite", "t3"],
+            ["subcore_verify"] = ["patch_file", "include_mods", "include_conflicts", "only", "skip", "site", "slug", "strict"],
+            ["subcore_harmony"] = ["target", "mod", "pattern", "patch_kind", "range", "context", "limit", "all", "transpiler", "private_fields", "follow_state_machine", "runtime", "profile", "socket"],
+            ["subcore_capture"] = ["target", "rotation", "zoom", "max_width", "out_path", "inline"],
+            ["subcore_log"] = ["profile", "mod", "entry_id", "all", "since", "save_file"],
+        };
+
+        string GetParamDescription(string toolName, string paramName)
+        {
+            Assert.That(tools.TryGetValue(toolName, out var tool), Is.True, $"Missing tool '{toolName}'.");
+            var props = tool!.ProtocolTool.InputSchema.GetProperty("properties");
+            Assert.That(props.TryGetProperty(paramName, out var prop), Is.True, $"Tool '{toolName}' missing parameter '{paramName}'.");
+            return prop.TryGetProperty("description", out var desc) ? desc.GetString() ?? string.Empty : string.Empty;
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var (toolName, paramNames) in requiredDescribedParams)
+            {
+                foreach (var paramName in paramNames)
+                {
+                    var desc = GetParamDescription(toolName, paramName);
+                    Assert.That(desc, Is.Not.Empty, $"Parameter '{toolName}.{paramName}' must have a non-empty [Description].");
+                }
+            }
+
+            Assert.That(GetParamDescription("subcore_dev", "restart"), Does.Contain("launch"));
+            Assert.That(GetParamDescription("subcore_dev", "no_restart"), Does.Contain("sync"));
+            Assert.That(GetParamDescription("subcore_dev", "check_only"), Does.Contain("format").And.Contain("check"));
+
+            Assert.That(GetParamDescription("subcore_link_read", "field"), Does.Contain("inspect").And.Contain("eval").And.Contain("trace").And.Contain("wins over filter"));
+            Assert.That(GetParamDescription("subcore_link_read", "filter"), Does.Contain("pawns").And.Contain("patches").And.Contain("ui_tree").And.Contain("trace").And.Contain("wins over field"));
+
+            Assert.That(GetParamDescription("subcore_log", "save_file"), Does.Contain(".rws").And.Contain("profile"));
         }
     }
 
