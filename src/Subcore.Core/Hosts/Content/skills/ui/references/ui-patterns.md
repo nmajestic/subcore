@@ -21,4 +21,4 @@
 - In your `Verse.Mod` subclass constructor, call `GetSettings<YourSettings>()`.
 - Override `SettingsCategory()` to return your mod's display name in Options -> Mod Settings.
 - Override `DoSettingsWindowContents(Rect inRect)` using `Listing_Standard` + scroll view if the list can grow.
-- Verify in-game: open the window via `subcore_link_act`, capture with `subcore_capture(action="window", ...)`, and check `subcore_log()` for any IMGUI or `GUIUtility` errors.
+- Verify in-game: launch with `show_window=true` (a hidden game does not draw its interface), open the window via `subcore_link_act`, capture with `subcore_capture(action="window", ...)`, and check `subcore_log()` for any IMGUI or `GUIUtility` errors.

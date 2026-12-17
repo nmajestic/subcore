@@ -74,7 +74,7 @@ Subcore provides three launch window modes:
 
 | Mode | Flag | What it does |
 | --- | --- | --- |
-| **Hidden** (default) | `--window hidden` | Launches RimWorld with `-NoWindow` so nothing steals focus. Requires Vulkan; `subcore capture def` works here, and screen/map captures use offscreen fallback. |
+| **Hidden** (default) | `--window hidden` | Launches RimWorld with `-NoWindow` so nothing steals focus. Requires Vulkan; `subcore capture def` works here, and screen and map captures show the map without the interface. `capture window` needs one of the other two modes. |
 | **Virtual** (Linux) | `--window virtual` | Wraps RimWorld in `xvfb-run` (requires `xvfb-run` and `Xvfb` on `PATH`) for full-frame screenshots without opening a desktop window. |
 | **Visible** | `--window visible` | Opens a normal game window on your display for interactive testing and full-frame `capture screen` or `capture map`. |
 

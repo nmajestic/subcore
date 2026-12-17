@@ -292,6 +292,12 @@ public class LinkHandlerContractTests
         Assert.That(mapReq.Zoom, Is.EqualTo(18.5f));
     }
 
+    [TestCase(new[] { 7, 7, 7 }, true)]
+    [TestCase(new[] { 7, 7, 8 }, false)]
+    [TestCase(new int[0], true)]
+    public void IsSingleColor_spots_blank_pictures(int[] colors, bool expected) =>
+        Assert.That(CaptureContracts.IsSingleColor(colors), Is.EqualTo(expected));
+
     [Test]
     public void XmlAndCSharpHotReloadContracts_parse_validate_and_round_trip_wire_format()
     {

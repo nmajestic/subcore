@@ -204,6 +204,20 @@ public static class CaptureContracts
             Width: (int)Math.Round(rect.Width * scale, MidpointRounding.AwayFromZero),
             Height: (int)Math.Round(rect.Height * scale, MidpointRounding.AwayFromZero));
 
+    /// <summary>True when every pixel has the same color, which means nothing was drawn.</summary>
+    public static bool IsSingleColor(IEnumerable<int> colors)
+    {
+        int? first = null;
+        foreach (var color in colors)
+        {
+            if (first is { } seen && color != seen)
+                return false;
+            first ??= color;
+        }
+
+        return true;
+    }
+
     private static string RequireOutputPath(JsonElement? parameters)
     {
         var outputPath = LinkJsonParams.GetString(parameters, "output_path");
