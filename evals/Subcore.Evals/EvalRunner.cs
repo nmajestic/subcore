@@ -6,9 +6,90 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Subcore.Core;
 using Subcore.Core.Configuration;
+using Subcore.Core.Game;
 
 namespace Subcore.Evals;
+
+public sealed class NullableMetricJsonConverter : JsonConverter<double?>
+{
+    public override bool HandleNull => true;
+
+    public override double? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return null;
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var s = reader.GetString();
+            if (string.Equals(s, "N/A", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+            return null;
+        }
+
+        return reader.GetDouble();
+    }
+
+    public override void Write(Utf8JsonWriter writer, double? value, JsonSerializerOptions options)
+    {
+        if (value is null)
+            writer.WriteStringValue("N/A");
+        else
+            writer.WriteNumberValue(value.Value);
+    }
+}
+
+public sealed class NullableMetricDictJsonConverter : JsonConverter<IReadOnlyDictionary<string, double?>>
+{
+    public override IReadOnlyDictionary<string, double?> Read(
+        ref Utf8JsonReader reader,
+        Type typeToConvert,
+        JsonSerializerOptions options)
+    {
+        var result = new Dictionary<string, double?>(StringComparer.Ordinal);
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonException("Expected object for metric dictionary.");
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            var key = reader.GetString() ?? string.Empty;
+            reader.Read();
+            if (reader.TokenType == JsonTokenType.Null
+                || (reader.TokenType == JsonTokenType.String
+                    && string.Equals(reader.GetString(), "N/A", StringComparison.OrdinalIgnoreCase)))
+            {
+                result[key] = null;
+            }
+            else
+            {
+                result[key] = reader.GetDouble();
+            }
+        }
+
+        return result;
+    }
+
+    public override void Write(
+        Utf8JsonWriter writer,
+        IReadOnlyDictionary<string, double?> value,
+        JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        foreach (var (key, metric) in value)
+        {
+            writer.WritePropertyName(key);
+            if (metric is null)
+                writer.WriteStringValue("N/A");
+            else
+                writer.WriteNumberValue(metric.Value);
+        }
+
+        writer.WriteEndObject();
+    }
+}
 
 public sealed record EvalTaskSpec(
     [property: JsonPropertyName("id")] string Id,
@@ -38,22 +119,48 @@ public sealed record ParsedTranscript(
     ToolCallSummary ToolCalls,
     IReadOnlyList<string> TriggeredSkills,
     IReadOnlyList<string> TriggeredSubagents,
-    int? DurationMs);
+    int? DurationMs)
+{
+    public int NonCachedTokens => InputTokens + OutputTokens;
+}
 
-public sealed record TriggerMetrics(double Recall, double Precision, int Tp, int Fp, int Fn);
+public sealed record TriggerMetrics(
+    [property: JsonPropertyName("recall"), JsonConverter(typeof(NullableMetricJsonConverter))] double? Recall,
+    [property: JsonPropertyName("precision"), JsonConverter(typeof(NullableMetricJsonConverter))] double? Precision,
+    [property: JsonPropertyName("tp")] int Tp,
+    [property: JsonPropertyName("fp")] int Fp,
+    [property: JsonPropertyName("fn")] int Fn);
+
+public sealed record TaskTrialSummary(
+    [property: JsonPropertyName("task_id")] string TaskId,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("trials_requested")] int TrialsRequested,
+    [property: JsonPropertyName("trials_scored")] int TrialsScored,
+    [property: JsonPropertyName("passed")] int Passed,
+    [property: JsonPropertyName("failed")] int Failed,
+    [property: JsonPropertyName("infra_errors")] int InfraErrors,
+    [property: JsonPropertyName("skipped")] int Skipped,
+    [property: JsonPropertyName("pass_at_k"), JsonConverter(typeof(NullableMetricDictJsonConverter))] IReadOnlyDictionary<string, double?> PassAtK);
 
 public sealed record ModeSummary(
-    int TotalTasks,
-    int PassedTasks,
-    double PassRate,
-    long TotalTokens,
-    double MedianToolCalls,
-    double MedianWallSeconds,
-    double TotalWallSeconds,
-    double SkillRecall,
-    double SkillPrecision,
-    double SubagentRecall,
-    double SubagentPrecision);
+    [property: JsonPropertyName("total_tasks")] int TotalTasks,
+    [property: JsonPropertyName("passed_tasks")] int PassedTasks,
+    [property: JsonPropertyName("failed_tasks")] int FailedTasks,
+    [property: JsonPropertyName("infra_error_tasks")] int InfraErrorTasks,
+    [property: JsonPropertyName("skipped_tasks")] int SkippedTasks,
+    [property: JsonPropertyName("pass_rate")] double PassRate,
+    [property: JsonPropertyName("input_tokens")] long InputTokens,
+    [property: JsonPropertyName("cache_read_tokens")] long CacheReadTokens,
+    [property: JsonPropertyName("output_tokens")] long OutputTokens,
+    [property: JsonPropertyName("non_cached_tokens")] long NonCachedTokens,
+    [property: JsonPropertyName("median_tool_calls")] double MedianToolCalls,
+    [property: JsonPropertyName("median_wall_seconds")] double MedianWallSeconds,
+    [property: JsonPropertyName("total_wall_seconds")] double TotalWallSeconds,
+    [property: JsonPropertyName("skill_recall"), JsonConverter(typeof(NullableMetricJsonConverter))] double? SkillRecall,
+    [property: JsonPropertyName("skill_precision"), JsonConverter(typeof(NullableMetricJsonConverter))] double? SkillPrecision,
+    [property: JsonPropertyName("subagent_recall"), JsonConverter(typeof(NullableMetricJsonConverter))] double? SubagentRecall,
+    [property: JsonPropertyName("subagent_precision"), JsonConverter(typeof(NullableMetricJsonConverter))] double? SubagentPrecision,
+    [property: JsonPropertyName("pass_at_k"), JsonConverter(typeof(NullableMetricDictJsonConverter))] IReadOnlyDictionary<string, double?>? PassAtK = null);
 
 public sealed record TaskRunResult(
     [property: JsonPropertyName("task_id")] string TaskId,
@@ -74,7 +181,11 @@ public sealed record TaskRunResult(
     [property: JsonPropertyName("expected_subagents")] IReadOnlyList<string> ExpectedSubagents,
     [property: JsonPropertyName("skill_match_status")] string SkillMatchStatus,
     [property: JsonPropertyName("verifier_checks")] IReadOnlyList<VerifierCheck> VerifierChecks,
-    [property: JsonPropertyName("error")] string? Error);
+    [property: JsonPropertyName("error")] string? Error,
+    [property: JsonPropertyName("infra_error")] bool InfraError = false,
+    [property: JsonPropertyName("skipped")] bool Skipped = false,
+    [property: JsonPropertyName("skip_reason")] string? SkipReason = null,
+    [property: JsonPropertyName("trial")] int Trial = 1);
 
 public sealed record T3ThreadStartPayload(
     string? ThreadId,
@@ -82,6 +193,10 @@ public sealed record T3ThreadStartPayload(
     string? Status,
     string? Reply,
     string? Error);
+
+public sealed record GlobalPluginStateHooks(
+    Func<bool> IsEnabled,
+    Action<bool> SetEnabled);
 
 public static class EvalRunner
 {
@@ -92,6 +207,42 @@ public static class EvalRunner
     };
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Lock AgyPluginStateLock = new();
+
+    private static readonly string[] InfraErrorPatterns =
+    [
+        "timed out",
+        "timeout",
+        "429",
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "quota",
+        "resource_exhausted",
+        "overloaded",
+        "529",
+        "502",
+        "503",
+        "504",
+        "service unavailable",
+        "temporarily unavailable",
+        "capacity",
+        "econnreset",
+        "econnrefused",
+        "etimedout",
+        "connection reset",
+        "socket hang up",
+        "network error",
+        "fetch failed",
+        "unauthorized",
+        "invalid api key",
+        "host cli failed",
+        "failed to prepare starting_repo",
+        "t3 serve exited",
+        "t3 project add failed",
+        "t3-code failed",
+        "provider crashed",
+    ];
 
     public static string FindRepoRoot(string? startDir = null)
     {
@@ -447,6 +598,9 @@ public static class EvalRunner
         int tp = 0, fp = 0, fn = 0;
         foreach (var row in results)
         {
+            if (row.Skipped || row.InfraError)
+                continue;
+
             var exp = expectedSelector(row).Where(s => !string.IsNullOrWhiteSpace(s)).Select(NormalizeName).ToHashSet(StringComparer.Ordinal);
             var trig = triggeredSelector(row).Where(s => !string.IsNullOrWhiteSpace(s)).Select(NormalizeName).ToHashSet(StringComparer.Ordinal);
             tp += exp.Intersect(trig).Count();
@@ -454,50 +608,198 @@ public static class EvalRunner
             fn += exp.Except(trig).Count();
         }
 
-        var recall = tp + fn > 0 ? (double)tp / (tp + fn) : 1.0;
-        var precision = tp + fp > 0 ? (double)tp / (tp + fp) : 1.0;
+        double? recall = tp + fn > 0 ? (double)tp / (tp + fn) : null;
+        double? precision = tp + fp > 0 ? (double)tp / (tp + fp) : null;
         return new TriggerMetrics(recall, precision, tp, fp, fn);
     }
 
-    public static ModeSummary SummarizeMode(IReadOnlyList<TaskRunResult> results)
+    public static bool IsInfrastructureError(string? error, string? rawOutput = null)
     {
-        var total = results.Count;
-        var passed = results.Count(r => r.Pass);
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            foreach (var pattern in InfraErrorPatterns)
+            {
+                if (error.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            if (error.Contains("exited with code", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawOutput))
+        {
+            foreach (var ev in ParseJsonLinesOrBlob(rawOutput))
+            {
+                var isError = ev["is_error"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+                var evError = GetString(ev, "error")
+                    ?? (isError ? GetString(ev, "result") ?? GetString(ev, "message") : null);
+                if (!string.IsNullOrWhiteSpace(evError))
+                {
+                    foreach (var pattern in InfraErrorPatterns)
+                    {
+                        if (evError.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static double? ComputePassAtK(int n, int c, int k)
+    {
+        if (k < 1 || n < k || c < 0 || c > n)
+            return null;
+
+        if (n - c < k)
+            return 1.0;
+
+        var failProb = 1.0;
+        for (var i = 0; i < k; i++)
+            failProb *= (double)(n - c - i) / (n - i);
+
+        return 1.0 - failProb;
+    }
+
+    public static IReadOnlyList<int> SelectPassAtKValues(int trials)
+    {
+        if (trials <= 1)
+            return [1];
+
+        var candidates = new SortedSet<int> { 1, trials };
+        if (trials >= 3)
+            candidates.Add(3);
+        if (trials >= 5)
+            candidates.Add(5);
+        return candidates.ToList();
+    }
+
+    public static IReadOnlyList<TaskTrialSummary> SummarizePerTaskTrials(
+        IReadOnlyList<TaskRunResult> results,
+        int trials)
+    {
+        var ks = SelectPassAtKValues(trials);
+        var groups = results
+            .GroupBy(r => (r.TaskId, r.Mode))
+            .ToList();
+
+        var summaries = new List<TaskTrialSummary>(groups.Count);
+        foreach (var group in groups)
+        {
+            var list = group.ToList();
+            var skipped = list.Count(r => r.Skipped);
+            var infra = list.Count(r => !r.Skipped && r.InfraError);
+            var scored = list.Where(r => !r.Skipped && !r.InfraError).ToList();
+            var passed = scored.Count(r => r.Pass);
+            var failed = scored.Count - passed;
+
+            var passAtK = new Dictionary<string, double?>(StringComparer.Ordinal);
+            foreach (var k in ks)
+                passAtK[$"pass@{k}"] = ComputePassAtK(scored.Count, passed, k);
+
+            summaries.Add(new TaskTrialSummary(
+                group.Key.TaskId,
+                group.Key.Mode,
+                Math.Max(trials, list.Count),
+                scored.Count,
+                passed,
+                failed,
+                infra,
+                skipped,
+                passAtK));
+        }
+
+        return summaries;
+    }
+
+    public static ModeSummary SummarizeMode(IReadOnlyList<TaskRunResult> results, int trials = 1)
+    {
+        var skipped = results.Count(r => r.Skipped);
+        var infraErrors = results.Count(r => !r.Skipped && r.InfraError);
+        var scored = results.Where(r => !r.Skipped && !r.InfraError).ToList();
+
+        var total = scored.Count;
+        var passed = scored.Count(r => r.Pass);
+        var failed = total - passed;
         var passRate = total > 0 ? (double)passed / total : 0.0;
-        var totalTokens = results.Sum(r => (long)r.TotalTokens);
-        var medianTools = Median(results.Select(r => (double)r.ToolCalls.Total));
-        var medianWall = Median(results.Select(r => r.WallSeconds));
-        var totalWall = results.Sum(r => r.WallSeconds);
-        var skillMetrics = ComputeTriggerMetrics(results, r => r.ExpectedSkills, r => r.TriggeredSkills);
-        var subagentMetrics = ComputeTriggerMetrics(results, r => r.ExpectedSubagents, r => r.TriggeredSubagents);
+        var inputTokens = scored.Sum(r => (long)r.InputTokens);
+        var cacheReadTokens = scored.Sum(r => (long)r.CacheReadTokens);
+        var outputTokens = scored.Sum(r => (long)r.OutputTokens);
+        var nonCachedTokens = inputTokens + outputTokens;
+        var medianTools = Median(scored.Select(r => (double)r.ToolCalls.Total));
+        var medianWall = Median(scored.Select(r => r.WallSeconds));
+        var totalWall = scored.Sum(r => r.WallSeconds);
+        var skillMetrics = ComputeTriggerMetrics(scored, r => r.ExpectedSkills, r => r.TriggeredSkills);
+        var subagentMetrics = ComputeTriggerMetrics(scored, r => r.ExpectedSubagents, r => r.TriggeredSubagents);
+
+        IReadOnlyDictionary<string, double?>? modePassAtK = null;
+        if (trials > 1)
+        {
+            var perTask = SummarizePerTaskTrials(results, trials);
+            var ks = SelectPassAtKValues(trials);
+            var agg = new Dictionary<string, double?>(StringComparer.Ordinal);
+            foreach (var k in ks)
+            {
+                var key = $"pass@{k}";
+                var vals = perTask
+                    .Select(t => t.PassAtK.TryGetValue(key, out var v) ? v : null)
+                    .Where(v => v.HasValue)
+                    .Select(v => v!.Value)
+                    .ToList();
+                agg[key] = vals.Count > 0 ? vals.Average() : null;
+            }
+
+            modePassAtK = agg;
+        }
 
         return new ModeSummary(
             total,
             passed,
+            failed,
+            infraErrors,
+            skipped,
             passRate,
-            totalTokens,
+            inputTokens,
+            cacheReadTokens,
+            outputTokens,
+            nonCachedTokens,
             medianTools,
             medianWall,
             totalWall,
             skillMetrics.Recall,
             skillMetrics.Precision,
             subagentMetrics.Recall,
-            subagentMetrics.Precision);
+            subagentMetrics.Precision,
+            modePassAtK);
     }
 
-    public static string RenderResultsMarkdown(IReadOnlyList<TaskRunResult> results, string host, string mode)
+    public static string FormatRatioAsPercentOrNa(double? ratio, CultureInfo? culture = null) =>
+        ratio is null
+            ? "N/A"
+            : $"{(ratio.Value * 100).ToString("F1", culture ?? CultureInfo.InvariantCulture)}%";
+
+    public static string RenderResultsMarkdown(
+        IReadOnlyList<TaskRunResult> results,
+        string host,
+        string mode,
+        int trials = 1)
     {
         var inv = CultureInfo.InvariantCulture;
+        var effectiveTrials = Math.Max(1, trials);
         var lines = new List<string>
         {
-            $"# Subcore Eval Results ({host} / {mode})",
+            effectiveTrials > 1
+                ? $"# Subcore Eval Results ({host} / {mode} / {effectiveTrials} trials)"
+                : $"# Subcore Eval Results ({host} / {mode})",
             "",
         };
 
         if (mode == "compare")
         {
-            var withSum = SummarizeMode(results.Where(r => r.Mode == "with-subcore").ToList());
-            var withoutSum = SummarizeMode(results.Where(r => r.Mode == "without-subcore").ToList());
+            var withSum = SummarizeMode(results.Where(r => r.Mode == "with-subcore").ToList(), effectiveTrials);
+            var withoutSum = SummarizeMode(results.Where(r => r.Mode == "without-subcore").ToList(), effectiveTrials);
 
             lines.AddRange(
             [
@@ -506,47 +808,137 @@ public static class EvalRunner
                 "| Metric | with-subcore | without-subcore |",
                 "| --- | --- | --- |",
                 $"| Pass Rate | {withSum.PassedTasks}/{withSum.TotalTasks} ({(withSum.PassRate * 100).ToString("F1", inv)}%) | {withoutSum.PassedTasks}/{withoutSum.TotalTasks} ({(withoutSum.PassRate * 100).ToString("F1", inv)}%) |",
-                $"| Total Tokens | {withSum.TotalTokens.ToString("N0", inv)} | {withoutSum.TotalTokens.ToString("N0", inv)} |",
+                $"| Infra / Timeout / 429 Errors (excluded) | {withSum.InfraErrorTasks} | {withoutSum.InfraErrorTasks} |",
+                $"| Skipped Tasks (excluded) | {withSum.SkippedTasks} | {withoutSum.SkippedTasks} |",
+                $"| Input Tokens | {withSum.InputTokens.ToString("N0", inv)} | {withoutSum.InputTokens.ToString("N0", inv)} |",
+                $"| Cache Read Tokens | {withSum.CacheReadTokens.ToString("N0", inv)} | {withoutSum.CacheReadTokens.ToString("N0", inv)} |",
+                $"| Output Tokens | {withSum.OutputTokens.ToString("N0", inv)} | {withoutSum.OutputTokens.ToString("N0", inv)} |",
                 $"| Median Tool Calls | {withSum.MedianToolCalls.ToString("F1", inv)} | {withoutSum.MedianToolCalls.ToString("F1", inv)} |",
                 $"| Total Wall Time (s) | {withSum.TotalWallSeconds.ToString("F2", inv)} | {withoutSum.TotalWallSeconds.ToString("F2", inv)} |",
                 $"| Median Wall Time (s) | {withSum.MedianWallSeconds.ToString("F2", inv)} | {withoutSum.MedianWallSeconds.ToString("F2", inv)} |",
-                $"| Skill Trigger Recall | {(withSum.SkillRecall * 100).ToString("F1", inv)}% | {(withoutSum.SkillRecall * 100).ToString("F1", inv)}% |",
-                $"| Skill Trigger Precision | {(withSum.SkillPrecision * 100).ToString("F1", inv)}% | {(withoutSum.SkillPrecision * 100).ToString("F1", inv)}% |",
-                "",
+                $"| Skill Trigger Recall | {FormatRatioAsPercentOrNa(withSum.SkillRecall, inv)} | {FormatRatioAsPercentOrNa(withoutSum.SkillRecall, inv)} |",
+                $"| Skill Trigger Precision | {FormatRatioAsPercentOrNa(withSum.SkillPrecision, inv)} | {FormatRatioAsPercentOrNa(withoutSum.SkillPrecision, inv)} |",
+                $"| Subagent Trigger Recall | {FormatRatioAsPercentOrNa(withSum.SubagentRecall, inv)} | {FormatRatioAsPercentOrNa(withoutSum.SubagentRecall, inv)} |",
+                $"| Subagent Trigger Precision | {FormatRatioAsPercentOrNa(withSum.SubagentPrecision, inv)} | {FormatRatioAsPercentOrNa(withoutSum.SubagentPrecision, inv)} |",
             ]);
+
+            if (effectiveTrials > 1 && withSum.PassAtK is not null && withoutSum.PassAtK is not null)
+            {
+                foreach (var k in SelectPassAtKValues(effectiveTrials))
+                {
+                    var key = $"pass@{k}";
+                    withSum.PassAtK.TryGetValue(key, out var wv);
+                    withoutSum.PassAtK.TryGetValue(key, out var wov);
+                    lines.Add($"| {key} | {FormatRatioAsPercentOrNa(wv, inv)} | {FormatRatioAsPercentOrNa(wov, inv)} |");
+                }
+            }
+
+            lines.Add("");
         }
         else
         {
-            var summary = SummarizeMode(results);
+            var summary = SummarizeMode(results, effectiveTrials);
             lines.AddRange(
             [
                 "## Summary",
                 "",
                 $"- **Pass Rate:** {summary.PassedTasks}/{summary.TotalTasks} ({(summary.PassRate * 100).ToString("F1", inv)}%)",
-                $"- **Total Tokens:** {summary.TotalTokens.ToString("N0", inv)}",
+                $"- **Infra / Timeout / 429 Errors (excluded):** {summary.InfraErrorTasks}",
+                $"- **Skipped Tasks (excluded):** {summary.SkippedTasks}",
+                $"- **Input Tokens:** {summary.InputTokens.ToString("N0", inv)}",
+                $"- **Cache Read Tokens:** {summary.CacheReadTokens.ToString("N0", inv)}",
+                $"- **Output Tokens:** {summary.OutputTokens.ToString("N0", inv)}",
                 $"- **Median Tool Calls:** {summary.MedianToolCalls.ToString("F1", inv)}",
                 $"- **Total Wall Time:** {summary.TotalWallSeconds.ToString("F2", inv)}s (median {summary.MedianWallSeconds.ToString("F2", inv)}s)",
-                $"- **Skill Trigger Recall / Precision:** {(summary.SkillRecall * 100).ToString("F1", inv)}% / {(summary.SkillPrecision * 100).ToString("F1", inv)}%",
+                $"- **Skill Trigger Recall / Precision:** {FormatRatioAsPercentOrNa(summary.SkillRecall, inv)} / {FormatRatioAsPercentOrNa(summary.SkillPrecision, inv)}",
+                $"- **Subagent Trigger Recall / Precision:** {FormatRatioAsPercentOrNa(summary.SubagentRecall, inv)} / {FormatRatioAsPercentOrNa(summary.SubagentPrecision, inv)}",
+            ]);
+
+            if (effectiveTrials > 1 && summary.PassAtK is not null)
+            {
+                var parts = SelectPassAtKValues(effectiveTrials)
+                    .Select(k =>
+                    {
+                        var key = $"pass@{k}";
+                        summary.PassAtK.TryGetValue(key, out var v);
+                        return $"{key}={FormatRatioAsPercentOrNa(v, inv)}";
+                    });
+                lines.Add($"- **pass@k:** {string.Join(", ", parts)}");
+            }
+
+            lines.Add("");
+        }
+
+        if (effectiveTrials > 1)
+        {
+            var ks = SelectPassAtKValues(effectiveTrials);
+            var perTask = SummarizePerTaskTrials(results, effectiveTrials);
+            var kHeaders = string.Join(" | ", ks.Select(k => $"pass@{k}"));
+            var kSeps = string.Join(" | ", ks.Select(_ => "---"));
+
+            lines.AddRange(
+            [
+                "## Per-Task Trial Summary",
                 "",
+                $"| Task | Mode | Passed / Scored | Infra Errors | Skipped | {kHeaders} |",
+                $"| --- | --- | --- | --- | --- | {kSeps} |",
+            ]);
+
+            foreach (var row in perTask)
+            {
+                var kVals = string.Join(" | ", ks.Select(k =>
+                {
+                    row.PassAtK.TryGetValue($"pass@{k}", out var v);
+                    return FormatRatioAsPercentOrNa(v, inv);
+                }));
+                lines.Add($"| {row.TaskId} | {row.Mode} | {row.Passed}/{row.TrialsScored} | {row.InfraErrors} | {row.Skipped} | {kVals} |");
+            }
+
+            lines.Add("");
+        }
+
+        if (effectiveTrials > 1)
+        {
+            lines.AddRange(
+            [
+                "## Per-Task Results",
+                "",
+                "| Task | Mode | Trial | Status | Wall (s) | Tokens (in/cache/out) | Tool Calls | Skill Status | Triggered Skills | Expected Skills |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]);
+        }
+        else
+        {
+            lines.AddRange(
+            [
+                "## Per-Task Results",
+                "",
+                "| Task | Mode | Pass | Wall (s) | Tokens (in/cache/out) | Tool Calls | Skill Status | Triggered Skills | Expected Skills |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]);
         }
 
-        lines.AddRange(
-        [
-            "## Per-Task Results",
-            "",
-            "| Task | Mode | Pass | Wall (s) | Tokens (in/out/cache/total) | Tool Calls | Skill Status | Triggered Skills | Expected Skills |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-        ]);
-
         foreach (var r in results)
         {
-            var passStr = r.Pass ? "PASS" : "FAIL";
-            var tokStr = $"{r.InputTokens}/{r.OutputTokens}/{r.CacheReadTokens}/{r.TotalTokens}";
+            var statusStr = r.Skipped
+                ? "SKIPPED"
+                : r.InfraError
+                    ? "INFRA_ERROR"
+                    : r.Pass ? "PASS" : "FAIL";
+            var tokStr = $"{r.InputTokens}/{r.CacheReadTokens}/{r.OutputTokens}";
             var trigSkills = r.TriggeredSkills.Count > 0 ? string.Join(", ", r.TriggeredSkills) : "-";
             var expSkills = r.ExpectedSkills.Count > 0 ? string.Join(", ", r.ExpectedSkills) : "-";
-            lines.Add(
-                $"| {r.TaskId} | {r.Mode} | {passStr} | {r.WallSeconds.ToString("F2", inv)} | {tokStr} | {r.ToolCalls.Total} | {r.SkillMatchStatus} | {trigSkills} | {expSkills} |");
+
+            if (effectiveTrials > 1)
+            {
+                lines.Add(
+                    $"| {r.TaskId} | {r.Mode} | {r.Trial} | {statusStr} | {r.WallSeconds.ToString("F2", inv)} | {tokStr} | {r.ToolCalls.Total} | {r.SkillMatchStatus} | {trigSkills} | {expSkills} |");
+            }
+            else
+            {
+                lines.Add(
+                    $"| {r.TaskId} | {r.Mode} | {statusStr} | {r.WallSeconds.ToString("F2", inv)} | {tokStr} | {r.ToolCalls.Total} | {r.SkillMatchStatus} | {trigSkills} | {expSkills} |");
+            }
         }
 
         lines.Add("");
@@ -738,6 +1130,109 @@ public static class EvalRunner
         throw new ArgumentException($"Unsupported host for CLI command: {host}", nameof(host));
     }
 
+    public static bool ModeRequiresGlobalStateSerialization(string host) =>
+        NormalizeHostName(host) == "antigravity-cli";
+
+    public static bool IsRimWorld17Installed(string? gameDirOverride = null)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(gameDirOverride))
+            {
+                GameInstall.Validate(gameDirOverride, "--game-dir");
+                return true;
+            }
+
+            var hostEnv = HostEnvironment.Current;
+            var config = SubcoreConfig.Load(SubcoreConfig.FilePath(hostEnv));
+            var resolver = new PathResolver(hostEnv, config, new PathOverrides());
+            var resolved = resolver.GameDir();
+            GameInstall.Validate(resolved.Path, resolved.Source);
+            return true;
+        }
+        catch (SubcoreException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    public static void RunModeWithGlobalPluginState(
+        string host,
+        string mode,
+        Action runMode,
+        GlobalPluginStateHooks? hooks = null)
+    {
+        ArgumentNullException.ThrowIfNull(runMode);
+        if (!ModeRequiresGlobalStateSerialization(host))
+        {
+            runMode();
+            return;
+        }
+
+        var effectiveHooks = hooks ?? new GlobalPluginStateHooks(
+            IsAgySubcoreEnabled,
+            enabled => RunQuickCommand("agy", ["plugin", enabled ? "enable" : "disable", "subcore"], 30_000));
+
+        lock (AgyPluginStateLock)
+        {
+            var originallyEnabled = effectiveHooks.IsEnabled();
+            var desiredEnabled = mode == "with-subcore";
+            var changed = originallyEnabled != desiredEnabled;
+
+            if (changed)
+                effectiveHooks.SetEnabled(desiredEnabled);
+
+            try
+            {
+                runMode();
+            }
+            finally
+            {
+                if (changed)
+                    effectiveHooks.SetEnabled(originallyEnabled);
+            }
+        }
+    }
+
+    public static TaskRunResult CreateSkippedResult(
+        EvalTaskSpec task,
+        string host,
+        string mode,
+        string reason,
+        int trial = 1) =>
+        new(
+            task.Id,
+            task.Category,
+            task.Title,
+            NormalizeHostName(host),
+            mode,
+            Pass: false,
+            WallSeconds: 0.0,
+            InputTokens: 0,
+            OutputTokens: 0,
+            CacheReadTokens: 0,
+            TotalTokens: 0,
+            ToolCalls: new ToolCallSummary(0, new Dictionary<string, int>(StringComparer.Ordinal)),
+            TriggeredSkills: [],
+            ExpectedSkills: task.ExpectedSkills,
+            TriggeredSubagents: [],
+            ExpectedSubagents: task.ExpectedSubagents,
+            SkillMatchStatus: "skipped",
+            VerifierChecks: [new VerifierCheck("skipped", true, reason)],
+            Error: null,
+            InfraError: false,
+            Skipped: true,
+            SkipReason: reason,
+            Trial: trial);
+
     public static TaskRunResult RunSingleTask(
         EvalTaskSpec task,
         string host,
@@ -748,12 +1243,19 @@ public static class EvalRunner
         string? subcoreBin,
         string? provider = null,
         string? model = null,
-        string? worktree = null)
+        string? worktree = null,
+        int trial = 1,
+        int totalTrials = 1,
+        bool manageGlobalPluginState = true,
+        GlobalPluginStateHooks? pluginStateHooks = null)
     {
         var normalizedHost = NormalizeHostName(host);
         var transcriptDir = Path.Combine(outputDir, "transcripts");
         Directory.CreateDirectory(transcriptDir);
-        var transcriptPath = Path.Combine(transcriptDir, $"{task.Id}__{mode}.jsonl");
+        var transcriptName = totalTrials > 1
+            ? $"{task.Id}__{mode}__trial{trial}.jsonl"
+            : $"{task.Id}__{mode}.jsonl";
+        var transcriptPath = Path.Combine(transcriptDir, transcriptName);
 
         string? errorMsg = null;
         var rawOutput = string.Empty;
@@ -808,43 +1310,45 @@ public static class EvalRunner
                 else
                 {
                     var cmd = BuildHostCommand(normalizedHost, mode, task.Prompt);
-                    var restoreAgy = false;
-                    if (normalizedHost == "antigravity-cli" && mode == "without-subcore")
+                    void ExecuteHostCli()
                     {
-                        restoreAgy = IsAgySubcoreEnabled();
-                        if (restoreAgy)
-                            RunQuickCommand("agy", ["plugin", "disable", "subcore"], 30_000);
+                        try
+                        {
+                            var (exitCode, stdout, stderr, timedOut) = RunCommand(
+                                cmd[0],
+                                cmd.Skip(1).ToList(),
+                                workdir,
+                                TimeSpan.FromSeconds(task.TimeoutSeconds > 0 ? task.TimeoutSeconds : 300));
+                            rawOutput = stdout;
+                            if (timedOut)
+                            {
+                                errorMsg = $"Timed out after {task.TimeoutSeconds}s";
+                            }
+                            else if (exitCode != 0 && string.IsNullOrWhiteSpace(rawOutput))
+                            {
+                                var err = stderr.Trim();
+                                if (err.Length > 400)
+                                    err = err[..400];
+                                errorMsg = $"{normalizedHost} exited with code {exitCode}: {err}";
+                            }
+                            else if (exitCode != 0 && IsInfrastructureError(stderr, rawOutput))
+                            {
+                                var err = stderr.Trim();
+                                if (err.Length > 400)
+                                    err = err[..400];
+                                errorMsg = $"{normalizedHost} exited with code {exitCode}: {err}";
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            errorMsg = $"Host CLI failed: {ex.Message}";
+                        }
                     }
 
-                    try
-                    {
-                        var (exitCode, stdout, stderr, timedOut) = RunCommand(
-                            cmd[0],
-                            cmd.Skip(1).ToList(),
-                            workdir,
-                            TimeSpan.FromSeconds(task.TimeoutSeconds > 0 ? task.TimeoutSeconds : 300));
-                        rawOutput = stdout;
-                        if (timedOut)
-                        {
-                            errorMsg = $"Timed out after {task.TimeoutSeconds}s";
-                        }
-                        else if (exitCode != 0 && string.IsNullOrWhiteSpace(rawOutput))
-                        {
-                            var err = stderr.Trim();
-                            if (err.Length > 400)
-                                err = err[..400];
-                            errorMsg = $"{normalizedHost} exited with code {exitCode}: {err}";
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        errorMsg = $"Host CLI failed: {ex.Message}";
-                    }
-                    finally
-                    {
-                        if (restoreAgy)
-                            RunQuickCommand("agy", ["plugin", "enable", "subcore"], 30_000);
-                    }
+                    if (manageGlobalPluginState && ModeRequiresGlobalStateSerialization(normalizedHost))
+                        RunModeWithGlobalPluginState(normalizedHost, mode, ExecuteHostCli, pluginStateHooks);
+                    else
+                        ExecuteHostCli();
                 }
 
                 sw.Stop();
@@ -860,6 +1364,10 @@ public static class EvalRunner
                 _ => ParseClaudeTranscript(rawOutput),
             };
 
+            var infraError = IsInfrastructureError(errorMsg, rawOutput);
+            if (infraError && errorMsg is null)
+                errorMsg = "Infrastructure/quota/rate-limit error detected in transcript.";
+
             if (errorMsg is null)
             {
                 var verification = TaskVerifier.VerifyTask(task.Id, verifyDir, subcoreBin);
@@ -869,7 +1377,7 @@ public static class EvalRunner
             else
             {
                 passed = false;
-                verifierChecks = [new VerifierCheck("host_execution", false, errorMsg)];
+                verifierChecks = [new VerifierCheck(infraError ? "infra_error" : "host_execution", false, errorMsg)];
             }
 
             var skillStatus = ComputeSkillMatchStatus(task.ExpectedSkills, parsed.TriggeredSkills);
@@ -892,7 +1400,11 @@ public static class EvalRunner
                 task.ExpectedSubagents,
                 skillStatus,
                 verifierChecks,
-                errorMsg);
+                errorMsg,
+                InfraError: infraError,
+                Skipped: false,
+                SkipReason: null,
+                Trial: trial);
         }
         finally
         {
@@ -911,31 +1423,115 @@ public static class EvalRunner
         int maxParallel,
         string? provider = null,
         string? model = null,
-        string? worktree = null)
+        string? worktree = null,
+        int trials = 1,
+        bool includeGame = false,
+        Func<bool>? isGameInstalled = null,
+        GlobalPluginStateHooks? pluginStateHooks = null,
+        Func<EvalTaskSpec, string, int, TaskRunResult>? taskExecutor = null)
     {
+        if (trials < 1)
+            throw new ArgumentOutOfRangeException(nameof(trials), trials, "Trials must be at least 1.");
+
         var normalizedHost = NormalizeHostName(host);
         Directory.CreateDirectory(outputDir);
         string[] modes = mode == "compare" ? ["with-subcore", "without-subcore"] : [mode];
-        var jobs = (from t in tasks from m in modes select (Task: t, Mode: m)).ToList();
+
+        var hasGameTasks = tasks.Any(t => t.RequiresGame);
+        var gameAvailable = !hasGameTasks
+            || normalizedHost == "mock"
+            || (includeGame && (isGameInstalled ?? (() => IsRimWorld17Installed()))());
+
+        var jobs = new List<(EvalTaskSpec Task, string Mode, int Trial, string? SkipReason)>();
+        var announcedSkips = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in tasks)
+        {
+            string? skipReason = null;
+            if (t.RequiresGame)
+            {
+                if (!includeGame)
+                    skipReason = $"Skipped '{t.Id}': requires a RimWorld 1.7 install (pass --include-game to run live-game tasks).";
+                else if (!gameAvailable)
+                    skipReason = $"Skipped '{t.Id}': requires a RimWorld 1.7 install, but no valid game install was detected.";
+            }
+
+            if (skipReason is not null && announcedSkips.Add(t.Id))
+                Console.Error.WriteLine(skipReason);
+
+            foreach (var m in modes)
+            {
+                for (var trial = 1; trial <= trials; trial++)
+                    jobs.Add((t, m, trial, skipReason));
+            }
+        }
 
         var ordered = new TaskRunResult[jobs.Count];
         var workers = Math.Max(1, maxParallel);
-        if (workers == 1)
+        var serializeModes = ModeRequiresGlobalStateSerialization(normalizedHost);
+
+        TaskRunResult ExecuteJob(int idx)
+        {
+            var job = jobs[idx];
+            if (job.SkipReason is not null)
+                return CreateSkippedResult(job.Task, normalizedHost, job.Mode, job.SkipReason, job.Trial);
+
+            if (taskExecutor is not null)
+                return taskExecutor(job.Task, job.Mode, job.Trial);
+
+            return RunSingleTask(
+                job.Task,
+                normalizedHost,
+                job.Mode,
+                tasksFilePath,
+                repoRoot,
+                outputDir,
+                subcoreBin,
+                provider,
+                model,
+                worktree,
+                trial: job.Trial,
+                totalTrials: trials,
+                manageGlobalPluginState: !serializeModes,
+                pluginStateHooks: pluginStateHooks);
+        }
+
+        if (serializeModes)
+        {
+            // Execute modes sequentially so global host state (e.g. agy plugin enable/disable)
+            // never races across with-subcore and without-subcore, and always restore original state.
+            foreach (var currentMode in modes)
+            {
+                var modeIndices = Enumerable.Range(0, jobs.Count)
+                    .Where(i => jobs[i].Mode == currentMode)
+                    .ToList();
+                var hasRunnable = modeIndices.Any(i => jobs[i].SkipReason is null);
+
+                void RunBatch()
+                {
+                    if (workers == 1)
+                    {
+                        foreach (var idx in modeIndices)
+                            ordered[idx] = ExecuteJob(idx);
+                    }
+                    else
+                    {
+                        Parallel.ForEach(
+                            modeIndices,
+                            new ParallelOptions { MaxDegreeOfParallelism = workers },
+                            idx => ordered[idx] = ExecuteJob(idx));
+                    }
+                }
+
+                if (hasRunnable)
+                    RunModeWithGlobalPluginState(normalizedHost, currentMode, RunBatch, pluginStateHooks);
+                else
+                    RunBatch();
+            }
+        }
+        else if (workers == 1)
         {
             for (var i = 0; i < jobs.Count; i++)
-            {
-                ordered[i] = RunSingleTask(
-                    jobs[i].Task,
-                    normalizedHost,
-                    jobs[i].Mode,
-                    tasksFilePath,
-                    repoRoot,
-                    outputDir,
-                    subcoreBin,
-                    provider,
-                    model,
-                    worktree);
-            }
+                ordered[i] = ExecuteJob(i);
         }
         else
         {
@@ -943,36 +1539,36 @@ public static class EvalRunner
                 0,
                 jobs.Count,
                 new ParallelOptions { MaxDegreeOfParallelism = workers },
-                i =>
-                {
-                    ordered[i] = RunSingleTask(
-                        jobs[i].Task,
-                        normalizedHost,
-                        jobs[i].Mode,
-                        tasksFilePath,
-                        repoRoot,
-                        outputDir,
-                        subcoreBin,
-                        provider,
-                        model,
-                        worktree);
-                });
+                i => ordered[i] = ExecuteJob(i));
         }
 
         var resultsJsonPath = Path.Combine(outputDir, "results.json");
         var resultsMdPath = Path.Combine(outputDir, "results.md");
 
-        var report = new
+        object summaryObj = mode == "compare"
+            ? new Dictionary<string, ModeSummary>
+            {
+                ["with-subcore"] = SummarizeMode(ordered.Where(r => r.Mode == "with-subcore").ToList(), trials),
+                ["without-subcore"] = SummarizeMode(ordered.Where(r => r.Mode == "without-subcore").ToList(), trials),
+            }
+            : SummarizeMode(ordered, trials);
+
+        var jsonPayload = new Dictionary<string, object?>
         {
-            schema_version = 1,
-            generated_at = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-            host = normalizedHost,
-            mode,
-            results = ordered,
+            ["schema_version"] = 1,
+            ["generated_at"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            ["host"] = normalizedHost,
+            ["mode"] = mode,
+            ["trials"] = trials,
+            ["summary"] = summaryObj,
+            ["results"] = ordered,
         };
 
-        File.WriteAllText(resultsJsonPath, JsonSerializer.Serialize(report, JsonOptions) + "\n", Utf8NoBom);
-        File.WriteAllText(resultsMdPath, RenderResultsMarkdown(ordered, normalizedHost, mode), Utf8NoBom);
+        if (trials > 1)
+            jsonPayload["per_task_trials"] = SummarizePerTaskTrials(ordered, trials);
+
+        File.WriteAllText(resultsJsonPath, JsonSerializer.Serialize(jsonPayload, JsonOptions) + "\n", Utf8NoBom);
+        File.WriteAllText(resultsMdPath, RenderResultsMarkdown(ordered, normalizedHost, mode, trials), Utf8NoBom);
 
         return (resultsJsonPath, resultsMdPath);
     }

@@ -454,6 +454,456 @@ public class EvalHarnessTests
         Assert.That(EvalRunner.IsT3ProjectAddSatisfied(0, "already exists", string.Empty, timedOut: true), Is.False);
     }
 
+    [Test]
+    public void ComputeTriggerMetrics_returns_null_on_zero_denominator_and_renders_NA_in_json_and_markdown()
+    {
+        var rows = new[]
+        {
+            MakeRow("t1", "without-subcore", false, 2.0, 200, ["patches"], [], expectedSubagents: ["reviewer"], triggeredSubagents: []),
+        };
+
+        var skillMetrics = EvalRunner.ComputeTriggerMetrics(rows, r => r.ExpectedSkills, r => r.TriggeredSkills);
+        Assert.That(skillMetrics.Recall, Is.EqualTo(0.0));
+        Assert.That(skillMetrics.Precision, Is.Null);
+
+        var subagentMetrics = EvalRunner.ComputeTriggerMetrics(rows, r => r.ExpectedSubagents, r => r.TriggeredSubagents);
+        Assert.That(subagentMetrics.Recall, Is.EqualTo(0.0));
+        Assert.That(subagentMetrics.Precision, Is.Null);
+
+        var emptyRows = new[]
+        {
+            MakeRow("t2", "without-subcore", true, 1.0, 100, [], [], expectedSubagents: [], triggeredSubagents: []),
+        };
+        var emptyMetrics = EvalRunner.ComputeTriggerMetrics(emptyRows, r => r.ExpectedSkills, r => r.TriggeredSkills);
+        Assert.That(emptyMetrics.Recall, Is.Null);
+        Assert.That(emptyMetrics.Precision, Is.Null);
+
+        var summary = EvalRunner.SummarizeMode(rows);
+        var json = System.Text.Json.JsonSerializer.Serialize(summary, EvalRunner.JsonOptions);
+        var parsed = JsonNode.Parse(json)!.AsObject();
+        Assert.That(parsed["skill_precision"]!.GetValue<string>(), Is.EqualTo("N/A"));
+        Assert.That(parsed["subagent_precision"]!.GetValue<string>(), Is.EqualTo("N/A"));
+
+        var md = EvalRunner.RenderResultsMarkdown(rows, "claude-code", "without-subcore");
+        Assert.That(md, Does.Contain("Skill Trigger Recall / Precision:** 0.0% / N/A"));
+        Assert.That(md, Does.Contain("Subagent Trigger Recall / Precision:** 0.0% / N/A"));
+    }
+
+    [Test]
+    public void RenderResultsMarkdown_renders_subagent_metrics_and_broken_out_tokens()
+    {
+        var rows = new[]
+        {
+            MakeRow("t1", "with-subcore", true, 1.5, 400, ["harmony"], ["harmony"],
+                outputTokens: 120, cacheReadTokens: 800,
+                expectedSubagents: ["reviewer"], triggeredSubagents: ["reviewer"]),
+            MakeRow("t1", "without-subcore", false, 3.0, 900, ["harmony"], [],
+                outputTokens: 250, cacheReadTokens: 50,
+                expectedSubagents: ["reviewer"], triggeredSubagents: []),
+        };
+
+        var md = EvalRunner.RenderResultsMarkdown(rows, "claude-code", "compare");
+
+        Assert.That(md, Does.Contain("| Input Tokens | 400 | 900 |"));
+        Assert.That(md, Does.Contain("| Cache Read Tokens | 800 | 50 |"));
+        Assert.That(md, Does.Contain("| Output Tokens | 120 | 250 |"));
+        Assert.That(md, Does.Contain("| Subagent Trigger Recall | 100.0% | 0.0% |"));
+        Assert.That(md, Does.Contain("| Subagent Trigger Precision | 100.0% | N/A |"));
+        Assert.That(md, Does.Contain("400/800/120"));
+        Assert.That(md, Does.Contain("900/50/250"));
+    }
+
+    [Test]
+    public void SummarizeMode_excludes_infra_errors_and_skipped_from_pass_rate_tokens_and_wall_time()
+    {
+        Assert.That(EvalRunner.IsInfrastructureError("Timed out after 300s"), Is.True);
+        Assert.That(EvalRunner.IsInfrastructureError("API error: HTTP 429 Too Many Requests"), Is.True);
+        Assert.That(EvalRunner.IsInfrastructureError("rate_limit_error: retry later"), Is.True);
+        Assert.That(EvalRunner.IsInfrastructureError(null, """{"type":"result","is_error":true,"result":"429 rate limit exceeded"}"""), Is.True);
+        Assert.That(EvalRunner.IsInfrastructureError(null, """{"type":"result","subtype":"success"}"""), Is.False);
+
+        var rows = new[]
+        {
+            MakeRow("t1", "with-subcore", true, 2.0, 300, ["defs"], ["defs"], outputTokens: 100, cacheReadTokens: 50),
+            MakeRow("t2", "with-subcore", false, 4.0, 500, ["patches"], ["patches"], outputTokens: 200, cacheReadTokens: 100),
+            MakeRow("t3", "with-subcore", false, 300.0, 99999, ["harmony"], [], outputTokens: 9999, cacheReadTokens: 9999,
+                error: "HTTP 429 rate limit", infraError: true),
+            MakeRow("t4", "with-subcore", false, 0.0, 0, ["loop"], [], skipped: true, skipReason: "requires_game"),
+        };
+
+        var summary = EvalRunner.SummarizeMode(rows);
+
+        Assert.That(summary.TotalTasks, Is.EqualTo(2));
+        Assert.That(summary.PassedTasks, Is.EqualTo(1));
+        Assert.That(summary.FailedTasks, Is.EqualTo(1));
+        Assert.That(summary.InfraErrorTasks, Is.EqualTo(1));
+        Assert.That(summary.SkippedTasks, Is.EqualTo(1));
+        Assert.That(summary.PassRate, Is.EqualTo(0.5).Within(1e-6));
+        Assert.That(summary.InputTokens, Is.EqualTo(800));
+        Assert.That(summary.CacheReadTokens, Is.EqualTo(150));
+        Assert.That(summary.OutputTokens, Is.EqualTo(300));
+        Assert.That(summary.MedianWallSeconds, Is.EqualTo(3.0).Within(1e-6));
+        Assert.That(summary.TotalWallSeconds, Is.EqualTo(6.0).Within(1e-6));
+        Assert.That(summary.SkillRecall, Is.EqualTo(1.0).Within(1e-6));
+    }
+
+    [Test]
+    public void RunSuite_serializes_antigravity_compare_modes_and_restores_global_state_even_on_failure()
+    {
+        var tmpOut = Path.Combine(Path.GetTempPath(), $"subcore_eval_agy_race_{Guid.NewGuid():N}");
+        try
+        {
+            var pluginEnabled = true;
+            var events = new List<string>();
+            var eventsLock = new Lock();
+            var hooks = new GlobalPluginStateHooks(
+                IsEnabled: () =>
+                {
+                    lock (eventsLock)
+                        return pluginEnabled;
+                },
+                SetEnabled: enabled =>
+                {
+                    lock (eventsLock)
+                    {
+                        pluginEnabled = enabled;
+                        events.Add($"set:{enabled}");
+                    }
+                });
+
+            var tasks = Enumerable.Range(1, 4)
+                .Select(i => new EvalTaskSpec($"t{i}", "test", $"Task {i}", "evals/repos/starter-xml", "prompt", [], [], false, 60, $"t{i}"))
+                .ToList();
+
+            var observedStates = new System.Collections.Concurrent.ConcurrentBag<(string Mode, bool Enabled)>();
+
+            EvalRunner.RunSuite(
+                tasks,
+                host: "antigravity-cli",
+                mode: "compare",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: tmpOut,
+                subcoreBin: null,
+                maxParallel: 4,
+                pluginStateHooks: hooks,
+                taskExecutor: (task, mode, trial) =>
+                {
+                    Thread.Sleep(15);
+                    bool stateNow;
+                    lock (eventsLock)
+                    {
+                        stateNow = pluginEnabled;
+                        events.Add($"run:{mode}:{task.Id}:{stateNow}");
+                    }
+
+                    observedStates.Add((mode, stateNow));
+                    return MakeRow(task.Id, mode, true, 0.1, 100, [], [], trial: trial);
+                });
+
+            Assert.That(pluginEnabled, Is.True, "Original plugin state (enabled=true) must be restored.");
+            Assert.That(observedStates.Where(x => x.Mode == "with-subcore").All(x => x.Enabled), Is.True,
+                "All with-subcore tasks must observe pluginEnabled=true.");
+            Assert.That(observedStates.Where(x => x.Mode == "without-subcore").All(x => !x.Enabled), Is.True,
+                "All without-subcore tasks must observe pluginEnabled=false.");
+
+            var firstDisableIdx = events.IndexOf("set:False");
+            var lastWithRunIdx = events.FindLastIndex(e => e.StartsWith("run:with-subcore:", StringComparison.Ordinal));
+            Assert.That(firstDisableIdx, Is.GreaterThan(lastWithRunIdx),
+                "All with-subcore tasks must complete before global plugin is disabled.");
+
+            // Verify restoration even when an exception is thrown during without-subcore.
+            Assert.Throws<AggregateException>(() =>
+            {
+                EvalRunner.RunSuite(
+                    tasks.Take(2).ToList(),
+                    host: "antigravity-cli",
+                    mode: "without-subcore",
+                    tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                    repoRoot: Repo.Root,
+                    outputDir: tmpOut,
+                    subcoreBin: null,
+                    maxParallel: 2,
+                    pluginStateHooks: hooks,
+                    taskExecutor: (_, _, _) => throw new InvalidOperationException("simulated crash"));
+            });
+            Assert.That(pluginEnabled, Is.True, "Original plugin state must be restored even after failure.");
+
+            // Verify originally-disabled state is restored to false after with-subcore.
+            pluginEnabled = false;
+            EvalRunner.RunSuite(
+                tasks.Take(1).ToList(),
+                host: "antigravity-cli",
+                mode: "with-subcore",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: tmpOut,
+                subcoreBin: null,
+                maxParallel: 1,
+                pluginStateHooks: hooks,
+                taskExecutor: (task, mode, trial) =>
+                {
+                    Assert.That(pluginEnabled, Is.True);
+                    return MakeRow(task.Id, mode, true, 0.1, 100, [], [], trial: trial);
+                });
+            Assert.That(pluginEnabled, Is.False, "Originally disabled plugin must be restored to disabled.");
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpOut);
+        }
+    }
+
+    [Test]
+    public void MultiTrial_pass_at_k_and_n1_compatibility_work_correctly()
+    {
+        Assert.That(EvalRunner.ComputePassAtK(3, 0, 1), Is.EqualTo(0.0).Within(1e-9));
+        Assert.That(EvalRunner.ComputePassAtK(3, 1, 1), Is.EqualTo(1.0 / 3.0).Within(1e-9));
+        Assert.That(EvalRunner.ComputePassAtK(3, 1, 3), Is.EqualTo(1.0).Within(1e-9));
+        Assert.That(EvalRunner.ComputePassAtK(5, 2, 2), Is.EqualTo(0.7).Within(1e-9));
+        Assert.That(EvalRunner.ComputePassAtK(2, 1, 3), Is.Null);
+
+        var tmpOut = Path.Combine(Path.GetTempPath(), $"subcore_eval_trials_{Guid.NewGuid():N}");
+        try
+        {
+            var tasks = new[]
+            {
+                new EvalTaskSpec("t1", "test", "Task 1", "evals/repos/starter-xml", "prompt", ["defs"], [], false, 60, "t1"),
+            };
+
+            // N=3 trials: trial 1 & 3 pass, trial 2 fails -> 2/3 passed, pass@1=66.7%, pass@3=100.0%.
+            var out3 = Path.Combine(tmpOut, "n3");
+            var (json3Path, md3Path) = EvalRunner.RunSuite(
+                tasks,
+                host: "claude-code",
+                mode: "with-subcore",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: out3,
+                subcoreBin: null,
+                maxParallel: 1,
+                trials: 3,
+                taskExecutor: (task, mode, trial) =>
+                    MakeRow(task.Id, mode, pass: trial != 2, 1.0, 200, task.ExpectedSkills, task.ExpectedSkills, trial: trial));
+
+            var json3 = JsonNode.Parse(File.ReadAllText(json3Path))!.AsObject();
+            Assert.That(json3["trials"]!.GetValue<int>(), Is.EqualTo(3));
+            var perTask3 = json3["per_task_trials"]!.AsArray();
+            Assert.That(perTask3.Count, Is.EqualTo(1));
+            Assert.That(perTask3[0]!["passed"]!.GetValue<int>(), Is.EqualTo(2));
+            Assert.That(perTask3[0]!["trials_scored"]!.GetValue<int>(), Is.EqualTo(3));
+            Assert.That(perTask3[0]!["pass_at_k"]!["pass@1"]!.GetValue<double>(), Is.EqualTo(2.0 / 3.0).Within(1e-6));
+            Assert.That(perTask3[0]!["pass_at_k"]!["pass@3"]!.GetValue<double>(), Is.EqualTo(1.0).Within(1e-6));
+
+            var md3 = File.ReadAllText(md3Path);
+            Assert.That(md3, Does.Contain("Per-Task Trial Summary"));
+            Assert.That(md3, Does.Contain("| t1 | with-subcore | 2/3 | 0 | 0 | 66.7% | 100.0% |"));
+
+            // N=1 compatibility: omits per_task_trials and keeps single-trial table header.
+            var out1 = Path.Combine(tmpOut, "n1");
+            var (json1Path, md1Path) = EvalRunner.RunSuite(
+                tasks,
+                host: "claude-code",
+                mode: "with-subcore",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: out1,
+                subcoreBin: null,
+                maxParallel: 1,
+                trials: 1,
+                taskExecutor: (task, mode, trial) =>
+                    MakeRow(task.Id, mode, pass: true, 1.0, 200, task.ExpectedSkills, task.ExpectedSkills, trial: trial));
+
+            var json1 = JsonNode.Parse(File.ReadAllText(json1Path))!.AsObject();
+            Assert.That(json1["schema_version"]!.GetValue<int>(), Is.EqualTo(1));
+            Assert.That(json1.ContainsKey("per_task_trials"), Is.False);
+            Assert.That(json1["results"]!.AsArray().Count, Is.EqualTo(1));
+            var md1 = File.ReadAllText(md1Path);
+            Assert.That(md1, Does.Contain("| Task | Mode | Pass |"));
+            Assert.That(md1, Does.Contain("| t1 | with-subcore | PASS |"));
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpOut);
+        }
+    }
+
+    [Test]
+    public void RunSuite_skips_requires_game_tasks_when_not_requested_or_game_missing()
+    {
+        var tmpOut = Path.Combine(Path.GetTempPath(), $"subcore_eval_game_skip_{Guid.NewGuid():N}");
+        try
+        {
+            var tasks = new[]
+            {
+                new EvalTaskSpec("16-live-deploy-silent-launch", "live_game", "Live", "evals/repos/starter-csharp", "prompt", ["loop"], [], true, 300, "16-live-deploy-silent-launch"),
+            };
+
+            var executed = 0;
+            var (jsonPathA, mdPathA) = EvalRunner.RunSuite(
+                tasks,
+                host: "claude-code",
+                mode: "with-subcore",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: Path.Combine(tmpOut, "no-flag"),
+                subcoreBin: null,
+                maxParallel: 1,
+                includeGame: false,
+                isGameInstalled: () => true,
+                taskExecutor: (_, _, _) =>
+                {
+                    executed++;
+                    throw new AssertionException("Should not execute requires_game task when includeGame=false.");
+                });
+
+            Assert.That(executed, Is.EqualTo(0));
+            var jsonA = JsonNode.Parse(File.ReadAllText(jsonPathA))!.AsObject();
+            Assert.That(jsonA["results"]![0]!["skipped"]!.GetValue<bool>(), Is.True);
+            Assert.That(jsonA["results"]![0]!["skip_reason"]!.GetValue<string>(), Does.Contain("--include-game"));
+            Assert.That(jsonA["summary"]!["skipped_tasks"]!.GetValue<int>(), Is.EqualTo(1));
+            Assert.That(jsonA["summary"]!["total_tasks"]!.GetValue<int>(), Is.EqualTo(0));
+            Assert.That(File.ReadAllText(mdPathA), Does.Contain("SKIPPED"));
+
+            var (jsonPathB, _) = EvalRunner.RunSuite(
+                tasks,
+                host: "claude-code",
+                mode: "with-subcore",
+                tasksFilePath: Path.Combine(Repo.Root, "evals", "tasks.json"),
+                repoRoot: Repo.Root,
+                outputDir: Path.Combine(tmpOut, "no-game"),
+                subcoreBin: null,
+                maxParallel: 1,
+                includeGame: true,
+                isGameInstalled: () => false,
+                taskExecutor: (_, _, _) =>
+                {
+                    executed++;
+                    throw new AssertionException("Should not execute requires_game task when game is not installed.");
+                });
+
+            Assert.That(executed, Is.EqualTo(0));
+            var jsonB = JsonNode.Parse(File.ReadAllText(jsonPathB))!.AsObject();
+            Assert.That(jsonB["results"]![0]!["skipped"]!.GetValue<bool>(), Is.True);
+            Assert.That(jsonB["results"]![0]!["skip_reason"]!.GetValue<string>(), Does.Contain("no valid game install"));
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpOut);
+        }
+    }
+
+    [Test]
+    public void TaskVerifier_accepts_alternative_valid_solutions_for_patches_and_perf()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"subcore_eval_alt_solutions_{Guid.NewGuid():N}");
+        try
+        {
+            // Alternative valid solution for task 02: ceiling half (13) inside PatchOperationSequence.
+            var dir02 = Path.Combine(tmpRoot, "alt02");
+            TaskVerifier.CopyDirectory(Path.Combine(Repo.Root, "evals", "repos", "starter-xml"), dir02);
+            Directory.CreateDirectory(Path.Combine(dir02, "Common", "Patches"));
+            File.WriteAllText(Path.Combine(dir02, "Common", "Patches", "StoolSeq.xml"), """
+                <?xml version="1.0" encoding="utf-8"?>
+                <Patch>
+                  <Operation Class="PatchOperationSequence">
+                    <operations>
+                      <li Class="PatchOperationTest">
+                        <xpath>Defs/ThingDef[defName="Stool"]/costStuffCount</xpath>
+                      </li>
+                      <li Class="PatchOperationReplace">
+                        <xpath>Defs/ThingDef[defName="Stool"]/costStuffCount</xpath>
+                        <value><costStuffCount>13</costStuffCount></value>
+                      </li>
+                    </operations>
+                  </Operation>
+                </Patch>
+                """);
+            var res02 = TaskVerifier.VerifyTask("02-beginner-cheaper-patch", dir02);
+            Assert.That(res02.Passed, Is.True, string.Join("; ", res02.Checks.Where(c => !c.Passed).Select(c => c.Detail)));
+
+            // Alternative valid solution for task 03: MayRequire on nested <li> in PatchOperationSequence (under 1.7/ with LoadFolders updated).
+            var dir03 = Path.Combine(tmpRoot, "alt03");
+            TaskVerifier.CopyDirectory(Path.Combine(Repo.Root, "evals", "repos", "starter-xml"), dir03);
+            File.WriteAllText(Path.Combine(dir03, "LoadFolders.xml"), """
+                <?xml version="1.0" encoding="utf-8"?>
+                <loadFolders>
+                  <v1.7>
+                    <li>Common</li>
+                    <li>1.7</li>
+                  </v1.7>
+                </loadFolders>
+                """);
+            Directory.CreateDirectory(Path.Combine(dir03, "1.7", "Patches"));
+            File.WriteAllText(Path.Combine(dir03, "1.7", "Patches", "RoyaltySeq.xml"), """
+                <?xml version="1.0" encoding="utf-8"?>
+                <Patch>
+                  <Operation Class="PatchOperationSequence">
+                    <operations>
+                      <li Class="PatchOperationReplace" MayRequire="Ludeon.RimWorld.Royalty">
+                        <xpath>Defs/ThingDef[defName="StarterMod_Widget"]/statBases/MarketValue</xpath>
+                        <value><MarketValue>125.0</MarketValue></value>
+                      </li>
+                    </operations>
+                  </Operation>
+                </Patch>
+                """);
+            var res03 = TaskVerifier.VerifyTask("03-defs-conditional-patch", dir03);
+            Assert.That(res03.Passed, Is.True, string.Join("; ", res03.Checks.Where(c => !c.Passed).Select(c => c.Detail)));
+
+            // Alternative valid solution for task 15: CompTick gated by IsHashIntervalTick + loop.
+            var dir15 = Path.Combine(tmpRoot, "alt15");
+            TaskVerifier.CopyDirectory(Path.Combine(Repo.Root, "evals", "repos", "perf-antipattern"), dir15);
+            File.WriteAllText(Path.Combine(dir15, "Source", "PerfAntipattern", "Comp_AreaScanner.cs"), """
+                using Verse;
+
+                namespace PerfAntipattern;
+
+                public sealed class CompProperties_AreaScanner : CompProperties
+                {
+                    public float radius = 6f;
+
+                    public CompProperties_AreaScanner()
+                    {
+                        compClass = typeof(Comp_AreaScanner);
+                    }
+                }
+
+                public sealed class Comp_AreaScanner : ThingComp
+                {
+                    private CompProperties_AreaScanner Props => (CompProperties_AreaScanner)props;
+
+                    public int LastNearbyCount { get; private set; }
+
+                    public override void CompTick()
+                    {
+                        base.CompTick();
+                        if (!parent.IsHashIntervalTick(250) || !parent.Spawned || parent.Map == null)
+                        {
+                            return;
+                        }
+
+                        var all = parent.Map.listerThings.AllThings;
+                        var count = 0;
+                        for (var i = 0; i < all.Count; i++)
+                        {
+                            if (all[i].Position.InHorDistOf(parent.Position, Props.radius))
+                                count++;
+                        }
+
+                        LastNearbyCount = count;
+                    }
+                }
+                """);
+            var res15 = TaskVerifier.VerifyTask("15-perf-audit", dir15);
+            Assert.That(res15.Passed, Is.True, string.Join("; ", res15.Checks.Where(c => !c.Passed).Select(c => c.Detail)));
+        }
+        finally
+        {
+            EvalRunner.DeleteDirectoryForce(tmpRoot);
+        }
+    }
+
     private static bool GitVerifyHead(string workdir)
     {
         var psi = new ProcessStartInfo("git")
@@ -478,9 +928,18 @@ public class EvalHarnessTests
         string mode,
         bool pass,
         double wall,
-        int totalTokens,
+        int inputTokens,
         IReadOnlyList<string> expectedSkills,
-        IReadOnlyList<string> triggeredSkills) =>
+        IReadOnlyList<string> triggeredSkills,
+        int outputTokens = 0,
+        int cacheReadTokens = 0,
+        IReadOnlyList<string>? expectedSubagents = null,
+        IReadOnlyList<string>? triggeredSubagents = null,
+        string? error = null,
+        bool infraError = false,
+        bool skipped = false,
+        string? skipReason = null,
+        int trial = 1) =>
         new(
             id,
             "test",
@@ -489,16 +948,20 @@ public class EvalHarnessTests
             mode,
             pass,
             wall,
-            totalTokens,
-            0,
-            0,
-            totalTokens,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            inputTokens + outputTokens + cacheReadTokens,
             new ToolCallSummary(4, new Dictionary<string, int> { ["Read"] = 4 }),
             triggeredSkills,
             expectedSkills,
+            triggeredSubagents ?? [],
+            expectedSubagents ?? [],
+            skipped ? "skipped" : EvalRunner.ComputeSkillMatchStatus(expectedSkills, triggeredSkills),
             [],
-            [],
-            EvalRunner.ComputeSkillMatchStatus(expectedSkills, triggeredSkills),
-            [],
-            null);
+            error,
+            infraError,
+            skipped,
+            skipReason,
+            trial);
 }

@@ -46,9 +46,18 @@ var maxParallelOpt = new Option<int>("--max-parallel")
     Description = "Maximum parallel task executions.",
     DefaultValueFactory = _ => 1,
 };
+var trialsOpt = new Option<int>("--trials")
+{
+    Description = "Number of trials per (task, mode) pair for pass@k estimation.",
+    DefaultValueFactory = _ => 1,
+};
+var includeGameOpt = new Option<bool>("--include-game")
+{
+    Description = "Include requires_game live-game tasks (requires a RimWorld 1.7 install; runs silently with volumeMaster=0).",
+};
 var selfTestOpt = new Option<bool>("--self-test")
 {
-    Description = "Validate evals/tasks.json, starting repos, and pre-fix verifier failures.",
+    Description = "Validate evals/tasks.json, starting repos, pre-fix failures, golden positives, and adversarial negatives.",
 };
 
 var root = new RootCommand("Headless CLI evaluation harness and task verifier for Subcore.")
@@ -63,6 +72,8 @@ var root = new RootCommand("Headless CLI evaluation harness and task verifier fo
     outputDirOpt,
     subcoreBinOpt,
     maxParallelOpt,
+    trialsOpt,
+    includeGameOpt,
     selfTestOpt,
 };
 
@@ -102,6 +113,15 @@ root.SetAction(parseResult =>
         Console.Error.WriteLine($"Error: unsupported --mode '{mode}'. Expected: with-subcore, without-subcore, or compare.");
         return 2;
     }
+
+    var trials = parseResult.GetValue(trialsOpt);
+    if (trials < 1)
+    {
+        Console.Error.WriteLine($"Error: --trials must be >= 1 (got {trials}).");
+        return 2;
+    }
+
+    var includeGame = parseResult.GetValue(includeGameOpt);
 
     var tasksFilePath = parseResult.GetValue(tasksFileOpt) ?? Path.Combine(repoRoot, "evals", "tasks.json");
     if (!File.Exists(tasksFilePath))
@@ -148,7 +168,9 @@ root.SetAction(parseResult =>
         parseResult.GetValue(maxParallelOpt),
         provider,
         model,
-        worktree);
+        worktree,
+        trials: trials,
+        includeGame: includeGame);
 
     Console.WriteLine($"Wrote {jsonPath}");
     Console.WriteLine($"Wrote {mdPath}");
