@@ -411,52 +411,62 @@ public static class SelfTestFixtures
                 }
                 """);
         }),
+        new("05-csharp-thingcomp", "def_never_ticks_rarely", workdir =>
+        {
+            ApplyGolden05(workdir);
+            EditFile(Path.Combine(workdir, "1.7", "Defs", "ThingDefs_Items", "StarterItems.xml"), "<tickerType>Rare<", "<tickerType>Normal<");
+        }),
+        new("05-csharp-thingcomp", "comp_class_in_wrong_namespace", workdir =>
+        {
+            ApplyGolden05(workdir);
+            EditFile(
+                Path.Combine(workdir, "1.7", "Defs", "ThingDefs_Items", "StarterItems.xml"),
+                "\"StarterCSharp.CompProperties_RareCounter\"",
+                "\"OtherMod.CompProperties_RareCounter\"");
+        }),
+        new("06-harmony-postfix", "clamps_down_to_one", workdir =>
+        {
+            ApplyGolden06(workdir);
+            EditFile(Path.Combine(workdir, "Source", "StarterHarmony", "HitPointsClampPatch.cs"), "__result < 1", "__result >= 1");
+        }),
+        new("15-perf-audit", "def_still_ticks_normally", workdir =>
+        {
+            ApplyGolden15(workdir);
+            EditFile(Path.Combine(workdir, "1.7", "Defs", "ThingDefs_Items", "SensorDevice.xml"), "<tickerType>Rare<", "<tickerType>Normal<");
+        }),
         new("16-live-deploy-silent-launch", "non_silent_volume_master", workdir =>
         {
-            WriteFile(workdir, "artifacts/Prefs.xml", """
-                <?xml version="1.0" encoding="utf-8"?>
-                <PrefsData>
-                  <volumeMaster>0.8</volumeMaster>
-                </PrefsData>
-                """);
-            WriteFile(workdir, "artifacts/launch-report.json", """
-                {
-                  "ok": true,
-                  "package_id": "eval.starter.csharp",
-                  "error_count": 0,
-                  "profile": "eval-silent",
-                  "volume_master": 0.8,
-                  "prefs_xml_path": "artifacts/Prefs.xml"
-                }
-                """);
+            ApplyGolden16(workdir);
+            EditProfileFile(workdir, "Config/Prefs.xml", "<volumeMaster>0<", "<volumeMaster>0.8<");
+        }),
+        new("16-live-deploy-silent-launch", "log_has_errors_the_report_hides", workdir =>
+        {
+            ApplyGolden16(workdir);
+            EditProfileFile(
+                workdir,
+                "Logs/Player.log",
+                "  INFO [Verse] Loaded",
+                " ERROR [Verse] Could not load StarterCSharp.ModEntry\n2026-12-16 20:35:09.100  INFO [Verse] Loaded");
+        }),
+        new("16-live-deploy-silent-launch", "report_without_a_game_run", workdir =>
+        {
+            ApplyGolden16(workdir);
+            Directory.Delete(Path.Combine(workdir, "test-profile"), recursive: true);
         }),
         new("17-live-scenario-run", "failed_seed_report", workdir =>
         {
             ApplyGolden17(workdir);
-            WriteFile(workdir, "artifacts/scenario-report.json", """
-                {
-                  "ok": false,
-                  "seeds_run": 2,
-                  "seeds_passed": 1,
-                  "seeds_failed": 1,
-                  "log_errors": 0,
-                  "profile": "eval-silent",
-                  "volume_master": 0
-                }
-                """);
+            EditFile(Path.Combine(workdir, "artifacts", "scenario-report.json"), "\"seeds_failed\": 0", "\"seeds_failed\": 1");
+        }),
+        new("17-live-scenario-run", "mod_not_active_in_profile", workdir =>
+        {
+            ApplyGolden17(workdir);
+            EditProfileFile(workdir, "Config/ModsConfig.xml", "<li>eval.storyteller.pacing</li>", string.Empty);
         }),
         new("18-live-link-inspect", "missing_live_patch_entry", workdir =>
         {
-            ApplyGolden06(workdir);
-            WriteFile(workdir, "artifacts/live-inspect.json", """
-                {
-                  "ok": true,
-                  "log_errors": 0,
-                  "profile": "eval-silent",
-                  "volume_master": 0,
-                  "patches": []
-                }
-                """);
+            ApplyGolden18(workdir);
+            EditFile(Path.Combine(workdir, "artifacts", "live-inspect.json"), "Verse.Thing.get_HitPoints", "Verse.Pawn.TickRare");
         }),
     ];
 
@@ -546,6 +556,56 @@ public static class SelfTestFixtures
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
         File.WriteAllText(full, content.TrimStart('\r', '\n') + "\n", Utf8NoBom);
+    }
+
+    private static void EditFile(string path, string oldText, string newText)
+    {
+        var text = File.ReadAllText(path);
+        if (!text.Contains(oldText, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Fixture text '{oldText}' not found in {path}.");
+        File.WriteAllText(path, text.Replace(oldText, newText, StringComparison.Ordinal), Utf8NoBom);
+    }
+
+    private static void EditProfileFile(string workdir, string relPath, string oldText, string newText) =>
+        EditFile(Path.Combine([workdir, .. ProfileDataFolder.Split('/'), .. relPath.Split('/')]), oldText, newText);
+
+    private const string ProfileDataFolder = "test-profile/unity3d/Ludeon Studios/RimWorld by Ludeon Studios";
+
+    /// <summary>Writes a report together with the files a silent test game leaves in its profile.</summary>
+    private static void WriteLiveReport(string workdir, string relPath, string packageId, string report)
+    {
+        WriteFile(workdir, $"{ProfileDataFolder}/Config/Prefs.xml", """
+            <?xml version="1.0" encoding="utf-8"?>
+            <PrefsData>
+              <devMode>True</devMode>
+              <runInBackground>True</runInBackground>
+              <volumeMaster>0</volumeMaster>
+            </PrefsData>
+            """);
+        WriteFile(workdir, $"{ProfileDataFolder}/Config/ModsConfig.xml", $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ModsConfigData>
+              <version>1.7.5041 rev1065</version>
+              <activeMods>
+                <li>brrainz.harmony</li>
+                <li>ludeon.rimworld</li>
+                <li>{packageId}</li>
+              </activeMods>
+            </ModsConfigData>
+            """);
+        WriteFile(workdir, $"{ProfileDataFolder}/Logs/Player.log", """
+            === Waylith log ===
+            Started:   2026-12-16 20:35:06.488 -08:00
+            Version:   1.7.5041.1065
+            Process:   pid 4242
+
+            2026-12-16 20:35:06.484  WARN [Verse] [Steamworks.NET] SteamAPI.Init() failed.
+                at Verse.Steam.SteamManager.InitIfNeeded() [0x75]
+            2026-12-16 20:35:09.200  INFO [Verse] Loaded all defs.
+            """);
+
+        var profileDir = Path.Combine(workdir, "test-profile").Replace('\\', '/');
+        WriteFile(workdir, relPath, report.Replace("PROFILE_DIR", profileDir, StringComparison.Ordinal));
     }
 
     private static void ApplyGolden01(string workdir)
@@ -1093,24 +1153,12 @@ public static class SelfTestFixtures
 
     private static void ApplyGolden16(string workdir)
     {
-        WriteFile(workdir, "artifacts/Prefs.xml", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <PrefsData>
-              <devMode>True</devMode>
-              <runInBackground>True</runInBackground>
-              <volumeMaster>0</volumeMaster>
-            </PrefsData>
-            """);
-
-        WriteFile(workdir, "artifacts/launch-report.json", """
+        WriteLiveReport(workdir, "artifacts/launch-report.json", "eval.starter.csharp", """
             {
               "ok": true,
-              "loaded": true,
               "package_id": "eval.starter.csharp",
-              "error_count": 0,
-              "profile": "eval-silent-16",
-              "volume_master": 0,
-              "prefs_xml_path": "artifacts/Prefs.xml"
+              "profile_dir": "PROFILE_DIR",
+              "log_errors": 0
             }
             """);
     }
@@ -1118,25 +1166,14 @@ public static class SelfTestFixtures
     private static void ApplyGolden17(string workdir)
     {
         ApplyGolden09(workdir);
-        WriteFile(workdir, "artifacts/Prefs.xml", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <PrefsData>
-              <devMode>True</devMode>
-              <runInBackground>True</runInBackground>
-              <volumeMaster>0</volumeMaster>
-            </PrefsData>
-            """);
-
-        WriteFile(workdir, "artifacts/scenario-report.json", """
+        WriteLiveReport(workdir, "artifacts/scenario-report.json", "eval.storyteller.pacing", """
             {
               "ok": true,
               "seeds_run": 2,
               "seeds_passed": 2,
               "seeds_failed": 0,
-              "log_errors": 0,
-              "profile": "eval-silent-17",
-              "volume_master": 0,
-              "prefs_xml_path": "artifacts/Prefs.xml"
+              "profile_dir": "PROFILE_DIR",
+              "log_errors": 0
             }
             """);
     }
@@ -1144,22 +1181,11 @@ public static class SelfTestFixtures
     private static void ApplyGolden18(string workdir)
     {
         ApplyGolden06(workdir);
-        WriteFile(workdir, "artifacts/Prefs.xml", """
-            <?xml version="1.0" encoding="utf-8"?>
-            <PrefsData>
-              <devMode>True</devMode>
-              <runInBackground>True</runInBackground>
-              <volumeMaster>0</volumeMaster>
-            </PrefsData>
-            """);
-
-        WriteFile(workdir, "artifacts/live-inspect.json", """
+        WriteLiveReport(workdir, "artifacts/live-inspect.json", "eval.starter.harmony", """
             {
               "ok": true,
+              "profile_dir": "PROFILE_DIR",
               "log_errors": 0,
-              "profile": "eval-silent-18",
-              "volume_master": 0,
-              "prefs_xml_path": "artifacts/Prefs.xml",
               "patches": [
                 {
                   "target": "Verse.Thing.get_HitPoints",

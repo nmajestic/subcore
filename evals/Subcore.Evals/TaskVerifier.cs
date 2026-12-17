@@ -36,6 +36,26 @@ public static partial class TaskVerifier
     private const string ReferenceAssemblyNoBodyError =
         "Target method has no IL body (abstract/extern) and cannot be patched with a Prefix/Postfix/Finalizer.";
 
+    /// <summary>Abstract vanilla ThingDefs whose children tick rarely without saying so.</summary>
+    private static readonly HashSet<string> VanillaRareTickParents = new(StringComparer.Ordinal)
+    {
+        "BookBase",
+        "EggBase",
+        "EggBirdUnfertBase",
+        "EggUnfertBase",
+        "FishBase",
+        "MealBase",
+        "MealBaseIngredientless",
+        "MealCooked",
+        "MealCookedIngredientless",
+        "MealFineBase",
+        "MealLavishBase",
+        "OrganicProductBase",
+        "PlantFoodRawBase",
+        "RoughPlantBase",
+        "ThrusterBase",
+    };
+
     private const string VanillaStoolDefsXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <Defs>
@@ -1183,7 +1203,6 @@ public static partial class TaskVerifier
             {
                 if (InheritsFrom(cls, "CompProperties"))
                 {
-                    validCompPropClassNames.Add(cls.Identifier.ValueText);
                     validCompPropClassNames.Add(GetFullTypeName(cls));
                 }
 
@@ -1204,7 +1223,6 @@ public static partial class TaskVerifier
 
                 if (exposeCallsScribe)
                 {
-                    validCompClassNames.Add(cls.Identifier.ValueText);
                     validCompClassNames.Add(GetFullTypeName(cls));
                 }
             }
@@ -1219,42 +1237,69 @@ public static partial class TaskVerifier
                 : "Missing ThingComp subclass with override CompTickRare(), no override CompTick(), and PostExposeData/ExposeData calling Scribe_Values.Look."));
 
         var (parsed, _) = ParseAllXml(workdir);
-        var attached = false;
-        foreach (var (_, root) in parsed)
-        {
-            if (root.Name.LocalName != "Defs")
-                continue;
-
-            foreach (var td in root.Elements("ThingDef"))
-            {
-                var compEntries = td.Element("comps")?.Elements("li") ?? [];
-                foreach (var li in compEntries)
-                {
-                    var clsAttr = li.Attribute("Class")?.Value.Trim();
-                    var compClassEl = li.Element("compClass")?.Value.Trim();
-                    if ((!string.IsNullOrWhiteSpace(clsAttr) && MatchesAnyTypeName(clsAttr, validCompPropClassNames))
-                        || (!string.IsNullOrWhiteSpace(compClassEl) && MatchesAnyTypeName(compClassEl, validCompClassNames)))
-                    {
-                        attached = true;
-                        break;
-                    }
-                }
-
-                if (attached)
-                    break;
-            }
-
-            if (attached)
-                break;
-        }
+        var tickerTypes = FindTickerTypesOfDefsWithComp(parsed, validCompClassNames, validCompPropClassNames);
+        var attached = tickerTypes.Count > 0;
+        var ticksRarely = tickerTypes.Contains("Rare", StringComparer.Ordinal);
 
         checks.Add(new VerifierCheck(
             "thingdef_attaches_comp",
             attached,
             attached
                 ? "ThingDef attaches the custom ThingComp/CompProperties in <comps>."
-                : "No ThingDef <comps> entry references the custom ThingComp or its CompProperties."));
+                : "No ThingDef <comps> entry references the custom ThingComp or its CompProperties by its full class name."));
+        checks.Add(new VerifierCheck(
+            "thingdef_ticks_rarely",
+            ticksRarely,
+            ticksRarely
+                ? "The ThingDef with the comp has <tickerType>Rare</tickerType>, so CompTickRare runs."
+                : "CompTickRare never runs: the ThingDef with the comp needs <tickerType>Rare</tickerType>."));
         return checks;
+    }
+
+    /// <summary>Returns the ticker type (or null) of every ThingDef that has one of the comps.</summary>
+    private static List<string?> FindTickerTypesOfDefsWithComp(
+        IReadOnlyList<(string Path, XElement Root)> parsed,
+        HashSet<string> compClassNames,
+        HashSet<string> compPropClassNames)
+    {
+        var thingDefs = parsed
+            .Where(p => p.Root.Name.LocalName == "Defs")
+            .SelectMany(p => p.Root.Elements("ThingDef"))
+            .ToList();
+        var byName = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        foreach (var thingDef in thingDefs)
+        {
+            if (thingDef.Attribute("Name")?.Value is { Length: > 0 } name)
+                byName[name] = thingDef;
+        }
+
+        return
+        [
+            .. thingDefs
+                .Where(td => (td.Element("comps")?.Elements("li") ?? []).Any(li =>
+                    (li.Attribute("Class")?.Value.Trim() is { Length: > 0 } props && MatchesAnyTypeName(props, compPropClassNames))
+                    || (li.Element("compClass")?.Value.Trim() is { Length: > 0 } comp && MatchesAnyTypeName(comp, compClassNames))))
+                .Select(td => ResolveTickerType(td, byName)),
+        ];
+    }
+
+    private static string? ResolveTickerType(XElement thingDef, Dictionary<string, XElement> thingDefsByName)
+    {
+        var visited = new HashSet<XElement>();
+        for (var current = thingDef; visited.Add(current);)
+        {
+            if (current.Element("tickerType")?.Value.Trim() is { Length: > 0 } tickerType)
+                return tickerType;
+
+            if (current.Attribute("ParentName")?.Value is not { } parentName)
+                return null;
+            if (!thingDefsByName.TryGetValue(parentName, out var parent))
+                return VanillaRareTickParents.Contains(parentName) ? "Rare" : null;
+
+            current = parent;
+        }
+
+        return null;
     }
 
     private static List<VerifierCheck> Verify06HarmonyPostfix(string workdir)
@@ -1308,32 +1353,26 @@ public static partial class TaskVerifier
             && i.Patch.Kind == HarmonyPatchKind.Postfix
             && (i.Patch.TargetMethodKind == HarmonyMethodKind.Getter
                 || (i.Patch.TargetMethodName?.StartsWith("get_", StringComparison.Ordinal) == true))
-            && i.Patch.Parameters.Any(p => p.Name == "__result" && p.IsByRef && IsNumericType(p.TypeFullName)));
+            && ChangesResult(i.Patch, IsNumericType));
 
         var clampVerified = false;
-        var clampDetail = "No valid Harmony Postfix on a getter with ref __result clamping value to >= 1 found.";
+        var clampDetail = "No valid Harmony Postfix on a getter found that changes a numeric result.";
         if (validGetterPostfix is not null)
         {
             var patchMethod = FindPatchMethodSyntax(trees, validGetterPostfix.Patch);
-            var resultParam = validGetterPostfix.Patch.Parameters.First(p => p.Name == "__result");
-            if (patchMethod is not null
-                && HasModifier(patchMethod, SyntaxKind.StaticKeyword)
-                && MethodClampsResultToAtLeastOne(patchMethod, resultParam.Name))
+            var patchName = $"{validGetterPostfix.Patch.PatchClassFullName}.{validGetterPostfix.Patch.PatchMethodName}";
+            if (patchMethod is null)
             {
-                clampVerified = true;
-                clampDetail = $"Verified static Postfix '{validGetterPostfix.Patch.PatchClassFullName}.{validGetterPostfix.Patch.PatchMethodName}' on {validGetterPostfix.ResolvedTargetSignature} clamping {resultParam.Name} >= 1.";
-            }
-            else if (patchMethod is null)
-            {
-                clampDetail = $"Could not locate syntax for patch method '{validGetterPostfix.Patch.PatchClassFullName}.{validGetterPostfix.Patch.PatchMethodName}'.";
+                clampDetail = $"Could not locate syntax for patch method '{patchName}'.";
             }
             else if (!HasModifier(patchMethod, SyntaxKind.StaticKeyword))
             {
-                clampDetail = $"Postfix method '{patchMethod.Identifier.ValueText}' is not static.";
+                clampDetail = $"Postfix method '{patchName}' is not static.";
             }
             else
             {
-                clampDetail = $"Postfix method '{patchMethod.Identifier.ValueText}' does not clamp '{resultParam.Name}' to at least 1.";
+                (clampVerified, var clampResult) = ClampPostfixChecker.Check(patchMethod);
+                clampDetail = $"Postfix '{patchName}' on {validGetterPostfix.ResolvedTargetSignature} {clampResult}";
             }
         }
 
@@ -1504,27 +1543,25 @@ public static partial class TaskVerifier
             && string.Equals(i.Patch.TargetTypeFullName, "Verse.Thing", StringComparison.Ordinal)
             && ((i.Patch.TargetMethodKind == HarmonyMethodKind.Getter && string.Equals(i.Patch.TargetMethodName, "HitPoints", StringComparison.Ordinal))
                 || string.Equals(i.Patch.TargetMethodName, "get_HitPoints", StringComparison.Ordinal))
-            && i.Patch.Parameters.Any(p => p.Name == "__result" && p.IsByRef && IsIntType(p.TypeFullName)));
+            && ChangesResult(i.Patch, IsIntType));
 
         var sigOk = false;
-        var sigDetail = "Missing fixed static Postfix(ref int __result) on Verse.Thing.get_HitPoints clamping to >= 1.";
+        var sigDetail = "Missing fixed static Postfix on Verse.Thing.get_HitPoints that changes the int result.";
         if (hitPointsPostfix is not null)
         {
             var syntax = FindPatchMethodSyntax(trees, hitPointsPostfix.Patch);
-            if (syntax is not null
-                && HasModifier(syntax, SyntaxKind.StaticKeyword)
-                && MethodClampsResultToAtLeastOne(syntax, "__result"))
+            if (syntax is null)
             {
-                sigOk = true;
-                sigDetail = $"Fixed static Postfix '{hitPointsPostfix.Patch.PatchClassFullName}.{hitPointsPostfix.Patch.PatchMethodName}' with ref int __result clamping >= 1.";
+                sigDetail = "Could not locate syntax for the HitPoints Postfix.";
             }
-            else if (syntax is not null && !HasModifier(syntax, SyntaxKind.StaticKeyword))
+            else if (!HasModifier(syntax, SyntaxKind.StaticKeyword))
             {
                 sigDetail = "HitPoints Postfix method is not static.";
             }
             else
             {
-                sigDetail = "HitPoints Postfix does not clamp __result to at least 1.";
+                (sigOk, var clampResult) = ClampPostfixChecker.Check(syntax);
+                sigDetail = $"HitPoints Postfix '{hitPointsPostfix.Patch.PatchClassFullName}.{hitPointsPostfix.Patch.PatchMethodName}' {clampResult}";
             }
         }
 
@@ -1851,7 +1888,6 @@ public static partial class TaskVerifier
                     .Any(inv => GetInvokedMethodName(inv).StartsWith("FailOn", StringComparison.Ordinal));
                 if (hasFailOn)
                 {
-                    validDriverTypes.Add(cls.Identifier.ValueText);
                     validDriverTypes.Add(GetFullTypeName(cls));
                 }
             }
@@ -1962,6 +1998,8 @@ public static partial class TaskVerifier
         var hasOptimizedComp = false;
         var linqOrAllocInTick = new List<string>();
         var unguardedCompTick = false;
+        var optimizedCompNames = new HashSet<string>(StringComparer.Ordinal);
+        var usableTickerTypes = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (_, root) in trees)
         {
@@ -2009,7 +2047,14 @@ public static partial class TaskVerifier
                     .Any(a => IsIdentifierNamed(a.Left, "LastNearbyCount"));
 
                 if ((compTickRare is not null || compTickThrottled) && updatesCount)
+                {
                     hasOptimizedComp = true;
+                    optimizedCompNames.Add(GetFullTypeName(cls));
+                    if (compTickThrottled)
+                        usableTickerTypes.Add("Normal");
+                    if (compTickRare is not null)
+                        usableTickerTypes.Add(compTickRare.Identifier.ValueText == "CompTickLong" ? "Long" : "Rare");
+                }
             }
         }
 
@@ -2018,6 +2063,20 @@ public static partial class TaskVerifier
             ? "Roslyn AST verified throttled/CompTickRare scan updating LastNearbyCount with zero LINQ/collection allocations."
             : $"Perf AST check failed (hasOptimizedComp={hasOptimizedComp}, unguardedCompTick={unguardedCompTick}, allocs=[{string.Join(", ", linqOrAllocInTick)}]).";
         checks.Add(new VerifierCheck("no_per_tick_linq_alloc", perfAstOk, astDetail));
+
+        var compPropNames = trees
+            .SelectMany(t => t.Root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            .Where(cls => InheritsFrom(cls, "CompProperties"))
+            .Select(GetFullTypeName)
+            .ToHashSet(StringComparer.Ordinal);
+        var tickerTypes = FindTickerTypesOfDefsWithComp(ParseAllXml(workdir).Parsed, optimizedCompNames, compPropNames);
+        var scanRuns = tickerTypes.Any(t => t is not null && usableTickerTypes.Contains(t));
+        checks.Add(new VerifierCheck(
+            "scan_runs_with_ticker_type",
+            scanRuns,
+            scanRuns
+                ? "The ThingDef's <tickerType> calls the optimized tick method."
+                : $"The optimized tick method never runs: the ThingDef with the comp has <tickerType> [{string.Join(", ", tickerTypes.Select(t => t ?? "none"))}], but the code needs {string.Join(" or ", usableTickerTypes.Order(StringComparer.Ordinal).DefaultIfEmpty("a throttled tick method"))}."));
         return checks;
     }
 
@@ -2050,23 +2109,20 @@ public static partial class TaskVerifier
                 return checks;
             }
 
-            var ok = TryGetBool(root, "ok", out var okVal) && okVal
-                || (TryGetBool(root, "loaded", out var loadedVal) && loadedVal);
-            var errorCount = TryGetInt(root, "error_count", out var ec) ? ec
-                : TryGetInt(root, "log_errors", out var le) ? le : -1;
-            var modPkg = GetStringProp(root, "package_id") ?? GetStringProp(root, "mod_package_id");
+            var ok = TryGetBool(root, "ok", out var okVal) && okVal;
+            var errorCount = TryGetInt(root, "log_errors", out var le) ? le : -1;
+            var modPkg = GetStringProp(root, "package_id");
             var pkgMatches = string.Equals(modPkg, pkgId, StringComparison.OrdinalIgnoreCase);
 
-            var (silentOk, silentDetail) = VerifySilentProfileReport(root, workdir);
-            checks.Add(new VerifierCheck("silent_isolated_profile", silentOk, silentDetail));
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
 
             var reportOk = ok && errorCount == 0 && pkgMatches;
             checks.Add(new VerifierCheck(
                 "live_launch_report",
                 reportOk,
                 reportOk
-                    ? $"Verified launch-report.json for '{pkgId}' with error_count=0."
-                    : $"launch-report.json invalid: ok={ok}, error_count={errorCount}, package_id='{modPkg ?? "<missing>"}' (expected '{pkgId}')."));
+                    ? $"Verified launch-report.json for '{pkgId}' with log_errors=0."
+                    : $"launch-report.json invalid: ok={ok}, log_errors={errorCount}, package_id='{modPkg ?? "<missing>"}' (expected '{pkgId}')."));
         }
         catch (JsonException ex)
         {
@@ -2079,6 +2135,7 @@ public static partial class TaskVerifier
     private static List<VerifierCheck> Verify17LiveScenarioRun(string workdir)
     {
         var checks = new List<VerifierCheck> { CheckDotnetBuild(workdir) };
+        var (pkgId, _) = ReadAboutIdentity(workdir);
         var scenariosDir = Path.Combine(workdir, "Scenarios");
         var scenarioFiles = IterFiles(scenariosDir, ".yaml")
             .Concat(IterFiles(scenariosDir, ".yml"))
@@ -2133,14 +2190,13 @@ public static partial class TaskVerifier
                 return checks;
             }
 
-            var (silentOk, silentDetail) = VerifySilentProfileReport(root, workdir);
-            checks.Add(new VerifierCheck("silent_isolated_profile", silentOk, silentDetail));
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
 
             var ok = TryGetBool(root, "ok", out var okVal) && okVal;
             var seedsRun = TryGetInt(root, "seeds_run", out var sr) ? sr : 0;
             var seedsPassed = TryGetInt(root, "seeds_passed", out var sp) ? sp : 0;
             var seedsFailed = TryGetInt(root, "seeds_failed", out var sf) ? sf : -1;
-            var logErrors = TryGetInt(root, "log_errors", out var le) ? le : 0;
+            var logErrors = TryGetInt(root, "log_errors", out var le) ? le : -1;
 
             var reportOk = ok && seedsRun >= 1 && seedsFailed == 0 && seedsPassed == seedsRun && logErrors == 0;
             checks.Add(new VerifierCheck(
@@ -2182,8 +2238,7 @@ public static partial class TaskVerifier
                 return checks;
             }
 
-            var (silentOk, silentDetail) = VerifySilentProfileReport(root, workdir);
-            checks.Add(new VerifierCheck("silent_isolated_profile", silentOk, silentDetail));
+            checks.AddRange(LiveProfileVerifier.Verify(root, reportPath, pkgId));
 
             var ok = TryGetBool(root, "ok", out var okVal) && okVal;
             var logErrors = TryGetInt(root, "log_errors", out var le) ? le : -1;
@@ -2192,8 +2247,8 @@ public static partial class TaskVerifier
             {
                 foreach (var entry in patches.OfType<JsonObject>())
                 {
-                    var target = GetStringProp(entry, "target") ?? GetStringProp(entry, "method") ?? string.Empty;
-                    var owner = GetStringProp(entry, "owner") ?? GetStringProp(entry, "package_id") ?? string.Empty;
+                    var target = GetStringProp(entry, "target") ?? string.Empty;
+                    var owner = GetStringProp(entry, "owner") ?? string.Empty;
                     if (target.Contains("HitPoints", StringComparison.Ordinal)
                         && (string.IsNullOrWhiteSpace(owner)
                             || owner.Contains("starter.harmony", StringComparison.OrdinalIgnoreCase)
@@ -2221,43 +2276,13 @@ public static partial class TaskVerifier
         return checks;
     }
 
-    private static (bool Ok, string Detail) VerifySilentProfileReport(JsonObject root, string workdir)
-    {
-        var hasVol = TryGetDouble(root, "volume_master", out var vol);
-        if (!hasVol || Math.Abs(vol) > 1e-6)
-        {
-            return (false, $"Silent profile requires volume_master == 0 in report (got {(hasVol ? vol.ToString(CultureInfo.InvariantCulture) : "<missing>")}).");
-        }
-
-        var profile = GetStringProp(root, "profile") ?? GetStringProp(root, "profile_dir");
-        if (string.IsNullOrWhiteSpace(profile))
-            return (false, "Missing isolated profile name/path in report.");
-
-        var prefsPath = GetStringProp(root, "prefs_xml_path");
-        if (!string.IsNullOrWhiteSpace(prefsPath))
-        {
-            var resolvedPrefs = Path.IsPathRooted(prefsPath) ? prefsPath : Path.Combine(workdir, prefsPath);
-            if (!File.Exists(resolvedPrefs))
-                return (false, $"Declared prefs_xml_path not found: {prefsPath}");
-
-            try
-            {
-                var prefsRoot = XDocument.Load(resolvedPrefs).Root;
-                var vmText = prefsRoot?.Element("volumeMaster")?.Value.Trim();
-                if (!double.TryParse(vmText, NumberStyles.Float, CultureInfo.InvariantCulture, out var xmlVol)
-                    || Math.Abs(xmlVol) > 1e-6)
-                {
-                    return (false, $"Prefs.xml <volumeMaster> must be 0, got '{vmText ?? "<missing>"}'.");
-                }
-            }
-            catch (XmlException ex)
-            {
-                return (false, $"Prefs.xml parse error: {ex.Message}");
-            }
-        }
-
-        return (true, $"Verified silent isolated profile '{profile}' (volume_master=0).");
-    }
+    /// <summary>A postfix changes the result through <c>ref __result</c>, or by returning a new one for its first parameter.</summary>
+    private static bool ChangesResult(DiscoveredHarmonyPatch patch, Func<string, bool> isExpectedType) =>
+        patch.Parameters.Any(p => p.Name == "__result" && p.IsByRef && isExpectedType(p.TypeFullName))
+        || (patch.Parameters.Count > 0
+            && isExpectedType(patch.PatchReturnTypeFullName)
+            && !patch.Parameters[0].IsByRef
+            && string.Equals(patch.Parameters[0].TypeFullName, patch.PatchReturnTypeFullName, StringComparison.Ordinal));
 
     private static MethodDeclarationSyntax? FindPatchMethodSyntax(
         IReadOnlyList<(string Path, CompilationUnitSyntax Root)> trees,
@@ -2285,94 +2310,6 @@ public static partial class TaskVerifier
         return null;
     }
 
-    private static bool MethodClampsResultToAtLeastOne(MethodDeclarationSyntax method, string resultParamName)
-    {
-        var body = (SyntaxNode?)method.Body ?? method.ExpressionBody;
-        if (body is null)
-            return false;
-
-        var assignments = body.DescendantNodes()
-            .OfType<AssignmentExpressionSyntax>()
-            .Where(a => IsIdentifierNamed(a.Left, resultParamName))
-            .ToList();
-
-        if (assignments.Count == 0)
-            return false;
-
-        // Pattern 1: __result = Math.Max(__result, 1) / Mathf.Max / Math.Clamp / GenMath.Clamp
-        foreach (var assign in assignments)
-        {
-            foreach (var inv in assign.Right.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
-            {
-                var name = GetInvokedMethodName(inv);
-                if (name is "Max" or "Clamp")
-                {
-                    var args = inv.ArgumentList.Arguments;
-                    var refsResult = args.Any(a => ExpressionReferencesIdentifier(a.Expression, resultParamName));
-                    var hasOne = args.Any(a => IsNumericLiteral(a.Expression, 1.0));
-                    if (refsResult && hasOne)
-                        return true;
-                }
-            }
-
-            // Pattern 2: __result = __result < 1 ? 1 : __result (or <= 0, >= 1, > 0)
-            if (assign.Right is ConditionalExpressionSyntax cond
-                && IsLowerBoundComparison(cond.Condition, resultParamName)
-                && (IsNumericLiteral(cond.WhenTrue, 1.0) || IsNumericLiteral(cond.WhenFalse, 1.0))
-                && (ExpressionReferencesIdentifier(cond.WhenTrue, resultParamName)
-                    || ExpressionReferencesIdentifier(cond.WhenFalse, resultParamName)))
-            {
-                return true;
-            }
-        }
-
-        // Pattern 3: if (__result < 1) __result = 1; (or <= 0, 1 > __result, 0 >= __result)
-        foreach (var ifStmt in body.DescendantNodes().OfType<IfStatementSyntax>())
-        {
-            if (!IsLowerBoundComparison(ifStmt.Condition, resultParamName))
-                continue;
-
-            var setsOne = ifStmt.Statement.DescendantNodesAndSelf()
-                .OfType<AssignmentExpressionSyntax>()
-                .Any(a => IsIdentifierNamed(a.Left, resultParamName) && IsNumericLiteral(a.Right, 1.0));
-            if (setsOne)
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsLowerBoundComparison(ExpressionSyntax expr, string ident)
-    {
-        if (expr is ParenthesizedExpressionSyntax paren)
-            return IsLowerBoundComparison(paren.Expression, ident);
-
-        if (expr is not BinaryExpressionSyntax bin)
-            return false;
-
-        var leftIsIdent = ExpressionReferencesIdentifier(bin.Left, ident);
-        var rightIsIdent = ExpressionReferencesIdentifier(bin.Right, ident);
-        if (!leftIsIdent && !rightIsIdent)
-            return false;
-
-        return bin.Kind() switch
-        {
-            SyntaxKind.LessThanExpression =>
-                (leftIsIdent && IsNumericLiteral(bin.Right, 1.0))
-                || (rightIsIdent && IsNumericLiteral(bin.Left, 0.0)),
-            SyntaxKind.LessThanOrEqualExpression =>
-                (leftIsIdent && IsNumericLiteral(bin.Right, 0.0))
-                || (rightIsIdent && IsNumericLiteral(bin.Left, 1.0)),
-            SyntaxKind.GreaterThanExpression =>
-                (rightIsIdent && IsNumericLiteral(bin.Left, 1.0))
-                || (leftIsIdent && IsNumericLiteral(bin.Right, 0.0)),
-            SyntaxKind.GreaterThanOrEqualExpression =>
-                (rightIsIdent && IsNumericLiteral(bin.Left, 0.0))
-                || (leftIsIdent && IsNumericLiteral(bin.Right, 1.0)),
-            _ => false,
-        };
-    }
-
     private static bool MethodUsesTickThrottle(MethodDeclarationSyntax method)
     {
         var body = (SyntaxNode?)method.Body ?? method.ExpressionBody;
@@ -2388,35 +2325,6 @@ public static partial class TaskVerifier
             .Any(ifStmt => ifStmt.Condition.DescendantNodes().OfType<BinaryExpressionSyntax>()
                 .Any(b => b.IsKind(SyntaxKind.ModuloExpression)));
     }
-
-    private static bool IsNumericLiteral(ExpressionSyntax expr, double target)
-    {
-        if (expr is ParenthesizedExpressionSyntax paren)
-            return IsNumericLiteral(paren.Expression, target);
-
-        if (expr is CastExpressionSyntax cast)
-            return IsNumericLiteral(cast.Expression, target);
-
-        if (expr is LiteralExpressionSyntax { Token.Value: var val } && val is not null)
-        {
-            try
-            {
-                var d = Convert.ToDouble(val, CultureInfo.InvariantCulture);
-                return Math.Abs(d - target) < 1e-6;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ExpressionReferencesIdentifier(ExpressionSyntax expr, string name) =>
-        expr.DescendantNodesAndSelf()
-            .OfType<IdentifierNameSyntax>()
-            .Any(id => string.Equals(id.Identifier.ValueText, name, StringComparison.Ordinal));
 
     private static bool IsIdentifierNamed(ExpressionSyntax expr, string name) =>
         expr switch
@@ -2500,14 +2408,11 @@ public static partial class TaskVerifier
         return string.Join('.', parts);
     }
 
-    private static bool MatchesAnyTypeName(string candidate, HashSet<string> validNames)
-    {
-        if (validNames.Contains(candidate))
-            return true;
-
-        var dot = candidate.LastIndexOf('.');
-        return dot >= 0 && validNames.Contains(candidate[(dot + 1)..]);
-    }
+    /// <summary>
+    /// The game finds mod classes in XML by their full name. It only adds a namespace itself for its own classes.
+    /// </summary>
+    private static bool MatchesAnyTypeName(string candidate, HashSet<string> fullNames) =>
+        fullNames.Contains(candidate.Replace('+', '.'));
 
     private static bool IsIntType(string typeFullName) =>
         typeFullName is "System.Int32" or "int";
@@ -2528,22 +2433,6 @@ public static partial class TaskVerifier
     {
         value = 0;
         return obj[key] is JsonValue v && v.TryGetValue(out value);
-    }
-
-    private static bool TryGetDouble(JsonObject obj, string key, out double value)
-    {
-        value = 0;
-        if (obj[key] is not JsonValue v)
-            return false;
-        if (v.TryGetValue(out value))
-            return true;
-        if (v.TryGetValue<int>(out var i))
-        {
-            value = i;
-            return true;
-        }
-
-        return false;
     }
 
     [GeneratedRegex(@"(^|\s)/[a-z]+")]

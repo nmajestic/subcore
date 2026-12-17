@@ -14,7 +14,7 @@ This directory contains the evaluation harness, task definitions, starting mod f
 `TaskVerifier` validates task outputs using Subcore's real analyzers rather than raw substring checks:
 
 - **XML patches (`02`, `03`)** — Executed through `PatchEngine.DryRun` and `PatchEngine.ApplyPatches` against synthetic vanilla/mod `<Defs>`, verifying actual post-patch numeric values (halved Stool `costStuffCount`, Royalty-conditional `+25%` `MarketValue` via `MayRequire="Ludeon.RimWorld.Royalty"`).
-- **Harmony 3.0 patches (`06`, `07`, `08`, `10`, `18`)** — Built with `dotnet build`, checked with `HarmonyPatchReader` + `HarmonyPatchChecker` against RimWorld 1.7 reference assemblies (`Krafs.Rimworld.Ref`), and inspected with Roslyn syntax trees for `PatchAll(Assembly)`, clamping logic, and `CodeMatcher` usage. IL body / JIT-inlining checks and live IL match dry-runs require a full RimWorld 1.7 game install.
+- **Harmony 3.0 patches (`06`, `07`, `08`, `10`, `18`)** — Built with `dotnet build`, checked with `HarmonyPatchReader` + `HarmonyPatchChecker` against RimWorld 1.7 reference assemblies (`Krafs.Rimworld.Ref`), and inspected with Roslyn syntax trees for `PatchAll(Assembly)`, and `CodeMatcher` usage. `ClampPostfixChecker` runs the syntax tree of clamping postfixes on sample values. IL body / JIT-inlining checks and live IL match dry-runs require a full RimWorld 1.7 game install.
 - **Scenarios (`09`, `17`)** — Parsed strictly with `ScenarioParser.ParseFile` with no regex fallback; unparseable YAML/JSON fails verification.
 - **C# comps, UI, jobs, and performance (`05`, `11`, `13`, `15`)** — Verified with Roslyn syntax trees and `RoslynModAnalyzer` (catching per-tick LINQ such as `.ToArray()`, unthrottled `CompTick()`, and comment-only bypasses).
 - **Starlight docs (`14`) and translations (`12`)** — Validated with `ModDocsService` and `ModLinter`.
@@ -83,6 +83,8 @@ dotnet run --project evals/Subcore.Evals -- \
 ### 4. Live-Game Tasks (`requires_game: true`)
 
 Tasks `16-live-deploy-silent-launch`, `17-live-scenario-run`, and `18-live-link-inspect` require a local RimWorld 1.7 install. They are skipped unless `--include-game` is passed and a valid RimWorld 1.7 install is detected. Every live-game task requires an isolated test profile configured for silent launch (`<volumeMaster>0</volumeMaster>` in `Prefs.xml`).
+
+Each prompt names the keys its report must have. The verifier does not trust the report alone: it opens `profile_dir` and checks that `Config/Prefs.xml` is silent, `Config/ModsConfig.xml` lists the mod, and `Logs/Player.log` is recent and has no errors.
 
 ```bash
 dotnet run --project evals/Subcore.Evals -- \
