@@ -205,8 +205,7 @@ public sealed class GameLauncher(
         LinkMod.Install(GameModsDir(paths));
         var catalog = ModCatalog.Load(gameDir);
         if (catalog.Find(mod.PackageId)?.Source != ModSource.Local)
-            throw new SubcoreException(
-                $"{mod.PackageId} is not in {catalog.ModsDir}. Run `subcore deploy {mod.Root}` first.");
+            throw new ModNotDeployedException(mod.PackageId, catalog.ModsDir, mod.Root);
 
         var order = LoadOrderResolver.Resolve(catalog, mod.PackageId, [.. extraMods, LinkMarkers.PackageId], strict);
         foreach (var warning in order.Warnings)

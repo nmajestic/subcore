@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
@@ -44,6 +43,7 @@ public sealed class ProjectTool(HostEnvironment host)
         bool? dry_run = null,
         bool all = false,
         bool overwrite = false,
+        bool t3 = false,
         McpServer? server = null,
         CancellationToken cancellationToken = default)
     {
@@ -64,7 +64,7 @@ public sealed class ProjectTool(HostEnvironment host)
 
             return normalized switch
             {
-                "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite),
+                "new" => RunNew(config, paths, name, template, author, package_id, dir, overwrite, t3),
                 "adopt" => await RunAdoptAsync(server, config, paths, mod, dry_run ?? true, cancellationToken).ConfigureAwait(false),
                 "docs_sync" => await RunDocsSyncAsync(server, config, paths, mod, site, slug, dry_run ?? false, all, cancellationToken).ConfigureAwait(false),
                 "publish" => await RunPublishAsync(server, paths, mod, bump, version, dry_run ?? false, cancellationToken).ConfigureAwait(false),
@@ -87,41 +87,33 @@ public sealed class ProjectTool(HostEnvironment host)
         string? author,
         string? packageId,
         string? dir,
-        bool overwrite)
+        bool overwrite,
+        bool t3)
     {
-        if (string.IsNullOrWhiteSpace(name))
-            return McpErrors.Fail("new", "name is required for action 'new'.", "new");
+        var defaultParentDir = TryProjectsDir(paths) ?? Environment.CurrentDirectory;
+        if (!ModScaffoldRequestResolver.TryResolve(
+                new ModScaffoldInput(
+                    Name: name,
+                    Template: template,
+                    Author: author,
+                    PackageId: packageId,
+                    ExplicitDir: dir,
+                    DefaultParentDir: defaultParentDir,
+                    InitGit: true,
+                    Overwrite: overwrite,
+                    T3: t3,
+                    GlobalModels: config.Models),
+                out var request,
+                out var resolveError,
+                resolvePath: raw => host.FullPath(raw, Environment.CurrentDirectory)))
+        {
+            return McpErrors.Fail("new", resolveError!, "new");
+        }
 
-        var trimmedName = name.Trim();
-        var resolvedAuthor = string.IsNullOrWhiteSpace(author) ? "Author" : author.Trim();
-        var resolvedPackageId = string.IsNullOrWhiteSpace(packageId)
-            ? $"{SanitizeIdSegment(resolvedAuthor)}.{SanitizeIdSegment(trimmedName)}"
-            : packageId.Trim();
-
-        if (!TryParseTemplate(template, out var templateKind, out var templateErr))
-            return McpErrors.Fail("new", templateErr!, "new");
-
-        string targetDir;
         if (!string.IsNullOrWhiteSpace(dir))
-        {
-            targetDir = host.FullPath(dir.Trim(), Environment.CurrentDirectory);
-            ProjectsBoundary.RequireInsideProjectsRoot(targetDir, paths, "new");
-        }
-        else
-        {
-            var root = TryProjectsDir(paths) ?? Environment.CurrentDirectory;
-            targetDir = Path.Combine(root, ToKebab(trimmedName));
-        }
+            ProjectsBoundary.RequireInsideProjectsRoot(request!.OutputDir, paths, "new");
 
-        var result = ModScaffoldGenerator.Generate(new ModScaffoldRequest(
-            OutputDir: targetDir,
-            Name: trimmedName,
-            Author: resolvedAuthor,
-            PackageId: resolvedPackageId,
-            Template: templateKind,
-            InitGit: true,
-            Overwrite: overwrite,
-            GlobalModels: config.Models));
+        var result = ModScaffoldGenerator.Generate(request!);
 
         if (!result.Ok)
             return McpErrors.Fail("new", result.Error ?? "Mod scaffolding failed.", "new");
@@ -183,9 +175,13 @@ public sealed class ProjectTool(HostEnvironment host)
         bool all,
         CancellationToken cancellationToken)
     {
+        var rawSite = !string.IsNullOrWhiteSpace(site) ? site.Trim() : config.DocsSitePath;
+        var resolvedSite = string.IsNullOrWhiteSpace(rawSite)
+            ? null
+            : host.FullPath(rawSite.Trim(), Environment.CurrentDirectory);
         var options = new ModDocsOptions(
             CheckOnly: dryRun,
-            DocsSitePath: string.IsNullOrWhiteSpace(site) ? null : host.FullPath(site.Trim(), Environment.CurrentDirectory),
+            DocsSitePath: resolvedSite,
             DocsSlugOverride: string.IsNullOrWhiteSpace(slug) ? null : slug.Trim());
 
         if (all)
@@ -413,35 +409,6 @@ public sealed class ProjectTool(HostEnvironment host)
         }
     }
 
-    private static bool TryParseTemplate(string? raw, out ModTemplateKind kind, out string? error)
-    {
-        error = null;
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            kind = ModTemplateKind.CSharp;
-            return true;
-        }
-
-        switch (raw.Trim().ToLowerInvariant())
-        {
-            case "xml":
-                kind = ModTemplateKind.Xml;
-                return true;
-            case "csharp":
-            case "cs":
-            case "c#":
-                kind = ModTemplateKind.CSharp;
-                return true;
-            case "harmony":
-                kind = ModTemplateKind.Harmony;
-                return true;
-            default:
-                kind = ModTemplateKind.CSharp;
-                error = $"Unknown template '{raw}'. Expected: xml, csharp, harmony.";
-                return false;
-        }
-    }
-
     private static bool TryParseBump(string? raw, out VersionBumpKind bump, out string? error)
     {
         error = null;
@@ -470,39 +437,6 @@ public sealed class ProjectTool(HostEnvironment host)
                 error = $"Unknown bump '{raw}'. Expected: none, patch, minor, major.";
                 return false;
         }
-    }
-
-    private static string SanitizeIdSegment(string value)
-    {
-        var sb = new StringBuilder(value.Length);
-        foreach (var ch in value)
-        {
-            if (char.IsLetterOrDigit(ch))
-                sb.Append(char.ToLowerInvariant(ch));
-        }
-
-        return sb.Length > 0 ? sb.ToString() : "mod";
-    }
-
-    private static string ToKebab(string value)
-    {
-        var sb = new StringBuilder(value.Length);
-        var lastDash = false;
-        foreach (var ch in value.Trim())
-        {
-            if (char.IsLetterOrDigit(ch))
-            {
-                sb.Append(char.ToLowerInvariant(ch));
-                lastDash = false;
-            }
-            else if (!lastDash && sb.Length > 0)
-            {
-                sb.Append('-');
-                lastDash = true;
-            }
-        }
-
-        return sb.ToString().Trim('-');
     }
 
     private static string SkillFor(string action) => action switch

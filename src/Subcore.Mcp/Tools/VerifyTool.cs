@@ -69,7 +69,7 @@ public sealed class VerifyTool(
                 "patch_test" => await RunPatchTestAsync(server, config, mod, patch_file, include_mods, cancellationToken).ConfigureAwait(false),
                 "lint" => await RunLintAsync(server, config, mod, include_mods, only, skip, strict, cancellationToken).ConfigureAwait(false),
                 "compat" => await RunCompatAsync(server, config, mod, include_mods, include_conflicts, only, strict, cancellationToken).ConfigureAwait(false),
-                "docs_check" => await RunDocsCheckAsync(server, mod, site, slug, strict, cancellationToken).ConfigureAwait(false),
+                "docs_check" => await RunDocsCheckAsync(server, config, mod, site, slug, strict, cancellationToken).ConfigureAwait(false),
                 _ => McpErrors.Fail(normalized, $"Unknown action '{action}'.", skill),
             };
         }
@@ -378,6 +378,7 @@ public sealed class VerifyTool(
 
     private async Task<string> RunDocsCheckAsync(
         McpServer? server,
+        SubcoreConfig config,
         string? mod,
         string? site,
         string? slug,
@@ -385,11 +386,15 @@ public sealed class VerifyTool(
         CancellationToken cancellationToken)
     {
         var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
+        var rawSite = !string.IsNullOrWhiteSpace(site) ? site.Trim() : config.DocsSitePath;
+        var resolvedSite = string.IsNullOrWhiteSpace(rawSite)
+            ? null
+            : host.FullPath(rawSite.Trim(), Environment.CurrentDirectory);
         var result = ModDocsService.ProcessMod(
             modRoot,
             new ModDocsOptions(
                 CheckOnly: true,
-                DocsSitePath: string.IsNullOrWhiteSpace(site) ? null : host.FullPath(site.Trim(), Environment.CurrentDirectory),
+                DocsSitePath: resolvedSite,
                 DocsSlugOverride: string.IsNullOrWhiteSpace(slug) ? null : slug.Trim()));
 
         var ok = result.Ok && (!strict || result.Issues.Count == 0);

@@ -13,7 +13,7 @@ public static class NewCommand
         var templateOpt = new Option<string>("--template")
         {
             Description = "Mod template: xml, csharp, or harmony.",
-            DefaultValueFactory = _ => "xml",
+            DefaultValueFactory = _ => ModScaffoldRequestResolver.DefaultTemplateName,
             HelpName = "kind",
         };
         var authorOpt = new Option<string?>("--author") { Description = "Mod author name (defaults to current user).", HelpName = "author" };
@@ -31,38 +31,27 @@ public static class NewCommand
         command.SetAction(args =>
         {
             var reporter = Reporter.For(args);
-            var name = args.GetValue(nameArg) ?? string.Empty;
-            var templateRaw = args.GetValue(templateOpt) ?? "xml";
-            if (!TryParseTemplate(templateRaw, out var template))
-                return reporter.Error($"Unknown template '{templateRaw}'. Expected xml, csharp, or harmony.");
+            var defaultParentDir = TryDefaultParentDir(args);
+            if (!ModScaffoldRequestResolver.TryResolve(
+                    new ModScaffoldInput(
+                        Name: args.GetValue(nameArg),
+                        Template: args.GetValue(templateOpt),
+                        Author: args.GetValue(authorOpt),
+                        PackageId: args.GetValue(packageIdOpt),
+                        Description: args.GetValue(descriptionOpt),
+                        ExplicitDir: args.GetValue(dirOpt),
+                        DefaultParentDir: defaultParentDir,
+                        InitGit: true,
+                        Overwrite: args.GetValue(forceOpt),
+                        T3: args.GetValue(t3Opt),
+                        GlobalModels: GlobalOptions.Config().Models),
+                    out var request,
+                    out var resolveError))
+            {
+                return reporter.Error(resolveError!);
+            }
 
-            var author = args.GetValue(authorOpt);
-            if (string.IsNullOrWhiteSpace(author))
-                author = string.IsNullOrWhiteSpace(Environment.UserName) ? "Author" : Environment.UserName;
-
-            var packageId = args.GetValue(packageIdOpt);
-            if (string.IsNullOrWhiteSpace(packageId))
-                packageId = ModScaffoldGenerator.SuggestPackageId(author, name);
-
-            var description = args.GetValue(descriptionOpt);
-            var parentDir = ResolveParentDir(args, args.GetValue(dirOpt));
-            var folderName = ModScaffoldGenerator.SanitizeIdentifier(name);
-            var outputDir = Path.Combine(parentDir, folderName);
-            var overwrite = args.GetValue(forceOpt);
-            var t3 = args.GetValue(t3Opt);
-
-            var request = new ModScaffoldRequest(
-                OutputDir: outputDir,
-                Name: name,
-                Author: author,
-                PackageId: packageId,
-                Template: template,
-                Description: description,
-                Overwrite: overwrite,
-                T3: t3,
-                GlobalModels: GlobalOptions.Config().Models);
-
-            var result = ModScaffoldGenerator.Generate(request);
+            var result = ModScaffoldGenerator.Generate(request!);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             var text = result.Ok ? FormatText(result) : null;
             return reporter.Finish(text, BuildPayload(result), exitCode, result.Error);
@@ -71,31 +60,8 @@ public static class NewCommand
         return command;
     }
 
-    private static bool TryParseTemplate(string raw, out ModTemplateKind template)
+    private static string TryDefaultParentDir(ParseResult args)
     {
-        switch (raw.Trim().ToLowerInvariant())
-        {
-            case "xml":
-                template = ModTemplateKind.Xml;
-                return true;
-            case "csharp":
-            case "c#":
-                template = ModTemplateKind.CSharp;
-                return true;
-            case "harmony":
-                template = ModTemplateKind.Harmony;
-                return true;
-            default:
-                template = default;
-                return false;
-        }
-    }
-
-    private static string ResolveParentDir(ParseResult args, string? explicitDir)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitDir))
-            return Path.GetFullPath(explicitDir);
-
         try
         {
             return GlobalOptions.Paths(args).ProjectsDir().Path;

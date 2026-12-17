@@ -82,7 +82,7 @@ Waiting for RimWorld to reboot after tweaking a stat, adjusting a sprite, or fix
 Start a file watcher once and keep editing in your IDE:
 
 ```bash
-subcore deploy --watch --hot-reload
+subcore deploy --watch --hot
 ```
 
 Whenever you save a file in your mod folder, Subcore detects what changed and pushes XML defs, textures, and eligible C# method edits directly into the running game with no manual rebuild or restart.
