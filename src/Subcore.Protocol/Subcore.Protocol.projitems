@@ -1,0 +1,20 @@
+<Project>
+
+  <!--
+    Shared zero-dependency protocol sources compiled directly into both Subcore.Core and
+    Subcore.Link. Imported as a .projitems file (rather than a .shproj or separate class library)
+    so cross-platform `dotnet build` works without Visual Studio's CodeSharing targets and
+    Subcore.Link ships a single self-contained DLL inside the RimWorld mod folder.
+  -->
+  <PropertyGroup>
+    <MSBuildAllProjects>$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
+    <HasSharedItems>true</HasSharedItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)**/*.cs"
+             Exclude="$(MSBuildThisFileDirectory)bin/**;$(MSBuildThisFileDirectory)obj/**"
+             LinkBase="Protocol" />
+  </ItemGroup>
+
+</Project>
