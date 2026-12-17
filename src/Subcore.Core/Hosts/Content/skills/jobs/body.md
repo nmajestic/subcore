@@ -2,7 +2,7 @@
 
 ## Core Architecture
 
-- **`JobDef`**: defines `driverClass`, `reportString`, `casualInterruptible`, and `playerInterruptible`. Inspect fields with `subcore_def(action="schema", target="JobDef")`.
+- **`JobDef`**: defines `driverClass`, `reportString`, `casualInterruptible`, and `playerInterruptible`. Inspect fields with `subcore_def(action="fields", target="JobDef")`.
 - **`WorkGiverDef` + `WorkGiver_Scanner`**: scans `PotentialWorkThingsGlobal` / `PotentialWorkThingRequest` and emits `JobMaker.MakeJob(def, target)` in `JobOnThing` / `HasJobOnThing`.
 - **`JobDriver`**: executes a sequence of `Toil` steps in `MakeNewToils()`, referencing `TargetIndex.A`, `TargetIndex.B`, or `TargetIndex.C`.
 

@@ -19,7 +19,7 @@ Before writing a Harmony patch, check if a simpler RimWorld extension point work
 
 1. Inspect the vanilla target first with `subcore_src` (`type`, `source`, `callers`).
 2. Generate a valid Harmony 3.0 skeleton with `subcore_harmony(action="patch_new", target="<Type.Method>", patch_kind="postfix")` — never guess parameter names or use parameterless `PatchAll()`.
-3. For transpilers, inspect narrow IL first (`subcore_harmony(action="il", target="...", search="...")`) and verify a unique 1-hit match with `subcore_harmony(action="transpile_match", target="...", pattern="...")`.
+3. For transpilers, inspect narrow IL first (`subcore_harmony(action="il", target="...", pattern="...")`) and verify a unique 1-hit match with `subcore_harmony(action="transpile_match", target="...", pattern="...")`.
 4. Always run `subcore_harmony(action="conflicts", mod="<path>")` and `subcore_harmony(action="patch_check", mod="<path>")` after building and before deploying with `subcore_dev(action="deploy")`.
 
 For Harmony 3.0 project setup, injection rules, and `[HarmonyInfix]`, read [references/harmony3-patterns.md](./references/harmony3-patterns.md).

@@ -20,5 +20,5 @@ Verify exact virtual signatures before overriding using `subcore_src(action="typ
 
 ## Verification
 
-1. Confirm XML `compClass` and `CompProperties` fields match via `subcore_def(action="schema", target="CompProperties")`.
+1. Confirm XML `compClass` and `CompProperties` fields match via `subcore_def(action="fields", target="CompProperties")`.
 2. Build with `subcore_dev(action="build")` and verify live spawning, inspection, gizmos, and save/reload behavior.

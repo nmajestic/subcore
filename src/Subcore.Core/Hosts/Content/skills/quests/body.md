@@ -4,7 +4,7 @@ RimWorld quests are generated from `QuestScriptDef` graphs of `QuestNode`s passi
 
 ## Core Types & Defs to Inspect
 
-- **Quest scripts & nodes:** Inspect `subcore_def(action="schema", target="QuestScriptDef")` and `subcore_src(action="subtypes", target="RimWorld.QuestGen.QuestNode")` to see how vanilla quests reserve points, pick factions/pawns, and populate the `Slate`.
+- **Quest scripts & nodes:** Inspect `subcore_def(action="fields", target="QuestScriptDef")` and `subcore_src(action="subtypes", target="RimWorld.QuestGen.QuestNode")` to see how vanilla quests reserve points, pick factions/pawns, and populate the `Slate`.
 - **`Slate` variable passing:** Inspect `subcore_src(action="type", target="RimWorld.QuestGen.Slate")` before naming or reading `SlateRef<T>` fields — mismatched `Slate` keys fail silently or abort quest generation.
 - **Runtime quest parts:** Inspect `subcore_src(action="subtypes", target="RimWorld.QuestPart")` for signal-driven state (`inSignal`, `outSignal`, `QuestPart_Delay`, `QuestPart_SpawnWorldObject`).
 - **Group AI (`LordJob` / `LordToil` / `Trigger`):** Inspect `subcore_src(action="subtypes", target="Verse.AI.Group.LordJob")`, `Verse.AI.Group.LordToil`, and `Verse.AI.Group.Trigger` to wire transitions cleanly without orphaned pawns.

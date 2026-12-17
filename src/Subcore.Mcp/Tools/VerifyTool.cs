@@ -53,9 +53,9 @@ public sealed class VerifyTool(
                 "patches");
         }
 
-        var skill = normalized switch
+        string? skill = normalized switch
         {
-            "preflight" or "lint" or "compat" => "lint",
+            "preflight" or "lint" or "compat" => null,
             "docs_check" => "docs",
             _ => "patches",
         };

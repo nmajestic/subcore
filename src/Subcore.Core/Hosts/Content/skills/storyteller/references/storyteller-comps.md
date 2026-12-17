@@ -11,7 +11,7 @@
 
 - List all comp subclasses: `subcore_src(action="subtypes", target="RimWorld.StorytellerComp")`.
 - Inspect `StorytellerCompProperties` fields: `subcore_src(action="subtypes", target="RimWorld.StorytellerCompProperties")`.
-- Inspect threat-point calculation: `subcore_src(action="find", query="StorytellerUtility")` and `subcore_src(action="type", target="RimWorld.StorytellerUtility")`.
+- Inspect threat-point calculation: `subcore_src(action="find", target="StorytellerUtility")` and `subcore_src(action="type", target="RimWorld.StorytellerUtility")`.
 - Check vanilla `IncidentDef` examples: `subcore_def(action="find", def_type="IncidentDef")`.
 
 ## Empirical Pacing & Multi-Seed Testing

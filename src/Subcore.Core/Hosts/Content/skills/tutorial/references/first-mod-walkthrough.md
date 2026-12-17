@@ -13,7 +13,7 @@ Follow this concrete 5-step checklist when teaching a first-time RimWorld modder
 
 ### Step 2: Inspect a Similar Vanilla Item
 - Pick a simple item close to what the user wants (e.g., a meal, melee weapon, or resource).
-- Run `subcore_def(action="search", ...)` to find its `defName`, then `subcore_def(action="get", ...)` to view its structure.
+- Run `subcore_def(action="find", ...)` to find its `defName`, then `subcore_def(action="show", ...)` to view its structure.
 - Point out only the essential tags: `defName`, `label`, `description`, `ParentName`, and `statBases`.
 
 ### Step 3: Write Your Custom Def

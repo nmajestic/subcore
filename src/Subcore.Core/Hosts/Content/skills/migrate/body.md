@@ -11,8 +11,8 @@ Use Subcore's impact analyzer to identify and fix breaking vanilla/def changes a
    - `at_risk`: Changed signatures, renamed fields, or modified defs that need inspection.
    - `ok`: Unchanged targets—skip these to save tokens.
 2. **Fix `broken` items first, then `at_risk`:**
-   - For C# / Harmony changes, query narrow symbol diffs with `subcore_diff(action="code", symbol="...")` instead of dumping whole classes.
-   - For XML / def changes, query specific defs with `subcore_diff(action="defs", def="...")`.
+   - For C# / Harmony changes, query narrow symbol diffs with `subcore_diff(action="code", type="...")` (or `ns="..."`) instead of dumping whole classes.
+   - For XML / def changes, query specific def types with `subcore_diff(action="defs", def_type="...")`.
 3. **Re-verify everything:**
    - `subcore_verify(action="lint", mod="<path>")` and `subcore_verify(action="patch_test", mod="<path>")`
    - `subcore_harmony(action="patch_check", mod="<path>")`
