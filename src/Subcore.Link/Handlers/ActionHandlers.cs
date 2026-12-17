@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using LudeonTK;
 using RimWorld;
 using Verse;
@@ -10,8 +9,6 @@ namespace Subcore.Link.Handlers;
 internal sealed class ActionCommandModule : ILinkCommandModule
 {
     private const double MultiTickFrameBudgetMs = 12.0;
-    private const int TicksPerDay = 60000;
-    private const int MaxListedDebugActions = 50;
 
     private static readonly Lazy<IReadOnlyList<DebugActionEntry>> CachedDebugActions = new(DiscoverDebugActions);
 
@@ -28,39 +25,33 @@ internal sealed class ActionCommandModule : ILinkCommandModule
     private static object HandleSpawn(LinkCommandContext ctx)
     {
         var map = RequireCurrentMap();
-        var defName = ctx.GetString("def");
-        var kindName = ctx.GetString("kind");
-
-        if (string.IsNullOrWhiteSpace(defName) && string.IsNullOrWhiteSpace(kindName))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'def' or 'kind' is required.");
-
-        var count = Math.Clamp(ctx.GetInt("count", 1), 1, 100);
-        var cell = ResolveSpawnCell(ctx, map);
+        var req = ActionContracts.ParseSpawn(ctx.Params);
+        var cell = ResolveSpawnCell(req, map);
 
         PawnKindDef? pawnKind = null;
         ThingDef? thingDef = null;
 
-        if (!string.IsNullOrWhiteSpace(kindName))
+        if (!string.IsNullOrWhiteSpace(req.Kind))
         {
-            pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(kindName)
-                ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown PawnKindDef '{kindName}'.");
+            pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(req.Kind)
+                ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown PawnKindDef '{req.Kind}'.");
         }
         else
         {
-            thingDef = DefDatabase<ThingDef>.GetNamedSilentFail(defName!);
+            thingDef = DefDatabase<ThingDef>.GetNamedSilentFail(req.Def!);
             if (thingDef is null)
             {
-                pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(defName!)
-                    ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown ThingDef or PawnKindDef '{defName}'.");
+                pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(req.Def!)
+                    ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown ThingDef or PawnKindDef '{req.Def}'.");
             }
         }
 
         try
         {
             if (pawnKind is not null)
-                return SpawnPawns(ctx, map, cell, pawnKind, count);
+                return SpawnPawns(req, map, cell, pawnKind);
 
-            return SpawnThings(ctx, map, cell, thingDef!, count);
+            return SpawnThings(req, map, cell, thingDef!);
         }
         catch (LinkCommandException)
         {
@@ -68,16 +59,16 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
         catch (Exception ex)
         {
-            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Failed to spawn '{kindName ?? defName}': {ex.Message}");
+            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Failed to spawn '{req.Kind ?? req.Def}': {ex.Message}");
         }
     }
 
-    private static object SpawnPawns(LinkCommandContext ctx, Map map, IntVec3 cell, PawnKindDef pawnKind, int count)
+    private static SpawnResult SpawnPawns(SpawnRequest req, Map map, IntVec3 cell, PawnKindDef pawnKind)
     {
-        var faction = ResolveFaction(ctx.GetString("faction"), pawnKind);
-        var spawnedIds = new List<int>(count);
+        var faction = ResolveFaction(req.Faction, pawnKind);
+        var spawnedIds = new List<int>(req.Count);
 
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < req.Count; i++)
         {
             var spawnCell = i == 0 ? cell : FindNearbyStandableCell(map, cell);
             var pawn = PawnGenerator.GeneratePawn(pawnKind, faction);
@@ -85,20 +76,12 @@ internal sealed class ActionCommandModule : ILinkCommandModule
             spawnedIds.Add(pawn.thingIDNumber);
         }
 
-        return new
-        {
-            ok = true,
-            summary = $"Spawned {spawnedIds.Count}x {pawnKind.defName} at ({cell.x}, {cell.z})",
-            spawned_ids = spawnedIds,
-            count = spawnedIds.Count,
-            position = new { x = cell.x, z = cell.z },
-            def = pawnKind.defName,
-        };
+        return ActionContracts.BuildSpawnResult(pawnKind.defName, spawnedIds.Count, spawnedIds, cell.x, cell.z);
     }
 
-    private static object SpawnThings(LinkCommandContext ctx, Map map, IntVec3 cell, ThingDef thingDef, int count)
+    private static SpawnResult SpawnThings(SpawnRequest req, Map map, IntVec3 cell, ThingDef thingDef)
     {
-        var stuffName = ctx.GetString("stuff");
+        var stuffName = req.Stuff;
         ThingDef? stuffDef = null;
 
         if (!string.IsNullOrWhiteSpace(stuffName))
@@ -112,7 +95,7 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
 
         QualityCategory? quality = null;
-        var qualityName = ctx.GetString("quality");
+        var qualityName = req.Quality;
         if (!string.IsNullOrWhiteSpace(qualityName))
         {
             if (!Enum.TryParse<QualityCategory>(qualityName, ignoreCase: true, out var parsedQuality))
@@ -121,7 +104,7 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
 
         var spawnedIds = new List<int>();
-        var remaining = count;
+        var remaining = req.Count;
         var maxStack = Math.Max(1, thingDef.stackLimit);
 
         while (remaining > 0)
@@ -146,53 +129,33 @@ internal sealed class ActionCommandModule : ILinkCommandModule
             remaining -= batchCount;
         }
 
-        return new
-        {
-            ok = true,
-            summary = $"Spawned {count}x {thingDef.defName} at ({cell.x}, {cell.z})",
-            spawned_ids = spawnedIds,
-            count,
-            position = new { x = cell.x, z = cell.z },
-            def = thingDef.defName,
-        };
+        return ActionContracts.BuildSpawnResult(thingDef.defName, req.Count, spawnedIds, cell.x, cell.z);
     }
 
-    private static object HandleIncident(LinkCommandContext ctx)
+    private static IncidentResult HandleIncident(LinkCommandContext ctx)
     {
         var map = RequireCurrentMap();
-        var defName = ctx.GetString("def");
-        if (string.IsNullOrWhiteSpace(defName))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'def' is required.");
+        var req = ActionContracts.ParseIncident(ctx.Params);
 
-        var incidentDef = DefDatabase<IncidentDef>.GetNamedSilentFail(defName)
-            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown IncidentDef '{defName}'.");
-
-        var forced = ctx.GetBool("forced", defaultValue: true);
-        var factionName = ctx.GetString("faction");
+        var incidentDef = DefDatabase<IncidentDef>.GetNamedSilentFail(req.Def)
+            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown IncidentDef '{req.Def}'.");
 
         try
         {
             var parms = StorytellerUtility.DefaultParmsNow(incidentDef.category, map);
-            parms.forced = forced;
+            parms.forced = req.Forced;
 
-            if (TryGetDouble(ctx, "points", out var points))
+            if (req.Points is { } points)
                 parms.points = (float)points;
             else if (parms.points <= 0f)
                 parms.points = StorytellerUtility.DefaultThreatPointsNow(map);
 
-            if (!string.IsNullOrWhiteSpace(factionName))
-                parms.faction = ResolveFaction(factionName, null)
-                    ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown Faction '{factionName}'.");
+            if (!string.IsNullOrWhiteSpace(req.Faction))
+                parms.faction = ResolveFaction(req.Faction, null)
+                    ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown Faction '{req.Faction}'.");
 
             var executed = incidentDef.Worker.TryExecute(parms);
-            return new
-            {
-                ok = true,
-                executed,
-                def = incidentDef.defName,
-                points = parms.points,
-                summary = $"Triggered incident {incidentDef.defName} (points={parms.points:F0}): executed={executed}",
-            };
+            return ActionContracts.BuildIncidentResult(incidentDef.defName, executed, parms.points);
         }
         catch (LinkCommandException)
         {
@@ -200,38 +163,29 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
         catch (Exception ex)
         {
-            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Failed to execute incident '{defName}': {ex.Message}");
+            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Failed to execute incident '{req.Def}': {ex.Message}");
         }
     }
 
-    private static object HandlePawn(LinkCommandContext ctx)
+    private static PawnActionResult HandlePawn(LinkCommandContext ctx)
     {
         var map = RequireCurrentMap();
-        var action = ctx.GetString("action");
-        var target = ctx.GetString("target");
+        var req = ActionContracts.ParsePawn(ctx.Params);
 
-        if (string.IsNullOrWhiteSpace(action))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'action' is required.");
+        var pawn = FindTargetPawn(map, req.Target)
+            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Pawn '{req.Target}' not found.");
 
-        if (string.IsNullOrWhiteSpace(target))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'target' is required.");
-
-        var pawn = FindTargetPawn(map, target)
-            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Pawn '{target}' not found.");
-
-        var normalizedAction = action.Trim().ToLowerInvariant();
         string actionSummary;
 
         try
         {
-            switch (normalizedAction)
+            switch (req.Action)
             {
                 case "damage":
                     {
-                        var amount = (float)ctx.GetDouble("amount", 10.0);
-                        var dmgName = ctx.GetString("damage_def") ?? "Blunt";
-                        var dmgDef = DefDatabase<DamageDef>.GetNamedSilentFail(dmgName)
-                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown DamageDef '{dmgName}'.");
+                        var amount = (float)req.Amount;
+                        var dmgDef = DefDatabase<DamageDef>.GetNamedSilentFail(req.DamageDef)
+                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown DamageDef '{req.DamageDef}'.");
 
                         pawn.TakeDamage(new DamageInfo(dmgDef, amount));
                         actionSummary = $"Applied {amount:F1} {dmgDef.defName} damage to {pawn.LabelShortCap}";
@@ -252,12 +206,8 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                     }
                 case "add_hediff":
                     {
-                        var hediffName = ctx.GetString("hediff");
-                        if (string.IsNullOrWhiteSpace(hediffName))
-                            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'hediff' is required for 'add_hediff'.");
-
-                        var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(hediffName)
-                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown HediffDef '{hediffName}'.");
+                        var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(req.Hediff!)
+                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown HediffDef '{req.Hediff}'.");
 
                         pawn.health.AddHediff(hediffDef);
                         actionSummary = $"Added hediff {hediffDef.defName} to {pawn.LabelShortCap}";
@@ -265,12 +215,8 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                     }
                 case "remove_hediff":
                     {
-                        var hediffName = ctx.GetString("hediff");
-                        if (string.IsNullOrWhiteSpace(hediffName))
-                            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'hediff' is required for 'remove_hediff'.");
-
-                        var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(hediffName)
-                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown HediffDef '{hediffName}'.");
+                        var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(req.Hediff!)
+                            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Unknown HediffDef '{req.Hediff}'.");
 
                         var existing = pawn.health.hediffSet.GetFirstHediffOfDef(hediffDef);
                         if (existing is not null)
@@ -288,7 +234,7 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                 default:
                     throw new LinkCommandException(
                         LinkErrorCodes.InvalidParams,
-                        $"Unknown pawn action '{action}'. Expected damage, heal, kill, add_hediff, or remove_hediff.");
+                        $"Unknown pawn action '{req.Action}'. Expected damage, heal, kill, add_hediff, or remove_hediff.");
             }
         }
         catch (LinkCommandException)
@@ -297,48 +243,34 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
         catch (Exception ex)
         {
-            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Pawn action '{action}' failed: {ex.Message}");
+            throw new LinkCommandException(LinkErrorCodes.InternalError, $"Pawn action '{req.Action}' failed: {ex.Message}");
         }
 
-        return new
-        {
-            ok = true,
-            summary = actionSummary,
-            pawn_id = pawn.thingIDNumber,
-            pawn_name = pawn.LabelShortCap,
-            dead = pawn.Dead,
-            downed = pawn.Downed,
-            health_pct = pawn.health?.summaryHealth?.SummaryHealthPercent ?? 0f,
-        };
+        return ActionContracts.BuildPawnResult(
+            actionSummary,
+            pawn.thingIDNumber,
+            pawn.LabelShortCap,
+            pawn.Dead,
+            pawn.Downed,
+            pawn.health?.summaryHealth?.SummaryHealthPercent ?? 0f);
     }
 
     private static object HandleDevAction(LinkCommandContext ctx)
     {
-        var listOnly = ctx.GetBool("list", defaultValue: false);
-        var query = ctx.GetString("name");
-
+        var req = ActionContracts.ParseDevAction(ctx.Params);
         var allActions = CachedDebugActions.Value;
 
-        if (listOnly)
+        if (req.List)
         {
-            var matches = string.IsNullOrWhiteSpace(query)
-                ? allActions.Take(MaxListedDebugActions).ToList()
-                : allActions.Where(a => a.MatchesSubstring(query)).Take(MaxListedDebugActions).ToList();
+            var matches = string.IsNullOrWhiteSpace(req.Name)
+                ? allActions.Take(ActionContracts.MaxListedDebugActions).ToList()
+                : allActions.Where(a => a.MatchesSubstring(req.Name)).Take(ActionContracts.MaxListedDebugActions).ToList();
 
-            return new
-            {
-                ok = true,
-                summary = $"Listed {matches.Count} debug action(s)" + (string.IsNullOrWhiteSpace(query) ? string.Empty : $" matching '{query}'"),
-                actions = matches.Select(a => a.FullName).ToArray(),
-                count = matches.Count,
-            };
+            return ActionContracts.BuildDevActionListResult(matches.Select(a => a.FullName).ToArray(), req.Name);
         }
 
-        if (string.IsNullOrWhiteSpace(query))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'name' is required.");
-
-        var entry = FindDebugAction(allActions, query)
-            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"No parameterless [DebugAction] matching '{query}' was found.");
+        var entry = FindDebugAction(allActions, req.Name!)
+            ?? throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"No parameterless [DebugAction] matching '{req.Name}' was found.");
 
         try
         {
@@ -354,57 +286,39 @@ internal sealed class ActionCommandModule : ILinkCommandModule
             throw new LinkCommandException(LinkErrorCodes.InternalError, $"Failed to invoke debug action '{entry.FullName}': {ex.Message}");
         }
 
-        return new
-        {
-            ok = true,
-            summary = $"Executed debug action '{entry.FullName}'",
-            action_name = entry.Name,
-            category = entry.Category,
-        };
+        return ActionContracts.BuildDevActionExecResult(entry.FullName, entry.Name, entry.Category);
     }
 
     private sealed class TimeOperation : ILinkMultiTickOperation
     {
         private readonly LinkCommandContext _ctx;
-        private readonly int _targetTicks;
-        private readonly bool _instantOnly;
+        private readonly ParsedActTimeRequest _request;
         private readonly Stopwatch _totalElapsed = Stopwatch.StartNew();
         private int _ticksAdvanced;
 
         public TimeOperation(LinkCommandContext ctx)
         {
             _ctx = ctx;
-            var ticks = ctx.GetInt("ticks", 0);
-            var days = ctx.GetDouble("days", 0.0);
-
-            if (ticks < 0 || days < 0)
-                throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameters 'ticks' and 'days' must be non-negative.");
-
-            _targetTicks = ticks + (int)Math.Round(days * TicksPerDay);
-            _instantOnly = _targetTicks <= 0;
+            _request = ActionContracts.ParseTime(ctx.Params);
         }
 
         public bool Step(Stopwatch frameBudget, out object? result)
         {
             var tickManager = RequireTickManager();
 
-            if (_instantOnly)
+            if (_request.InstantOnly)
             {
                 ApplySpeedAndPause(tickManager);
-                result = new
-                {
-                    ok = true,
-                    summary = $"Time speed={tickManager.CurTimeSpeed}, paused={tickManager.Paused}, ticks_game={tickManager.TicksGame}",
-                    ticks_game = tickManager.TicksGame,
-                    time_speed = tickManager.CurTimeSpeed.ToString(),
-                    paused = tickManager.Paused,
-                };
+                result = ActionContracts.BuildTimeInstantResult(
+                    tickManager.TicksGame,
+                    tickManager.CurTimeSpeed.ToString(),
+                    tickManager.Paused);
                 return true;
             }
 
             try
             {
-                while (_ticksAdvanced < _targetTicks)
+                while (_ticksAdvanced < _request.TargetTicks)
                 {
                     _ctx.CancellationToken.ThrowIfCancellationRequested();
                     tickManager.DoSingleTick();
@@ -423,31 +337,25 @@ internal sealed class ActionCommandModule : ILinkCommandModule
                 throw new LinkCommandException(LinkErrorCodes.InternalError, $"Tick advance failed at tick {_ticksAdvanced}: {ex.Message}");
             }
 
-            if (_ticksAdvanced < _targetTicks)
+            if (_ticksAdvanced < _request.TargetTicks)
             {
                 result = null;
                 return false;
             }
 
-            var daysPassed = _ticksAdvanced / (double)TicksPerDay;
-            result = new
-            {
-                ok = true,
-                summary = $"Advanced {_ticksAdvanced} tick(s) ({daysPassed:F2}d) to tick {tickManager.TicksGame} in {_totalElapsed.ElapsedMilliseconds}ms",
-                ticks_advanced = _ticksAdvanced,
-                ticks_game = tickManager.TicksGame,
-                days_passed = daysPassed,
-                elapsed_ms = _totalElapsed.ElapsedMilliseconds,
-            };
+            result = ActionContracts.BuildTimeAdvanceResult(
+                _ticksAdvanced,
+                tickManager.TicksGame,
+                _totalElapsed.ElapsedMilliseconds);
             return true;
         }
 
         private void ApplySpeedAndPause(TickManager tickManager)
         {
-            if (TryGetSpeed(_ctx, out var speed))
-                tickManager.CurTimeSpeed = speed;
+            if (_request.SpeedValue is { } speedVal)
+                tickManager.CurTimeSpeed = (TimeSpeed)speedVal;
 
-            if (TryGetBool(_ctx, "paused", out var paused))
+            if (_request.Paused is { } paused)
             {
                 if (paused && !tickManager.Paused)
                     tickManager.TogglePaused();
@@ -471,9 +379,7 @@ internal sealed class ActionCommandModule : ILinkCommandModule
 
         public SaveReloadOperation(LinkCommandContext ctx)
         {
-            _saveName = ctx.GetString("save_name") ?? "subcore_roundtrip";
-            if (string.IsNullOrWhiteSpace(_saveName))
-                throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'save_name' cannot be empty.");
+            _saveName = ActionContracts.ParseSaveReload(ctx.Params).SaveName;
         }
 
         public bool Step(Stopwatch frameBudget, out object? result)
@@ -507,14 +413,7 @@ internal sealed class ActionCommandModule : ILinkCommandModule
 
                         var ticksGame = Find.TickManager?.TicksGame ?? 0;
                         var colonists = map.mapPawns.FreeColonistsCount;
-                        result = new
-                        {
-                            ok = true,
-                            summary = $"Saved and reloaded '{_saveName}' (ticks={ticksGame}, colonists={colonists})",
-                            save_name = _saveName,
-                            ticks_game = ticksGame,
-                            colonists,
-                        };
+                        result = ActionContracts.BuildSaveReloadResult(_saveName, ticksGame, colonists);
                         return true;
 
                     default:
@@ -618,16 +517,10 @@ internal sealed class ActionCommandModule : ILinkCommandModule
     private static TickManager RequireTickManager() =>
         Find.TickManager ?? throw new LinkCommandException(LinkErrorCodes.NotPlaying, "TickManager is not available.");
 
-    private static IntVec3 ResolveSpawnCell(LinkCommandContext ctx, Map map)
+    private static IntVec3 ResolveSpawnCell(SpawnRequest req, Map map)
     {
-        var hasX = TryGetInt(ctx, "x", out var x);
-        var hasZ = TryGetInt(ctx, "z", out var z);
-
-        if (hasX || hasZ)
+        if (req.X is { } x && req.Z is { } z)
         {
-            if (!hasX || !hasZ)
-                throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Both 'x' and 'z' must be provided when specifying coordinates.");
-
             var cell = new IntVec3(x, 0, z);
             if (!cell.InBounds(map))
             {
@@ -711,89 +604,5 @@ internal sealed class ActionCommandModule : ILinkCommandModule
         }
 
         return null;
-    }
-
-    private static bool TryGetSpeed(LinkCommandContext ctx, out TimeSpeed speed)
-    {
-        speed = TimeSpeed.Normal;
-        if (ctx.Params is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty("speed", out var prop))
-            return false;
-
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var numSpeed))
-        {
-            if (numSpeed is < 0 or > 4)
-                throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Invalid numeric time speed '{numSpeed}' (expected 0..4).");
-
-            speed = (TimeSpeed)numSpeed;
-            return true;
-        }
-
-        if (prop.ValueKind == JsonValueKind.String)
-        {
-            var str = prop.GetString()?.Trim();
-            if (int.TryParse(str, out var parsedNum))
-            {
-                if (parsedNum is < 0 or > 4)
-                    throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Invalid time speed '{str}' (expected 0..4).");
-
-                speed = (TimeSpeed)parsedNum;
-                return true;
-            }
-
-            if (Enum.TryParse<TimeSpeed>(str, ignoreCase: true, out var parsedEnum))
-            {
-                speed = parsedEnum;
-                return true;
-            }
-
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Invalid time speed '{str}'.");
-        }
-
-        throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'speed' must be a string or integer 0..4.");
-    }
-
-    private static bool TryGetInt(LinkCommandContext ctx, string name, out int value)
-    {
-        value = 0;
-        if (ctx.Params is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty(name, out var prop))
-            return false;
-
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out value))
-            return true;
-
-        return false;
-    }
-
-    private static bool TryGetDouble(LinkCommandContext ctx, string name, out double value)
-    {
-        value = 0;
-        if (ctx.Params is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty(name, out var prop))
-            return false;
-
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out value))
-            return true;
-
-        return false;
-    }
-
-    private static bool TryGetBool(LinkCommandContext ctx, string name, out bool value)
-    {
-        value = false;
-        if (ctx.Params is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty(name, out var prop))
-            return false;
-
-        if (prop.ValueKind == JsonValueKind.True)
-        {
-            value = true;
-            return true;
-        }
-
-        if (prop.ValueKind == JsonValueKind.False)
-        {
-            value = false;
-            return true;
-        }
-
-        return false;
     }
 }

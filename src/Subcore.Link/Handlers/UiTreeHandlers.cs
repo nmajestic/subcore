@@ -8,9 +8,6 @@ namespace Subcore.Link.Handlers;
 internal sealed class UiTreeCommandModule : ILinkCommandModule
 {
     private const int MaxWidgetsPerWindow = 20;
-    private const int MaxLabelLength = 60;
-    private const int MaxWindowsCap = 200;
-    private const int MaxWidgetsCap = 500;
 
     private static readonly string[] LabelFieldHints =
     [
@@ -29,17 +26,9 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
         registry.Register(LinkMethods.StateUiTree, HandleUiTree, requiresPlaying: false);
     }
 
-    private static object HandleUiTree(LinkCommandContext ctx)
+    private static UiLayoutReport HandleUiTree(LinkCommandContext ctx)
     {
-        var windowFilter = ctx.GetString("window");
-        var rawLimit = HasProperty(ctx, "limit")
-            ? ctx.GetInt("limit", UiLayoutAnalyzer.DefaultMaxWindows)
-            : ctx.GetInt("max_windows", UiLayoutAnalyzer.DefaultMaxWindows);
-        var maxWindows = Math.Clamp(rawLimit, 0, MaxWindowsCap);
-        var maxWidgets = Math.Clamp(
-            ctx.GetInt("max_widgets", UiLayoutAnalyzer.DefaultMaxWidgets),
-            0,
-            MaxWidgetsCap);
+        var options = UiTreeContracts.ParseRequest(ctx.Params);
 
         var uiScale = float.IsFinite(Prefs.UIScale) && Prefs.UIScale > 0f ? Prefs.UIScale : 1f;
         var screenWidth = UI.screenWidth > 0
@@ -62,7 +51,7 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
 
                 var type = window.GetType();
                 var rect = window.windowRect;
-                var title = Truncate(window.optionalTitle, MaxLabelLength);
+                var title = UiTreeContracts.TruncateLabel(window.optionalTitle);
                 var widgets = ExtractWidgets(window);
 
                 nodes.Add(new UiWindowNode(
@@ -81,11 +70,6 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
         }
 
         var snapshot = new UiLayoutSnapshot(screenWidth, screenHeight, uiScale, nodes);
-        var options = new UiLayoutOptions(
-            WindowFilter: windowFilter,
-            MaxWindows: maxWindows,
-            MaxWidgets: maxWidgets);
-
         return UiLayoutAnalyzer.Analyze(snapshot, options);
     }
 
@@ -143,7 +127,7 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
             if (filterObj is not null)
             {
                 var textProp = filterObj.GetType().GetProperty("Text", BindingFlags.Instance | BindingFlags.Public);
-                queryText = Truncate(textProp?.GetValue(filterObj) as string, MaxLabelLength);
+                queryText = UiTreeContracts.TruncateLabel(textProp?.GetValue(filterObj) as string);
             }
 
             if (seenNames.Add("CommonSearchWidget"))
@@ -191,7 +175,7 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
 
             if (fieldType == typeof(string) && ContainsAnyIgnoreCase(field.Name, LabelFieldHints))
             {
-                var text = Truncate(field.GetValue(window) as string, MaxLabelLength);
+                var text = UiTreeContracts.TruncateLabel(field.GetValue(window) as string);
                 if (text is null)
                     return;
 
@@ -206,10 +190,6 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
         {
         }
     }
-
-    private static bool HasProperty(LinkCommandContext ctx, string name) =>
-        ctx.Params is { ValueKind: System.Text.Json.JsonValueKind.Object } obj
-        && obj.TryGetProperty(name, out _);
 
     private static bool ContainsAnyIgnoreCase(string value, params string[] terms)
     {
@@ -234,15 +214,4 @@ internal sealed class UiTreeCommandModule : ILinkCommandModule
 
     private static double Round1(float value) =>
         float.IsFinite(value) ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : 0.0;
-
-    private static string? Truncate(string? text, int maxLength)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return null;
-
-        var trimmed = text.Trim().Replace('\r', ' ').Replace('\n', ' ');
-        return trimmed.Length <= maxLength
-            ? trimmed
-            : trimmed[..(maxLength - 3)] + "...";
-    }
 }

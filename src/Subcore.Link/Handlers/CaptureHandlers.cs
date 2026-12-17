@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using RimWorld;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -9,23 +8,10 @@ namespace Subcore.Link.Handlers;
 
 internal sealed class CaptureCommandModule : ILinkCommandModule
 {
-    private const int DefaultTimeoutMs = 5000;
-    private const int MinTimeoutMs = 100;
-    private const int MinDefSize = 32;
-    private const int MaxDefSize = 1024;
-    private const int DefaultDefSize = 256;
     private const int DefaultOffscreenWidth = 1280;
     private const int DefaultOffscreenHeight = 720;
     private const int MinOffscreenDimension = 64;
     private const int MaxOffscreenDimension = 4096;
-
-    private static readonly (Rot4 Rot, string Name)[] AllRotations =
-    [
-        (Rot4.South, "south"),
-        (Rot4.North, "north"),
-        (Rot4.East, "east"),
-        (Rot4.West, "west"),
-    ];
 
     public void Register(LinkCommandRegistry registry)
     {
@@ -38,11 +24,11 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         registry.RegisterMultiTick(LinkMethods.CaptureMap, CreateCaptureMapOperation, requiresPlaying: true);
     }
 
-    private static object HandleCaptureWindows(LinkCommandContext ctx)
+    private static CaptureWindowsListResponse HandleCaptureWindows(LinkCommandContext ctx)
     {
         var scale = Prefs.UIScale;
         var openWindows = Find.WindowStack?.Windows;
-        var windows = new List<object>();
+        var windows = new List<CaptureWindowEntryDto>();
 
         if (openWindows is not null)
         {
@@ -50,166 +36,141 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             {
                 var window = openWindows[i];
                 var type = window.GetType();
-                var rect = window.windowRect;
+                var rect = ToRectDto(window.windowRect);
 
-                windows.Add(new
-                {
-                    index = i,
-                    type = type.FullName ?? type.Name,
-                    name = type.Name,
-                    rect = ToRectDto(rect),
-                    ui_scale = scale,
-                    pixel_rect = ComputePixelRect(rect, scale),
-                });
+                windows.Add(new CaptureWindowEntryDto(
+                    Index: i,
+                    Type: type.FullName ?? type.Name,
+                    Name: type.Name,
+                    Rect: rect,
+                    UiScale: scale,
+                    PixelRect: CaptureContracts.ComputePixelRect(rect, scale)));
             }
         }
 
-        return new
-        {
-            ok = true,
-            windows,
-            ui_scale = scale,
-            screen_width = Screen.width,
-            screen_height = Screen.height,
-        };
+        return new CaptureWindowsListResponse(
+            Ok: true,
+            Windows: windows,
+            UiScale: scale,
+            ScreenWidth: Screen.width,
+            ScreenHeight: Screen.height);
     }
 
     private static ILinkMultiTickOperation CreateCaptureScreenOperation(LinkCommandContext ctx)
     {
-        var outputPath = RequireOutputPath(ctx);
-        var waitFrames = Math.Clamp(ctx.GetInt("wait_frames", 1), 0, 10);
-        var timeoutMs = Math.Max(MinTimeoutMs, ctx.GetInt("timeout_ms", DefaultTimeoutMs));
-
-        PrepareOutputFile(outputPath);
+        var req = CaptureContracts.ParseScreen(ctx.Params);
+        PrepareOutputFile(req.OutputPath);
 
         return new ScreenshotCaptureOperation(
-            outputPath,
-            waitFrames,
-            timeoutMs,
+            req.OutputPath,
+            req.WaitFrames,
+            req.TimeoutMs,
             onCapture: null,
-            buildResult: captured => new
-            {
-                ok = true,
-                path = outputPath,
-                screen_width = captured.Width,
-                screen_height = captured.Height,
-                ui_scale = Prefs.UIScale,
-                bytes = captured.Bytes,
-                capture_mode = captured.CaptureMode,
-            });
+            buildResult: captured => new CaptureScreenResponse(
+                Ok: true,
+                Path: req.OutputPath,
+                ScreenWidth: captured.Width,
+                ScreenHeight: captured.Height,
+                UiScale: Prefs.UIScale,
+                Bytes: captured.Bytes,
+                CaptureMode: captured.CaptureMode));
     }
 
     private static ILinkMultiTickOperation CreateCaptureWindowOperation(LinkCommandContext ctx)
     {
-        var outputPath = RequireOutputPath(ctx);
-        var windowQuery = ctx.GetString("window");
-        var timeoutMs = Math.Max(MinTimeoutMs, ctx.GetInt("timeout_ms", DefaultTimeoutMs));
-
-        var targetWindow = FindTargetWindow(windowQuery);
-        PrepareOutputFile(outputPath);
+        var req = CaptureContracts.ParseWindow(ctx.Params);
+        var targetWindow = FindTargetWindow(req.Window);
+        PrepareOutputFile(req.OutputPath);
 
         var capturedWindowType = targetWindow.GetType().FullName ?? targetWindow.GetType().Name;
-        var capturedRect = targetWindow.windowRect;
+        var capturedRect = ToRectDto(targetWindow.windowRect);
         var capturedScale = Prefs.UIScale;
 
         return new ScreenshotCaptureOperation(
-            outputPath,
+            req.OutputPath,
             waitFrames: 1,
-            timeoutMs,
+            req.TimeoutMs,
             onCapture: () =>
             {
-                var currentWindow = FindTargetWindowOrNull(windowQuery, targetWindow);
+                var currentWindow = FindTargetWindowOrNull(req.Window, targetWindow);
                 if (currentWindow is not null)
                 {
                     capturedWindowType = currentWindow.GetType().FullName ?? currentWindow.GetType().Name;
-                    capturedRect = currentWindow.windowRect;
+                    capturedRect = ToRectDto(currentWindow.windowRect);
                 }
 
                 capturedScale = Prefs.UIScale;
             },
-            buildResult: captured => new
-            {
-                ok = true,
-                path = outputPath,
-                window_type = capturedWindowType,
-                window_rect = ToRectDto(capturedRect),
-                ui_scale = capturedScale,
-                crop_rect = ComputePixelRect(capturedRect, capturedScale),
-                screen_width = captured.Width,
-                screen_height = captured.Height,
-                bytes = captured.Bytes,
-                capture_mode = captured.CaptureMode,
-            });
+            buildResult: captured => new CaptureWindowResponse(
+                Ok: true,
+                Path: req.OutputPath,
+                WindowType: capturedWindowType,
+                WindowRect: capturedRect,
+                UiScale: capturedScale,
+                CropRect: CaptureContracts.ComputePixelRect(capturedRect, capturedScale),
+                ScreenWidth: captured.Width,
+                ScreenHeight: captured.Height,
+                Bytes: captured.Bytes,
+                CaptureMode: captured.CaptureMode));
     }
 
-    private static object HandleCaptureDef(LinkCommandContext ctx)
+    private static CaptureDefResponse HandleCaptureDef(LinkCommandContext ctx)
     {
-        var defName = ctx.GetString("def");
-        if (string.IsNullOrWhiteSpace(defName))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'def' is required.");
+        var req = CaptureContracts.ParseDef(ctx.Params);
+        var rotations = req.RotationNames.Select(static name => (ToRot4(name), name)).ToArray();
 
-        var outputPath = RequireOutputPath(ctx);
-        var allRotations = ctx.GetBool("all_rotations", false);
-        var rotationArg = ctx.GetString("rotation");
-        var size = Math.Clamp(ctx.GetInt("size", DefaultDefSize), MinDefSize, MaxDefSize);
-        var rotations = ResolveRotations(rotationArg, allRotations);
-
-        var pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(defName);
-        var thingDef = DefDatabase<ThingDef>.GetNamedSilentFail(defName);
+        var pawnKind = DefDatabase<PawnKindDef>.GetNamedSilentFail(req.Def);
+        var thingDef = DefDatabase<ThingDef>.GetNamedSilentFail(req.Def);
 
         if (pawnKind is null && thingDef?.race is not null)
             pawnKind = DefDatabase<PawnKindDef>.AllDefsListForReading.FirstOrDefault(k => k.race == thingDef);
 
         if (pawnKind is not null)
-            return CapturePawnDef(defName, pawnKind, outputPath, rotations, allRotations, size);
+            return CapturePawnDef(req.Def, pawnKind, req.OutputPath, rotations, req.AllRotations, req.Size);
 
         if (thingDef is not null)
-            return CaptureThingDef(defName, thingDef, outputPath, rotations, allRotations, size);
+            return CaptureThingDef(req.Def, thingDef, req.OutputPath, rotations, req.AllRotations, req.Size);
 
         throw new LinkCommandException(
             LinkErrorCodes.InvalidParams,
-            $"No ThingDef or PawnKindDef found with defName '{defName}'.");
+            $"No ThingDef or PawnKindDef found with defName '{req.Def}'.");
     }
 
     private static ILinkMultiTickOperation CreateCaptureMapOperation(LinkCommandContext ctx)
     {
-        var outputPath = RequireOutputPath(ctx);
-        var timeoutMs = Math.Max(MinTimeoutMs, ctx.GetInt("timeout_ms", DefaultTimeoutMs));
+        var req = CaptureContracts.ParseMap(ctx.Params);
 
         var map = Find.CurrentMap
             ?? throw new LinkCommandException(LinkErrorCodes.NotPlaying, "No active map (Find.CurrentMap is null).");
         var cameraDriver = Find.CameraDriver
             ?? throw new LinkCommandException(LinkErrorCodes.NotAvailable, "CameraDriver is not available.");
 
-        var x = ctx.GetInt("x", map.Center.x);
-        var z = ctx.GetInt("z", map.Center.z);
-        var zoom = TryGetOptionalFloat(ctx, "zoom");
+        var x = req.X ?? map.Center.x;
+        var z = req.Z ?? map.Center.z;
 
         var targetCell = new IntVec3(x, 0, z);
         cameraDriver.JumpToCurrentMapLoc(targetCell);
-        if (zoom is float zoomSize && zoomSize > 0f)
+        if (req.Zoom is float zoomSize && zoomSize > 0f)
             cameraDriver.SetRootPosAndSize(targetCell.ToVector3Shifted(), zoomSize);
 
-        PrepareOutputFile(outputPath);
+        PrepareOutputFile(req.OutputPath);
 
         return new ScreenshotCaptureOperation(
-            outputPath,
+            req.OutputPath,
             waitFrames: 2,
-            timeoutMs,
+            req.TimeoutMs,
             onCapture: null,
-            buildResult: captured => new
-            {
-                ok = true,
-                path = outputPath,
-                cell = new { x, z },
-                screen_width = captured.Width,
-                screen_height = captured.Height,
-                bytes = captured.Bytes,
-                capture_mode = captured.CaptureMode,
-            });
+            buildResult: captured => new CaptureMapResponse(
+                Ok: true,
+                Path: req.OutputPath,
+                Cell: new LinkGridPoint(x, z),
+                ScreenWidth: captured.Width,
+                ScreenHeight: captured.Height,
+                Bytes: captured.Bytes,
+                CaptureMode: captured.CaptureMode));
     }
 
-    private static object CaptureThingDef(
+    private static CaptureDefResponse CaptureThingDef(
         string defName,
         ThingDef thingDef,
         string outputPath,
@@ -232,23 +193,21 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                     $"ThingDef '{defName}' has no renderable texture or uiIcon.");
             }
 
-            var targetPath = GetRotationOutputPath(outputPath, rotName, allRotations);
+            var targetPath = CaptureContracts.GetRotationOutputPath(outputPath, rotName, allRotations);
             RenderTextureToPng(texture, size, size, targetPath);
             paths[rotName] = targetPath;
         }
 
-        return new
-        {
-            ok = true,
-            def = defName,
-            kind = "thing",
-            paths,
-            width = size,
-            height = size,
-        };
+        return new CaptureDefResponse(
+            Ok: true,
+            Def: defName,
+            Kind: "thing",
+            Paths: paths,
+            Width: size,
+            Height: size);
     }
 
-    private static object CapturePawnDef(
+    private static CaptureDefResponse CapturePawnDef(
         string defName,
         PawnKindDef pawnKind,
         string outputPath,
@@ -274,7 +233,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                         $"PortraitsCache returned null for PawnKindDef '{defName}' ({rotName}).");
                 }
 
-                var targetPath = GetRotationOutputPath(outputPath, rotName, allRotations);
+                var targetPath = CaptureContracts.GetRotationOutputPath(outputPath, rotName, allRotations);
                 RenderTextureToPng(portraitRt, size, size, targetPath);
                 paths[rotName] = targetPath;
             }
@@ -285,15 +244,13 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                 pawn.Destroy();
         }
 
-        return new
-        {
-            ok = true,
-            def = defName,
-            kind = "pawn",
-            paths,
-            width = size,
-            height = size,
-        };
+        return new CaptureDefResponse(
+            Ok: true,
+            Def: defName,
+            Kind: "pawn",
+            Paths: paths,
+            Width: size,
+            Height: size);
     }
 
     private static void RenderTextureToPng(Texture source, int width, int height, string outputPath)
@@ -421,50 +378,13 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         return null;
     }
 
-    private static IReadOnlyList<(Rot4 Rot, string Name)> ResolveRotations(string? rotationArg, bool allRotations)
+    private static Rot4 ToRot4(string rotName) => rotName switch
     {
-        if (allRotations)
-            return AllRotations;
-
-        var normalized = string.IsNullOrWhiteSpace(rotationArg)
-            ? "south"
-            : rotationArg.Trim().ToLowerInvariant();
-
-        return normalized switch
-        {
-            "south" => [(Rot4.South, "south")],
-            "north" => [(Rot4.North, "north")],
-            "east" => [(Rot4.East, "east")],
-            "west" => [(Rot4.West, "west")],
-            _ => throw new LinkCommandException(
-                LinkErrorCodes.InvalidParams,
-                $"Invalid rotation '{rotationArg}'. Expected south, north, east, or west."),
-        };
-    }
-
-    private static string GetRotationOutputPath(string outputPath, string rotName, bool allRotations)
-    {
-        if (!allRotations)
-            return outputPath;
-
-        var dir = Path.GetDirectoryName(outputPath);
-        var stem = Path.GetFileNameWithoutExtension(outputPath);
-        var ext = Path.GetExtension(outputPath);
-        if (string.IsNullOrEmpty(ext))
-            ext = ".png";
-
-        var fileName = $"{stem}_{rotName}{ext}";
-        return string.IsNullOrEmpty(dir) ? fileName : Path.Combine(dir, fileName);
-    }
-
-    private static string RequireOutputPath(LinkCommandContext ctx)
-    {
-        var outputPath = ctx.GetString("output_path");
-        if (string.IsNullOrWhiteSpace(outputPath))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Parameter 'output_path' is required.");
-
-        return outputPath;
-    }
+        "north" => Rot4.North,
+        "east" => Rot4.East,
+        "west" => Rot4.West,
+        _ => Rot4.South,
+    };
 
     private static void PrepareOutputFile(string outputPath)
     {
@@ -477,36 +397,8 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             File.Delete(fullPath);
     }
 
-    private static float? TryGetOptionalFloat(LinkCommandContext ctx, string name)
-    {
-        if (ctx.Params is not { ValueKind: JsonValueKind.Object } obj)
-            return null;
-
-        if (obj.TryGetProperty(name, out var prop)
-            && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetSingle(out var value))
-        {
-            return value;
-        }
-
-        return null;
-    }
-
-    private static object ToRectDto(Rect rect) => new
-    {
-        x = rect.x,
-        y = rect.y,
-        width = rect.width,
-        height = rect.height,
-    };
-
-    private static object ComputePixelRect(Rect rect, float scale) => new
-    {
-        x = (int)Math.Round(rect.x * scale, MidpointRounding.AwayFromZero),
-        y = (int)Math.Round(rect.y * scale, MidpointRounding.AwayFromZero),
-        width = (int)Math.Round(rect.width * scale, MidpointRounding.AwayFromZero),
-        height = (int)Math.Round(rect.height * scale, MidpointRounding.AwayFromZero),
-    };
+    private static CaptureRectDto ToRectDto(Rect rect) =>
+        new(rect.x, rect.y, rect.width, rect.height);
 
     private readonly record struct ScreenshotCaptureResult(long Bytes, int Width, int Height, string CaptureMode);
 

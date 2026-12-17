@@ -2,7 +2,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
-using System.Text.Json;
+using Subcore.Core.HotReload;
 using Verse;
 
 namespace Subcore.Link.Handlers;
@@ -17,13 +17,13 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
         registry.Register(LinkMethods.ReloadCSharp, HandleReloadCSharp, requiresPlaying: false);
     }
 
-    private static object HandleCapabilities(LinkCommandContext context)
+    private static ReloadCapabilitiesResult HandleCapabilities(LinkCommandContext context)
     {
         var isSupported = MetadataUpdater.IsSupported;
         var capabilities = GetMetadataCapabilities();
         var regenerateDelegate = FindHarmonyRegenerateDelegate();
 
-        var loadedAssemblies = new List<object>();
+        var loadedAssemblies = new List<LoadedAssemblyCapability>();
         var mods = LoadedModManager.RunningModsListForReading;
         if (mods is not null)
         {
@@ -38,136 +38,64 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
                     if (assembly is null)
                         continue;
 
-                    loadedAssemblies.Add(new
-                    {
-                        ModPackageId = mod!.PackageId,
-                        Name = assembly.GetName().Name ?? string.Empty,
-                        Mvid = assembly.ManifestModule.ModuleVersionId.ToString("D"),
-                    });
+                    loadedAssemblies.Add(new LoadedAssemblyCapability(
+                        ModPackageId: mod!.PackageId,
+                        Name: assembly.GetName().Name ?? string.Empty,
+                        Mvid: assembly.ManifestModule.ModuleVersionId.ToString("D")));
                 }
             }
         }
 
-        return new
-        {
-            IsSupported = isSupported,
-            Capabilities = capabilities,
-            HarmonyRegenerateAvailable = regenerateDelegate is not null,
-            LoadedAssemblies = loadedAssemblies,
-        };
+        return new ReloadCapabilitiesResult(
+            IsSupported: isSupported,
+            Capabilities: capabilities,
+            HarmonyRegenerateAvailable: regenerateDelegate is not null,
+            LoadedAssemblies: loadedAssemblies);
     }
 
-    private static object HandleReloadCSharp(LinkCommandContext context)
+    private static CSharpReloadRpcResponse HandleReloadCSharp(LinkCommandContext context)
     {
         var sw = Stopwatch.StartNew();
+        var req = CSharpHotReloadContracts.ParseReloadRequest(context.Params);
 
-        var assemblyName = context.GetString("assembly_name");
-        if (string.IsNullOrWhiteSpace(assemblyName))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Missing required parameter 'assembly_name'.");
-
-        var expectedMvidStr = context.GetString("expected_mvid");
-        if (string.IsNullOrWhiteSpace(expectedMvidStr) || !Guid.TryParse(expectedMvidStr, out var expectedMvid))
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, "Missing or invalid GUID parameter 'expected_mvid'.");
-
-        var metadataBase64 = context.GetString("metadata_delta_base64");
-        var ilBase64 = context.GetString("il_delta_base64");
-        var pdbBase64 = context.GetString("pdb_delta_base64");
-        if (metadataBase64 is null || ilBase64 is null || pdbBase64 is null)
-        {
-            throw new LinkCommandException(
-                LinkErrorCodes.InvalidParams,
-                "Missing required delta parameters ('metadata_delta_base64', 'il_delta_base64', 'pdb_delta_base64').");
-        }
-
-        byte[] metadataDelta;
-        byte[] ilDelta;
-        byte[] pdbDelta;
-        try
-        {
-            metadataDelta = Convert.FromBase64String(metadataBase64);
-            ilDelta = Convert.FromBase64String(ilBase64);
-            pdbDelta = Convert.FromBase64String(pdbBase64);
-        }
-        catch (FormatException ex)
-        {
-            throw new LinkCommandException(LinkErrorCodes.InvalidParams, $"Invalid base64 delta payload: {ex.Message}");
-        }
-
-        var updatedMethodTokens = ReadIntArray(context.Params, "updated_method_tokens");
-
-        var assembly = FindLoadedAssembly(assemblyName);
-        if (assembly is null || assembly.ManifestModule.ModuleVersionId != expectedMvid)
+        var assembly = FindLoadedAssembly(req.AssemblyName);
+        if (assembly is null || assembly.ManifestModule.ModuleVersionId != req.ExpectedMvid)
         {
             sw.Stop();
-            const string mvidReason = "Assembly MVID mismatch (running game loaded a different build); restart required.";
-            return new
-            {
-                Ok = false,
-                Applied = false,
-                RestartRequired = true,
-                RegeneratedPatches = 0,
-                ElapsedMs = sw.Elapsed.TotalMilliseconds,
-                Summary = mvidReason,
-                RestartReason = mvidReason,
-            };
+            return CSharpHotReloadContracts.BuildMvidMismatchResponse(sw.Elapsed.TotalMilliseconds);
         }
 
         if (!MetadataUpdater.IsSupported)
         {
             sw.Stop();
-            const string unsupportedReason = "MetadataUpdater.IsSupported is false in this runtime; restart required.";
-            return new
-            {
-                Ok = false,
-                Applied = false,
-                RestartRequired = true,
-                RegeneratedPatches = 0,
-                ElapsedMs = sw.Elapsed.TotalMilliseconds,
-                Summary = unsupportedReason,
-                RestartReason = unsupportedReason,
-            };
+            return CSharpHotReloadContracts.BuildUnsupportedResponse(sw.Elapsed.TotalMilliseconds);
         }
 
         try
         {
-            MetadataUpdater.ApplyUpdate(assembly, metadataDelta, ilDelta, pdbDelta);
+            MetadataUpdater.ApplyUpdate(assembly, req.MetadataDelta, req.IlDelta, req.PdbDelta);
         }
         catch (Exception ex)
         {
             sw.Stop();
-            var applyReason = $"MetadataUpdater.ApplyUpdate failed ({ex.GetType().Name}: {ex.Message}); restart required.";
-            return new
-            {
-                Ok = false,
-                Applied = false,
-                RestartRequired = true,
-                RegeneratedPatches = 0,
-                ElapsedMs = sw.Elapsed.TotalMilliseconds,
-                Summary = applyReason,
-                RestartReason = applyReason,
-            };
+            return CSharpHotReloadContracts.BuildApplyFailedResponse(
+                ex.GetType().Name,
+                ex.Message,
+                sw.Elapsed.TotalMilliseconds);
         }
 
         ClearGenTypesCaches();
 
         var (regeneratedPatches, restartRequired, restartReason) =
-            RegenerateHarmonyPatches(assembly, updatedMethodTokens);
+            RegenerateHarmonyPatches(assembly, req.UpdatedMethodTokens);
 
         sw.Stop();
-        var summary = restartRequired
-            ? restartReason ?? "C# delta applied, but Harmony patch regeneration requires a restart."
-            : $"Applied C# delta to '{assemblyName}' ({regeneratedPatches} Harmony patch(es) regenerated) in {sw.Elapsed.TotalMilliseconds:F1} ms.";
-
-        return new
-        {
-            Ok = !restartRequired,
-            Applied = true,
-            RestartRequired = restartRequired,
-            RegeneratedPatches = regeneratedPatches,
-            ElapsedMs = sw.Elapsed.TotalMilliseconds,
-            Summary = summary,
-            RestartReason = restartReason,
-        };
+        return CSharpHotReloadContracts.BuildAppliedResponse(
+            req.AssemblyName,
+            regeneratedPatches,
+            restartRequired,
+            restartReason,
+            sw.Elapsed.TotalMilliseconds);
     }
 
     private static IReadOnlyList<string> GetMetadataCapabilities()
@@ -205,24 +133,6 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
         }
 
         return null;
-    }
-
-    private static int[] ReadIntArray(JsonElement? parameters, string propertyName)
-    {
-        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
-            return [];
-
-        if (!obj.TryGetProperty(propertyName, out var prop) || prop.ValueKind != JsonValueKind.Array)
-            return [];
-
-        var list = new List<int>();
-        foreach (var item in prop.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var token))
-                list.Add(token);
-        }
-
-        return [.. list];
     }
 
     private static void ClearGenTypesCaches()

@@ -317,13 +317,11 @@ public sealed class SmartSyncService
                 }
 
                 var textureReplacements = CopyChangedAssets(mod.Root, deployedModDir, xmlAndTextures);
-                var xmlParams = new
-                {
-                    mod_package_id = mod.PackageId,
-                    changed_xml_files = plan.ChangedXmlFiles,
-                    changed_textures = textureReplacements,
-                    allow_new_defs = harmonyLoaded,
-                };
+                var xmlParams = new XmlHotReloadRequest(
+                    ModPackageId: mod.PackageId,
+                    ChangedXmlFiles: plan.ChangedXmlFiles,
+                    ChangedTextures: textureReplacements,
+                    AllowNewDefs: harmonyLoaded);
 
                 var xmlResult = await linkClient
                     .CallAsync<XmlHotReloadResult>(LinkMethods.ReloadXml, xmlParams, rpcTimeout, ct)
@@ -839,10 +837,10 @@ public sealed class SmartSyncService
     private static TrackedCategory ParseCategory(string? value) =>
         Enum.TryParse<TrackedCategory>(value, ignoreCase: true, out var cat) ? cat : TrackedCategory.None;
 
-    private static List<object> CopyChangedAssets(string modRoot, string deployedModDir, IReadOnlyList<string> relativePaths)
+    private static List<XmlTextureReplacement> CopyChangedAssets(string modRoot, string deployedModDir, IReadOnlyList<string> relativePaths)
     {
         var fullRoot = Path.GetFullPath(modRoot);
-        var textureReplacements = new List<object>();
+        var textureReplacements = new List<XmlTextureReplacement>();
 
         foreach (var rawPath in relativePaths)
         {
@@ -868,7 +866,7 @@ public sealed class SmartSyncService
             if (TextureExtensions.Contains(ext)
                 && TryExtractTexturePath(rel, out var texPath))
             {
-                textureReplacements.Add(new { tex_path = texPath, file_path = dst });
+                textureReplacements.Add(new XmlTextureReplacement(texPath, dst));
             }
         }
 

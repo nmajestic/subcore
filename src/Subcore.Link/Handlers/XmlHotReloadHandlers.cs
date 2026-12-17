@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Subcore.Core.HotReload;
 using UnityEngine;
 using Verse;
 
@@ -11,19 +11,6 @@ namespace Subcore.Link.Handlers;
 internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 {
     private readonly record struct DefKey(string DefType, string DefName);
-
-    private readonly record struct TextureReplacement(string TexPath, string FilePath);
-
-    private sealed record ReloadResponse(
-        bool Ok,
-        bool Reloaded,
-        bool RestartRequired,
-        double ElapsedSeconds,
-        int TexturesReplaced,
-        int NewDefsRegistered,
-        IReadOnlyList<string> RestartReasons,
-        IReadOnlyList<string> Errors,
-        string Summary);
 
     private static bool s_harmonyPatched;
     private static bool s_hotReloadNewDefsActive;
@@ -37,10 +24,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
     private sealed class XmlHotReloadOperation : ILinkMultiTickOperation
     {
-        private readonly string? _modPackageId;
-        private readonly IReadOnlyList<string> _changedXmlFiles;
-        private readonly IReadOnlyList<TextureReplacement> _changedTextures;
-        private readonly bool _allowNewDefs;
+        private readonly XmlHotReloadRequest _request;
 
         private Stopwatch? _elapsed;
         private bool _started;
@@ -49,10 +33,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
         public XmlHotReloadOperation(LinkCommandContext context)
         {
-            _modPackageId = context.GetString("mod_package_id") ?? context.GetString("mod_id");
-            _changedXmlFiles = ReadStringArray(context.Params, "changed_xml_files", "changed_files");
-            _changedTextures = ReadTextureReplacements(context.Params, "changed_textures");
-            _allowNewDefs = context.GetBool("allow_new_defs", defaultValue: true);
+            _request = XmlHotReloadContracts.ParseRequest(context.Params);
         }
 
         public bool Step(Stopwatch frameBudget, out object? result)
@@ -61,9 +42,9 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
             {
                 _elapsed = Stopwatch.StartNew();
 
-                var targetMod = ResolveTargetMod(_modPackageId);
+                var targetMod = ResolveTargetMod(_request.ModPackageId);
 
-                ValidateXmlFilesBeforeReload(targetMod, _changedXmlFiles);
+                ValidateXmlFilesBeforeReload(targetMod, _request.ChangedXmlFiles);
 
                 if (targetMod is not null)
                 {
@@ -73,42 +54,23 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                     var removedDefs = liveDefs.Where(d => !diskDefs.Contains(d)).OrderBy(d => d.DefName, StringComparer.Ordinal).ToList();
                     if (removedDefs.Count > 0)
                     {
-                        var names = string.Join(", ", removedDefs.Select(d => d.DefName));
-                        var reason = $"Removed def(s): {names}";
                         _elapsed.Stop();
-                        result = new ReloadResponse(
-                            Ok: true,
-                            Reloaded: false,
-                            RestartRequired: true,
-                            ElapsedSeconds: _elapsed.Elapsed.TotalSeconds,
-                            TexturesReplaced: 0,
-                            NewDefsRegistered: 0,
-                            RestartReasons: [reason],
-                            Errors: [],
-                            Summary: $"Restart required: removed def(s) {names}");
+                        result = XmlHotReloadContracts.BuildRemovedDefsRestartResponse(
+                            removedDefs.Select(static d => d.DefName).ToArray(),
+                            _elapsed.Elapsed.TotalSeconds);
                         return true;
                     }
 
                     var newDefs = diskDefs.Where(d => !liveDefs.Contains(d)).OrderBy(d => d.DefName, StringComparer.Ordinal).ToList();
                     if (newDefs.Count > 0)
                     {
-                        var names = string.Join(", ", newDefs.Select(d => d.DefName));
-                        if (!_allowNewDefs || !IsHarmonyLoaded())
+                        if (!_request.AllowNewDefs || !IsHarmonyLoaded())
                         {
-                            var reason = _allowNewDefs
-                                ? $"New def(s) require Harmony runtime mod for hot registration: {names}"
-                                : $"New def(s) are disallowed by allow_new_defs=false: {names}";
                             _elapsed.Stop();
-                            result = new ReloadResponse(
-                                Ok: true,
-                                Reloaded: false,
-                                RestartRequired: true,
-                                ElapsedSeconds: _elapsed.Elapsed.TotalSeconds,
-                                TexturesReplaced: 0,
-                                NewDefsRegistered: 0,
-                                RestartReasons: [reason],
-                                Errors: [],
-                                Summary: $"Restart required: {reason}");
+                            result = XmlHotReloadContracts.BuildNewDefsRestartResponse(
+                                newDefs.Select(static d => d.DefName).ToArray(),
+                                _request.AllowNewDefs,
+                                _elapsed.Elapsed.TotalSeconds);
                             return true;
                         }
 
@@ -128,7 +90,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                     s_newDefsRegisteredCount = 0;
                 }
 
-                _texturesReplaced = ReplaceChangedTextures(targetMod, _changedTextures);
+                _texturesReplaced = ReplaceChangedTextures(targetMod, _request.ChangedTextures);
 
                 _hotReloadFinished = false;
                 PlayDataLoader.HotReloadDefs();
@@ -150,18 +112,11 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
             _elapsed ??= Stopwatch.StartNew();
             _elapsed.Stop();
-            var seconds = _elapsed.Elapsed.TotalSeconds;
 
-            result = new ReloadResponse(
-                Ok: true,
-                Reloaded: true,
-                RestartRequired: false,
-                ElapsedSeconds: seconds,
-                TexturesReplaced: _texturesReplaced,
-                NewDefsRegistered: newDefsRegistered,
-                RestartReasons: [],
-                Errors: [],
-                Summary: $"XML hot reload completed in {seconds:F2}s ({_texturesReplaced} texture(s) replaced, {newDefsRegistered} new def(s) registered).");
+            result = XmlHotReloadContracts.BuildSuccessResponse(
+                _elapsed.Elapsed.TotalSeconds,
+                _texturesReplaced,
+                newDefsRegistered);
             return true;
         }
     }
@@ -333,7 +288,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
         return null;
     }
 
-    private static int ReplaceChangedTextures(ModContentPack? targetMod, IReadOnlyList<TextureReplacement> replacements)
+    private static int ReplaceChangedTextures(ModContentPack? targetMod, IReadOnlyList<XmlTextureReplacement> replacements)
     {
         if (replacements.Count == 0)
             return 0;
@@ -539,61 +494,5 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
         {
             Log.Error($"[Subcore Link] Failed to register new defs during XML hot reload: {ex}");
         }
-    }
-
-    private static IReadOnlyList<string> ReadStringArray(JsonElement? parameters, params string[] propertyNames)
-    {
-        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
-            return [];
-
-        foreach (var propertyName in propertyNames)
-        {
-            if (!obj.TryGetProperty(propertyName, out var prop) || prop.ValueKind != JsonValueKind.Array)
-                continue;
-
-            var items = new List<string>();
-            foreach (var item in prop.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String)
-                {
-                    var value = item.GetString();
-                    if (!string.IsNullOrWhiteSpace(value))
-                        items.Add(value);
-                }
-            }
-
-            return items;
-        }
-
-        return [];
-    }
-
-    private static IReadOnlyList<TextureReplacement> ReadTextureReplacements(JsonElement? parameters, string propertyName)
-    {
-        if (parameters is not { ValueKind: JsonValueKind.Object } obj
-            || !obj.TryGetProperty(propertyName, out var prop)
-            || prop.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        var items = new List<TextureReplacement>();
-        foreach (var item in prop.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var texPath = item.TryGetProperty("tex_path", out var tp) && tp.ValueKind == JsonValueKind.String
-                ? tp.GetString()
-                : null;
-            var filePath = item.TryGetProperty("file_path", out var fp) && fp.ValueKind == JsonValueKind.String
-                ? fp.GetString()
-                : null;
-
-            if (!string.IsNullOrWhiteSpace(texPath) && !string.IsNullOrWhiteSpace(filePath))
-                items.Add(new TextureReplacement(texPath.Replace('\\', '/').TrimStart('/'), filePath));
-        }
-
-        return items;
     }
 }

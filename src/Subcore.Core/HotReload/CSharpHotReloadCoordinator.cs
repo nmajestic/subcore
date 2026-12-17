@@ -743,15 +743,13 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
                     Summary: $"No semantic C# changes in '{delta.AssemblyName}'.");
             }
 
-            var rpcParams = new
-            {
-                assembly_name = delta.AssemblyName,
-                expected_mvid = delta.ExpectedMvid.ToString("D"),
-                metadata_delta_base64 = Convert.ToBase64String(delta.MetadataDelta ?? []),
-                il_delta_base64 = Convert.ToBase64String(delta.IlDelta ?? []),
-                pdb_delta_base64 = Convert.ToBase64String(delta.PdbDelta ?? []),
-                updated_method_tokens = delta.UpdatedMethodTokens,
-            };
+            var rpcParams = new CSharpReloadRequest(
+                AssemblyName: delta.AssemblyName,
+                ExpectedMvid: delta.ExpectedMvid.ToString("D"),
+                MetadataDeltaBase64: Convert.ToBase64String(delta.MetadataDelta ?? []),
+                IlDeltaBase64: Convert.ToBase64String(delta.IlDelta ?? []),
+                PdbDeltaBase64: Convert.ToBase64String(delta.PdbDelta ?? []),
+                UpdatedMethodTokens: delta.UpdatedMethodTokens);
 
             CSharpReloadRpcResponse rpcResult;
             try

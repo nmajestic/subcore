@@ -1,19 +1,12 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
-using Subcore.Core.Link;
 using Verse;
 
 namespace Subcore.Link.Handlers;
 
 internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
 {
-    private const int DefaultSampleMs = 500;
-    private const int MaxSampleMs = 5000;
-    private const int MaxSampleTicks = 600;
-    private const int ComponentCap = 30;
-    private const float BaseTicksPerSecond = 60f;
-
     private static readonly FieldInfo? TickListNormalField =
         typeof(TickManager).GetField("tickListNormal", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
@@ -53,11 +46,8 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
 
     public static TpsProfiler CreateOperation(LinkCommandContext context)
     {
-        var sampleMs = Math.Clamp(context.GetInt("sample_ms", DefaultSampleMs), 0, MaxSampleMs);
-        var sampleTicks = Math.Clamp(context.GetInt("sample_ticks", 0), 0, MaxSampleTicks);
-        var profileMethods = context.GetBool("profile_methods", defaultValue: false);
-        var topN = MethodProfileAggregator.ClampTopN(context.GetInt("top", MethodProfileAggregator.DefaultTopN));
-        return new TpsProfiler(sampleMs, sampleTicks, profileMethods, topN);
+        var req = PerfContracts.ParseRequest(context.Params);
+        return new TpsProfiler(req.SampleMs, req.SampleTicks, req.ProfileMethods, req.Top);
     }
 
     public void Dispose() => _methodProfiler?.Dispose();
@@ -105,20 +95,13 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
         return false;
     }
 
-    private object BuildSnapshot(TickManager? tickManager, double elapsedMs, int ticksSampled)
+    private StatePerfResponse BuildSnapshot(TickManager? tickManager, double elapsedMs, int ticksSampled)
     {
         var methodProfile = _methodProfiler?.StopAndBuildReport(ticksSampled, elapsedMs, _topN);
 
-        var elapsedSec = elapsedMs / 1000.0;
-        var meanTps = elapsedSec > 0 && ticksSampled > 0 ? ticksSampled / elapsedSec : 0.0;
-        var currentTps = _hasTpsSample ? _lastInstantTps : meanTps;
-        var minTps = _hasTpsSample ? _minTps : 0.0;
-
         var paused = tickManager?.Paused ?? true;
         var timeSpeed = tickManager?.CurTimeSpeed.ToString() ?? "Paused";
-        var targetTps = tickManager is not null && !paused
-            ? Math.Round(BaseTicksPerSecond * tickManager.TickRateMultiplier, 2)
-            : 0.0;
+        var tickRateMultiplier = tickManager?.TickRateMultiplier ?? 0f;
 
         var map = Find.CurrentMap ?? Find.AnyPlayerHomeMap;
         var componentProbeStart = Stopwatch.GetTimestamp();
@@ -126,45 +109,34 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
         var gameComponents = CollectComponents(Current.Game?.components);
         var componentProbeMs = Math.Round(Stopwatch.GetElapsedTime(componentProbeStart).TotalMilliseconds, 4);
 
-        var tickLists = new
-        {
-            Normal = CountTickListEntities(tickManager, TickListNormalField),
-            Rare = CountTickListEntities(tickManager, TickListRareField),
-            Long = CountTickListEntities(tickManager, TickListLongField),
-            MapThings = map?.listerThings?.AllThings?.Count ?? 0,
-            MapPawns = map?.mapPawns?.AllPawnsCount ?? 0,
-        };
+        var tickLists = new PerfTickListsInfo(
+            Normal: CountTickListEntities(tickManager, TickListNormalField),
+            Rare: CountTickListEntities(tickManager, TickListRareField),
+            Long: CountTickListEntities(tickManager, TickListLongField),
+            MapThings: map?.listerThings?.AllThings?.Count ?? 0,
+            MapPawns: map?.mapPawns?.AllPawnsCount ?? 0);
 
-        var memory = new
-        {
-            ManagedMb = Math.Round(GC.GetTotalMemory(forceFullCollection: false) / (1024.0 * 1024.0), 2),
-            WorkingSetMb = Math.Round(Environment.WorkingSet / (1024.0 * 1024.0), 2),
-            GcGen0 = GC.CollectionCount(0),
-            GcGen1 = GC.CollectionCount(1),
-            GcGen2 = GC.CollectionCount(2),
-        };
+        var memory = new PerfMemoryInfo(
+            ManagedMb: Math.Round(GC.GetTotalMemory(forceFullCollection: false) / (1024.0 * 1024.0), 2),
+            WorkingSetMb: Math.Round(Environment.WorkingSet / (1024.0 * 1024.0), 2),
+            GcGen0: GC.CollectionCount(0),
+            GcGen1: GC.CollectionCount(1),
+            GcGen2: GC.CollectionCount(2));
 
-        return new
-        {
-            CurrentTps = Math.Round(currentTps, 2),
-            MeanTps = Math.Round(meanTps, 2),
-            MinTps = Math.Round(minTps, 2),
-            TargetTps = targetTps,
-            TicksSampled = ticksSampled,
-            ElapsedMs = Math.Round(elapsedMs, 2),
-            TicksGame = tickManager?.TicksGame ?? 0,
-            Paused = paused,
-            TimeSpeed = timeSpeed,
-            TickLists = tickLists,
-            Components = new
-            {
-                ProbeMs = componentProbeMs,
-                MapComponents = mapComponents,
-                GameComponents = gameComponents,
-            },
-            Memory = memory,
-            MethodProfile = methodProfile,
-        };
+        return PerfContracts.BuildResponse(
+            ticksSampled: ticksSampled,
+            elapsedMs: elapsedMs,
+            ticksGame: tickManager?.TicksGame ?? 0,
+            paused: paused,
+            timeSpeed: timeSpeed,
+            tickRateMultiplier: tickRateMultiplier,
+            hasTpsSample: _hasTpsSample,
+            lastInstantTps: _lastInstantTps,
+            minObservedTps: _minTps,
+            tickLists: tickLists,
+            components: new PerfComponentsInfo(componentProbeMs, mapComponents, gameComponents),
+            memory: memory,
+            methodProfile: methodProfile);
     }
 
     private static int? CountTickListEntities(TickManager? tickManager, FieldInfo? tickListField)
@@ -188,38 +160,27 @@ internal sealed class TpsProfiler : ILinkMultiTickOperation, IDisposable
         return total;
     }
 
-    private static object CollectComponents<T>(IReadOnlyList<T>? components)
+    private static CappedListResult<PerfComponentEntry> CollectComponents<T>(IReadOnlyList<T>? components)
         where T : class
     {
         if (components is null)
-        {
-            return new
-            {
-                Total = 0,
-                LeftOut = 0,
-                Items = Array.Empty<object>(),
-            };
-        }
+            return new CappedListResult<PerfComponentEntry>(Total: 0, LeftOut: 0, Items: []);
 
         var total = components.Count;
-        var take = Math.Min(total, ComponentCap);
-        var items = new object[take];
+        var take = Math.Min(total, PerfContracts.ComponentCap);
+        var items = new PerfComponentEntry[take];
 
         for (var i = 0; i < take; i++)
         {
             var type = components[i].GetType();
-            items[i] = new
-            {
-                Type = type.FullName ?? type.Name,
-                Assembly = type.Assembly.GetName().Name,
-            };
+            items[i] = new PerfComponentEntry(
+                Type: type.FullName ?? type.Name,
+                Assembly: type.Assembly.GetName().Name);
         }
 
-        return new
-        {
-            Total = total,
-            LeftOut = Math.Max(0, total - take),
-            Items = items,
-        };
+        return new CappedListResult<PerfComponentEntry>(
+            Total: total,
+            LeftOut: Math.Max(0, total - take),
+            Items: items);
     }
 }

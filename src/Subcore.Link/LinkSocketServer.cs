@@ -139,16 +139,14 @@ internal static class LinkSocketServer
             TicksGame: Find.TickManager?.TicksGame,
             UptimeSeconds: _uptime?.Elapsed.TotalSeconds ?? 0));
 
-        registry.Register(LinkMethods.Status, ctx => new
-        {
-            ProgramState = Current.ProgramState.ToString(),
-            TicksGame = Find.TickManager?.TicksGame,
-            HasMap = Find.CurrentMap is not null,
-            ActiveModCount = ModsConfig.ActiveModsInLoadOrder.Count(),
-            FrameCount = Time.frameCount,
-            RegisteredMethodCount = ctx.Registry.RegisteredMethods.Count,
-            UptimeSeconds = _uptime?.Elapsed.TotalSeconds ?? 0,
-        });
+        registry.Register(LinkMethods.Status, ctx => new LinkStatusResult(
+            ProgramState: Current.ProgramState.ToString(),
+            TicksGame: Find.TickManager?.TicksGame,
+            HasMap: Find.CurrentMap is not null,
+            ActiveModCount: ModsConfig.ActiveModsInLoadOrder.Count(),
+            FrameCount: Time.frameCount,
+            RegisteredMethodCount: ctx.Registry.RegisteredMethods.Count,
+            UptimeSeconds: _uptime?.Elapsed.TotalSeconds ?? 0));
     }
 
     private static bool IsHarmonyLoaded()

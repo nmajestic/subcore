@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Reflection;
-using System.Text;
 using Verse;
 
 namespace Subcore.Link.Handlers;
@@ -8,9 +7,6 @@ namespace Subcore.Link.Handlers;
 // Reflection-only so Subcore.Link never takes a hard dependency on 0Harmony.dll.
 internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 {
-    private const int DefaultLimit = 100;
-    private const int MaxLimit = 500;
-
     private static readonly (string PropertyName, string Kind)[] PatchListMappings =
     [
         ("Prefixes", "Prefix"),
@@ -28,19 +24,11 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         registry.Register(LinkMethods.HarmonyPatches, HandleHarmonyPatches, requiresPlaying: false);
     }
 
-    private static object HandleHarmonyPatches(LinkCommandContext ctx)
+    private static HarmonyRuntimePatchesResponse HandleHarmonyPatches(LinkCommandContext ctx)
     {
         var harmonyType = FindHarmonyType();
         if (harmonyType is null)
-        {
-            return new
-            {
-                harmony_loaded = false,
-                total_methods = 0,
-                methods = Array.Empty<object>(),
-                note = "Harmony is not loaded in this game session.",
-            };
-        }
+            return HarmonyRuntimeContracts.BuildUnavailableResponse("Harmony is not loaded in this game session.");
 
         var getAllPatchedMethods = harmonyType.GetMethod(
             "GetAllPatchedMethods",
@@ -56,25 +44,14 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
             modifiers: null);
 
         if (getAllPatchedMethods is null || getPatchInfo is null)
-        {
-            return new
-            {
-                harmony_loaded = false,
-                total_methods = 0,
-                methods = Array.Empty<object>(),
-                note = "Harmony runtime API (GetAllPatchedMethods/GetPatchInfo) is unavailable.",
-            };
-        }
+            return HarmonyRuntimeContracts.BuildUnavailableResponse("Harmony runtime API (GetAllPatchedMethods/GetPatchInfo) is unavailable.");
 
-        var modFilter = ctx.GetString("mod")?.Trim();
-        var targetFilter = ctx.GetString("target")?.Trim();
-        var limit = Math.Clamp(ctx.GetInt("limit", DefaultLimit), 1, MaxLimit);
+        var req = HarmonyRuntimeContracts.ParseRequest(ctx.Params);
 
         var harmonyVersion = ReadHarmonyVersion(harmonyType);
         var assemblyToMod = BuildAssemblyToModMap();
 
-        var methods = new List<object>();
-        var totalPatches = 0;
+        var methods = new List<HarmonyRuntimeMethodEntry>();
 
         if (getAllPatchedMethods.Invoke(null, null) is IEnumerable patchedMethods)
         {
@@ -87,40 +64,25 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
                 if (info is null || !HasAnyOwners(info))
                     continue;
 
-                var targetMethod = FormatTargetMethod(method);
-                if (!string.IsNullOrEmpty(targetFilter)
-                    && !targetMethod.Contains(targetFilter, StringComparison.OrdinalIgnoreCase))
+                var targetMethod = HarmonyRuntimeContracts.FormatTargetMethod(method);
+                if (!string.IsNullOrEmpty(req.Target)
+                    && !targetMethod.Contains(req.Target, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
-                var patches = ExtractPatches(info, assemblyToMod, modFilter);
+                var patches = ExtractPatches(info, assemblyToMod, req.Mod);
                 if (patches.Count == 0)
                     continue;
 
-                totalPatches += patches.Count;
-                methods.Add(new
-                {
-                    target_method = targetMethod,
-                    target_assembly = method.DeclaringType?.Assembly.GetName().Name,
-                    patches,
-                });
+                methods.Add(new HarmonyRuntimeMethodEntry(
+                    TargetMethod: targetMethod,
+                    TargetAssembly: method.DeclaringType?.Assembly.GetName().Name,
+                    Patches: patches));
             }
         }
 
-        var totalMethods = methods.Count;
-        var capped = totalMethods > limit ? methods.GetRange(0, limit) : methods;
-        var leftOut = Math.Max(0, totalMethods - capped.Count);
-
-        return new
-        {
-            harmony_loaded = true,
-            harmony_version = harmonyVersion,
-            total_methods = totalMethods,
-            total_patches = totalPatches,
-            left_out = leftOut,
-            methods = capped,
-        };
+        return HarmonyRuntimeContracts.BuildLoadedResponse(harmonyVersion, methods, req.Limit);
     }
 
     private static Type? FindHarmonyType()
@@ -197,12 +159,12 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         return false;
     }
 
-    private static List<object> ExtractPatches(
+    private static List<HarmonyRuntimePatchEntry> ExtractPatches(
         object patchInfo,
         Dictionary<Assembly, string> assemblyToMod,
         string? modFilter)
     {
-        var result = new List<object>();
+        var result = new List<HarmonyRuntimePatchEntry>();
 
         foreach (var (propertyName, kind) in PatchListMappings)
         {
@@ -226,13 +188,8 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
                     : owner;
                 var assemblyName = assembly?.GetName().Name ?? string.Empty;
 
-                if (!string.IsNullOrEmpty(modFilter)
-                    && !string.Equals(modPackageId, modFilter, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(owner, modFilter, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(assemblyName, modFilter, StringComparison.OrdinalIgnoreCase))
-                {
+                if (!HarmonyRuntimeContracts.MatchesModFilter(modFilter, modPackageId, owner, assemblyName))
                     continue;
-                }
 
                 var patchClass = declaringType?.FullName ?? string.Empty;
                 var patchMethodName = patchMethod?.Name ?? string.Empty;
@@ -243,21 +200,19 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
                 var uncheckedRef = IsUncheckedReferenceBinding(patch, patchMethod);
                 var infixTarget = isInfix ? ExtractInfixTarget(patch) : null;
 
-                result.Add(new
-                {
-                    kind,
-                    owner,
-                    mod_package_id = modPackageId,
-                    assembly_name = assemblyName,
-                    patch_class = patchClass,
-                    patch_method = patchMethodName,
-                    priority,
-                    index,
-                    before,
-                    after,
-                    unchecked_reference_binding = uncheckedRef,
-                    infix_target = infixTarget,
-                });
+                result.Add(new HarmonyRuntimePatchEntry(
+                    Kind: kind,
+                    Owner: owner,
+                    ModPackageId: modPackageId,
+                    AssemblyName: assemblyName,
+                    PatchClass: patchClass,
+                    PatchMethod: patchMethodName,
+                    Priority: priority,
+                    Index: index,
+                    Before: before,
+                    After: after,
+                    UncheckedReferenceBinding: uncheckedRef,
+                    InfixTarget: infixTarget));
             }
         }
 
@@ -299,7 +254,7 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         var innerMethodObj = GetMemberValue(patch, "innerMethod");
         if (innerMethodObj is not null && GetMemberValue(innerMethodObj, "Method") is MemberInfo methodMember)
         {
-            baseTarget = FormatMember(methodMember);
+            baseTarget = HarmonyRuntimeContracts.FormatMember(methodMember);
         }
         else
         {
@@ -313,8 +268,8 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
                 if (member is not null)
                 {
                     baseTarget = !string.IsNullOrEmpty(kind)
-                        ? $"{kind}:{FormatMember(member)}"
-                        : FormatMember(member);
+                        ? $"{kind}:{HarmonyRuntimeContracts.FormatMember(member)}"
+                        : HarmonyRuntimeContracts.FormatMember(member);
                 }
                 else if (constantValue is not null)
                 {
@@ -336,47 +291,6 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         return positions.Count > 0
             ? $"{baseTarget} [positions: {string.Join(",", positions)}]"
             : baseTarget;
-    }
-
-    private static string FormatTargetMethod(MethodBase method)
-    {
-        var sb = new StringBuilder();
-        if (method.DeclaringType is not null)
-        {
-            sb.Append(FormatTypeName(method.DeclaringType));
-            sb.Append('.');
-        }
-
-        sb.Append(method.Name);
-        sb.Append('(');
-
-        var parameters = method.GetParameters();
-        for (var i = 0; i < parameters.Length; i++)
-        {
-            if (i > 0)
-                sb.Append(", ");
-
-            sb.Append(FormatTypeName(parameters[i].ParameterType));
-        }
-
-        sb.Append(')');
-        return sb.ToString();
-    }
-
-    private static string FormatMember(MemberInfo member)
-    {
-        if (member is MethodBase method)
-            return FormatTargetMethod(method);
-
-        return member.DeclaringType is not null
-            ? $"{FormatTypeName(member.DeclaringType)}.{member.Name}"
-            : member.Name;
-    }
-
-    private static string FormatTypeName(Type type)
-    {
-        var name = type.FullName ?? type.Name;
-        return name.Replace('+', '.');
     }
 
     private static object? GetMemberValue(object instance, string name)

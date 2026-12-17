@@ -14,11 +14,11 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
         registry.RegisterMultiTick(LinkMethods.SimAdvance, ctx => new SimAdvanceOperation(ctx), requiresPlaying: true);
     }
 
-    private static object HandleSimSetup(LinkCommandContext ctx)
+    private static SimSetupResponse HandleSimSetup(LinkCommandContext ctx)
     {
-        var rawSeed = ctx.GetString("seed");
-        var seed = !string.IsNullOrWhiteSpace(rawSeed)
-            ? rawSeed
+        var req = FastSimContracts.ParseSetup(ctx.Params);
+        var seed = !string.IsNullOrWhiteSpace(req.Seed)
+            ? req.Seed
             : (!string.IsNullOrWhiteSpace(Find.World?.info?.seedString)
                 ? Find.World.info.seedString
                 : "subcore");
@@ -28,15 +28,14 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
         if (Find.World?.info is { } worldInfo)
             worldInfo.seedString = seed;
 
-        var storytellerName = ctx.GetString("storyteller");
-        if (!string.IsNullOrWhiteSpace(storytellerName))
+        if (!string.IsNullOrWhiteSpace(req.Storyteller))
         {
-            var storytellerDef = DefDatabase<StorytellerDef>.GetNamedSilentFail(storytellerName);
+            var storytellerDef = DefDatabase<StorytellerDef>.GetNamedSilentFail(req.Storyteller);
             if (storytellerDef is null)
             {
                 throw new LinkCommandException(
                     LinkErrorCodes.InvalidParams,
-                    $"Unknown StorytellerDef '{storytellerName}'.");
+                    $"Unknown StorytellerDef '{req.Storyteller}'.");
             }
 
             if (Find.Storyteller is not null)
@@ -50,20 +49,19 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
                 {
                     throw new LinkCommandException(
                         LinkErrorCodes.InternalError,
-                        $"Failed to apply StorytellerDef '{storytellerName}': {ex.Message}");
+                        $"Failed to apply StorytellerDef '{req.Storyteller}': {ex.Message}");
                 }
             }
         }
 
-        var difficultyName = ctx.GetString("difficulty");
-        if (!string.IsNullOrWhiteSpace(difficultyName))
+        if (!string.IsNullOrWhiteSpace(req.Difficulty))
         {
-            var difficultyDef = DefDatabase<DifficultyDef>.GetNamedSilentFail(difficultyName);
+            var difficultyDef = DefDatabase<DifficultyDef>.GetNamedSilentFail(req.Difficulty);
             if (difficultyDef is null)
             {
                 throw new LinkCommandException(
                     LinkErrorCodes.InvalidParams,
-                    $"Unknown DifficultyDef '{difficultyName}'.");
+                    $"Unknown DifficultyDef '{req.Difficulty}'.");
             }
 
             if (Find.Storyteller is not null)
@@ -73,14 +71,12 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
             }
         }
 
-        var clearWeather = ctx.GetBool("clear_weather", defaultValue: true);
-        if (clearWeather && Find.CurrentMap?.weatherManager is { } weatherManager && WeatherDefOf.Clear is not null)
+        if (req.ClearWeather && Find.CurrentMap?.weatherManager is { } weatherManager && WeatherDefOf.Clear is not null)
         {
             weatherManager.TransitionTo(WeatherDefOf.Clear);
         }
 
-        var muteAudio = ctx.GetBool("mute_audio", defaultValue: true);
-        if (muteAudio)
+        if (req.MuteAudio)
         {
             Prefs.VolumeMaster = 0f;
             AudioListener.volume = 0f;
@@ -90,20 +86,18 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
         var activeDifficulty = Find.Storyteller?.difficultyDef?.defName;
         var ticksGame = Find.TickManager?.TicksGame ?? 0;
         var mapSize = Find.CurrentMap is { } map
-            ? new { x = map.Size.x, z = map.Size.z }
+            ? new LinkGridPoint(map.Size.x, map.Size.z)
             : null;
 
-        return new
-        {
-            ok = true,
+        return FastSimContracts.BuildSetupResponse(
             seed,
-            seed_hash = seedHash,
-            storyteller = activeStoryteller,
-            difficulty = activeDifficulty,
-            ticks_game = ticksGame,
-            map_size = mapSize,
-            summary = $"Setup seed='{seed}' (hash={seedHash}), storyteller={activeStoryteller ?? "none"}, difficulty={activeDifficulty ?? "none"}, clear_weather={clearWeather}, mute_audio={muteAudio}.",
-        };
+            seedHash,
+            activeStoryteller,
+            activeDifficulty,
+            ticksGame,
+            mapSize,
+            req.ClearWeather,
+            req.MuteAudio);
     }
 
     private sealed class SimAdvanceOperation : ILinkMultiTickOperation
@@ -138,39 +132,17 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
         {
             _ctx = ctx;
 
-            var ticks = ctx.GetInt("ticks", 0);
-            var days = ctx.GetDouble("days", 0);
-            if (ticks <= 0 && days > 0)
+            var req = FastSimContracts.ParseAdvance(ctx.Params);
+            _ticksRequested = req.TicksRequested;
+            _storytellerOnly = req.StorytellerOnly;
+            _executeIncidents = req.ExecuteIncidents;
+            _sliceMs = req.SliceMs;
+            _maxWallSeconds = req.MaxWallSeconds;
+
+            if (req.Seed is not null)
             {
-                var computed = Math.Round(days * GenDate.TicksPerDay);
-                if (computed > int.MaxValue)
-                {
-                    throw new LinkCommandException(
-                        LinkErrorCodes.InvalidParams,
-                        $"Requested days ({days}) exceeds maximum supported ticks.");
-                }
-
-                ticks = (int)computed;
-            }
-
-            if (ticks <= 0)
-            {
-                throw new LinkCommandException(
-                    LinkErrorCodes.InvalidParams,
-                    "Either 'ticks' (> 0) or 'days' (> 0) must be greater than zero.");
-            }
-
-            _ticksRequested = ticks;
-            _storytellerOnly = ctx.GetBool("storyteller_only", defaultValue: false);
-            _executeIncidents = ctx.GetBool("execute_incidents", defaultValue: false);
-            _sliceMs = Math.Clamp(ctx.GetInt("slice_ms", 25), 5, 80);
-            _maxWallSeconds = Math.Max(1, ctx.GetInt("max_wall_seconds", 180));
-
-            var rawSeed = ctx.GetString("seed");
-            if (!string.IsNullOrWhiteSpace(rawSeed))
-            {
-                _seed = rawSeed;
-                _seedHash = GenText.StableStringHash(rawSeed);
+                _seed = req.Seed;
+                _seedHash = GenText.StableStringHash(req.Seed);
             }
 
             SnapshotLastFireTicks();
@@ -374,36 +346,16 @@ internal sealed class FastSimCommandModule : ILinkCommandModule
                 _minTps = tps;
         }
 
-        private object BuildResult(bool timedOut)
-        {
-            var wallSeconds = Math.Max(_totalWallWatch.Elapsed.TotalSeconds, 0.0001);
-            var meanTps = _ticksAdvanced / wallSeconds;
-            var minTps = _minTps == double.MaxValue ? meanTps : _minTps;
-            var totalIncidents = 0;
-            foreach (var count in _incidentCounts.Values)
-                totalIncidents += count;
-
-            var daysAdvanced = (double)_ticksAdvanced / GenDate.TicksPerDay;
-            var mode = _storytellerOnly ? "storyteller_only" : "full";
-            var ticksGame = Find.TickManager?.TicksGame ?? 0;
-
-            return new
-            {
-                ok = true,
-                mode,
-                seed = _seed,
-                ticks_requested = _ticksRequested,
-                ticks_advanced = _ticksAdvanced,
-                days_advanced = Math.Round(daysAdvanced, 4),
-                ticks_game = ticksGame,
-                wall_seconds = Math.Round(wallSeconds, 4),
-                mean_tps = Math.Round(meanTps, 2),
-                min_tps = Math.Round(minTps, 2),
-                timed_out = timedOut,
-                incident_counts = _incidentCounts,
-                total_incidents = totalIncidents,
-                summary = $"Advanced {_ticksAdvanced} ticks ({daysAdvanced:F2} days) in {wallSeconds:F2}s ({mode}, mean {meanTps:F0} TPS, {totalIncidents} incidents{(timedOut ? ", TIMED OUT" : "")}).",
-            };
-        }
+        private SimAdvanceResponse BuildResult(bool timedOut) =>
+            FastSimContracts.BuildAdvanceResponse(
+                storytellerOnly: _storytellerOnly,
+                seed: _seed,
+                ticksRequested: _ticksRequested,
+                ticksAdvanced: _ticksAdvanced,
+                ticksGame: Find.TickManager?.TicksGame ?? 0,
+                rawWallSeconds: _totalWallWatch.Elapsed.TotalSeconds,
+                observedMinTps: _minTps == double.MaxValue ? null : _minTps,
+                timedOut: timedOut,
+                incidentCounts: _incidentCounts);
     }
 }

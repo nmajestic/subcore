@@ -11,14 +11,3 @@ public sealed record XmlChangePlan(
     IReadOnlyList<string> ChangedXmlFiles,
     IReadOnlyList<string> ChangedTextureFiles,
     IReadOnlyList<string> RestartReasons);
-
-public sealed record XmlHotReloadResult(
-    bool Ok,
-    bool Reloaded,
-    bool RestartRequired,
-    double ElapsedSeconds,
-    int TexturesReplaced,
-    int NewDefsRegistered,
-    IReadOnlyList<string> RestartReasons,
-    IReadOnlyList<string> Errors,
-    string Summary);
