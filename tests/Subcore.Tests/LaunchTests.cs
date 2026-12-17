@@ -155,7 +155,7 @@ public class LaunchTests
     {
         Directory.Delete(Path.Combine(_game.Folder, "Mods/test.mod"), recursive: true);
 
-        Assert.That(() => Launch(), Throws.TypeOf<SubcoreException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
+        Assert.That(() => Launch(), Throws.TypeOf<ModNotDeployedException>().With.Message.Contains($"subcore deploy {_mod.Root}"));
 
         _game.WriteMod("game/Mods/test.mod");
         _game.Does(FakeGame.Ready);
