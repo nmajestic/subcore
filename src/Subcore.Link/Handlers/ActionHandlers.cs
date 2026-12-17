@@ -35,7 +35,8 @@ internal sealed class ActionCommandModule : ILinkCommandModule
             static td => td.race is not null,
             DefDatabase<PawnKindDef>.GetNamedSilentFail,
             static pk => pk.race,
-            static () => DefDatabase<PawnKindDef>.AllDefsListForReading);
+            // Colonist first, so that "Human" does not become whichever raider happens to load first.
+            static () => DefDatabase<PawnKindDef>.AllDefsListForReading.Prepend(PawnKindDefOf.Colonist));
 
         try
         {
