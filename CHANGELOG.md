@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-16
+
+A reliability and safety release. Live game calls, file locks, background builds, and MCP tools fail less and explain more, and assistants get correct instructions for every tool.
+
+**After updating:** restart running assistants and any running test game. If you call the MCP tools from your own scripts, read **Changed** first: `adopt`, `new`, and `subcore_capture` behave differently. Scenario files now go through a stricter YAML parser.
+
+### Added
+
+- **Tool parameters explain themselves:** Parameters on the 8 largest MCP tools now say what they do and which action needs them. This makes the tool list about 5 KB larger.
+- **Health conditions from MCP:** `subcore_link_act` has a new `hediff` parameter. Without it, `add_hediff` and `remove_hediff` could never work from MCP.
+- **More YAML in scenarios:** Anchors, aliases, merge keys, block text, and `{a: 1}` maps now work.
+- **`t3` option for MCP `new`:** It creates a `t3.json`, like `subcore new --t3`.
+- **Skipped assemblies are reported:** `subcore index` and `subcore_src` now list assemblies they could not read instead of leaving them out silently.
+
+### Changed
+
+- **MCP `adopt` previews first:** `dry_run` now defaults to `true`. Pass `dry_run=false` to write files.
+- **MCP `new` matches `subcore new`:** The default template is `xml` (was `csharp`), the author falls back to your system user name, and the folder uses the mod name (was lowercase with dashes).
+- **`subcore_capture` only writes PNG files in safe places:** `out_path` must end in `.png` and be inside your projects folder or the capture cache. Set `SUBCORE_ALLOW_OUTSIDE_PROJECTS=1` to allow other folders.
+- **Honest tool safety hints:** `subcore_capture` and `subcore_link_read` are no longer marked read-only, because they can write files or run code in the game. Your assistant may ask for approval more often.
+- **Stricter scenario files:** Duplicate keys, quoted numbers or booleans, `NaN` or infinite values, and files with more than one YAML document are now errors. Very deep or very large files are rejected too.
+- **`subcore deploy --hot` works with `--watch`:** `--hot-reload` still works but is no longer listed in the help.
+
+### Fixed
+
+- **Live game connection:** A timed-out call no longer keeps a CPU core busy, and closing the connection during a call no longer causes random errors.
+- **File locks:** Waiting for a lock now stops after 5 minutes, and the error names the lock. On Windows, only real "file in use" errors are retried.
+- **Wrong tool calls in skills and agents:** Skills and helper agents no longer tell assistants to use parameters that do not exist. A new test checks every example against the real tools.
+- **MCP server under load:** Builds and launches no longer block other calls, stuck `dotnet` processes are stopped, and background operations always report how they ended.
+- **Large source queries and conflict scans:** Queries with many results no longer hit the SQLite parameter limit, and the Harmony scan cache has a size limit.
+- **`subcore lint` false alarms:** Code checks now resolve the real type behind a name, so your own class with the same name as a RimWorld class is no longer mistaken for it.
+- **`subcore link eval`:** Passing something other than a lambda to `Where`, `Select`, and similar calls now gives a clear error.
+- **Release pipeline:** Closed a way to run shell commands through workflow inputs, limited workflow permissions, and added a Windows check of `subcore update` before each release.
+- **Documentation:** Corrected platform support, quick start, supported AI tools, and older changelog entries.
+
+### Internal
+
+- The in-game mod and the CLI now share one copy of the live-call protocol, and tests check both sides against it.
+- The largest source files are split up, and repeated helpers are merged.
+- More tests run on Windows, using a stand-in game program. The eval suite has stricter checks and can repeat each task.
+
 ## [1.8.2] - 2026-12-16
 
 A second template for people with both Claude and Antigravity plans, made for a larger Claude plan.
@@ -169,7 +210,8 @@ First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating mile
 - **Skills, Specialist Subagents & Eval Suite (`v0.9.0`, `v1.0.0`):** 24 RimWorld modding skills, 7 specialist subagents, and a 15-task modding evaluation suite with headless CLI harness and GUI host runbook.
 - **Licensing, Safety & Release Governance (`v1.0.0`):** MIT License, full git-history IP and untrusted-mod safety audit, GitHub issue forms, and public documentation (`docs/`).
 
-[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.8.2...HEAD
+[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/nmajestic/subcore/compare/v1.8.2...v1.9.0
 [1.8.2]: https://github.com/nmajestic/subcore/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/nmajestic/subcore/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/nmajestic/subcore/compare/v1.7.0...v1.8.0
