@@ -124,7 +124,8 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
 
     private readonly ConcurrentDictionary<SessionKey, ManagedSession> _sessions = new();
     private readonly Func<string, CancellationToken, Task<CSharpCompilerInputs>> _compilerInputsResolver;
-    private bool _disposed;
+    private int _disposed;
+    private const int MaxCachedSessions = 8;
 
     public static CSharpHotReloadCoordinator Shared { get; } = new();
 
@@ -239,7 +240,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         string builtPdbPath,
         CSharpCompilerInputs? compilerInputs = null)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(mod);
 
@@ -257,28 +258,39 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
             builtPdbPath,
             compilerInputs);
 
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        PruneStaleSessions();
         var key = BuildSessionKey(host, effectiveProfile, gamePid, socketPath, fullProjectPath);
         var managed = _sessions.GetOrAdd(key, static _ => new ManagedSession());
         managed.Gate.Wait();
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             managed.Invalidate();
             if (compilerInputs is not null)
             {
                 var roslyn = new CSharpHotReloadSession();
-                var sourceContents = ReadGenerationSourceContents(sessionDir, persisted.Generations[0]);
-                roslyn.CaptureBaselineFromContents(
-                    fullProjectPath,
-                    persisted.BaselineDllPath,
-                    persisted.BaselinePdbPath,
-                    Path.Combine(sessionDir, "baseline"),
-                    sourceContents,
-                    compilerInputs.ReferencePaths,
-                    compilerInputs.ParseOptions,
-                    compilerInputs.CompilationOptions);
-                managed.RoslynSession = roslyn;
-                managed.Mvid = persisted.Mvid;
-                managed.AppliedGeneration = 0;
+                try
+                {
+                    var sourceContents = ReadGenerationSourceContents(sessionDir, persisted.Generations[0]);
+                    roslyn.CaptureBaselineFromContents(
+                        fullProjectPath,
+                        persisted.BaselineDllPath,
+                        persisted.BaselinePdbPath,
+                        Path.Combine(sessionDir, "baseline"),
+                        sourceContents,
+                        compilerInputs.ReferencePaths,
+                        compilerInputs.ParseOptions,
+                        compilerInputs.CompilationOptions);
+                    managed.RoslynSession = roslyn;
+                    managed.Mvid = persisted.Mvid;
+                    managed.AppliedGeneration = 0;
+                }
+                catch
+                {
+                    roslyn.Dispose();
+                    throw;
+                }
             }
         }
         finally
@@ -301,7 +313,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         string? deployedModDir = null,
         CSharpCompilerInputs? compilerInputs = null)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(mod);
 
@@ -399,7 +411,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         TimeSpan? timeout = null,
         CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(mod);
 
@@ -433,7 +445,7 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
         TimeSpan? timeout = null,
         CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(mod);
         ArgumentNullException.ThrowIfNull(linkClient);
@@ -1166,11 +1178,8 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
 
     private static void SaveMetadata(string dir, PersistedSessionMetadata meta)
     {
-        Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "session.json");
-        var tmp = Path.Combine(dir, $"session.json.tmp.{Guid.NewGuid():N}");
-        File.WriteAllText(tmp, JsonSerializer.Serialize(meta, JsonOptions), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.Move(tmp, path, overwrite: true);
+        AtomicFile.WriteText(path, JsonSerializer.Serialize(meta, JsonOptions));
     }
 
     private static PersistedCompilerInputs ToPersistedCompilerInputs(CSharpCompilerInputs inputs) => new()
@@ -1372,14 +1381,67 @@ public sealed class CSharpHotReloadCoordinator : IDisposable
     private static string ComputeContentHash(string content) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
-    public void Dispose()
+    private void PruneStaleSessions()
     {
-        if (_disposed)
+        if (_sessions.Count < MaxCachedSessions)
             return;
 
-        _disposed = true;
-        foreach (var (_, session) in _sessions)
-            session.Dispose();
-        _sessions.Clear();
+        foreach (var entry in _sessions)
+        {
+            if (IsProcessDead(entry.Key.GamePid) && _sessions.TryRemove(entry.Key, out var evicted))
+                DisposeSessionQuietly(evicted);
+        }
+
+        while (_sessions.Count >= MaxCachedSessions)
+        {
+            var keys = _sessions.Keys.OrderBy(k => k.GamePid).ToList();
+            if (keys.Count == 0 || !_sessions.TryRemove(keys[0], out var evicted))
+                break;
+            DisposeSessionQuietly(evicted);
+        }
+    }
+
+    private static bool IsProcessDead(int pid)
+    {
+        if (pid <= 0)
+            return true;
+
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            return proc.HasExited;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    private static void DisposeSessionQuietly(ManagedSession session)
+    {
+        if (session.Gate.Wait(0))
+        {
+            try
+            {
+                session.Invalidate();
+            }
+            finally
+            {
+                session.Gate.Release();
+                session.Dispose();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        foreach (var key in _sessions.Keys.ToList())
+        {
+            if (_sessions.TryRemove(key, out var session))
+                DisposeSessionQuietly(session);
+        }
     }
 }

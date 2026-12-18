@@ -22,6 +22,7 @@ public sealed class CSharpHotReloadSession : IDisposable
 
     private ModuleMetadata? _moduleMetadata;
     private MetadataReaderProvider? _pdbProvider;
+    private PEReader? _peReader;
     private EmitBaseline? _currentBaseline;
     private CSharpCompilation? _currentCompilation;
     private CSharpParseOptions _parseOptions = CSharpParseOptions.Default;
@@ -189,13 +190,16 @@ public sealed class CSharpHotReloadSession : IDisposable
         DisposeMetadata();
         _moduleMetadata = ModuleMetadata.CreateFromImage(dllBytes);
         _pdbProvider = MetadataReaderProvider.FromPortablePdbImage(pdbBytes);
+        _peReader = new PEReader(dllBytes);
         var pdbReader = _pdbProvider.GetMetadataReader();
+        var peReader = _peReader;
+        var mdReader = peReader.GetMetadataReader();
 
         _currentBaseline = EmitBaseline.CreateInitialBaseline(
             compilation,
             _moduleMetadata,
             methodHandle => ReadEncMethodDebugInfo(pdbReader, methodHandle),
-            methodHandle => ReadLocalSignature(dllBytes, methodHandle),
+            methodHandle => ReadLocalSignature(peReader, mdReader, methodHandle),
             hasPortableDebugInformation: true);
 
         _currentCompilation = compilation;
@@ -344,6 +348,10 @@ public sealed class CSharpHotReloadSession : IDisposable
                 ilStream,
                 pdbStream,
                 cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -801,6 +809,27 @@ public sealed class CSharpHotReloadSession : IDisposable
 
             if (newMember is IFieldSymbol newField && oldMember is IFieldSymbol oldField)
             {
+                if (oldField.IsStatic != newField.IsStatic)
+                {
+                    rudeEdits.Add($"Changing field static modifier requires restart: {newField.ToDisplayString()}");
+                    continue;
+                }
+
+                if (oldField.IsConst != newField.IsConst
+                    || (oldField.IsConst && !Equals(oldField.ConstantValue, newField.ConstantValue)))
+                {
+                    rudeEdits.Add($"Changing const field requires restart: {newField.ToDisplayString()}");
+                    continue;
+                }
+
+                var oldFieldType = oldField.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var newFieldType = newField.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                if (!string.Equals(oldFieldType, newFieldType, StringComparison.Ordinal))
+                {
+                    rudeEdits.Add($"Changing field type requires restart: {newField.ToDisplayString()}");
+                    continue;
+                }
+
                 if (newField.IsStatic && !FieldInitializerSyntaxEquals(oldField, newField))
                 {
                     rudeEdits.Add($"Changed static initializer is not re-run by hot reload; restart required: {newField.ToDisplayString()}");
@@ -966,8 +995,14 @@ public sealed class CSharpHotReloadSession : IDisposable
 
     private static bool MethodSignatureCompatible(IMethodSymbol oldMethod, IMethodSymbol newMethod)
     {
-        if (oldMethod.IsStatic != newMethod.IsStatic)
+        if (oldMethod.IsStatic != newMethod.IsStatic
+            || oldMethod.IsVirtual != newMethod.IsVirtual
+            || oldMethod.IsOverride != newMethod.IsOverride
+            || oldMethod.IsAbstract != newMethod.IsAbstract
+            || oldMethod.DeclaredAccessibility != newMethod.DeclaredAccessibility)
+        {
             return false;
+        }
 
         var oldRet = oldMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var newRet = newMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1118,11 +1153,10 @@ public sealed class CSharpHotReloadSession : IDisposable
     }
 
     private static StandaloneSignatureHandle ReadLocalSignature(
-        ImmutableArray<byte> dllBytes,
+        PEReader peReader,
+        MetadataReader mdReader,
         MethodDefinitionHandle methodHandle)
     {
-        using var peReader = new PEReader(dllBytes);
-        var mdReader = peReader.GetMetadataReader();
         var methodDef = mdReader.GetMethodDefinition(methodHandle);
         if (methodDef.RelativeVirtualAddress == 0)
             return default;
@@ -1133,6 +1167,8 @@ public sealed class CSharpHotReloadSession : IDisposable
 
     private void DisposeMetadata()
     {
+        _peReader?.Dispose();
+        _peReader = null;
         _pdbProvider?.Dispose();
         _pdbProvider = null;
         _moduleMetadata?.Dispose();

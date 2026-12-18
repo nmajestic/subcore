@@ -15,7 +15,6 @@ public sealed class AssetArchiveIndex
 
     private readonly HashSet<string> _textures = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _folders = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _allFiles = new(StringComparer.OrdinalIgnoreCase);
 
     public int Count => _textures.Count;
 
@@ -120,15 +119,6 @@ public sealed class AssetArchiveIndex
         }
 
         return false;
-    }
-
-    public bool HasAssetFile(string relativePath)
-    {
-        if (string.IsNullOrWhiteSpace(relativePath))
-            return false;
-
-        var normalized = relativePath.Replace('\\', '/').Trim('/');
-        return _allFiles.Contains(normalized);
     }
 
     /// <summary>
@@ -262,8 +252,6 @@ public sealed class AssetArchiveIndex
         var normalized = rawEntry.Replace('\\', '/').TrimStart('/');
         if (normalized.Length == 0)
             return;
-
-        _allFiles.Add(normalized);
 
         if (normalized.StartsWith("Textures/", StringComparison.OrdinalIgnoreCase))
         {

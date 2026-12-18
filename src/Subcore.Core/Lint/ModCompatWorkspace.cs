@@ -140,7 +140,7 @@ internal static class ModCompatWorkspace
                 if (!unionPackageIds.Contains(mod.PackageId))
                     continue;
 
-                if (options.DefDatabase is null && !loadedFromDb.Contains(mod.PackageId))
+                if (!loadedFromDb.Contains(mod.PackageId))
                 {
                     var kind = mod.Source switch
                     {
@@ -232,67 +232,15 @@ internal static class ModCompatWorkspace
         HashSet<string> loadedPackages)
     {
         using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
+        var loadedDefs = DefDatabaseSchema.ReadRawDefs(conn, wantedPackageIds);
+        foreach (var d in loadedDefs)
+            loadedPackages.Add(d.ModPackageId);
+        defs.AddRange(loadedDefs);
 
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                       may_require, may_require_any_of, label, mod_package_id, mod_name,
-                       source_file, full_file_path, start_line, end_line, raw_xml
-                FROM defs;
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var pkg = reader.GetString(10);
-                if (!wantedPackageIds.Contains(pkg))
-                    continue;
-
-                loadedPackages.Add(pkg);
-                defs.Add(new RawDefRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetInt32(5) != 0,
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    pkg,
-                    reader.GetString(11),
-                    reader.GetString(12),
-                    reader.GetString(13),
-                    reader.GetInt32(14),
-                    reader.GetInt32(15),
-                    reader.GetString(16)));
-            }
-        }
-
-        using (var patchCmd = conn.CreateCommand())
-        {
-            patchCmd.CommandText = """
-                SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
-                FROM def_patches;
-                """;
-            using var reader = patchCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var pkg = reader.GetString(1);
-                if (!wantedPackageIds.Contains(pkg))
-                    continue;
-
-                loadedPackages.Add(pkg);
-                patches.Add(new DefPatchFileRow(
-                    reader.GetString(0),
-                    pkg,
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5)));
-            }
-        }
+        var loadedPatches = DefDatabaseSchema.ReadPatches(conn, wantedPackageIds);
+        foreach (var p in loadedPatches)
+            loadedPackages.Add(p.ModPackageId);
+        patches.AddRange(loadedPatches);
     }
 
     private static void ReadOtherModAssembliesFromDb(
@@ -715,15 +663,8 @@ internal static class ModCompatWorkspace
             .FirstOrDefault(d => Path.GetFileName(d).Equals(targetName, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static List<string> ParsePackageIdList(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return [];
-
-        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(s => s.Length > 0)
-            .ToList();
-    }
+    private static List<string> ParsePackageIdList(string? raw) =>
+        XmlHelpers.ParsePackageIdList(raw);
 
     internal static string? GetAttributeIgnoreCase(XElement element, string attributeName)
     {
@@ -733,24 +674,15 @@ internal static class ModCompatWorkspace
     }
 
     internal static int? LineOf(XObject? node) =>
-        node is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber : null;
+        XmlHelpers.LineOf(node);
 
     internal static string ToRelativeOrOriginal(string modRoot, string path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return path;
 
-        if (!Path.IsPathRooted(path))
-            return path.Replace('\\', '/');
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var full = Path.GetFullPath(path);
-        if (full.StartsWith(modRoot + Path.DirectorySeparatorChar, comparison)
-            || string.Equals(full, modRoot, comparison))
-        {
-            return Path.GetRelativePath(modRoot, full).Replace('\\', '/');
-        }
-
-        return path.Replace('\\', '/');
+        return !Path.IsPathRooted(path)
+            ? PathHelpers.NormalizeSlashes(path)
+            : PathHelpers.ToRelativeOrOriginal(modRoot, path);
     }
 }

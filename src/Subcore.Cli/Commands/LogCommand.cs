@@ -85,16 +85,23 @@ internal static class LogCommand
     private static int ShowLive(ParseResult args, RunLog log, string? mod, bool all)
     {
         using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
+        ConsoleCancelEventHandler handler = (_, e) =>
         {
             e.Cancel = !stop.IsCancellationRequested;
             stop.Cancel();
         };
-
-        foreach (var item in log.Follow(stop.Token))
+        Console.CancelKeyPress += handler;
+        try
         {
-            if ((all || item.IsProblem) && (mod is null || mod.Equals(item.Mod, StringComparison.OrdinalIgnoreCase)))
-                Reporter.For(args).Finish(LogSummary.Line(item, showMod: true), new { Item = Item(item) });
+            foreach (var item in log.Follow(stop.Token))
+            {
+                if ((all || item.IsProblem) && (mod is null || mod.Equals(item.Mod, StringComparison.OrdinalIgnoreCase)))
+                    Reporter.For(args).Finish(LogSummary.Line(item, showMod: true), new { Item = Item(item) });
+            }
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
         }
 
         var summary = log.Read();

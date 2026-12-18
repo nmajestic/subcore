@@ -302,15 +302,17 @@ public static class DeployCommand
         var hotReloadRequested = WantsHot(args);
         using var signals = launches ? new StopSignals() : null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(signals?.Token ?? CancellationToken.None);
+        ConsoleCancelEventHandler? cancelHandler = null;
         if (!launches)
         {
-            Console.CancelKeyPress += (_, e) =>
+            cancelHandler = (_, e) =>
             {
                 // The terminal also sends Ctrl+C to a running build, which ends it. An install in progress
                 // gets to finish, unless Ctrl+C is pressed again.
                 e.Cancel = !stop.IsCancellationRequested;
                 stop.Cancel();
             };
+            Console.CancelKeyPress += cancelHandler;
         }
 
         var root = ModCommands.FindMod(args).Root;
@@ -326,6 +328,8 @@ public static class DeployCommand
         }
         finally
         {
+            if (cancelHandler is not null)
+                Console.CancelKeyPress -= cancelHandler;
             hotReloadState.CSharpSession?.Dispose();
             // Not a game that someone else started since then.
             if (game is not null)

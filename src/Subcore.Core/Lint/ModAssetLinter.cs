@@ -230,6 +230,18 @@ internal static partial class ModAssetLinter
         var gameShaderDir = !string.IsNullOrWhiteSpace(options.GameDir)
             ? Path.Combine(options.GameDir, "Data", "Core", "Shaders")
             : null;
+        HashSet<string>? gameShaderFiles = null;
+        HashSet<string>? gameShaderNamesNoExt = null;
+        if (gameShaderDir is not null && Directory.Exists(gameShaderDir))
+        {
+            gameShaderFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            gameShaderNamesNoExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.GetFiles(gameShaderDir, "*.*", SearchOption.AllDirectories))
+            {
+                gameShaderFiles.Add(Path.GetRelativePath(gameShaderDir, file).Replace('\\', '/'));
+                gameShaderNamesNoExt.Add(Path.GetFileNameWithoutExtension(file));
+            }
+        }
 
         foreach (var defFile in ModLinter.FindContentXmlFiles(root, activeFolders, "Defs"))
         {
@@ -248,9 +260,9 @@ internal static partial class ModAssetLinter
                 var normalized = shaderPath.Replace('\\', '/').Trim('/');
                 var inMod = modShaderFiles.Any(f => f.Equals(normalized, StringComparison.OrdinalIgnoreCase)
                     || StripShaderExtension(f).Equals(normalized, StringComparison.OrdinalIgnoreCase));
-                var inGame = gameShaderDir is not null && Directory.Exists(gameShaderDir)
-                    && (File.Exists(Path.Combine(gameShaderDir, normalized))
-                        || Directory.GetFiles(gameShaderDir, Path.GetFileName(normalized) + ".*", SearchOption.AllDirectories).Length > 0);
+                var inGame = gameShaderFiles is not null
+                    && (gameShaderFiles.Contains(normalized)
+                        || gameShaderNamesNoExt!.Contains(Path.GetFileName(normalized)));
 
                 if (!inMod && !inGame && !string.IsNullOrWhiteSpace(options.GameDir))
                 {

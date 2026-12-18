@@ -140,7 +140,7 @@ public sealed class SmartSyncService
         {
             SaveSyncMarker(host, mod, profileName, gamePid, socketPath);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SubcoreException)
         {
         }
     }
@@ -605,7 +605,11 @@ public sealed class SmartSyncService
             CSharpHotReloadCoordinator.TryCaptureSessionBaselines(_host, mod, profileName, game.Pid, game.SocketPath, deployedModDir);
             return new SmartSyncFallbackOutcome(Ok: true, Pid: game.Pid, SocketPath: game.SocketPath, Error: null);
         }
-        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException)
         {
             return new SmartSyncFallbackOutcome(Ok: false, Pid: null, SocketPath: null, Error: SingleLine(ex.Message));
         }
@@ -625,7 +629,7 @@ public sealed class SmartSyncService
         var csharp = new List<string>();
         var restartOnly = new List<string>();
 
-        if (previousMarker is not null)
+        if (previousMarker is not null && previousMarker.GamePid == gamePid)
         {
             var allPaths = previousMarker.Files.Keys
                 .Union(currentFiles.Keys, StringComparer.OrdinalIgnoreCase)
