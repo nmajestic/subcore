@@ -179,6 +179,19 @@ public static partial class ModAdoptService
                 Error: null);
         }
 
+        var loadFoldersPath = Path.Combine(repoRoot, "LoadFolders.xml");
+        if (File.Exists(loadFoldersPath))
+        {
+            try
+            {
+                _ = XmlHelpers.LoadSafe(loadFoldersPath);
+            }
+            catch (Exception ex) when (ex is System.Xml.XmlException or IOException or UnauthorizedAccessException)
+            {
+                return Failure(repoRoot, request.DryRun, $"Invalid LoadFolders.xml: {ex.Message}", metadata.PackageId);
+            }
+        }
+
         string? branchName = null;
         if (hasGit)
         {
@@ -790,12 +803,27 @@ public static partial class ModAdoptService
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
 
-        using var process = ChildProcess.StartWithoutInput(psi)
-            ?? throw new InvalidOperationException("Failed to start git process.");
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        return new GitResult(process.ExitCode, stdout.Trim(), stderr.Trim());
+        try
+        {
+            using var process = ChildProcess.StartWithoutInput(psi)
+                ?? throw new InvalidOperationException("Failed to start git process.");
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(30_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                process.WaitForExit();
+                return new GitResult(-1, string.Empty, "git command timed out after 30s.");
+            }
+
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
+            return new GitResult(process.ExitCode, stdout.Trim(), stderr.Trim());
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return new GitResult(-1, string.Empty, ex.Message);
+        }
     }
 
     private static ModAdoptResult Failure(

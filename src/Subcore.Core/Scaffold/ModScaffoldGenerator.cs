@@ -449,10 +449,20 @@ public static partial class ModScaffoldGenerator
                 return false;
             }
 
-            process.WaitForExit();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(30_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                process.WaitForExit();
+                warnings.Add("git init timed out after 30s.");
+                return false;
+            }
+
+            _ = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult().Trim();
             if (process.ExitCode != 0)
             {
-                var stderr = process.StandardError.ReadToEnd().Trim();
                 warnings.Add(string.IsNullOrEmpty(stderr)
                     ? $"git init exited with code {process.ExitCode}."
                     : $"git init failed: {stderr}");

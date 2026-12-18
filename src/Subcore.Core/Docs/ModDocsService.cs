@@ -10,7 +10,7 @@ public static partial class ModDocsService
 {
     private const string MetaStartMarker = "<!-- subcore:meta:start -->";
     private const string MetaEndMarker = "<!-- subcore:meta:end -->";
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Encoding Utf8NoBom = AtomicFile.Utf8NoBom;
 
     public static ModDocsResult ProcessMod(string modRoot, ModDocsOptions? options = null)
     {
@@ -23,12 +23,13 @@ public static partial class ModDocsService
         var slug = !string.IsNullOrWhiteSpace(options.DocsSlugOverride)
             ? options.DocsSlugOverride.Trim()
             : DeriveSlug(modRoot, meta.Name);
+        ValidateSlug(slug);
 
         var siteRoot = !string.IsNullOrWhiteSpace(options.DocsSitePath)
             ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.DocsSitePath))
             : null;
         var syncTargetDir = siteRoot is not null
-            ? Path.Combine(siteRoot, "src", "content", "docs", slug)
+            ? ResolveSyncTargetDir(siteRoot, slug)
             : null;
 
         var docsDir = Path.Combine(modRoot, "docs");
@@ -744,6 +745,29 @@ public static partial class ModDocsService
                     File: NormalizeRelativePath(rel)));
             }
         }
+    }
+
+    private static void ValidateSlug(string slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug)
+            || slug is "." or ".."
+            || slug.Contains('/')
+            || slug.Contains('\\')
+            || slug.Contains(':')
+            || slug.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            throw new SubcoreException($"Invalid docs slug '{slug}'. Expected a single path segment without separators or traversal.");
+        }
+    }
+
+    private static string ResolveSyncTargetDir(string siteRoot, string slug)
+    {
+        var docsContentRoot = Path.Combine(siteRoot, "src", "content", "docs");
+        var targetDir = Path.GetFullPath(Path.Combine(docsContentRoot, slug));
+        if (!PathHelpers.IsPathWithinRoot(docsContentRoot, targetDir, allowEqual: false))
+            throw new SubcoreException($"Invalid docs slug '{slug}': target escapes '{docsContentRoot}'.");
+
+        return targetDir;
     }
 
     private static (int SyncedCount, int RemovedStaleCount) SyncDocsDirectory(

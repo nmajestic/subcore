@@ -321,7 +321,8 @@ public static class DeployCommand
         LaunchedGame? game = null;
         try
         {
-            new ModWatcher(root, Redeploy, builds: !args.GetValue(ModCommands.NoBuild)).Run(stop.Token);
+            using var watcher = new ModWatcher(root, Redeploy, builds: !args.GetValue(ModCommands.NoBuild));
+            watcher.Run(stop.Token);
         }
         finally
         {
