@@ -55,11 +55,9 @@ internal static class UpdateCommand
         command.Options.Add(RepoOption);
         command.Options.Add(InstallDirOption);
         command.Options.Add(SkipHostRefreshOption);
-        command.SetAction(Run);
+        command.SetAction(RunAsync);
         return command;
     }
-
-    private static int Run(ParseResult args) => RunAsync(args, CancellationToken.None).GetAwaiter().GetResult();
 
     private static async Task<int> RunAsync(ParseResult args, CancellationToken ct)
     {
@@ -75,13 +73,13 @@ internal static class UpdateCommand
         {
             var check = await ReleaseUpdater.CheckForUpdateAsync(SubcoreVersion.Current, repo, ct: ct);
             if (!check.Ok)
-                return reporter.Finish(text: null, ToCheckDetails(check), ExitCodes.Failure, check.Error);
+                return reporter.Finish(text: null, check, ExitCodes.Failure, check.Error);
 
             string checkText = check.UpdateAvailable
                 ? $"Update available: {check.CurrentVersion} -> {check.LatestVersion} ({check.Release?.TagName})"
                 : $"Subcore {check.CurrentVersion} is already up to date (latest: {check.LatestVersion}).";
 
-            return reporter.Finish(checkText, ToCheckDetails(check), ExitCodes.Success);
+            return reporter.Finish(checkText, check, ExitCodes.Success);
         }
 
         var (installDir, binDir) = ResolveTargetDirs(HostEnvironment.Current, installDirOverride);
@@ -125,7 +123,7 @@ internal static class UpdateCommand
 
         var latest = await ReleaseUpdater.CheckForUpdateAsync(SubcoreVersion.Current, repo, ct: ct);
         if (!latest.Ok)
-            return reporter.Finish(text: null, ToCheckDetails(latest), ExitCodes.Failure, latest.Error);
+            return reporter.Finish(text: null, latest, ExitCodes.Failure, latest.Error);
 
         if (!latest.UpdateAvailable || latest.Release is null)
         {
@@ -388,14 +386,6 @@ internal static class UpdateCommand
         string.IsNullOrWhiteSpace(step.Detail)
             ? $"One step left for {step.Id}."
             : $"One step left for {step.Id}: {step.Detail}";
-
-    private static object ToCheckDetails(UpdateCheckResult result) => new
-    {
-        result.CurrentVersion,
-        result.LatestVersion,
-        result.UpdateAvailable,
-        result.Release,
-    };
 
     private static object ToApplyDetails(UpdateApplyResult result, IReadOnlyList<ManualHostStep> manualSteps) => new
     {

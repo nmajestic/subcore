@@ -90,12 +90,7 @@ internal static class ModCommands
     {
         var reporter = Reporter.For(args);
         var modRoot = TryFindModRoot(args);
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
+        var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
         string? gameDir = null;
         try

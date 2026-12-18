@@ -32,7 +32,7 @@ public sealed class ConfigTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(act, e.Message);
+            return McpErrors.Fail(act, e);
         }
     }
 

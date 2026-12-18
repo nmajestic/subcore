@@ -134,7 +134,7 @@ public sealed class CaptureTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return [new TextContentBlock { Text = McpErrors.Fail(normalized, e.Message, "live") }];
+            return [new TextContentBlock { Text = McpErrors.Fail(normalized, e, "live") }];
         }
     }
 
@@ -149,7 +149,7 @@ public sealed class CaptureTool(HostEnvironment host)
         if (!HasValidPngFileName(trimmed))
             throw new SubcoreException($"out_path must be a .png file path: '{trimmed}'.");
 
-        var expanded = ExpandHome(trimmed, host);
+        var expanded = McpPathValidation.ExpandHome(trimmed, host);
         var canonicalPath = ProjectsBoundary.Canonicalize(expanded);
 
         if (!HasValidPngFileName(canonicalPath) || Directory.Exists(canonicalPath))
@@ -180,58 +180,14 @@ public sealed class CaptureTool(HostEnvironment host)
         string canonicalPath,
         HostEnvironment host,
         PathResolver paths,
-        string captureCacheDir)
-    {
-        if (ProjectsBoundary.IsInsideRoot(canonicalPath, captureCacheDir))
-            return;
-
-        var allowOutside = string.Equals(
-            host.Variable("SUBCORE_ALLOW_OUTSIDE_PROJECTS")
-                ?? Environment.GetEnvironmentVariable("SUBCORE_ALLOW_OUTSIDE_PROJECTS"),
-            "1",
-            StringComparison.Ordinal);
-        if (allowOutside)
-            return;
-
-        var allowedRoots = new List<string> { captureCacheDir };
-        var hasProjectsDir = false;
-        try
-        {
-            allowedRoots.Insert(0, paths.ProjectsDir().Path);
-            hasProjectsDir = true;
-        }
-        catch (SubcoreException)
-        {
-        }
-
-        if (hasProjectsDir)
-        {
-            try
-            {
-                ProjectsBoundary.RequireInsideProjectsRoot(
-                    canonicalPath,
-                    paths,
-                    "capture",
-                    ignoreProjects: null,
-                    host: host);
-                return;
-            }
-            catch (SubcoreException)
-            {
-            }
-        }
-
-        throw new SubcoreException(
-            $"Refusing capture out_path outside allowed roots ({string.Join(", ", allowedRoots)}): '{canonicalPath}'. Save under your configured projects folder or Subcore capture cache, or run via the CLI directly.");
-    }
-
-    private static string ExpandHome(string trimmed, HostEnvironment host) =>
-        trimmed == "~"
-            ? host.Home
-            : trimmed.StartsWith("~/", StringComparison.Ordinal)
-                || (host.IsWindows && trimmed.StartsWith("~\\", StringComparison.Ordinal))
-                ? Path.Combine(host.Home, trimmed[2..])
-                : trimmed;
+        string captureCacheDir) =>
+        McpPathValidation.RequireAllowedPath(
+            canonicalPath,
+            host,
+            paths,
+            "capture",
+            [captureCacheDir],
+            allowedRoots => $"Refusing capture out_path outside allowed roots ({string.Join(", ", allowedRoots)}): '{canonicalPath}'. Save under your configured projects folder or Subcore capture cache, or run via the CLI directly.");
 
     private static bool HasValidPngFileName(string path)
     {

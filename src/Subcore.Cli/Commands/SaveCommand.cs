@@ -64,7 +64,7 @@ public static class SaveCommand
                 var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
                     SaveInspector.FormatReport(report),
-                    BuildInspectPayload(report),
+                    report,
                     exitCode);
             }
             catch (Exception e) when (Reporter.IsExpected(e))
@@ -158,9 +158,21 @@ public static class SaveCommand
                 var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
                     SaveReplayService.FormatReport(report),
-                    BuildReplayPayload(report),
+                    report,
                     exitCode,
                     report.Error);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return reporter.Error("Save replay canceled.");
+            }
+            catch (OperationCanceledException e)
+            {
+                return reporter.Error($"Save replay timed out: {e.Message}");
+            }
+            catch (TimeoutException e)
+            {
+                return reporter.Error(e.Message);
             }
             catch (Exception e) when (Reporter.IsExpected(e))
             {
@@ -170,44 +182,4 @@ public static class SaveCommand
 
         return cmd;
     }
-
-    private static object BuildInspectPayload(SaveInspectionReport r) => new
-    {
-        r.SavePath,
-        r.FileSizeBytes,
-        r.GameVersion,
-        r.TotalModCount,
-        r.Mods,
-        r.MissingLocalMods,
-        r.MissingDefs,
-        r.BrokenScribeRefs,
-        r.OrphanedNodes,
-        r.ModFilteredCount,
-        r.ModFilter,
-        r.Warnings,
-        r.Truncated,
-        r.LeftOut,
-    };
-
-    private static object BuildReplayPayload(SaveReplayReport r) => new
-    {
-        r.SavePath,
-        r.ProfileName,
-        r.ProfileRoot,
-        r.CopiedSavePath,
-        r.SaveName,
-        r.DryRun,
-        r.ActiveMods,
-        r.MissingLocalMods,
-        r.LaunchArgs,
-        r.TicksRequested,
-        r.TicksAdvanced,
-        r.RunState,
-        r.ErrorCount,
-        r.WarningCount,
-        r.Errors,
-        r.Warnings,
-        r.LeftOutCount,
-        r.ReplayWarnings,
-    };
 }

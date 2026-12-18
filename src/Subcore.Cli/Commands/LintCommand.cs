@@ -62,7 +62,7 @@ public static class LintCommand
                     ? $"Lint failed in --strict mode with {report.WarningCount} warning(s)."
                     : null;
 
-                return reporter.Finish(ModLinter.FormatReport(report), BuildPayload(report), exitCode, error);
+                return reporter.Finish(ModLinter.FormatReport(report), report, exitCode, error);
             }
             catch (Exception e) when (Reporter.IsExpected(e))
             {
@@ -87,16 +87,6 @@ public static class LintCommand
 
         return set.Count > 0 ? set : null;
     }
-
-    private static object BuildPayload(ModLintReport r) => new
-    {
-        r.ModRoot,
-        r.PackageId,
-        r.ErrorCount,
-        r.WarningCount,
-        r.Issues,
-        r.CountsByArea,
-    };
 
     private static object BuildFixPayload(ModLintFixReport fix)
     {

@@ -22,13 +22,14 @@ internal static class GlobalOptions
 
     public static bool WantsJson(ParseResult result) => result.GetValue(Json);
 
-    public static PathResolver Paths(ParseResult result)
-    {
-        return new PathResolver(
-            HostEnvironment.Current,
-            Config(),
-            new PathOverrides(result.GetValue(ProjectsDir), result.GetValue(GameDir), result.GetValue(ModsDir)));
-    }
+    public static PathOverrides Overrides(ParseResult result) =>
+        new(result.GetValue(ProjectsDir), result.GetValue(GameDir), result.GetValue(ModsDir));
+
+    public static (HostEnvironment Host, SubcoreConfig Config, PathOverrides Overrides) ReadEnv(ParseResult result) =>
+        (HostEnvironment.Current, Config(), Overrides(result));
+
+    public static PathResolver Paths(ParseResult result) =>
+        new(HostEnvironment.Current, Config(), Overrides(result));
 
     public static SubcoreConfig Config() => SubcoreConfig.Load(SubcoreConfig.FilePath(HostEnvironment.Current));
 

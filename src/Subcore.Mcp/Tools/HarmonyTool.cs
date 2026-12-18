@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -15,11 +13,6 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider indexProvider, BackgroundOperations ops)
 {
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
         "il", "patch_new", "patch_check", "conflicts", "transpile_match",
@@ -133,7 +126,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "harmony");
+            return McpErrors.Fail(normalized, e, "harmony");
         }
     }
 
@@ -171,7 +164,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
         if (!res.Ok)
         {
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 Ok = false,
                 Action = "il",
@@ -181,7 +174,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             });
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "il",
@@ -252,7 +245,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
         if (!res.Ok)
         {
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 Ok = false,
                 Action = "patch_new",
@@ -262,7 +255,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             });
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "patch_new",
@@ -301,7 +294,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             report = HarmonyPatchChecker.CheckMod(handle, root!, gameDir, pkg, redirects);
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "patch_check",
@@ -359,7 +352,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             report = HarmonyConflictDetector.DetectForMod(handle, root!, gameDir, pkg, redirects, effectiveLimit);
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "conflicts",
@@ -416,7 +409,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         var snapshot = RuntimeHarmonyConflicts.ParseSnapshot(raw);
         var report = RuntimeHarmonyConflicts.Analyze(snapshot, targetPackageId, allMode: all || targetPackageId is null, limit: effectiveLimit);
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "conflicts",
@@ -464,7 +457,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
                     FollowStateMachine: followStateMachine),
                 redirects);
 
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 res.Ok,
                 Action = "transpile_match",
@@ -551,7 +544,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
                 return McpErrors.Fail("transpile_match", "No matching transpiler patches found in mod.", "harmony");
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = dryRunResults.All(r => r.Ok),
             Action = "transpile_match",
@@ -600,6 +593,4 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             out endIndex,
             out csharpLine,
             out error);
-
-    private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);
 }

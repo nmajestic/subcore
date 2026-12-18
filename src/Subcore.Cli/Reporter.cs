@@ -26,6 +26,13 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly HashSet<string> ReservedKeys = new(StringComparer.Ordinal)
+    {
+        "command",
+        "ok",
+        "error",
+    };
+
     private readonly List<(StepResult Result, double Seconds)> _steps = [];
     private readonly Stopwatch _total = Stopwatch.StartNew();
     private readonly JsonObject _parts = [];
@@ -67,9 +74,17 @@ internal sealed class Reporter(string? command, OutputMode mode, Action<JsonObje
                 ["error"] = error,
             };
             foreach (var (name, value) in JsonSerializer.SerializeToNode(details ?? new { }, Json)!.AsObject())
+            {
+                if (ReservedKeys.Contains(name))
+                    continue;
                 result.Add(name, value?.DeepClone());
+            }
             foreach (var (name, value) in _parts)
+            {
+                if (ReservedKeys.Contains(name))
+                    continue;
                 result.Add(name, value?.DeepClone());
+            }
             (showJson ?? (json => Console.WriteLine(json.ToJsonString(Json))))(result);
             return exitCode;
         }

@@ -69,7 +69,7 @@ public sealed class LinkReadTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "live");
+            return McpErrors.Fail(normalized, e, "live");
         }
     }
 

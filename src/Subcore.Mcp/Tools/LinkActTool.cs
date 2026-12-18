@@ -118,7 +118,7 @@ public sealed class LinkActTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "live");
+            return McpErrors.Fail(normalized, e, "live");
         }
     }
 

@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core.Index;
 using Subcore.Core.Launch;
@@ -11,11 +9,6 @@ namespace Subcore.Mcp.Tools;
 public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperations ops)
 {
     private const int MaxWarnings = 3;
-
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
     [McpServerTool(Name = "subcore_src", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("C# symbols: find, type, callers, callees, refs, overrides, subtypes, source.")]
@@ -95,7 +88,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
             var indexWarnings = ShortWarnings(handle.Warnings);
             if (result.Batches is { Count: > 0 } batches)
             {
-                return SerializeCompact(new
+                return McpJson.SerializeCompact(new
                 {
                     result.Ok,
                     Action = normalizedAction,
@@ -111,7 +104,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
 
             if (!result.Ok)
             {
-                return SerializeCompact(new
+                return McpJson.SerializeCompact(new
                 {
                     Ok = false,
                     Action = normalizedAction,
@@ -123,7 +116,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
 
             if (result.Source is { } src)
             {
-                return SerializeCompact(new
+                return McpJson.SerializeCompact(new
                 {
                     Ok = true,
                     Action = normalizedAction,
@@ -143,7 +136,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
 
             if (result.Outline is { } o)
             {
-                return SerializeCompact(new
+                return McpJson.SerializeCompact(new
                 {
                     Ok = true,
                     Action = normalizedAction,
@@ -165,7 +158,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
                 });
             }
 
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 Ok = true,
                 Action = normalizedAction,
@@ -182,7 +175,7 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalizedAction, e.Message, "source");
+            return McpErrors.Fail(normalizedAction, e, "source");
         }
     }
 
@@ -243,6 +236,4 @@ public sealed class SrcTool(ISourceIndexProvider indexProvider, BackgroundOperat
             ? warnings
             : [.. warnings.Take(MaxWarnings), $"{warnings.Count - MaxWarnings} more. Run `subcore index --json` to see all of them."];
     }
-
-    private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);
 }

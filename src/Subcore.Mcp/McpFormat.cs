@@ -46,7 +46,7 @@ internal static class McpFormat
         };
     }
 
-    public static object LogSummaryObject(LogSummary summary, string? mod = null, bool all = false)
+    public static JsonObject LogSummaryObject(LogSummary summary, string? mod = null, bool all = false)
     {
         var (shown, leftOut) = summary.Select(mod, all);
         var obj = new JsonObject

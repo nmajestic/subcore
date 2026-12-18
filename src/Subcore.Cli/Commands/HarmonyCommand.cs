@@ -71,7 +71,7 @@ public static class HarmonyCommand
             var includeMods = args.GetValue(includeModsOpt);
             var buildKey = args.GetValue(buildOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods);
             var (_, redirects) = TryLoadRedirects(host, config, overrides);
 
@@ -93,7 +93,7 @@ public static class HarmonyCommand
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
                 CompactIlReader.FormatText(result),
-                BuildIlPayload(result),
+                result,
                 exitCode,
                 result.Error);
         });
@@ -152,7 +152,7 @@ public static class HarmonyCommand
             var includeMods = args.GetValue(includeModsOpt);
             var buildKey = args.GetValue(buildOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods);
             if (handle.ModsSymbolsDbPath is null)
             {
@@ -180,7 +180,7 @@ public static class HarmonyCommand
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
                 FormatPatchNewText(result),
-                BuildPatchNewPayload(result),
+                result,
                 exitCode,
                 result.Error);
         });
@@ -212,7 +212,7 @@ public static class HarmonyCommand
             var modArg = !string.IsNullOrWhiteSpace(target) ? target : modOptVal;
             var buildKey = args.GetValue(buildOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods: false);
             var (gameDir, redirects) = TryLoadRedirects(host, config, overrides);
             var reporter = Reporter.For(args);
@@ -247,7 +247,7 @@ public static class HarmonyCommand
             var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
                 HarmonyPatchChecker.FormatReport(report),
-                BuildPatchCheckPayload(report),
+                report,
                 exitCode);
         });
 
@@ -283,7 +283,7 @@ public static class HarmonyCommand
             profileOpt,
         };
 
-        sub.SetAction(args =>
+        sub.SetAction(async (args, ct) =>
         {
             var target = args.GetValue(targetArg);
             var all = args.GetValue(allOpt);
@@ -294,7 +294,7 @@ public static class HarmonyCommand
             var runtime = args.GetValue(runtimeOpt);
             var profile = args.GetValue(profileOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var reporter = Reporter.For(args);
 
             if (runtime)
@@ -318,8 +318,8 @@ public static class HarmonyCommand
                         return reporter.Error("No target mod found in current directory. Pass a mod path, packageId, name, or --all.");
                 }
 
-                using var client = LinkClient.ConnectActiveAsync(host, profile).GetAwaiter().GetResult();
-                var json = client.CallAsync(LinkMethods.HarmonyPatches, new { limit = 500 }).GetAwaiter().GetResult();
+                await using var client = await LinkClient.ConnectActiveAsync(host, profile, ct: ct).ConfigureAwait(false);
+                var json = await client.CallAsync(LinkMethods.HarmonyPatches, new { limit = 500 }, ct: ct).ConfigureAwait(false);
                 var snapshot = RuntimeHarmonyConflicts.ParseSnapshot(json);
                 var runtimeReport = RuntimeHarmonyConflicts.Analyze(snapshot, targetPkg, all, limit);
                 var runtimeExitCode = runtimeReport.Ok ? ExitCodes.Success : ExitCodes.Failure;
@@ -329,7 +329,7 @@ public static class HarmonyCommand
                 var formatted = $"{header}\n{HarmonyConflictDetector.FormatReport(runtimeReport)}";
                 return reporter.Finish(
                     formatted,
-                    BuildConflictPayload(runtimeReport),
+                    runtimeReport,
                     runtimeExitCode,
                     runtimeReport.Error);
             }
@@ -359,7 +359,7 @@ public static class HarmonyCommand
             var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;
             return reporter.Finish(
                 HarmonyConflictDetector.FormatReport(report),
-                BuildConflictPayload(report),
+                report,
                 exitCode,
                 report.Error);
         });
@@ -423,7 +423,7 @@ public static class HarmonyCommand
             var timeout = args.GetValue(timeoutOpt);
             var buildKey = args.GetValue(buildOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var handle = new IndexManager(host, config, overrides).EnsureReady(buildKey, includeMods);
             var (gameDir, redirects) = TryLoadRedirects(host, config, overrides);
             var reporter = Reporter.For(args);
@@ -443,7 +443,7 @@ public static class HarmonyCommand
                 var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
                 return reporter.Finish(
                     TranspilerMatchService.FormatMatchResult(result),
-                    BuildTranspileMatchPayload(result),
+                    result,
                     exitCode,
                     result.Error);
             }
@@ -552,17 +552,6 @@ public static class HarmonyCommand
         });
 
         return sub;
-    }
-
-    private static (HostEnvironment Host, SubcoreConfig Config, PathOverrides Overrides) ReadEnv(ParseResult args)
-    {
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
-        return (host, config, overrides);
     }
 
     private static (string? GameDir, AssemblyRedirects Redirects) TryLoadRedirects(
@@ -678,88 +667,6 @@ public static class HarmonyCommand
 
         return string.Join('\n', lines);
     }
-
-    private static object BuildIlPayload(IlViewResult r) => new
-    {
-        r.BuildKey,
-        r.Target,
-        r.MemberId,
-        r.Signature,
-        r.AssemblyName,
-        r.SourceFile,
-        r.StartLine,
-        r.EndLine,
-        r.IsStateMachineBody,
-        r.StateMachineNote,
-        r.Locals,
-        r.TotalInstructions,
-        r.LeftOut,
-        r.Instructions,
-        r.Matches,
-        r.Hint,
-        r.AmbiguousMatches,
-    };
-
-    private static object BuildPatchNewPayload(PatchSkeletonResult r) => new
-    {
-        r.BuildKey,
-        r.Target,
-        r.PatchKind,
-        r.ResolvedMemberId,
-        r.ResolvedSignature,
-        r.TargetAssembly,
-        r.SuggestedFileName,
-        r.Code,
-        r.BootstrapSnippet,
-        r.Warnings,
-        r.AmbiguousMatches,
-    };
-
-    private static object BuildPatchCheckPayload(PatchCheckReport r) => new
-    {
-        r.BuildKey,
-        r.TargetMod,
-        r.TotalPatches,
-        r.OkCount,
-        r.ErrorCount,
-        r.WarningCount,
-        r.DynamicCount,
-        r.Items,
-        r.ObsoleteApiCalls,
-        r.ScanWarnings,
-    };
-
-    private static object BuildConflictPayload(HarmonyConflictReport r) => new
-    {
-        r.BuildKey,
-        r.AllMode,
-        r.TargetMod,
-        r.InstalledModsScanned,
-        r.InstalledAssembliesScanned,
-        r.TargetModPatchCount,
-        r.ConflictingMethodCount,
-        r.HighRiskCount,
-        r.LeftOut,
-        r.Conflicts,
-        r.HotMethods,
-        r.Warnings,
-        r.Hint,
-    };
-
-    private static object BuildTranspileMatchPayload(TranspileMatchResult r) => new
-    {
-        r.BuildKey,
-        r.Target,
-        r.MemberId,
-        r.Signature,
-        r.Pattern,
-        r.Status,
-        r.MatchCount,
-        r.Matches,
-        r.CodeMatcherSnippet,
-        r.Hint,
-        r.AmbiguousMatches,
-    };
 
     private static object BuildDryRunPayload(string buildKey, IReadOnlyList<TranspilerDryRunResult> results) => new
     {

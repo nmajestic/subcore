@@ -398,6 +398,18 @@ public static class ScenarioCommand
                     allOk ? ExitCodes.Success : ExitCodes.Failure,
                     combinedError);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return reporter.Error("Scenario run canceled.");
+            }
+            catch (OperationCanceledException e)
+            {
+                return reporter.Error($"Scenario run timed out: {e.Message}");
+            }
+            catch (TimeoutException e)
+            {
+                return reporter.Error(e.Message);
+            }
             catch (Exception e) when (Reporter.IsExpected(e))
             {
                 return reporter.Error(e.Message);

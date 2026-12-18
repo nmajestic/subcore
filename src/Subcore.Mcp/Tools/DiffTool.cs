@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -16,11 +14,6 @@ public sealed class DiffTool(
     ISourceIndexProvider indexProvider,
     IDefDatabaseProvider defProvider)
 {
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
         "builds", "code", "defs", "impact",
@@ -57,12 +50,12 @@ public sealed class DiffTool(
             if (normalized == "builds")
             {
                 var builds = manager.ListBuilds();
-                return JsonSerializer.Serialize(new
+                return McpJson.SerializeCompact(new
                 {
                     Ok = true,
                     Action = "builds",
                     Builds = builds,
-                }, CompactJson);
+                });
             }
 
             SubcoreConfig? impactConfig = null;
@@ -94,7 +87,7 @@ public sealed class DiffTool(
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "migrate");
+            return McpErrors.Fail(normalized, e, "migrate");
         }
     }
 
@@ -118,7 +111,7 @@ public sealed class DiffTool(
                 IncludeSourceDiff: includeSource,
                 Limit: limit));
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "code",
@@ -132,7 +125,7 @@ public sealed class DiffTool(
             result.MemberChanges,
             Text = CodeDiffService.FormatReport(result),
             result.Error,
-        }, CompactJson);
+        });
     }
 
     private string RunDefDiff(
@@ -149,7 +142,7 @@ public sealed class DiffTool(
             newDefs,
             new DefDiffRequest(DefTypeFilter: defType, Limit: limit));
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "defs",
@@ -163,7 +156,7 @@ public sealed class DiffTool(
             result.Changes,
             Text = DefDiffService.FormatReport(result),
             result.Error,
-        }, CompactJson);
+        });
     }
 
     private string RunImpact(
@@ -196,7 +189,7 @@ public sealed class DiffTool(
                 redirects,
                 gameDir);
 
-            return JsonSerializer.Serialize(new
+            return McpJson.SerializeCompact(new
             {
                 allReport.Ok,
                 Action = "impact",
@@ -208,11 +201,11 @@ public sealed class DiffTool(
                 allReport.AtRiskMods,
                 allReport.FineMods,
                 allReport.Mods,
-            }, CompactJson);
+            });
         }
 
         var report = ModImpactAnalyzer.AnalyzeMod(resolvedModRoot!, oldCode, newCode, oldDefs, newDefs, redirects, gameDir);
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "impact",
@@ -226,7 +219,7 @@ public sealed class DiffTool(
             report.Items,
             Text = ModImpactAnalyzer.FormatReport(report),
             report.Error,
-        }, CompactJson);
+        });
     }
 
     private DefDatabaseHandle? TryEnsureDefs(string buildKey, CancellationToken ct)

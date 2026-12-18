@@ -59,16 +59,16 @@ public static class CaptureCommand
         Option<int> timeoutOpt)
     {
         var sub = new Command("windows", "List open RimWorld windows.");
-        sub.SetAction(args => Run(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, ct) =>
+        sub.SetAction((args, ct) => RunAsync(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, token) =>
         {
-            var windows = await service.ListWindowsAsync(client, ct).ConfigureAwait(false);
+            var windows = await service.ListWindowsAsync(client, token).ConfigureAwait(false);
             var text = windows.Count == 0
                 ? "No open windows."
                 : string.Join('\n', windows.Select(w =>
                     $"[{w.Index}] {w.Type} ({w.PixelWidth}x{w.PixelHeight} at {w.PixelX},{w.PixelY})"));
 
             return reporter.Finish(text, new { Windows = windows });
-        }));
+        }, ct));
         return sub;
     }
 
@@ -81,17 +81,17 @@ public static class CaptureCommand
         var maxWidthOpt = MaxWidthOption();
         var sub = new Command("screen", "Capture the full game screen to PNG.") { outOpt, maxWidthOpt };
 
-        sub.SetAction(args => Run(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, ct) =>
+        sub.SetAction((args, ct) => RunAsync(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, token) =>
         {
             var result = await service.CaptureScreenAsync(
                 client,
                 outputPath: args.GetValue(outOpt),
                 maxWidth: args.GetValue(maxWidthOpt),
                 includeBase64: false,
-                ct: ct).ConfigureAwait(false);
+                ct: token).ConfigureAwait(false);
 
             return ReportCapture(reporter, result);
-        }));
+        }, ct));
         return sub;
     }
 
@@ -109,7 +109,7 @@ public static class CaptureCommand
         var maxWidthOpt = MaxWidthOption();
         var sub = new Command("window", "Capture an open RimWorld window to PNG.") { windowArg, outOpt, maxWidthOpt };
 
-        sub.SetAction(args => Run(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, ct) =>
+        sub.SetAction((args, ct) => RunAsync(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, token) =>
         {
             var result = await service.CaptureWindowAsync(
                 client,
@@ -117,10 +117,10 @@ public static class CaptureCommand
                 outputPath: args.GetValue(outOpt),
                 maxWidth: args.GetValue(maxWidthOpt),
                 includeBase64: false,
-                ct: ct).ConfigureAwait(false);
+                ct: token).ConfigureAwait(false);
 
             return ReportCapture(reporter, result);
-        }));
+        }, ct));
         return sub;
     }
 
@@ -161,7 +161,7 @@ public static class CaptureCommand
             outOpt,
         };
 
-        sub.SetAction(args => Run(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, ct) =>
+        sub.SetAction((args, ct) => RunAsync(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, token) =>
         {
             var result = await service.CaptureDefAsync(
                 client,
@@ -171,10 +171,10 @@ public static class CaptureCommand
                 size: args.GetValue(sizeOpt),
                 outputPath: args.GetValue(outOpt),
                 includeBase64: false,
-                ct: ct).ConfigureAwait(false);
+                ct: token).ConfigureAwait(false);
 
             return ReportCapture(reporter, result);
-        }));
+        }, ct));
         return sub;
     }
 
@@ -198,7 +198,7 @@ public static class CaptureCommand
             maxWidthOpt,
         };
 
-        sub.SetAction(args => Run(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, ct) =>
+        sub.SetAction((args, ct) => RunAsync(args, profileOpt, socketOpt, timeoutOpt, async (client, service, reporter, token) =>
         {
             var result = await service.CaptureMapAsync(
                 client,
@@ -208,10 +208,10 @@ public static class CaptureCommand
                 outputPath: args.GetValue(outOpt),
                 maxWidth: args.GetValue(maxWidthOpt),
                 includeBase64: false,
-                ct: ct).ConfigureAwait(false);
+                ct: token).ConfigureAwait(false);
 
             return ReportCapture(reporter, result);
-        }));
+        }, ct));
         return sub;
     }
 
@@ -228,51 +228,51 @@ public static class CaptureCommand
         DefaultValueFactory = _ => VisualCaptureService.DefaultMaxWidth,
     };
 
-    private static int Run(
+    private static async Task<int> RunAsync(
         ParseResult args,
         Option<string?> profileOpt,
         Option<string?> socketOpt,
         Option<int> timeoutOpt,
-        Func<LinkClient, VisualCaptureService, Reporter, CancellationToken, Task<int>> action)
+        Func<LinkClient, VisualCaptureService, Reporter, CancellationToken, Task<int>> action,
+        CancellationToken ct)
     {
         var commandName = args.CommandResult.Command.Name;
         var mode = WantsJson(args) ? OutputMode.Json : OutputMode.Full;
         var reporter = new Reporter(commandName, mode);
+        var timeout = TimeSpan.FromSeconds(args.GetValue(timeoutOpt));
 
         try
         {
-            var timeout = TimeSpan.FromSeconds(args.GetValue(timeoutOpt));
-            using var cts = new CancellationTokenSource(timeout);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout);
 
-            return RunAsync(
-                args.GetValue(profileOpt),
-                args.GetValue(socketOpt),
-                timeout,
-                reporter,
-                action,
-                cts.Token).GetAwaiter().GetResult();
+            var host = HostEnvironment.Current;
+            var profile = args.GetValue(profileOpt);
+            var socketPath = args.GetValue(socketOpt);
+
+            await using var client = !string.IsNullOrWhiteSpace(socketPath)
+                ? await LinkClient.ConnectAsync(socketPath, timeout, cts.Token).ConfigureAwait(false)
+                : await LinkClient.ConnectActiveAsync(host, profile, timeout, cts.Token).ConfigureAwait(false);
+
+            var service = new VisualCaptureService(host);
+            return await action(client, service, reporter, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return reporter.Error("Capture canceled.");
+        }
+        catch (OperationCanceledException)
+        {
+            return reporter.Error($"Capture timed out after {timeout.TotalSeconds:0.##}s.");
+        }
+        catch (TimeoutException e)
+        {
+            return reporter.Error(e.Message);
         }
         catch (Exception e) when (Reporter.IsExpected(e))
         {
             return reporter.Error(e.Message);
         }
-    }
-
-    private static async Task<int> RunAsync(
-        string? profile,
-        string? socketPath,
-        TimeSpan timeout,
-        Reporter reporter,
-        Func<LinkClient, VisualCaptureService, Reporter, CancellationToken, Task<int>> action,
-        CancellationToken ct)
-    {
-        var host = HostEnvironment.Current;
-        await using var client = !string.IsNullOrWhiteSpace(socketPath)
-            ? await LinkClient.ConnectAsync(socketPath, timeout, ct).ConfigureAwait(false)
-            : await LinkClient.ConnectActiveAsync(host, profile, timeout, ct).ConfigureAwait(false);
-
-        var service = new VisualCaptureService(host);
-        return await action(client, service, reporter, ct).ConfigureAwait(false);
     }
 
     private static int ReportCapture(Reporter reporter, VisualCaptureResult result)

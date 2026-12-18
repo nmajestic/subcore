@@ -8,6 +8,8 @@ namespace Subcore.Cli.Commands;
 
 public static class AdoptCommand
 {
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
     public static Command Create()
     {
         var modArg = new Argument<string?>("mod")
@@ -59,12 +61,12 @@ public static class AdoptCommand
                     T3: t3));
 
                 if (!precheck.Ok)
-                    return reporter.Finish(null, BuildPayload(precheck), ExitCodes.Failure, precheck.Error);
+                    return reporter.Finish(null, precheck, ExitCodes.Failure, precheck.Error);
 
                 if (precheck.UnknownTopLevelItems.Count > 0)
                 {
                     var err = $"Unrecognized top-level items found: {string.Join(", ", precheck.UnknownTopLevelItems)}. Re-run with --allow-unrecognized to keep them.";
-                    return reporter.Finish(ModAdoptService.FormatReport(precheck), BuildPayload(precheck), ExitCodes.Failure, err);
+                    return reporter.Finish(ModAdoptService.FormatReport(precheck), precheck, ExitCodes.Failure, err);
                 }
             }
 
@@ -77,18 +79,18 @@ public static class AdoptCommand
                 GlobalModels: GlobalOptions.Config().Models));
 
             if (!result.Ok)
-                return reporter.Finish(null, BuildPayload(result), ExitCodes.Failure, result.Error);
+                return reporter.Finish(null, result, ExitCodes.Failure, result.Error);
 
             if (!allowUnrecognized && result.UnknownTopLevelItems.Count > 0)
             {
                 var err = $"Unrecognized top-level items found: {string.Join(", ", result.UnknownTopLevelItems)}. Re-run with --allow-unrecognized to allow them.";
-                return reporter.Finish(ModAdoptService.FormatReport(result), BuildPayload(result), ExitCodes.Failure, err);
+                return reporter.Finish(ModAdoptService.FormatReport(result), result, ExitCodes.Failure, err);
             }
 
             if (!dryRun && !string.IsNullOrWhiteSpace(docsSlug))
                 ApplyDocsSlug(result.RepoRoot, docsSlug.Trim());
 
-            return reporter.Finish(ModAdoptService.FormatReport(result), BuildPayload(result));
+            return reporter.Finish(ModAdoptService.FormatReport(result), result);
         });
 
         return command;
@@ -110,20 +112,7 @@ public static class AdoptCommand
         obj["docs_slug"] = docsSlug;
         File.WriteAllText(
             subcoreJsonPath,
-            obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n",
+            obj.ToJsonString(IndentedJson) + "\n",
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
-
-    private static object BuildPayload(ModAdoptResult r) => new
-    {
-        r.RepoRoot,
-        r.PackageId,
-        r.DryRun,
-        r.BranchName,
-        r.Plan,
-        r.DeletedPaths,
-        r.UnknownTopLevelItems,
-        r.RegeneratedFiles,
-        r.Warnings,
-    };
 }

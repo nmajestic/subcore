@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
@@ -15,11 +13,6 @@ public sealed class DefTool(
     IDefDatabaseProvider defProvider,
     IPatchApplicator patchApplicator)
 {
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
         "find", "show", "fields", "usage", "refs", "check",
@@ -65,7 +58,7 @@ public sealed class DefTool(
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "defs");
+            return McpErrors.Fail(normalized, e, "defs");
         }
     }
 
@@ -73,7 +66,7 @@ public sealed class DefTool(
     {
         var defHandle = defProvider.EnsureReady(includeMods: includeMods);
         var result = DefQueryService.FindDefs(defHandle, target, defType, mod, limit, includeMods);
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "find",
@@ -112,7 +105,7 @@ public sealed class DefTool(
         if (!result.Ok)
             return McpErrors.Fail("show", result.Error ?? "Def not found.", "defs");
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "show",
@@ -144,7 +137,7 @@ public sealed class DefTool(
         if (!result.Ok)
             return McpErrors.Fail("fields", result.Error ?? "Type not found.", "defs");
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "fields",
@@ -169,7 +162,7 @@ public sealed class DefTool(
         if (!result.Ok)
             return McpErrors.Fail("usage", result.Error ?? "Field usage query failed.", "defs");
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "usage",
@@ -197,7 +190,7 @@ public sealed class DefTool(
         if (!result.Ok)
             return McpErrors.Fail("refs", result.Error ?? "Reference lookup failed.", "defs");
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "refs",
@@ -233,7 +226,7 @@ public sealed class DefTool(
         var sourceHandle = indexProvider.EnsureReady(includeMods: includeMods);
         var report = DefQueryService.CheckDefs(defHandle, sourceHandle, targetPkg, targetRoot, includeMods);
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "check",
@@ -245,6 +238,4 @@ public sealed class DefTool(
             report.Files,
         });
     }
-
-    private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);
 }

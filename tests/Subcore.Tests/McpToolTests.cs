@@ -4,6 +4,10 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using Subcore.Core.Configuration;
+using Subcore.Core.Index;
+using Subcore.Core.Launch;
+using Subcore.Mcp;
+using Subcore.Mcp.Tools;
 
 namespace Subcore.Tests;
 
@@ -339,6 +343,34 @@ public class McpToolTests
             ["profile"] = "missing_run",
         });
         AssertSingleLineErrorWithLoopHint(missingLog);
+    }
+
+    [Test]
+    public async Task Status_tool_returns_structured_loop_error_when_session_store_throws_expected_exception()
+    {
+        var runtimeDir = _game.Host.SubcoreRuntimeDir;
+        if (Directory.Exists(runtimeDir))
+            Directory.Delete(runtimeDir, recursive: true);
+        Directory.CreateDirectory(Path.GetDirectoryName(runtimeDir)!);
+        File.WriteAllText(runtimeDir, "not a directory");
+
+        var store = new RuntimeSessionStore(_game.Host);
+        using var ops = new BackgroundOperations(_game.Host, store, new NoOpIndexProvider());
+        var tool = new StatusTool(_game.Host, store, ops);
+
+        var json = await tool.Status();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        AssertSingleLineErrorWithLoopHint(root);
+        Assert.That(root.GetProperty("action").GetString(), Is.EqualTo("status"));
+    }
+
+    private sealed class NoOpIndexProvider : ISourceIndexProvider
+    {
+        public SourceIndexHandle EnsureReady(string? buildKey = null, bool includeMods = false, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public bool IsBuildIndexed(string? buildKey = null) => false;
     }
 
     private static void AssertAnnotations(McpClientTool tool, bool readOnly, bool destructive, bool idempotent)
