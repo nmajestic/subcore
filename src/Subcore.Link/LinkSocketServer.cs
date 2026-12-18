@@ -10,7 +10,6 @@ internal static class LinkSocketServer
     private static readonly object Gate = new();
 
     private static LinkSocketTransport? _transport;
-    private static LinkCommandRegistry? _registry;
     private static Stopwatch? _uptime;
 
     public static bool IsActive
@@ -36,7 +35,6 @@ internal static class LinkSocketServer
             var registry = new LinkCommandRegistry();
             RegisterBuiltIns(registry);
             registry.RegisterModulesFromAssembly(typeof(LinkModEntry).Assembly);
-            _registry = registry;
 
             var transport = new LinkSocketTransport(
                 socketPath,
@@ -77,7 +75,6 @@ internal static class LinkSocketServer
         {
             transport = _transport;
             _transport = null;
-            _registry = null;
         }
 
         if (transport is null)

@@ -1,6 +1,6 @@
 # Waylith / Vulkan 1.7 Rendering Lookup Checklist
 
-Do not assume Unity `AssetBundle`, `ShaderLab`, `MaterialPropertyBlock`, or `CommandBuffer` APIs from RimWorld 1.4–1.6 behave the same way in 1.7. Check the live 1.7 symbol graph first.
+Do not assume Unity `AssetBundle`, `ShaderLab`, `MaterialPropertyBlock`, or `CommandBuffer` APIs from RimWorld 1.4-1.6 behave the same way in 1.7. Check the live 1.7 symbol graph first.
 
 ## 1.7 Lookup Checklist
 

@@ -764,9 +764,6 @@ public static class HarmonyConflictDetector
     private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b) =>
         HarmonyConflictEvaluator.CompareHotItems(a, b);
 
-    private static int MaxSeverityRank(IReadOnlyList<ConflictRisk> risks) =>
-        HarmonyConflictEvaluator.MaxSeverityRank(risks);
-
     private static string? FormatRiskTag(IReadOnlyList<ConflictRisk> risks)
     {
         if (risks.Count == 0)

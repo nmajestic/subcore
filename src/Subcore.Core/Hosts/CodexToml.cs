@@ -428,7 +428,7 @@ internal static class CodexToml
         path = [];
         isArrayTable = false;
 
-        var pos = 0;
+        int pos;
         if (trimmed.StartsWith("[[", StringComparison.Ordinal))
         {
             isArrayTable = true;

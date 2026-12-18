@@ -5,7 +5,7 @@
 Use transpilers only when Prefix, Postfix, Finalizer, and `[HarmonyInfix]` cannot reach the logic inside a large method.
 
 1. **Inspect narrow IL first:**
-   Run `subcore_harmony(action="il", target="<Type.Method>", pattern="<C# snippet or symbol>")`. This uses decompiled C# sequence points to return the exact 10–20 IL instructions around the target instead of dumping the whole method.
+   Run `subcore_harmony(action="il", target="<Type.Method>", pattern="<C# snippet or symbol>")`. This uses decompiled C# sequence points to return the exact 10-20 IL instructions around the target instead of dumping the whole method.
 2. **Verify a unique 1-hit anchor:**
    Run `subcore_harmony(action="transpile_match", target="<Type.Method>", pattern="<instruction pattern>")` and refine until `match_count == 1`.
 3. **Fail loudly with `CodeMatcher`:**
@@ -22,7 +22,7 @@ Use transpilers only when Prefix, Postfix, Finalizer, and `[HarmonyInfix]` canno
 ### Hot Methods
 For methods called every tick or frame (`Tick`, `CompTick`, `TickRare`, `OnGUI`, `Draw`, `Update`):
 - Avoid LINQ queries, `foreach` over non-struct enumerators, delegate/closure allocations, and per-call string formatting.
-- Never call `AccessTools.Field`, `AccessTools.Method`, or `Traverse` inside a patch body — cache `FieldInfo`, `MethodInfo`, or `AccessTools.FieldRef<T, V>` delegates in `static readonly` fields (or use `___privateField` injection).
+- Never call `AccessTools.Field`, `AccessTools.Method`, or `Traverse` inside a patch body. Cache `FieldInfo`, `MethodInfo`, or `AccessTools.FieldRef<T, V>` delegates in `static readonly` fields (or use `___privateField` injection).
 
 ### Targets You Cannot Patch Reliably
 - **Tiny methods and simple getters/setters:** the .NET 10 JIT may inline them into callers, so patches may not run everywhere. Prefer patching the caller or using `[HarmonyInfix]` on the caller.

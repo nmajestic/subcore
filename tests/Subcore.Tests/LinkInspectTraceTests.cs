@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.CommandLine;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -119,6 +120,7 @@ public class LinkInspectTraceTests
         public int GetOrGenerateId() => ++HitPoints;
         public int FindOrCreateSlot() => ++HitPoints;
         public string GetUniqueLoadID() => $"Pawn_{thingIDNumber}";
+        [SuppressMessage("CodeQuality", "IDE0051", Justification = "Invoked via reflection by eval test")]
         private int GetPrivateSecret() => 999;
         public int SetHealth(int value)
         {

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using RimWorld.Planet;
 using RimWorldWaylith.Rendering;
@@ -56,6 +57,7 @@ internal sealed class OffscreenRenderer : MonoBehaviour
         return renderer;
     }
 
+    [SuppressMessage("CodeQuality", "IDE0051", Justification = "Unity message")]
     private void LateUpdate()
     {
         if (IsDone || ++_frames < SettleFrames)
@@ -77,6 +79,7 @@ internal sealed class OffscreenRenderer : MonoBehaviour
         }
     }
 
+    [SuppressMessage("CodeQuality", "IDE0051", Justification = "Unity message")]
     private void OnDestroy()
     {
         RestoreScreenSize();

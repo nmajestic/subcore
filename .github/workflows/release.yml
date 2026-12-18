@@ -75,6 +75,8 @@ jobs:
         run: dotnet build --no-restore -c Release -warnaserror
       - name: Test
         run: dotnet test --no-build -c Release
+      - name: Eval harness self-test
+        run: dotnet run --project evals/Subcore.Evals -c Release --no-build -- --self-test
       - name: Publish self-contained ${{ matrix.rid }} binaries
         shell: bash
         env:

@@ -4,10 +4,10 @@ RimWorld 1.7 renders UI through IMGUI-style immediate-mode calls (`Verse.Widgets
 
 ## Core Types to Inspect First
 
-- `subcore_src(action="type", target="Verse.Widgets")` — buttons, labels, checkboxes, sliders, text fields, and `BeginScrollView` / `EndScrollView`.
-- `subcore_src(action="type", target="Verse.Listing_Standard")` — vertical auto-advancing form layout for settings and dialogs.
-- `subcore_src(action="subtypes", target="Verse.Window")` — dialog lifecycle (`DoWindowContents`, `InitialSize`, `PreOpen`, `PostClose`) and `RimWorld.MainTabWindow` patterns.
-- `subcore_src(action="type", target="Verse.Mod")` — `SettingsCategory()` and `DoSettingsWindowContents(Rect inRect)` entry points.
+- `subcore_src(action="type", target="Verse.Widgets")`: buttons, labels, checkboxes, sliders, text fields, and `BeginScrollView` / `EndScrollView`.
+- `subcore_src(action="type", target="Verse.Listing_Standard")`: vertical auto-advancing form layout for settings and dialogs.
+- `subcore_src(action="subtypes", target="Verse.Window")`: dialog lifecycle (`DoWindowContents`, `InitialSize`, `PreOpen`, `PostClose`) and `RimWorld.MainTabWindow` patterns.
+- `subcore_src(action="type", target="Verse.Mod")`: `SettingsCategory()` and `DoSettingsWindowContents(Rect inRect)` entry points.
 
 ## Layout & IMGUI Hygiene
 

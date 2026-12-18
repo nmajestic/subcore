@@ -17,7 +17,7 @@
 ## Empirical Pacing & Multi-Seed Testing
 
 - **Test conditions first:** Verify `CanFireNowSub` returns `false` cleanly when map/faction/biome preconditions are unmet (never throw inside `CanFireNowSub`).
-- **Measure across seeds:** Run `subcore_scenario` across multiple seeds with `storyteller_only_mode: true` or `fast_mode: true` over 60–180+ in-game days to check:
+- **Measure across seeds:** Run `subcore_scenario` across multiple seeds with `storyteller_only_mode: true` or `fast_mode: true` over 60-180+ in-game days to check:
   - Actual fire rate vs. target MTB / `baseChance`.
   - Cooldown enforcement (`minRefireDays` / `minGreatestPopulation` / `earliestDay`).
   - Threat-point scaling (`IncidentParms.points`) at early, mid, and late colony wealth.

@@ -6,7 +6,7 @@ Use Subcore Link to inspect and manipulate a running RimWorld instance without r
 
 1. **Query structured state before acting:** Call `subcore_link_read` with the narrowest view needed:
    - `overview`, `pawns`, `things`, `def`, `storyteller`, `messages`, `perf`, `patches`, `inspect`, `eval`, `trace`, `ui_tree`, or `capabilities`.
-2. **Prefer state queries over screenshots:** Use `subcore_capture` only as an opt-in check for UI layout, rendering, or sprite issues—never as a substitute for `subcore_link_read`.
+2. **Prefer state queries over screenshots:** Use `subcore_capture` only as an opt-in check for UI layout, rendering, or sprite issues, never as a substitute for `subcore_link_read`.
 
 ## Reproduce, Iterate, and Verify
 

@@ -332,7 +332,7 @@ public static class IlIndexer
                     continue;
 
                 var handle = MetadataTokens.EntityHandle(instr.TokenOperand);
-                IMethod? target = null;
+                IMethod? target;
                 try
                 {
                     target = mainModule.ResolveEntity(handle, genericContext) as IMethod;
@@ -393,7 +393,7 @@ public static class IlIndexer
 
         for (var hop = 0; hop < 8; hop++)
         {
-            IMethod? next = null;
+            IMethod? next;
             if (methodOwners.TryGetValue(current, out var directCaller))
             {
                 next = directCaller;

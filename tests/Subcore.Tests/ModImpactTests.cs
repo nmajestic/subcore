@@ -11,7 +11,6 @@ public class ModImpactTests
 {
     private string _rootTempDir = null!;
     private string _v1GameDllPath = null!;
-    private string _v2GameDllPath = null!;
     private SourceIndexHandle _v1Code = null!;
     private SourceIndexHandle _v2Code = null!;
     private DefDatabaseHandle _v1Defs = null!;
@@ -71,7 +70,7 @@ public class ModImpactTests
             """;
 
         (_v1Code, _v1GameDllPath) = BuildAndIndexGame("v1", v1Source);
-        (_v2Code, _v2GameDllPath) = BuildAndIndexGame("v2", v2Source);
+        (_v2Code, _) = BuildAndIndexGame("v2", v2Source);
 
         _v1Defs = CreateDefsSnapshot(
             "v1",

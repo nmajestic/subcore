@@ -141,32 +141,32 @@ public static class ScenarioParser
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
-            {
-                var mapping = new YamlMappingNode();
-                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var prop in element.EnumerateObject())
                 {
-                    if (!seenKeys.Add(prop.Name))
+                    var mapping = new YamlMappingNode();
+                    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var prop in element.EnumerateObject())
                     {
-                        throw Error(sourcePath, 1, $"Duplicate key '{prop.Name}'.");
+                        if (!seenKeys.Add(prop.Name))
+                        {
+                            throw Error(sourcePath, 1, $"Duplicate key '{prop.Name}'.");
+                        }
+
+                        mapping.Add(new YamlScalarNode(prop.Name), ToYamlNode(prop.Value, sourcePath));
                     }
 
-                    mapping.Add(new YamlScalarNode(prop.Name), ToYamlNode(prop.Value, sourcePath));
+                    return mapping;
                 }
-
-                return mapping;
-            }
 
             case JsonValueKind.Array:
-            {
-                var sequence = new YamlSequenceNode();
-                foreach (var item in element.EnumerateArray())
                 {
-                    sequence.Add(ToYamlNode(item, sourcePath));
-                }
+                    var sequence = new YamlSequenceNode();
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        sequence.Add(ToYamlNode(item, sourcePath));
+                    }
 
-                return sequence;
-            }
+                    return sequence;
+                }
 
             case JsonValueKind.String:
                 return new YamlScalarNode(element.GetString() ?? string.Empty)

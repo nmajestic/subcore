@@ -404,9 +404,6 @@ public static class RuntimeHarmonyConflicts
     private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b) =>
         HarmonyConflictEvaluator.CompareHotItems(a, b);
 
-    private static int MaxSeverityRank(IReadOnlyList<ConflictRisk> risks) =>
-        HarmonyConflictEvaluator.MaxSeverityRank(risks);
-
     private static string? GetString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()

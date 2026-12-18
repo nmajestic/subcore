@@ -92,7 +92,7 @@ internal static class ModCommands
         var modRoot = TryFindModRoot(args);
         var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
-        string? gameDir = null;
+        string? gameDir;
         try
         {
             gameDir = new PathResolver(host, config, overrides).GameDir().Path;
