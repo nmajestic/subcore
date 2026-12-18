@@ -380,11 +380,7 @@ public sealed class IndexManager : ISourceIndexProvider
             if (target is null)
                 throw new SubcoreException($"Indexed build '{removeBuildKey}' was not found.");
 
-            using (var buildLock = FileLock.WaitForFile(BuildCache.ForBuild(_host, target.BuildKey).LockPath))
-            {
-                if (Directory.Exists(target.RootPath))
-                    Directory.Delete(target.RootPath, recursive: true);
-            }
+            DeleteBuildDirectory(BuildCache.ForBuild(_host, target.BuildKey));
             var others = builds
                 .Where(b => !string.Equals(b.BuildKey, target.BuildKey, StringComparison.Ordinal))
                 .Select(b => b.BuildKey)
@@ -409,17 +405,43 @@ public sealed class IndexManager : ISourceIndexProvider
             }
             else
             {
-                using (var buildLock = FileLock.WaitForFile(BuildCache.ForBuild(_host, build.BuildKey).LockPath))
-                {
-                    if (Directory.Exists(build.RootPath))
-                        Directory.Delete(build.RootPath, recursive: true);
-                }
+                DeleteBuildDirectory(BuildCache.ForBuild(_host, build.BuildKey));
                 removed.Add(build.BuildKey);
                 bytesFreed += build.DiskBytes;
             }
         }
 
         return new PruneResult(removed, kept, bytesFreed);
+    }
+
+    private static void DeleteBuildDirectory(BuildCachePaths paths)
+    {
+        if (!Directory.Exists(paths.Root))
+            return;
+
+        var lockFullPath = Path.GetFullPath(paths.LockPath);
+        using (FileLock.WaitForFile(paths.LockPath))
+        {
+            if (!Directory.Exists(paths.Root))
+                return;
+
+            foreach (var entry in Directory.EnumerateFileSystemEntries(paths.Root))
+            {
+                if (string.Equals(Path.GetFullPath(entry), lockFullPath, PathHelpers.PathComparison))
+                    continue;
+
+                if (Directory.Exists(entry))
+                    Directory.Delete(entry, recursive: true);
+                else
+                    File.Delete(entry);
+            }
+        }
+
+        if (File.Exists(paths.LockPath))
+            File.Delete(paths.LockPath);
+
+        if (Directory.Exists(paths.Root))
+            Directory.Delete(paths.Root, recursive: false);
     }
 
     private SubcoreConfig GetConfig() =>
