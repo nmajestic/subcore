@@ -30,7 +30,7 @@ public class LinkModTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(mod.PackageId, Is.EqualTo(LinkMarkers.PackageId));
-            Assert.That(PlayerFiles.List(mod).Select(file => file.Path), Is.EquivalentTo(new[] { "About/About.xml", "LoadFolders.xml", Dll }));
+            Assert.That(PlayerFiles.List(mod).Select(file => file.Path), Is.EquivalentTo(new[] { "About/About.xml", "About/Preview.png", "LoadFolders.xml", Dll }));
         }
     }
 

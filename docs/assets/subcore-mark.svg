@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none" role="img" aria-label="Subcore">
+  <path d="M 66,29 H 115 V 71 H 82 L 63,90 V 166 L 82,185 H 115 V 227 H 66 L 24,185 V 71 Z" fill="#E8EAEE"/>
+  <path d="M 141,29 H 190 L 232,71 V 185 L 190,227 H 141 V 185 H 174 L 193,166 V 90 L 174,71 H 141 Z" fill="#8C929C"/>
+  <path d="M 112,89 H 144 L 167,112 V 144 L 144,167 H 112 L 89,144 V 112 Z" fill="#ECB25C"/>
+</svg>

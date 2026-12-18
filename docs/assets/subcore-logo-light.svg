@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 144" width="620" height="144" fill="none" role="img" aria-label="Subcore">
+  <g transform="translate(4, 1.6) scale(0.55)">
+    <path d="M 66,29 H 115 V 71 H 82 L 63,90 V 166 L 82,185 H 115 V 227 H 66 L 24,185 V 71 Z" fill="#141418"/>
+    <path d="M 141,29 H 190 L 232,71 V 185 L 190,227 H 141 V 185 H 174 L 193,166 V 90 L 174,71 H 141 Z" fill="#646B76"/>
+    <path d="M 112,89 H 144 L 167,112 V 144 L 144,167 H 112 L 89,144 V 112 Z" fill="#DE9932"/>
+  </g>
+  <g transform="translate(171.6, 15.68) scale(0.88)" fill="#141418">
+    <path d="M 12,32 H 50 L 58,40 V 45 H 16 V 58 H 50 L 60,68 V 84 L 48,96 H 10 L 2,88 V 83 H 44 V 70 H 10 L 0,60 V 44 Z"/>
+    <path transform="translate(74, 0)" d="M 0,32 H 16 V 76 L 22,82 H 46 V 32 H 62 V 96 H 14 L 0,82 Z"/>
+    <path transform="translate(150, 0)" d="M 0,0 H 16 V 32 H 48 L 62,46 V 82 L 48,96 H 0 Z M 16,46 H 40 L 46,52 V 76 L 40,82 H 16 Z" fill-rule="evenodd"/>
+    <path transform="translate(226, 0)" d="M 14,32 H 50 L 58,40 V 46 H 22 L 16,52 V 76 L 22,82 H 58 V 88 L 50,96 H 14 L 0,82 V 46 Z"/>
+    <path transform="translate(298, 0)" d="M 14,32 H 48 L 62,46 V 82 L 48,96 H 14 L 0,82 V 46 Z M 22,46 H 40 L 46,52 V 76 L 40,82 H 22 L 16,76 V 52 Z" fill-rule="evenodd"/>
+    <path transform="translate(374, 0)" d="M 0,32 H 38 L 46,40 V 46 H 22 L 16,52 V 96 H 0 Z"/>
+    <path transform="translate(428, 0)" d="M 14,32 H 48 L 62,46 V 70 H 16 V 77 L 22,83 H 58 V 88 L 50,96 H 14 L 0,82 V 46 Z M 22,45 H 40 L 46,51 V 58 H 16 V 51 Z" fill-rule="evenodd"/>
+  </g>
+</svg>
