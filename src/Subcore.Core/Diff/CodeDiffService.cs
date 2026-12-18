@@ -98,10 +98,20 @@ public static class CodeDiffService
                 Error: null);
         }
 
-        var limit = Math.Clamp(request.Limit <= 0 ? DefaultLimit : request.Limit, 1, MaxLimit);
-        var takenTypes = filteredTypes.Take(limit).ToList();
-        var remaining = Math.Max(0, limit - takenTypes.Count);
-        var takenMembers = filteredMembers.Take(remaining).ToList();
+        List<TypeDiffItem> takenTypes;
+        List<MemberDiffItem> takenMembers;
+        if (request.Unbounded)
+        {
+            takenTypes = filteredTypes;
+            takenMembers = filteredMembers;
+        }
+        else
+        {
+            var limit = Math.Clamp(request.Limit <= 0 ? DefaultLimit : request.Limit, 1, MaxLimit);
+            takenTypes = filteredTypes.Take(limit).ToList();
+            var remaining = Math.Max(0, limit - takenTypes.Count);
+            takenMembers = filteredMembers.Take(remaining).ToList();
+        }
 
         if (request.IncludeSourceDiff && takenMembers.Count > 0)
         {
@@ -278,11 +288,11 @@ public static class CodeDiffService
             .ThenByDescending(c => c.SharedCount)
             .ThenBy(c => c.Old.FullName, StringComparer.Ordinal))
         {
-            if (!pairedOld.Add(candidate.Old.Id) || !pairedNew.Add(candidate.New.Id))
-            {
-                pairedOld.Remove(candidate.Old.Id);
+            if (pairedOld.Contains(candidate.Old.Id) || pairedNew.Contains(candidate.New.Id))
                 continue;
-            }
+
+            pairedOld.Add(candidate.Old.Id);
+            pairedNew.Add(candidate.New.Id);
 
             renamedTypeOldToNew[candidate.Old.Id] = candidate.New.Id;
             results.Add((
@@ -531,11 +541,11 @@ public static class CodeDiffService
             .OrderByDescending(c => c.Score)
             .ThenBy(c => c.Old.Id, StringComparer.Ordinal))
         {
-            if (!matchedOldIds.Add(cand.Old.Id) || !matchedNewIds.Add(cand.New.Id))
-            {
-                matchedOldIds.Remove(cand.Old.Id);
+            if (matchedOldIds.Contains(cand.Old.Id) || matchedNewIds.Contains(cand.New.Id))
                 continue;
-            }
+
+            matchedOldIds.Add(cand.Old.Id);
+            matchedNewIds.Add(cand.New.Id);
 
             var type = newSnap.Types[cand.New.TypeId];
             results.Add((
@@ -821,11 +831,11 @@ public static class CodeDiffService
         if (!inModdingNs)
             return false;
 
-        return accessibility is "public" or "protected" or "protected_internal";
+        return accessibility is "public" or "protected" or "protected internal";
     }
 
     private static string CombineAccessibility(string oldAcc, string newAcc) =>
-        newAcc is "public" or "protected" or "protected_internal" ? newAcc : oldAcc;
+        newAcc is "public" or "protected" or "protected internal" ? newAcc : oldAcc;
 
     private static DbSnapshot LoadSnapshot(string dbPath)
     {

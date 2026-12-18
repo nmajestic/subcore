@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.CommandLine;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -119,6 +120,7 @@ public class LinkInspectTraceTests
         public int GetOrGenerateId() => ++HitPoints;
         public int FindOrCreateSlot() => ++HitPoints;
         public string GetUniqueLoadID() => $"Pawn_{thingIDNumber}";
+        [SuppressMessage("CodeQuality", "IDE0051", Justification = "Invoked via reflection by eval test")]
         private int GetPrivateSecret() => 999;
         public int SetHealth(int value)
         {
@@ -268,6 +270,16 @@ public class LinkInspectTraceTests
         {
             _refSlot += add;
             return ref _refSlot;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static int RecursiveBranch(int depth, int branch)
+        {
+            if (depth <= 0)
+                return branch;
+
+            return RecursiveBranch(depth - 1, (branch * 10) + 1)
+                 + RecursiveBranch(depth - 1, (branch * 10) + 2);
         }
     }
 
@@ -708,6 +720,83 @@ public class LinkInspectTraceTests
             var res = session.CompleteAndBuildResult();
             Assert.That(res.GetProperty("calls")[0].GetProperty("return").GetString(), Is.EqualTo("42"));
             Assert.That(Harmony.HasAnyPatches(session.HarmonyId), Is.False);
+        }
+    }
+
+    [Test]
+    public void Trace_recursive_calls_hitting_limit_preserve_outer_frames_and_return_values()
+    {
+        var recursiveTarget = $"{typeof(TraceTargetFixture).FullName}.{nameof(TraceTargetFixture.RecursiveBranch)}";
+
+        using (var fullSession = LiveTraceEngine.StartTrace(recursiveTarget, new TraceOptions(Limit: 10, TimeoutMs: 5000)))
+        {
+            var fullValue = TraceTargetFixture.RecursiveBranch(1, 0);
+            var fullResult = fullSession.CompleteAndBuildResult();
+            var fullCalls = fullResult.GetProperty("calls");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(fullValue, Is.EqualTo(3));
+                Assert.That(fullResult.GetProperty("unpatched").GetBoolean(), Is.True);
+                Assert.That(fullResult.GetProperty("total_observed").GetInt32(), Is.EqualTo(3));
+                Assert.That(fullCalls.GetArrayLength(), Is.EqualTo(3));
+
+                Assert.That(fullCalls[0].GetProperty("args")[0].GetString(), Is.EqualTo("0"));
+                Assert.That(fullCalls[0].GetProperty("args")[1].GetString(), Is.EqualTo("1"));
+                Assert.That(fullCalls[0].GetProperty("return").GetString(), Is.EqualTo("1"));
+
+                Assert.That(fullCalls[1].GetProperty("args")[0].GetString(), Is.EqualTo("0"));
+                Assert.That(fullCalls[1].GetProperty("args")[1].GetString(), Is.EqualTo("2"));
+                Assert.That(fullCalls[1].GetProperty("return").GetString(), Is.EqualTo("2"));
+
+                Assert.That(fullCalls[2].GetProperty("args")[0].GetString(), Is.EqualTo("1"));
+                Assert.That(fullCalls[2].GetProperty("args")[1].GetString(), Is.EqualTo("0"));
+                Assert.That(fullCalls[2].GetProperty("return").GetString(), Is.EqualTo("3"));
+            }
+        }
+
+        using (var limitedSession = LiveTraceEngine.StartTrace(recursiveTarget, new TraceOptions(Limit: 2, TimeoutMs: 5000)))
+        {
+            var limitedValue = TraceTargetFixture.RecursiveBranch(2, 0);
+            var limitedResult = limitedSession.CompleteAndBuildResult();
+            var limitedCalls = limitedResult.GetProperty("calls");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(limitedValue, Is.EqualTo(66));
+                Assert.That(limitedResult.GetProperty("limit_reached").GetBoolean(), Is.True);
+                Assert.That(limitedResult.GetProperty("unpatched").GetBoolean(), Is.True);
+                Assert.That(limitedResult.GetProperty("total_observed").GetInt32(), Is.EqualTo(7));
+                Assert.That(limitedResult.GetProperty("left_out").GetInt32(), Is.EqualTo(5));
+                Assert.That(limitedCalls.GetArrayLength(), Is.EqualTo(2));
+
+                Assert.That(limitedCalls[0].GetProperty("args")[0].GetString(), Is.EqualTo("0"));
+                Assert.That(limitedCalls[0].GetProperty("args")[1].GetString(), Is.EqualTo("11"));
+                Assert.That(limitedCalls[0].GetProperty("return").GetString(), Is.EqualTo("11"));
+
+                Assert.That(limitedCalls[1].GetProperty("args")[0].GetString(), Is.EqualTo("0"));
+                Assert.That(limitedCalls[1].GetProperty("args")[1].GetString(), Is.EqualTo("12"));
+                Assert.That(limitedCalls[1].GetProperty("return").GetString(), Is.EqualTo("12"));
+                Assert.That(Harmony.HasAnyPatches(limitedSession.HarmonyId), Is.False);
+            }
+        }
+
+        var computeTarget = $"{typeof(TraceTargetFixture).FullName}.{nameof(TraceTargetFixture.Compute)}";
+        using (var followUpSession = LiveTraceEngine.StartTrace(computeTarget, new TraceOptions(Limit: 1, TimeoutMs: 5000)))
+        {
+            var value = TraceTargetFixture.Compute(3, "ok");
+            var followUpResult = followUpSession.CompleteAndBuildResult();
+            var followUpCalls = followUpResult.GetProperty("calls");
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(value, Is.EqualTo(32));
+                Assert.That(followUpCalls.GetArrayLength(), Is.EqualTo(1));
+                Assert.That(followUpCalls[0].GetProperty("args")[0].GetString(), Is.EqualTo("3"));
+                Assert.That(followUpCalls[0].GetProperty("args")[1].GetString(), Is.EqualTo("ok"));
+                Assert.That(followUpCalls[0].GetProperty("return").GetString(), Is.EqualTo("32"));
+                Assert.That(Harmony.HasAnyPatches(followUpSession.HarmonyId), Is.False);
+            }
         }
     }
 

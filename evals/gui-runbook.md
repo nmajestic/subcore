@@ -87,10 +87,10 @@ Record each run in your evaluation log using the table below, explicitly noting 
 
 | Host | Task ID | Mode | Pass | Wall (s) | Turns | Tool Calls | Tokens | Token Source | Observed Skills | Observed Subagents | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Desktop (Code) | example-task | with-subcore | PASS | 42.0 | 3 | 8 | 4120 | estimated | rimworld-mod | research | |
+| Claude Desktop (Code) | example-task | with-subcore | PASS | 42.0 | 3 | 8 | 4120 | estimated | defs | researcher | |
 | Claude Desktop (Code) | example-task | without-subcore | FAIL | 75.5 | 5 | 14 | 8950 | estimated | - | - | |
-| Antigravity App | example-task | with-subcore | PASS | 38.2 | 3 | 7 | 3890 | exact | rimworld-mod | research | |
-| T3 Code (claudeAgent) | example-task | with-subcore | PASS | 36.4 | 3 | 7 | 4050 | exact | rimworld-mod | research | worktree=off |
+| Antigravity App | example-task | with-subcore | PASS | 38.2 | 3 | 7 | 3890 | exact | defs | researcher | |
+| T3 Code (claudeAgent) | example-task | with-subcore | PASS | 36.4 | 3 | 7 | 4050 | exact | defs | researcher | worktree=off |
 
 ---
 
@@ -103,7 +103,7 @@ Use this checklist when running manual GUI evaluations inside **T3 Code** so res
    - Verify `<baseDir>/userdata/settings.json` has the intended `mcpServers.subcore` and `disabledAgentMcpServers` state before starting each mode.
 2. **Provider Switching (`antigravity`, `claudeAgent`, `codex`):**
    - Select the target provider and model in the T3 Code thread composer before submitting the prompt (e.g., `antigravity`, `claudeAgent`, or `codex`).
-   - Record the exact provider + model in the **Host** or **Notes** column (e.g., `T3 Code (claudeAgent / claude-sonnet-4-6)`).
+   - Record the exact provider + model in the **Host** or **Notes** column (e.g., `T3 Code (claudeAgent / claude-sonnet-5-5)`).
 3. **Worktree Threads vs. Direct Workspace:**
    - Either open `$WORKDIR` directly as a local project thread, or enable T3 Code's **Worktree** toggle on a clean git repo copy so each `(task, mode)` run starts from an unmodified tree.
    - If using a worktree thread, pass the worktree path (not the base repo) to `evals/Subcore.Evals -- verify`.

@@ -133,7 +133,7 @@ public static class ProjectsBoundary
 
             if (File.Exists(candidateDotGit))
             {
-                if (IsReparsePoint(candidateDotGit))
+                if (AtomicFile.IsReparsePoint(candidateDotGit))
                     return false;
 
                 worktreeRoot = current;
@@ -207,7 +207,7 @@ public static class ProjectsBoundary
 
         if (File.Exists(commonDirFile))
         {
-            if (IsReparsePoint(commonDirFile) || !TryReadSingleLinePointer(commonDirFile, out var rawCommonDir))
+            if (AtomicFile.IsReparsePoint(commonDirFile) || !TryReadSingleLinePointer(commonDirFile, out var rawCommonDir))
                 return false;
 
             var resolvedCommon = Path.IsPathFullyQualified(rawCommonDir)
@@ -220,7 +220,7 @@ public static class ProjectsBoundary
 
         var backPointerFile = Path.Combine(worktreeAdminDir, "gitdir");
         if (!File.Exists(backPointerFile) ||
-            IsReparsePoint(backPointerFile) ||
+            AtomicFile.IsReparsePoint(backPointerFile) ||
             !TryReadSingleLinePointer(backPointerFile, out var rawBackPointer))
         {
             return false;
@@ -265,12 +265,6 @@ public static class ProjectsBoundary
         {
             return false;
         }
-    }
-
-    private static bool IsReparsePoint(string filePath)
-    {
-        var info = new FileInfo(filePath);
-        return info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
     }
 
     private static bool IsIgnoredProject(

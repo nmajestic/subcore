@@ -17,6 +17,7 @@ namespace Subcore.Mcp;
 public sealed class BackgroundOperations : IDisposable
 {
     private static readonly TimeSpan PollSlice = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan LocalPollSlice = TimeSpan.FromMilliseconds(1000);
     private static readonly TimeSpan DefaultDisposeDrainTimeout = TimeSpan.FromSeconds(5);
     private const int MaxFallbackTerminalOps = 64;
 
@@ -176,7 +177,8 @@ public sealed class BackgroundOperations : IDisposable
         }
 
         NotifyChanged();
-        StartWorker(op.Id, () => RunLaunchAsync(op, opCts, doneTcs, priorDoneTask, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds));
+        if (!TryStartWorker(op.Id, () => RunLaunchAsync(op, opCts, doneTcs, priorDoneTask, config, paths, modRepo, profileName, noMap, strict, restart, showWindow, timeoutSeconds)))
+            AbortUnstartedOperation(op.Id, opCts, doneTcs);
         return op;
     }
 
@@ -259,8 +261,15 @@ public sealed class BackgroundOperations : IDisposable
         }
 
         NotifyChanged();
-        StartWorker(op.Id, () => RunDeploy(
-            op, opCts, doneTcs, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds));
+        if (!TryStartWorker(op.Id, () =>
+            {
+                RunDeploy(op, opCts, doneTcs, config, paths, modRepo, profileName, launch, noBuild, noTest, takeover, gameRefs, noMap, strict, showWindow, timeoutSeconds);
+                return Task.CompletedTask;
+            }))
+        {
+            AbortUnstartedOperation(op.Id, opCts, doneTcs);
+        }
+
         return op;
     }
 
@@ -316,7 +325,14 @@ public sealed class BackgroundOperations : IDisposable
         if (startedNew)
         {
             NotifyChanged();
-            StartWorker(op.Id, () => RunIndex(op, opCts, doneTcs, buildKey, includeMods));
+            if (!TryStartWorker(op.Id, () =>
+                {
+                    RunIndex(op, opCts, doneTcs, buildKey, includeMods);
+                    return Task.CompletedTask;
+                }))
+            {
+                AbortUnstartedOperation(op.Id, opCts, doneTcs);
+            }
         }
         else
         {
@@ -324,17 +340,6 @@ public sealed class BackgroundOperations : IDisposable
         }
 
         return op;
-    }
-
-    public void EnsureNoLiveLaunch()
-    {
-        ThrowIfDisposed();
-        var state = sessionStore.Read();
-        if (FindLiveLaunchOp(state.Operations) is { } live)
-        {
-            throw new SubcoreException(
-                $"Another launch or deploy+launch operation ('{live.Id}', state '{live.State}', mod '{live.Mod}', profile '{live.Profile ?? TestProfile.DefaultName}', pid {live.OwnerPid}) is already in progress. Wait for it to finish or check it with subcore_status.");
-        }
     }
 
     public void EnsureNoConflictingDeploy(ModRepo modRepo, string modsDir)
@@ -428,20 +433,37 @@ public sealed class BackgroundOperations : IDisposable
 
         var limit = TimeSpan.FromSeconds(clamped);
         var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < limit && !ct.IsCancellationRequested && !_shutdownToken.IsCancellationRequested)
+        while (watch.Elapsed < limit)
         {
+            if (ct.IsCancellationRequested || _shutdownToken.IsCancellationRequested)
+                return op;
+
             var remaining = limit - watch.Elapsed;
             if (remaining <= TimeSpan.Zero)
                 break;
-            var slice = remaining < PollSlice ? remaining : PollSlice;
+
+            var maxSlice = _activeOps.ContainsKey(opId) ? LocalPollSlice : PollSlice;
+            var slice = remaining < maxSlice ? remaining : maxSlice;
+            CancellationTokenSource sliceCts;
             try
             {
-                await Task.WhenAny(changeTask, Task.Delay(slice, ct));
+                sliceCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdownToken);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (ObjectDisposedException)
             {
-                break;
+                return op;
             }
+
+            using (sliceCts)
+            {
+                var delayTask = Task.Delay(slice, sliceCts.Token);
+                var completed = await Task.WhenAny(changeTask, delayTask).ConfigureAwait(false);
+                if (completed != delayTask)
+                    sliceCts.Cancel();
+            }
+
+            if (ct.IsCancellationRequested || _shutdownToken.IsCancellationRequested)
+                return op;
 
             changeTask = GetChangeTask();
             op = ReadOperation(opId);
@@ -449,7 +471,7 @@ public sealed class BackgroundOperations : IDisposable
                 return op;
         }
 
-        return ReadOperation(opId);
+        return op;
     }
 
     public void Dispose()
@@ -944,11 +966,14 @@ public sealed class BackgroundOperations : IDisposable
         }
     }
 
-    private void StartWorker(string opId, Func<Task> worker)
+    private bool TryStartWorker(string opId, Func<Task> worker)
     {
         Task task;
         lock (_lifecycleLock)
         {
+            if (_disposed)
+                return false;
+
             task = Task.Run(async () =>
             {
                 try
@@ -964,28 +989,25 @@ public sealed class BackgroundOperations : IDisposable
         }
 
         DetachWorkerOnCompletion(opId, task);
+        return true;
     }
 
-    private void StartWorker(string opId, Action worker)
+    private void AbortUnstartedOperation(string opId, CancellationTokenSource opCts, TaskCompletionSource doneTcs)
     {
-        Task task;
-        lock (_lifecycleLock)
+        _activeOps.TryRemove(opId, out _);
+        opCts.Dispose();
+        doneTcs.TrySetResult();
+        try
         {
-            task = Task.Run(() =>
-            {
-                try
-                {
-                    worker();
-                }
-                catch (Exception ex)
-                {
-                    _logger?.LogError(ex, "Unhandled exception escaped background worker for operation {OpId}.", opId);
-                }
-            });
-            _workerTasks[opId] = task;
+            UpdateOp(opId, o => MarkCancelled(o, DateTimeOffset.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to mark unstarted operation {OpId} as cancelled during disposal.", opId);
         }
 
-        DetachWorkerOnCompletion(opId, task);
+        NotifyChanged();
+        throw new ObjectDisposedException(nameof(BackgroundOperations));
     }
 
     private void DetachWorkerOnCompletion(string opId, Task task)
@@ -1260,7 +1282,7 @@ public sealed class BackgroundOperations : IDisposable
             : $"{tested.Errors} error{(tested.Errors == 1 ? "" : "s")}, {tested.Warnings} warning{(tested.Warnings == 1 ? "" : "s")}";
     }
 
-    private static List<(StepResult Result, double Seconds)> CollectSteps(
+    internal static List<(StepResult Result, double Seconds)> CollectSteps(
         IEnumerable<StepResult> steps,
         CancellationToken ct = default)
     {
@@ -1276,7 +1298,7 @@ public sealed class BackgroundOperations : IDisposable
         return results;
     }
 
-    private static string BuildStepError(IReadOnlyList<(StepResult Result, double Seconds)> steps)
+    internal static string BuildStepError(IReadOnlyList<(StepResult Result, double Seconds)> steps)
     {
         var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result).ToList();
         var first = failed[0];
@@ -1286,7 +1308,7 @@ public sealed class BackgroundOperations : IDisposable
             : McpErrors.OneLine($"Step '{first.Name}' failed: {detail}");
     }
 
-    private static string? TryGameShaders(PathResolver paths)
+    internal static string? TryGameShaders(PathResolver paths)
     {
         try
         {

@@ -38,12 +38,7 @@ public static class CompatCommand
             var reporter = Reporter.For(args);
             try
             {
-                var host = HostEnvironment.Current;
-                var config = GlobalOptions.Config();
-                var overrides = new PathOverrides(
-                    args.GetValue<string?>("--projects-dir"),
-                    args.GetValue<string?>("--game-dir"),
-                    args.GetValue<string?>("--mods-dir"));
+                var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
                 var modRoot = ResolveModRoot(host, config, overrides, args.GetValue(modArg));
                 var profileNames = ParseCsvList(args.GetValue(profilesOpt));
@@ -68,7 +63,7 @@ public static class CompatCommand
                     ? $"Compat check failed in --strict mode with {report.WarningCount} warning(s)."
                     : null;
 
-                return reporter.Finish(ModCompatService.FormatReport(report), BuildPayload(report), exitCode, error);
+                return reporter.Finish(ModCompatService.FormatReport(report), report, exitCode, error);
             }
             catch (Exception e) when (Reporter.IsExpected(e))
             {
@@ -158,16 +153,4 @@ public static class CompatCommand
             return null;
         }
     }
-
-    private static object BuildPayload(ModCompatReport r) => new
-    {
-        r.ModRoot,
-        r.PackageId,
-        r.ModName,
-        r.ProfileCount,
-        r.ErrorCount,
-        r.WarningCount,
-        r.Profiles,
-        r.Issues,
-    };
 }

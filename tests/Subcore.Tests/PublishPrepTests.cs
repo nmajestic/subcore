@@ -191,6 +191,20 @@ public class PublishPrepTests
         Assert.That(PublishPrepService.BumpSemVer(current, bump), Is.EqualTo(expected));
     }
 
+    [Test]
+    public void Prepare_rejects_output_dir_equal_to_or_ancestor_of_mod_root()
+    {
+        CreateValidMod("1.0.0");
+
+        Assert.Throws<Subcore.Core.SubcoreException>(() =>
+            PublishPrepService.Prepare(new PublishPrepRequest(ModRoot: _root, OutputDir: _root, SkipBuild: true)));
+
+        var parentDir = Path.GetDirectoryName(_root)!;
+        Assert.Throws<Subcore.Core.SubcoreException>(() =>
+            PublishPrepService.Prepare(new PublishPrepRequest(ModRoot: _root, OutputDir: parentDir, SkipBuild: true)));
+        Assert.That(File.Exists(Path.Combine(_root, "About", "About.xml")), Is.True);
+    }
+
     private void CreateValidMod(string version, bool writePreview = true)
     {
         Write("About/About.xml", $"""

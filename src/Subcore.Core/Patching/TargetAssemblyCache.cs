@@ -6,7 +6,7 @@ namespace Subcore.Core.Patching;
 
 internal sealed class TargetAssemblyCache : IDisposable
 {
-    private readonly Dictionary<string, (PEFile Pe, DecompilerTypeSystem Ts, IndexAssemblyResolver Resolver)> _loaded =
+    private readonly Dictionary<string, (PEFile Pe, DecompilerTypeSystem Ts, DecompileResolver Resolver)> _loaded =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly AssemblyRedirects _redirects;
@@ -28,10 +28,20 @@ internal sealed class TargetAssemblyCache : IDisposable
             return (existing.Pe, existing.Ts);
 
         var pe = PeFiles.Open(full);
-        var resolver = new IndexAssemblyResolver(full, _redirects, _searchDirs);
-        var ts = new DecompilerTypeSystem(pe, resolver);
-        _loaded[full] = (pe, ts, resolver);
-        return (pe, ts);
+        DecompileResolver? resolver = null;
+        try
+        {
+            resolver = new DecompileResolver(full, _redirects, _searchDirs);
+            var ts = new DecompilerTypeSystem(pe, resolver);
+            _loaded[full] = (pe, ts, resolver);
+            return (pe, ts);
+        }
+        catch
+        {
+            resolver?.Dispose();
+            pe.Dispose();
+            throw;
+        }
     }
 
     public void Dispose()

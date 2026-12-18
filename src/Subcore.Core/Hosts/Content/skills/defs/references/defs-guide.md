@@ -27,7 +27,7 @@ A **Def** is an XML data record inside `<Defs>...</Defs>` that defines a game ob
 RimWorld supports XML template inheritance so defs can share common fields:
 
 - **`Name="..."`:** Registers an XML node as a reusable parent template (e.g. `Name="MealBase"`).
-- **`Abstract="True"`:** Marks a template as non-instantiable—it is only inherited from and never loaded into `DefDatabase<T>`.
+- **`Abstract="True"`:** Marks a template as non-instantiable. It is only inherited from and never loaded into `DefDatabase<T>`.
 - **`ParentName="..."`:** Inherits all child elements and attributes from the named parent template.
 - **`Inherit="False"`:** Placed on a child element (e.g. `<comps Inherit="False">`) to replace the parent's element completely instead of merging with it.
 
@@ -41,8 +41,8 @@ RimWorld supports XML template inheritance so defs can share common fields:
 
 Use `MayRequire` attributes on a Def or child element so it only loads when specific DLCs or mods are active (matched by lowercase `packageId`, **not** display name):
 
-- `MayRequire="Ludeon.RimWorld.Biotech"` — loads only if Biotech is active.
-- `MayRequireAnyOf="Ludeon.RimWorld.Ideology,Ludeon.RimWorld.Biotech"` — loads if at least one listed package ID is active.
+- `MayRequire="Ludeon.RimWorld.Biotech"`: loads only if Biotech is active.
+- `MayRequireAnyOf="Ludeon.RimWorld.Ideology,Ludeon.RimWorld.Biotech"`: loads if at least one listed package ID is active.
 
 ## Common Def Types & Vanilla Examples
 

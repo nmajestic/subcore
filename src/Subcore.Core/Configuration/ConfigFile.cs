@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,62 +27,28 @@ internal static class ConfigFile
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static readonly JsonDocumentOptions ReadDoc = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-
-    public static T Load<T>(string path) where T : new()
+    public static T LoadUnvalidated<T>(string path) where T : new()
     {
         if (!File.Exists(path))
             return new T();
 
-        T loaded;
         try
         {
-            loaded = JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? new T();
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? new T();
         }
         catch (JsonException e)
         {
             throw new SubcoreException($"The config file {path} is not valid: {e.Message}");
         }
+    }
 
+    public static T Load<T>(string path) where T : new()
+    {
+        var loaded = LoadUnvalidated<T>(path);
         if (loaded is IValidatableConfig validatable)
             validatable.Validate(path);
 
         return loaded;
-    }
-
-    public static ParallelConfig? LoadParallel(string path)
-    {
-        if (!File.Exists(path))
-            return null;
-
-        ParallelConfig? parallel;
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path), ReadDoc);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object
-                || !doc.RootElement.TryGetProperty("models", out var models)
-                || models.ValueKind != JsonValueKind.Object
-                || !models.TryGetProperty("parallel", out var parallelElement)
-                || parallelElement.ValueKind == JsonValueKind.Null)
-            {
-                return null;
-            }
-
-            parallel = parallelElement.Deserialize<ParallelConfig>(Json);
-        }
-        catch (JsonException e)
-        {
-            throw new SubcoreException($"The config file {path} is not valid: {e.Message}");
-        }
-
-        ParallelWork.Validate(parallel, path);
-        return parallel;
     }
 
     public static void Save<T>(string path, T value)
@@ -91,21 +56,6 @@ internal static class ConfigFile
         if (value is IValidatableConfig validatable)
             validatable.Validate(path);
 
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        var tmp = $"{path}.tmp.{Guid.NewGuid():N}";
-        try
-        {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(value, WriteJson) + "\n", Utf8NoBom);
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch
-        {
-            if (File.Exists(tmp))
-                File.Delete(tmp);
-            throw;
-        }
+        AtomicFile.WriteText(path, JsonSerializer.Serialize(value, WriteJson) + "\n");
     }
 }

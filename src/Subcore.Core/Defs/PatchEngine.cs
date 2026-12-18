@@ -1123,21 +1123,20 @@ public sealed class PatchEngine : IPatchApplicator
         if (!captureSnippets || matches.Count == 0)
             return (affectedKeys, [], null);
 
-        var tracked = ChooseSnippetTargets(topDefs, fallbackElements);
-        var before = RenderSnippet(tracked);
+        var (tracked, before) = ChooseSnippetTargetsAndRender(topDefs, fallbackElements);
         return (affectedKeys, tracked, before);
     }
 
-    private static List<XElement> ChooseSnippetTargets(List<XElement> topDefs, List<XElement> fallbackElements)
+    private static (List<XElement> Tracked, string? Before) ChooseSnippetTargetsAndRender(List<XElement> topDefs, List<XElement> fallbackElements)
     {
         if (topDefs.Count > 0)
         {
             var rendered = string.Join("\n", topDefs.Select(e => e.ToString()));
             if (CountLines(rendered) <= MaxSnippetLines)
-                return topDefs;
+                return (topDefs, CapLines(rendered, MaxSnippetLines));
         }
 
-        return fallbackElements;
+        return (fallbackElements, RenderSnippet(fallbackElements));
     }
 
     private static (string? Before, string? After) FinalizeSnippets(
@@ -1337,33 +1336,8 @@ public sealed class PatchEngine : IPatchApplicator
         };
     }
 
-    private static bool CheckMayRequire(XElement opEl, HashSet<string> activePackageIds)
-    {
-        var mayRequire = opEl.Attribute("MayRequire")?.Value;
-        if (!string.IsNullOrWhiteSpace(mayRequire))
-        {
-            var required = ParsePackageIdList(mayRequire);
-            if (required.Count > 0 && !required.All(activePackageIds.Contains))
-                return false;
-        }
-
-        var mayRequireAny = opEl.Attribute("MayRequireAnyOf")?.Value;
-        if (!string.IsNullOrWhiteSpace(mayRequireAny))
-        {
-            var anyOf = ParsePackageIdList(mayRequireAny);
-            if (anyOf.Count > 0 && !anyOf.Any(activePackageIds.Contains))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static List<string> ParsePackageIdList(string raw)
-    {
-        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(s => s.Length > 0)
-            .ToList();
-    }
+    private static bool CheckMayRequire(XElement opEl, HashSet<string> activePackageIds) =>
+        DefInheritanceResolver.PassesMayRequire(opEl, activePackageIds);
 
     private static XDocument CloneDocumentPreservingAnnotations(XDocument source)
     {

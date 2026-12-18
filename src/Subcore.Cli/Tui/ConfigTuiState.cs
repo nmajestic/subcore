@@ -99,29 +99,14 @@ internal sealed class ConfigTuiState
         set => _terminalHeight = value;
     }
 
-    public bool IsDirty => IsModMode
-        ? !string.Equals(
-            JsonSerializer.Serialize(DraftModConfig ?? new ModConfig(), CanonicalJson),
-            JsonSerializer.Serialize(OriginalModConfig ?? new ModConfig(), CanonicalJson),
-            StringComparison.Ordinal)
-        : !string.Equals(
-            JsonSerializer.Serialize(DraftConfig, CanonicalJson),
-            JsonSerializer.Serialize(OriginalConfig, CanonicalJson),
-            StringComparison.Ordinal);
+    private volatile bool _isDirty;
+    private volatile bool _modelsOrHostsChanged;
+    private string? _originalJson;
+    private string? _originalModelsOrHostsJson;
 
-    public bool ModelsOrHostsChanged => IsModMode
-        ? !string.Equals(
-            JsonSerializer.Serialize(DraftModConfig?.Models, CanonicalJson),
-            JsonSerializer.Serialize(OriginalModConfig?.Models, CanonicalJson),
-            StringComparison.Ordinal)
-        : !string.Equals(
-            JsonSerializer.Serialize(
-                new { DraftConfig.Models, DraftConfig.Hosts, DraftConfig.McpCommand },
-                CanonicalJson),
-            JsonSerializer.Serialize(
-                new { OriginalConfig.Models, OriginalConfig.Hosts, OriginalConfig.McpCommand },
-                CanonicalJson),
-            StringComparison.Ordinal);
+    public bool IsDirty => _isDirty;
+
+    public bool ModelsOrHostsChanged => _modelsOrHostsChanged;
 
     public string ActiveConfigPath => IsModMode ? ModConfigPath ?? string.Empty : GlobalConfigPath;
 
@@ -189,7 +174,13 @@ internal sealed class ConfigTuiState
     public void UpdateGlobal(Func<SubcoreConfig, SubcoreConfig> mutator, string? status = null)
     {
         ArgumentNullException.ThrowIfNull(mutator);
-        DraftConfig = mutator(DraftConfig);
+        var next = mutator(DraftConfig);
+        if (!ReferenceEquals(next, DraftConfig))
+        {
+            DraftConfig = next;
+            if (!IsModMode)
+                RefreshDirtyState();
+        }
         if (status is not null)
             SetStatus(status);
     }
@@ -197,9 +188,71 @@ internal sealed class ConfigTuiState
     public void UpdateMod(Func<ModConfig, ModConfig> mutator, string? status = null)
     {
         ArgumentNullException.ThrowIfNull(mutator);
-        DraftModConfig = mutator(DraftModConfig ?? new ModConfig());
+        var previous = DraftModConfig;
+        var next = mutator(previous ?? new ModConfig());
+        DraftModConfig = next;
+        if (IsModMode && !ReferenceEquals(next, previous))
+            RefreshDirtyState();
         if (status is not null)
             SetStatus(status);
+    }
+
+    private void RefreshDirtyState()
+    {
+        if (IsModMode)
+        {
+            _originalJson ??= JsonSerializer.Serialize(OriginalModConfig ?? new ModConfig(), CanonicalJson);
+            var isDirty = !string.Equals(
+                JsonSerializer.Serialize(DraftModConfig ?? new ModConfig(), CanonicalJson),
+                _originalJson,
+                StringComparison.Ordinal);
+            _isDirty = isDirty;
+
+            if (!isDirty)
+            {
+                _modelsOrHostsChanged = false;
+                return;
+            }
+
+            _originalModelsOrHostsJson ??= JsonSerializer.Serialize(OriginalModConfig?.Models, CanonicalJson);
+            _modelsOrHostsChanged = !string.Equals(
+                JsonSerializer.Serialize(DraftModConfig?.Models, CanonicalJson),
+                _originalModelsOrHostsJson,
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            _originalJson ??= JsonSerializer.Serialize(OriginalConfig, CanonicalJson);
+            var isDirty = !string.Equals(
+                JsonSerializer.Serialize(DraftConfig, CanonicalJson),
+                _originalJson,
+                StringComparison.Ordinal);
+            _isDirty = isDirty;
+
+            if (!isDirty)
+            {
+                _modelsOrHostsChanged = false;
+                return;
+            }
+
+            _originalModelsOrHostsJson ??= JsonSerializer.Serialize(
+                new { OriginalConfig.Models, OriginalConfig.Hosts, OriginalConfig.McpCommand },
+                CanonicalJson);
+            _modelsOrHostsChanged = !string.Equals(
+                JsonSerializer.Serialize(
+                    new { DraftConfig.Models, DraftConfig.Hosts, DraftConfig.McpCommand },
+                    CanonicalJson),
+                _originalModelsOrHostsJson,
+                StringComparison.Ordinal);
+        }
+    }
+
+    private void ResetDirtyState()
+    {
+        _isDirty = false;
+        _modelsOrHostsChanged = false;
+        _originalJson = null;
+        _originalModelsOrHostsJson = null;
     }
 
     public void SetStatus(string message, bool isError = false)
@@ -241,6 +294,21 @@ internal sealed class ConfigTuiState
         }
     }
 
+    internal static string? ValidateModFolder(string? folder)
+    {
+        if (folder is null)
+            return null;
+
+        if (string.IsNullOrWhiteSpace(folder))
+            return "Mod folder name cannot be empty or whitespace.";
+        if (folder.StartsWith('.'))
+            return $"Mod folder '{folder}' cannot start with '.'.";
+        if (folder.Contains('/') || folder.Contains('\\'))
+            return $"Mod folder '{folder}' cannot contain '/' or '\\'.";
+
+        return null;
+    }
+
     public IReadOnlyList<string> ValidateDraft()
     {
         var errors = new List<string>();
@@ -258,21 +326,8 @@ internal sealed class ConfigTuiState
                 errors.Add(ex.Message);
             }
 
-            if (mod.Folder is not null)
-            {
-                if (string.IsNullOrWhiteSpace(mod.Folder))
-                {
-                    errors.Add("Mod folder name cannot be empty or whitespace.");
-                }
-                else if (mod.Folder.StartsWith('.'))
-                {
-                    errors.Add($"Mod folder '{mod.Folder}' cannot start with '.'.");
-                }
-                else if (mod.Folder.Contains('/') || mod.Folder.Contains('\\'))
-                {
-                    errors.Add($"Mod folder '{mod.Folder}' cannot contain '/' or '\\'.");
-                }
-            }
+            if (ValidateModFolder(mod.Folder) is { } folderError)
+                errors.Add(folderError);
         }
         else
         {
@@ -332,6 +387,7 @@ internal sealed class ConfigTuiState
             return false;
         }
 
+        ResetDirtyState();
         ConfirmingDiscard = false;
         InvalidateProviders();
         error = null;

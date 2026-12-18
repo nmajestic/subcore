@@ -267,7 +267,7 @@ internal sealed class ModelField
         _error = null;
         _provider = current?.Provider is { } provider ? T3CodeSettings.CanonicalProviderKey(provider) : _provider;
         _tier = null;
-        FormRow.SetText(_id, current?.Model ?? string.Empty);
+        TuiHelpers.SetTextBoxState(_id, current?.Model ?? string.Empty);
     }
 
     private void Commit(Action<ModelTargetConfig?> pick, Action invalidate)
@@ -296,11 +296,4 @@ internal static class FormRow
         Func<WidgetContext<HStackWidget>, Hex1bWidget> control,
         int labelWidth = LabelWidth) =>
         v.HStack(h => [h.Text(label).FixedWidth(labelWidth), control(h)]).ContentHeight();
-
-    public static void SetText(TextBoxState box, string text)
-    {
-        box.Text = text;
-        box.ClearSelection();
-        box.CursorPosition = text.Length;
-    }
 }

@@ -42,7 +42,7 @@ public sealed record SubcoreConfig : IValidatableConfig
 
     public static SubcoreConfig Load(string path) => ConfigFile.Load<SubcoreConfig>(path);
 
-    public static ParallelConfig? LoadParallel(string path) => ConfigFile.LoadParallel(path);
+    public static SubcoreConfig LoadUnvalidated(string path) => ConfigFile.LoadUnvalidated<SubcoreConfig>(path);
 
     public void Save(string path) => ConfigFile.Save(path, this);
 }

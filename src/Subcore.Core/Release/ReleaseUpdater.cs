@@ -351,13 +351,23 @@ public static class ReleaseUpdater
             if (Directory.Exists(stagedLink))
             {
                 string targetLink = Path.Combine(installDir, "link");
+                string? backupLink = null;
                 if (Directory.Exists(targetLink))
                 {
-                    string backupLink = Path.Combine(stagingDir, "link.old");
+                    backupLink = Path.Combine(stagingDir, "link.old");
                     Directory.Move(targetLink, backupLink);
                 }
 
-                Directory.Move(stagedLink, targetLink);
+                try
+                {
+                    Directory.Move(stagedLink, targetLink);
+                }
+                catch
+                {
+                    if (backupLink is not null && !Directory.Exists(targetLink) && Directory.Exists(backupLink))
+                        Directory.Move(backupLink, targetLink);
+                    throw;
+                }
             }
 
             string normalizedInstall = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
@@ -432,6 +442,7 @@ public static class ReleaseUpdater
         string stagingWithSep = stagingFull.EndsWith(Path.DirectorySeparatorChar)
             ? stagingFull
             : stagingFull + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         await using FileStream fileStream = File.OpenRead(tarballPath);
         await using GZipStream gzipStream = new(fileStream, CompressionMode.Decompress);
@@ -444,10 +455,16 @@ public static class ReleaseUpdater
             if (string.IsNullOrEmpty(entryName) || entryName == "." || entryName == "./")
                 continue;
 
+            string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+                continue;
+
+            if (segments.Any(static s => s.Contains(':')))
+                throw new InvalidDataException($"Archive entry '{entry.Name}' uses a drive-qualified path.");
+
             if (entryName.StartsWith('/') || Path.IsPathRooted(entryName))
                 throw new InvalidDataException($"Archive entry '{entry.Name}' uses an absolute path.");
 
-            string[] segments = entryName.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (segments.Any(static s => s == ".."))
                 throw new InvalidDataException($"Archive entry '{entry.Name}' contains path traversal ('..').");
 
@@ -456,7 +473,7 @@ public static class ReleaseUpdater
 
             string relativePath = Path.Combine(segments);
             string destinationPath = Path.GetFullPath(Path.Combine(stagingFull, relativePath));
-            if (!destinationPath.StartsWith(stagingWithSep, StringComparison.Ordinal))
+            if (!destinationPath.StartsWith(stagingWithSep, comparison))
                 throw new InvalidDataException($"Archive entry '{entry.Name}' escapes staging directory.");
 
             if (entry.EntryType == TarEntryType.Directory)
@@ -536,10 +553,23 @@ public static class ReleaseUpdater
             }
         }
 
+        var movedOriginal = false;
         if (File.Exists(targetPath))
+        {
             File.Move(targetPath, oldPath, overwrite: true);
+            movedOriginal = true;
+        }
 
-        File.Move(stagedPath, targetPath, overwrite: true);
+        try
+        {
+            File.Move(stagedPath, targetPath, overwrite: true);
+        }
+        catch
+        {
+            if (movedOriginal && !File.Exists(targetPath) && File.Exists(oldPath))
+                File.Move(oldPath, targetPath, overwrite: true);
+            throw;
+        }
     }
 
     private static void CopyReplaceBinaryOnWindows(string sourcePath, string targetPath)

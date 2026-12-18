@@ -18,8 +18,6 @@ internal readonly record struct CodexServerInfo(McpServerCommand? Command, bool 
 /// </summary>
 internal static class CodexToml
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static CodexServerInfo TryReadServerFromFile(string path)
     {
         if (!File.Exists(path))
@@ -27,7 +25,7 @@ internal static class CodexToml
 
         try
         {
-            return TryReadServer(File.ReadAllText(path, Utf8NoBom));
+            return TryReadServer(File.ReadAllText(path, AtomicFile.Utf8NoBom));
         }
         catch (IOException)
         {
@@ -110,7 +108,7 @@ internal static class CodexToml
         string content;
         try
         {
-            content = File.ReadAllText(path, Utf8NoBom);
+            content = File.ReadAllText(path, AtomicFile.Utf8NoBom);
         }
         catch (IOException)
         {
@@ -430,7 +428,7 @@ internal static class CodexToml
         path = [];
         isArrayTable = false;
 
-        var pos = 0;
+        int pos;
         if (trimmed.StartsWith("[[", StringComparison.Ordinal))
         {
             isArrayTable = true;

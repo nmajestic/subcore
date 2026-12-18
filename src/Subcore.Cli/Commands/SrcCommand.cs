@@ -1,7 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
 using Subcore.Core;
-using Subcore.Core.Configuration;
 using Subcore.Core.Index;
 
 namespace Subcore.Cli.Commands;
@@ -153,12 +152,7 @@ internal static class SrcCommand
 
         var (startLine, endLine) = ParseLines(lines);
 
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
+        var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
         var manager = new IndexManager(host, config, overrides);
         var handle = manager.EnsureReady(buildKey, includeMods);

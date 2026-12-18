@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 using Subcore.Core.Configuration;
 using Subcore.Core.Game;
@@ -45,7 +46,9 @@ public sealed class DefDatabaseManager(
         var resolver = new PathResolver(_host, effectiveConfig, _overrides ?? new PathOverrides());
         var gameDir = resolver.GameDir().Path;
         var install = GameInstall.Read(gameDir);
-        var resolvedBuildKey = string.IsNullOrWhiteSpace(buildKey) ? BuildCache.BuildKey(install) : buildKey;
+        var currentBuildKey = BuildCache.BuildKey(install);
+        var resolvedBuildKey = string.IsNullOrWhiteSpace(buildKey) ? currentBuildKey : buildKey;
+        var isHistoricalBuild = !string.Equals(resolvedBuildKey, currentBuildKey, StringComparison.Ordinal);
 
         var gameDefsDbPath = DefCachePaths.GameDefsDbPath(_host, resolvedBuildKey);
         var gameLockPath = DefCachePaths.GameDefsLockPath(_host, resolvedBuildKey);
@@ -78,23 +81,30 @@ public sealed class DefDatabaseManager(
         using (var gameLock = FileLock.WaitForFile(gameLockPath, cancellationToken: cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            UpdateGameDatabase(
-                resolvedBuildKey,
-                gameDefsDbPath,
-                officialMods,
-                officialActiveIds,
-                force,
-                cancellationToken);
+            if (isHistoricalBuild)
+            {
+                EnsureHistoricalGameDatabase(resolvedBuildKey, gameDefsDbPath, force, cancellationToken);
+            }
+            else
+            {
+                UpdateGameDatabase(
+                    resolvedBuildKey,
+                    gameDefsDbPath,
+                    officialMods,
+                    officialActiveIds,
+                    force,
+                    cancellationToken);
+            }
 
             using var gameConn = DefDatabaseSchema.Open(gameDefsDbPath, readOnly: true);
             activeSources.AddRange(DefDatabaseSchema.ReadSources(gameConn));
             CollectKnownDefNames(gameConn, knownDefNames);
 
             gameSourcesCount = activeSources.Count;
-            gameDefsCount = QueryCount(gameConn, "defs");
-            gamePatchesCount = QueryCount(gameConn, "def_patches");
-            gameLangCount = QueryCount(gameConn, "language_keys");
-            totalDefRefs = QueryCount(gameConn, "def_refs");
+            gameDefsCount = SqliteSchemaHelper.QueryCount(gameConn, "defs");
+            gamePatchesCount = SqliteSchemaHelper.QueryCount(gameConn, "def_patches");
+            gameLangCount = SqliteSchemaHelper.QueryCount(gameConn, "language_keys");
+            totalDefRefs = SqliteSchemaHelper.QueryCount(gameConn, "def_refs");
         }
 
         string? modsDefsDbPath = null;
@@ -124,9 +134,9 @@ public sealed class DefDatabaseManager(
 
             using var modsConn = DefDatabaseSchema.Open(modsDefsDbPath, readOnly: true);
             activeSources.AddRange(DefDatabaseSchema.ReadSources(modsConn));
-            modDefsCount = QueryCount(modsConn, "defs");
-            modPatchesCount = QueryCount(modsConn, "def_patches");
-            totalDefRefs += QueryCount(modsConn, "def_refs");
+            modDefsCount = SqliteSchemaHelper.QueryCount(modsConn, "defs");
+            modPatchesCount = SqliteSchemaHelper.QueryCount(modsConn, "def_patches");
+            totalDefRefs += SqliteSchemaHelper.QueryCount(modsConn, "def_refs");
         }
 
         sw.Stop();
@@ -152,6 +162,64 @@ public sealed class DefDatabaseManager(
             sw.Elapsed.TotalSeconds);
 
         return (handle, summary);
+    }
+
+    private void EnsureHistoricalGameDatabase(
+        string buildKey,
+        string gameDefsDbPath,
+        bool force,
+        CancellationToken cancellationToken)
+    {
+        if (!force && File.Exists(gameDefsDbPath))
+        {
+            using var readConn = DefDatabaseSchema.Open(gameDefsDbPath, readOnly: true);
+            if (string.Equals(DefDatabaseSchema.GetMeta(readConn, "build_key"), buildKey, StringComparison.Ordinal))
+                return;
+        }
+
+        var snapshotDir = BuildCache.ForBuild(_host, buildKey).DefsSnapshotDir;
+        if (Directory.Exists(snapshotDir))
+        {
+            var snapshotMods = DiscoverSnapshotMods(snapshotDir);
+            if (snapshotMods.Count > 0)
+            {
+                var snapshotIds = new HashSet<string>(snapshotMods.Select(m => m.PackageId), StringComparer.OrdinalIgnoreCase);
+                UpdateGameDatabase(buildKey, gameDefsDbPath, snapshotMods, snapshotIds, force: true, cancellationToken);
+                return;
+            }
+        }
+
+        throw new SubcoreException(
+            $"Historical build '{buildKey}' does not have an indexed def database or snapshot at '{gameDefsDbPath}'. " +
+            "Cannot rebuild it from the currently installed game version.");
+    }
+
+    private static List<DiscoveredMod> DiscoverSnapshotMods(string snapshotDir)
+    {
+        var list = new List<DiscoveredMod>();
+        var order = 0;
+        foreach (var dir in Directory.EnumerateDirectories(snapshotDir).Order(StringComparer.OrdinalIgnoreCase))
+        {
+            var aboutPath = Path.Combine(dir, "About", "About.xml");
+            if (!File.Exists(aboutPath))
+                continue;
+
+            var doc = XmlHelpers.LoadSafe(aboutPath, LoadOptions.None);
+            var pkgId = XmlHelpers.ElementText(doc.Root, "packageId", ignoreCase: true);
+            if (string.IsNullOrWhiteSpace(pkgId))
+                continue;
+
+            var name = XmlHelpers.ElementText(doc.Root, "name", ignoreCase: true) ?? pkgId;
+            var sourceKind = pkgId.Equals("ludeon.rimworld", StringComparison.OrdinalIgnoreCase) ? "core" : "dlc";
+            list.Add(new DiscoveredMod(
+                pkgId,
+                name,
+                sourceKind,
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)),
+                order++));
+        }
+
+        return list;
     }
 
     private void UpdateGameDatabase(
@@ -226,12 +294,14 @@ public sealed class DefDatabaseManager(
         }
 
         var symbolsDbPath = BuildCache.ForBuild(_host, buildKey).SymbolsDb;
-        var defOfRefs = DefLoader.ExtractDefOfRefs(symbolsDbPath);
+        var hasSymbolsDb = File.Exists(symbolsDbPath);
+        var defOfRefs = hasSymbolsDb ? DefLoader.ExtractDefOfRefs(symbolsDbPath) : [];
         DefDatabaseSchema.ReplaceDefOfRefs(conn, defOfRefs);
+        DefDatabaseSchema.SetMeta(conn, "def_of_symbols_indexed", hasSymbolsDb ? "1" : "0");
         DefDatabaseSchema.SetMeta(conn, "build_key", buildKey);
     }
 
-    private static bool IsGameDbUpToDate(
+    private bool IsGameDbUpToDate(
         SqliteConnection conn,
         string buildKey,
         IReadOnlyList<DiscoveredMod> officialMods,
@@ -239,6 +309,10 @@ public sealed class DefDatabaseManager(
     {
         var storedKey = DefDatabaseSchema.GetMeta(conn, "build_key");
         if (!string.Equals(storedKey, buildKey, StringComparison.Ordinal))
+            return false;
+
+        var symbolsDbPath = BuildCache.ForBuild(_host, buildKey).SymbolsDb;
+        if (File.Exists(symbolsDbPath) && DefDatabaseSchema.GetMeta(conn, "def_of_symbols_indexed") != "1")
             return false;
 
         var existingSources = DefDatabaseSchema.ReadSources(conn)
@@ -443,12 +517,5 @@ public sealed class DefDatabaseManager(
             if (!string.IsNullOrWhiteSpace(defName))
                 knownDefNames.Add(defName);
         }
-    }
-
-    private static int QueryCount(SqliteConnection conn, string table)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"SELECT COUNT(*) FROM {table};";
-        return Convert.ToInt32(cmd.ExecuteScalar());
     }
 }

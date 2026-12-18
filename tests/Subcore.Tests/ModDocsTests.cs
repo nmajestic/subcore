@@ -259,6 +259,30 @@ public class ModDocsTests
         Assert.That(report, Does.Contain("Processed 2 mod(s), 0 failed."));
     }
 
+    [Test]
+    public void ProcessMod_rejects_docs_slug_path_traversal()
+    {
+        var modRoot = CreateMod(
+            "TraversalMod",
+            packageId: "acme.traversalmod",
+            name: "Traversal Mod",
+            version: "1.0.0",
+            supportedVersions: ["1.7"]);
+        var siteRoot = CreateStarlightSite("safe-mod");
+        WriteFile(modRoot, "docs/index.md", """
+            ---
+            title: Traversal Mod
+            description: Test traversal protection.
+            ---
+            Hello.
+            """);
+
+        Assert.Throws<Subcore.Core.SubcoreException>(() =>
+            ModDocsService.ProcessMod(modRoot, new ModDocsOptions(DocsSitePath: siteRoot, DocsSlugOverride: "../outside")));
+        Assert.Throws<Subcore.Core.SubcoreException>(() =>
+            ModDocsService.ProcessMod(modRoot, new ModDocsOptions(DocsSitePath: siteRoot, DocsSlugOverride: "nested/slug")));
+    }
+
     private string CreateMod(
         string folderName,
         string packageId,

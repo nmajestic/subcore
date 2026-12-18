@@ -13,10 +13,6 @@ internal static class ConfigTuiApp
     private const string ModKeybindingHints =
         "Tab: Focus | Arrows: Navigate | s / Ctrl+S: Save | S: Save & Sync AGENTS.md | q / Ctrl+Q: Quit";
 
-    public static Func<IReadOnlyList<IConfigTuiTab>> DefaultTabsFactory { get; set; } = CreateDefaultTabs;
-
-    public static Func<IModConfigTuiView> DefaultModViewFactory { get; set; } = CreateDefaultModView;
-
     public static int RunInteractive(
         ConfigTuiState state,
         IReadOnlyList<IConfigTuiTab>? tabs = null,
@@ -33,8 +29,8 @@ internal static class ConfigTuiApp
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(state);
-        var resolvedTabs = tabs ?? DefaultTabsFactory();
-        var resolvedModView = modView ?? DefaultModViewFactory();
+        var resolvedTabs = tabs ?? CreateDefaultTabs();
+        var resolvedModView = modView ?? CreateDefaultModView();
 
         if (TryGetConsoleHeight() is { } consoleHeight)
             state.TerminalHeight = consoleHeight;
@@ -62,8 +58,8 @@ internal static class ConfigTuiApp
         HeadlessPresentationAdapter? presentation = null)
     {
         ArgumentNullException.ThrowIfNull(state);
-        var resolvedTabs = tabs ?? DefaultTabsFactory();
-        var resolvedModView = modView ?? DefaultModViewFactory();
+        var resolvedTabs = tabs ?? CreateDefaultTabs();
+        var resolvedModView = modView ?? CreateDefaultModView();
 
         state.TerminalHeight = presentation?.Height ?? height;
 

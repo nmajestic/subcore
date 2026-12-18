@@ -8,6 +8,11 @@ namespace Subcore.Cli.Commands;
 
 internal static class LogCommand
 {
+    private static readonly JsonSerializerOptions SnakeCaseJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+
     private static readonly Option<string?> Mod =
         new("--mod") { Description = "Only show this mod. Takes a package id or a name.", HelpName = "name" };
 
@@ -60,19 +65,15 @@ internal static class LogCommand
     public static object Details(LogSummary summary, string? mod = null, bool all = false)
     {
         var (shown, leftOut) = summary.Select(mod, all);
-        var jsonOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        };
         var obj = new JsonObject
         {
             ["tested_mod"] = summary.Run.Mod,
             ["state"] = Name(summary.State),
-            ["started"] = JsonSerializer.SerializeToNode(summary.Started, jsonOptions),
-            ["counts"] = JsonSerializer.SerializeToNode(new { summary.TestedMod, summary.OtherMods, summary.UnknownMod }, jsonOptions),
-            ["items"] = JsonSerializer.SerializeToNode(shown.Select(Item), jsonOptions),
+            ["started"] = JsonSerializer.SerializeToNode(summary.Started, SnakeCaseJson),
+            ["counts"] = JsonSerializer.SerializeToNode(new { summary.TestedMod, summary.OtherMods, summary.UnknownMod }, SnakeCaseJson),
+            ["items"] = JsonSerializer.SerializeToNode(shown.Select(Item), SnakeCaseJson),
             ["left_out"] = leftOut.Count,
-            ["engine"] = JsonSerializer.SerializeToNode(summary.Engine, jsonOptions),
+            ["engine"] = JsonSerializer.SerializeToNode(summary.Engine, SnakeCaseJson),
             ["cursor"] = summary.Cursor,
         };
         if (summary.NewEntriesOnly)
@@ -85,16 +86,23 @@ internal static class LogCommand
     private static int ShowLive(ParseResult args, RunLog log, string? mod, bool all)
     {
         using var stop = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
+        ConsoleCancelEventHandler handler = (_, e) =>
         {
             e.Cancel = !stop.IsCancellationRequested;
             stop.Cancel();
         };
-
-        foreach (var item in log.Follow(stop.Token))
+        Console.CancelKeyPress += handler;
+        try
         {
-            if ((all || item.IsProblem) && (mod is null || mod.Equals(item.Mod, StringComparison.OrdinalIgnoreCase)))
-                Reporter.For(args).Finish(LogSummary.Line(item, showMod: true), new { Item = Item(item) });
+            foreach (var item in log.Follow(stop.Token))
+            {
+                if ((all || item.IsProblem) && (mod is null || mod.Equals(item.Mod, StringComparison.OrdinalIgnoreCase)))
+                    Reporter.For(args).Finish(LogSummary.Line(item, showMod: true), new { Item = Item(item) });
+            }
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
         }
 
         var summary = log.Read();

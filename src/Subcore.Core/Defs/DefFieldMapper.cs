@@ -115,12 +115,12 @@ public sealed class DefFieldMapper : IDisposable
         ["Type"] = "T:System.Type"
     };
 
-    private readonly SqliteConnection _symbolsDb;
-    private readonly SqliteConnection? _modsDb;
     private readonly List<SqliteConnection> _connections = [];
     private readonly HashSet<string> _customXmlTypeIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DefTypeSchema?> _schemaCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TypeRecord?> _typeCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TypeRecord?> _typeByFullNameCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TypeRecord?> _typeByShortNameCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyList<string>> _enumValuesCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<long, string>> _enumValueNamesCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _assemblyPathCache = new(StringComparer.Ordinal);
@@ -149,18 +149,24 @@ public sealed class DefFieldMapper : IDisposable
     {
         ArgumentNullException.ThrowIfNull(handle);
 
-        _symbolsDb = SymbolGraphSchema.Open(handle.SymbolsDbPath, readOnly: true);
-        _connections.Add(_symbolsDb);
-
-        if (includeMods &&
-            !string.IsNullOrWhiteSpace(handle.ModsSymbolsDbPath) &&
-            File.Exists(handle.ModsSymbolsDbPath))
+        try
         {
-            _modsDb = SymbolGraphSchema.Open(handle.ModsSymbolsDbPath, readOnly: true);
-            _connections.Add(_modsDb);
-        }
+            _connections.Add(SymbolGraphSchema.Open(handle.SymbolsDbPath, readOnly: true));
 
-        LoadCustomXmlTypes();
+            if (includeMods &&
+                !string.IsNullOrWhiteSpace(handle.ModsSymbolsDbPath) &&
+                File.Exists(handle.ModsSymbolsDbPath))
+            {
+                _connections.Add(SymbolGraphSchema.Open(handle.ModsSymbolsDbPath, readOnly: true));
+            }
+
+            LoadCustomXmlTypes();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public DefTypeSchema? ResolveType(string xmlTypeName)
@@ -365,16 +371,16 @@ public sealed class DefFieldMapper : IDisposable
 
         foreach (var typeInChain in chain)
         {
-            var rawFields = QueryInstanceFields(typeInChain.Id);
+            var rawFields = QueryInstanceFields(typeInChain.Id)
+                .Where(raw => !raw.Name.Contains('<', StringComparison.Ordinal) &&
+                              !raw.Name.Contains('>', StringComparison.Ordinal))
+                .ToList();
+            var attrsByMember = QueryFieldAttributesBatch(rawFields.Select(r => r.Id).ToList());
             foreach (var raw in rawFields)
             {
-                if (raw.Name.Contains('<', StringComparison.Ordinal) ||
-                    raw.Name.Contains('>', StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var attrInfo = QueryFieldAttributes(raw.Id);
+                var attrInfo = attrsByMember.TryGetValue(raw.Id, out var a)
+                    ? a
+                    : new FieldAttrInfo([], false, false, false, null);
                 var fieldTypeId = raw.ReturnTypeId ?? string.Empty;
                 var fieldTypeName = raw.ReturnTypeName ?? SymbolId.ShortTypeName(fieldTypeId);
 
@@ -974,6 +980,10 @@ public sealed class DefFieldMapper : IDisposable
 
     private TypeRecord? FindTypeByFullName(string fullName)
     {
+        if (_typeByFullNameCache.TryGetValue(fullName, out var cached))
+            return cached;
+
+        TypeRecord? found = null;
         foreach (var conn in _connections)
         {
             using var cmd = conn.CreateCommand();
@@ -987,17 +997,21 @@ public sealed class DefFieldMapper : IDisposable
             using var reader = cmd.ExecuteReader();
             if (reader.Read())
             {
-                var record = ReadTypeRecord(reader);
-                _typeCache.TryAdd(record.Id, record);
-                return record;
+                found = ReadTypeRecord(reader);
+                _typeCache.TryAdd(found.Id, found);
+                break;
             }
         }
 
-        return null;
+        _typeByFullNameCache[fullName] = found;
+        return found;
     }
 
     private TypeRecord? FindTypeByShortName(string name)
     {
+        if (_typeByShortNameCache.TryGetValue(name, out var cached))
+            return cached;
+
         var candidates = new List<TypeRecord>();
         foreach (var conn in _connections)
         {
@@ -1017,13 +1031,14 @@ public sealed class DefFieldMapper : IDisposable
             }
         }
 
-        if (candidates.Count == 0)
-            return null;
-
-        return candidates
-            .OrderBy(c => NamespaceRank(c.Namespace))
-            .ThenBy(c => c.FullName, StringComparer.Ordinal)
-            .First();
+        var found = candidates.Count == 0
+            ? null
+            : candidates
+                .OrderBy(c => NamespaceRank(c.Namespace))
+                .ThenBy(c => c.FullName, StringComparer.Ordinal)
+                .First();
+        _typeByShortNameCache[name] = found;
+        return found;
     }
 
     private static int NamespaceRank(string ns) =>
@@ -1117,51 +1132,73 @@ public sealed class DefFieldMapper : IDisposable
         bool IsMustTranslate,
         string? DefaultValue);
 
-    private FieldAttrInfo QueryFieldAttributes(string memberId)
+    private Dictionary<string, FieldAttrInfo> QueryFieldAttributesBatch(IReadOnlyList<string> memberIds)
     {
-        var aliases = new List<string>();
-        var isUnsaved = false;
-        var isNoTranslate = false;
-        var isMustTranslate = false;
-        string? defaultValue = null;
+        var result = new Dictionary<string, FieldAttrInfo>(StringComparer.Ordinal);
+        if (memberIds.Count == 0)
+            return result;
+
+        var builders = new Dictionary<string, (List<string> Aliases, bool IsUnsaved, bool IsNoTranslate, bool IsMustTranslate, string? DefaultValue)>(StringComparer.Ordinal);
+        const int batchSize = 500;
 
         foreach (var conn in _connections)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT attribute_type_id, arguments_json
-                FROM attributes
-                WHERE target_id = $mid;
-                """;
-            cmd.Parameters.AddWithValue("$mid", memberId);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            for (var offset = 0; offset < memberIds.Count; offset += batchSize)
             {
-                var attrTypeId = reader.GetString(0);
-                var argsJson = reader.GetString(1);
-
-                switch (attrTypeId)
+                var count = Math.Min(batchSize, memberIds.Count - offset);
+                using var cmd = conn.CreateCommand();
+                var placeholders = new string[count];
+                for (var i = 0; i < count; i++)
                 {
-                    case "T:Verse.LoadAliasAttribute":
-                        ExtractStringArguments(argsJson, aliases);
-                        break;
-                    case "T:Verse.UnsavedAttribute":
-                        isUnsaved = true;
-                        break;
-                    case "T:Verse.NoTranslateAttribute":
-                        isNoTranslate = true;
-                        break;
-                    case "T:Verse.MustTranslateAttribute":
-                        isMustTranslate = true;
-                        break;
-                    case "T:System.ComponentModel.DefaultValueAttribute":
-                        defaultValue ??= ExtractFirstDefaultAttributeValue(argsJson);
-                        break;
+                    var name = $"$m{i}";
+                    placeholders[i] = name;
+                    cmd.Parameters.AddWithValue(name, memberIds[offset + i]);
+                }
+
+                cmd.CommandText = $"""
+                    SELECT target_id, attribute_type_id, arguments_json
+                    FROM attributes
+                    WHERE target_id IN ({string.Join(", ", placeholders)});
+                    """;
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var targetId = reader.GetString(0);
+                    var attrTypeId = reader.GetString(1);
+                    var argsJson = reader.GetString(2);
+
+                    if (!builders.TryGetValue(targetId, out var state))
+                        state = ([], false, false, false, null);
+
+                    switch (attrTypeId)
+                    {
+                        case "T:Verse.LoadAliasAttribute":
+                            ExtractStringArguments(argsJson, state.Aliases);
+                            break;
+                        case "T:Verse.UnsavedAttribute":
+                            state.IsUnsaved = true;
+                            break;
+                        case "T:Verse.NoTranslateAttribute":
+                            state.IsNoTranslate = true;
+                            break;
+                        case "T:Verse.MustTranslateAttribute":
+                            state.IsMustTranslate = true;
+                            break;
+                        case "T:System.ComponentModel.DefaultValueAttribute":
+                            state.DefaultValue ??= ExtractFirstDefaultAttributeValue(argsJson);
+                            break;
+                    }
+
+                    builders[targetId] = state;
                 }
             }
         }
 
-        return new FieldAttrInfo(aliases, isUnsaved, isNoTranslate, isMustTranslate, defaultValue);
+        foreach (var (targetId, state) in builders)
+            result[targetId] = new FieldAttrInfo(state.Aliases, state.IsUnsaved, state.IsNoTranslate, state.IsMustTranslate, state.DefaultValue);
+
+        return result;
     }
 
     private static void ExtractStringArguments(string argsJson, List<string> target)

@@ -4,20 +4,20 @@ This directory contains the evaluation harness, task definitions, starting mod f
 
 ## Files
 
-- `evals/tasks.json` — Task specifications (`15` offline tasks + `3` `requires_game: true` live-game tasks).
-- `evals/repos/` — Minimal RimWorld 1.7 starting repositories (zero Ludeon binaries or assets).
-- `evals/Subcore.Evals/` — Headless C# evaluation harness and automated task verifier supporting `claude-code` (`claude`), `antigravity-cli` (`agy`), `t3-code` (`t3`), and `mock`.
-- `evals/gui-runbook.md` — Manual evaluation checklist and telemetry rules for **Claude Desktop (Code tab)**, **Antigravity App**, and **T3 Code**.
+- `evals/tasks.json`: Task specifications (`15` offline tasks + `3` `requires_game: true` live-game tasks).
+- `evals/repos/`: Minimal RimWorld 1.7 starting repositories (zero Ludeon binaries or assets).
+- `evals/Subcore.Evals/`: Headless C# evaluation harness and automated task verifier supporting `claude-code` (`claude`), `antigravity-cli` (`agy`), `t3-code` (`t3`), and `mock`.
+- `evals/gui-runbook.md`: Manual evaluation checklist and telemetry rules for **Claude Desktop (Code tab)**, **Antigravity App**, and **T3 Code**.
 
 ## Verifier Architecture
 
 `TaskVerifier` validates task outputs using Subcore's real analyzers rather than raw substring checks:
 
-- **XML patches (`02`, `03`)** — Executed through `PatchEngine.DryRun` and `PatchEngine.ApplyPatches` against synthetic vanilla/mod `<Defs>`, verifying actual post-patch numeric values (halved Stool `costStuffCount`, Royalty-conditional `+25%` `MarketValue` via `MayRequire="Ludeon.RimWorld.Royalty"`).
-- **Harmony 3.0 patches (`06`, `07`, `08`, `10`, `18`)** — Built with `dotnet build`, checked with `HarmonyPatchReader` + `HarmonyPatchChecker` against RimWorld 1.7 reference assemblies (`Krafs.Rimworld.Ref`), and inspected with Roslyn syntax trees for `PatchAll(Assembly)`, and `CodeMatcher` usage. `ClampPostfixChecker` runs the syntax tree of clamping postfixes on sample values. IL body / JIT-inlining checks and live IL match dry-runs require a full RimWorld 1.7 game install.
-- **Scenarios (`09`, `17`)** — Parsed strictly with `ScenarioParser.ParseFile` with no regex fallback; unparseable YAML/JSON fails verification.
-- **C# comps, UI, jobs, and performance (`05`, `11`, `13`, `15`)** — Verified with Roslyn syntax trees and `RoslynModAnalyzer` (catching per-tick LINQ such as `.ToArray()`, unthrottled `CompTick()`, and comment-only bypasses).
-- **Starlight docs (`14`) and translations (`12`)** — Validated with `ModDocsService` and `ModLinter`.
+- **XML patches (`02`, `03`):** Executed through `PatchEngine.DryRun` and `PatchEngine.ApplyPatches` against synthetic vanilla/mod `<Defs>`, verifying actual post-patch numeric values (halved Stool `costStuffCount`, Royalty-conditional `+25%` `MarketValue` via `MayRequire="Ludeon.RimWorld.Royalty"`).
+- **Harmony 3.0 patches (`06`, `07`, `08`, `10`, `18`):** Built with `dotnet build`, checked with `HarmonyPatchReader` + `HarmonyPatchChecker` against RimWorld 1.7 reference assemblies (`Krafs.Rimworld.Ref`), and inspected with Roslyn syntax trees for `PatchAll(Assembly)`, and `CodeMatcher` usage. `ClampPostfixChecker` runs the syntax tree of clamping postfixes on sample values. IL body / JIT-inlining checks and live IL match dry-runs require a full RimWorld 1.7 game install.
+- **Scenarios (`09`, `17`):** Parsed strictly with `ScenarioParser.ParseFile` with no regex fallback; unparseable YAML/JSON fails verification.
+- **C# comps, UI, jobs, and performance (`05`, `11`, `13`, `15`):** Verified with Roslyn syntax trees and `RoslynModAnalyzer` (catching per-tick LINQ such as `.ToArray()`, unthrottled `CompTick()`, and comment-only bypasses).
+- **Starlight docs (`14`) and translations (`12`):** Validated with `ModDocsService` and `ModLinter`.
 
 ## Metrics & Execution Guarantees
 
@@ -74,7 +74,7 @@ For T3 Code CLI (with isolated `--base-dir` settings and optional `--provider`, 
 dotnet run --project evals/Subcore.Evals -- \
   --host t3-code \
   --provider claudeAgent \
-  --model claude-sonnet-4-6 \
+  --model claude-sonnet-5-5 \
   --worktree main \
   --mode compare \
   --trials 3

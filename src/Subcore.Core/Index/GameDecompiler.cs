@@ -176,9 +176,19 @@ public static class GameDecompiler
             () =>
             {
                 var localPe = PeFiles.Open(assemblyPath);
-                var localResolver = new DecompileResolver(assemblyPath, redirects, additionalSearchDirs);
-                var localDecompiler = new CSharpDecompiler(localPe, localResolver, settings);
-                return new WorkerState(localPe, localResolver, localDecompiler);
+                DecompileResolver? localResolver = null;
+                try
+                {
+                    localResolver = new DecompileResolver(assemblyPath, redirects, additionalSearchDirs);
+                    var localDecompiler = new CSharpDecompiler(localPe, localResolver, settings);
+                    return new WorkerState(localPe, localResolver, localDecompiler);
+                }
+                catch
+                {
+                    localResolver?.Dispose();
+                    localPe.Dispose();
+                    throw;
+                }
             },
             (item, _, state) =>
             {
@@ -235,8 +245,8 @@ public static class GameDecompiler
         if (totalTypes == 0)
             progress?.Invoke(new DecompileProgress(assemblyName, 0, 0, 0));
 
-        var dedupedTypes = DeduplicateTypeLocations(typeLocations);
-        var dedupedMembers = DeduplicateMemberLocations(memberLocations);
+        var dedupedTypes = DeduplicateLocations(typeLocations);
+        var dedupedMembers = DeduplicateLocations(memberLocations);
         var dedupedSequencePoints = DeduplicateSequencePoints(sequencePoints);
 
         if (db is not null && (dedupedTypes.Count > 0 || dedupedMembers.Count > 0 || dedupedSequencePoints.Count > 0))
@@ -347,8 +357,8 @@ public static class GameDecompiler
 
         CollectAstLocations(syntaxTree, relativePath, typeLocations, memberLocations);
 
-        var dedupedTypes = DeduplicateTypeLocations(typeLocations);
-        var dedupedMembers = DeduplicateMemberLocations(memberLocations);
+        var dedupedTypes = DeduplicateLocations(typeLocations);
+        var dedupedMembers = DeduplicateLocations(memberLocations);
         var sequencePointRows = ExtractSequencePoints(rawSequencePoints);
 
         var fullPath = Path.Combine(sourceDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -479,30 +489,15 @@ public static class GameDecompiler
         return result;
     }
 
-    private static List<(string TypeId, string SourceFile, int StartLine, int EndLine)> DeduplicateTypeLocations(
-        IEnumerable<(string TypeId, string SourceFile, int StartLine, int EndLine)> source)
+    private static List<(string Id, string SourceFile, int StartLine, int EndLine)> DeduplicateLocations(
+        IEnumerable<(string Id, string SourceFile, int StartLine, int EndLine)> source)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<(string TypeId, string SourceFile, int StartLine, int EndLine)>();
+        var result = new List<(string Id, string SourceFile, int StartLine, int EndLine)>();
 
         foreach (var item in source)
         {
-            if (seen.Add(item.TypeId))
-                result.Add(item);
-        }
-
-        return result;
-    }
-
-    private static List<(string MemberId, string SourceFile, int StartLine, int EndLine)> DeduplicateMemberLocations(
-        IEnumerable<(string MemberId, string SourceFile, int StartLine, int EndLine)> source)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<(string MemberId, string SourceFile, int StartLine, int EndLine)>();
-
-        foreach (var item in source)
-        {
-            if (seen.Add(item.MemberId))
+            if (seen.Add(item.Id))
                 result.Add(item);
         }
 

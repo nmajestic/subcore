@@ -1,6 +1,5 @@
 using Subcore.Core;
 using Subcore.Core.Hosts;
-using Subcore.Core.Scaffold;
 
 namespace Subcore.Cli.Tui;
 
@@ -14,23 +13,10 @@ internal static class SaveAndSyncFlow
 
     private static TuiSyncOutcome ExecuteGlobalSync(ConfigTuiState state)
     {
-        McpServerCommand mcp;
+        GlobalSyncResult sync;
         try
         {
-            mcp = McpServerLocator.Resolve(state.Host, state.DraftConfig, system: state.System);
-        }
-        catch (Exception ex) when (ex is SubcoreException or ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return new TuiSyncOutcome(
-                Ok: false,
-                Summary: $"Saved config, but host sync failed: {ex.Message}",
-                Details: [ex.Message]);
-        }
-
-        IReadOnlyList<HostInstallResult> results;
-        try
-        {
-            results = HostInstaller.InstallAll(state.Host, state.DraftConfig, mcp, system: state.System);
+            sync = ConfigSyncService.SyncGlobal(state.Host, state.DraftConfig, system: state.System);
         }
         catch (Exception ex) when (ex is SubcoreException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -40,7 +26,7 @@ internal static class SaveAndSyncFlow
                 Details: [ex.Message]);
         }
 
-        var foundResults = results.Where(r => r.Found).ToList();
+        var foundResults = sync.Hosts.Where(r => r.Found).ToList();
         if (foundResults.Count == 0)
         {
             return new TuiSyncOutcome(
@@ -49,46 +35,34 @@ internal static class SaveAndSyncFlow
                 Details: []);
         }
 
-        var installed = foundResults.Count(r => r.Status == InstallStatus.Installed);
-        var upToDate = foundResults.Count(r => r.Status == InstallStatus.UpToDate);
-        var manual = foundResults.Count(r => r.Status == InstallStatus.Manual);
-        var skipped = foundResults.Count(r => r.Status == InstallStatus.Skipped);
-
+        var counts = ConfigSyncService.SummarizeHosts(foundResults);
         var summaryParts = new List<string>();
-        if (installed > 0)
-            summaryParts.Add($"{installed} updated");
-        if (upToDate > 0)
-            summaryParts.Add($"{upToDate} up to date");
-        if (manual > 0)
-            summaryParts.Add($"{manual} manual");
-        if (skipped > 0)
-            summaryParts.Add($"{skipped} skipped");
+        if (counts.Installed > 0)
+            summaryParts.Add($"{counts.Installed} updated");
+        if (counts.UpToDate > 0)
+            summaryParts.Add($"{counts.UpToDate} up to date");
+        if (counts.Manual > 0)
+            summaryParts.Add($"{counts.Manual} manual");
+        if (counts.Skipped > 0)
+            summaryParts.Add($"{counts.Skipped} skipped");
 
         var summary = $"Saved & synced hosts: {string.Join(", ", summaryParts)}";
         var details = foundResults.Select(FormatHostResult).ToList();
-        return new TuiSyncOutcome(Ok: manual == 0, Summary: summary, Details: details);
+        return new TuiSyncOutcome(Ok: counts.Manual == 0, Summary: summary, Details: details);
     }
 
     private static TuiSyncOutcome ExecuteModSync(ConfigTuiState state)
     {
-        var modDir = state.ModDir;
-        if (string.IsNullOrWhiteSpace(modDir) || !File.Exists(Path.Combine(modDir, "About", "About.xml")))
-        {
-            return new TuiSyncOutcome(
-                Ok: true,
-                Summary: "Saved subcore.json (no About/About.xml found; skipped AGENTS.md sync)",
-                Details: []);
-        }
-
         try
         {
-            var agentsPath = Path.Combine(modDir, "AGENTS.md");
-            var mode = AgentsFileGenerator.DetectExistingMode(agentsPath);
-            var result = AgentsFileGenerator.Sync(new AgentsRequest(
-                modDir,
-                Mode: mode,
-                Shims: [],
-                GlobalModels: state.DraftConfig.Models));
+            var sync = ConfigSyncService.SyncMod(state.ModDir, state.DraftConfig);
+            if (sync.Skipped || sync.Agents is not { } result)
+            {
+                return new TuiSyncOutcome(
+                    Ok: true,
+                    Summary: "Saved subcore.json (no About/About.xml found; skipped AGENTS.md sync)",
+                    Details: []);
+            }
 
             var statusLabel = !result.Ok
                 ? "failed"

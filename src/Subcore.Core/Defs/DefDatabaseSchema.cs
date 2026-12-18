@@ -196,6 +196,141 @@ public static class DefDatabaseSchema
         return results;
     }
 
+    public static List<RawDefRow> ReadRawDefs(SqliteConnection conn, IReadOnlySet<string>? packageIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(conn);
+        var results = new List<RawDefRow>();
+        if (packageIds is { Count: 0 })
+            return results;
+
+        const string baseSql = """
+            SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
+                   may_require, may_require_any_of, label, mod_package_id, mod_name,
+                   source_file, full_file_path, start_line, end_line, raw_xml
+            FROM defs
+            """;
+
+        if (packageIds is null)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = baseSql + ";";
+            ReadRawDefsInto(cmd, results);
+            return results;
+        }
+
+        var idList = packageIds.ToList();
+        const int batchSize = 500;
+        for (var offset = 0; offset < idList.Count; offset += batchSize)
+        {
+            var count = Math.Min(batchSize, idList.Count - offset);
+            using var cmd = conn.CreateCommand();
+            var placeholders = BuildPackageInClause(cmd, idList, offset, count);
+            cmd.CommandText = $"{baseSql} WHERE mod_package_id COLLATE NOCASE IN ({placeholders});";
+            ReadRawDefsInto(cmd, results);
+        }
+
+        return results;
+    }
+
+    public static List<DefPatchFileRow> ReadPatches(SqliteConnection conn, IReadOnlySet<string>? packageIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(conn);
+        var results = new List<DefPatchFileRow>();
+        if (packageIds is { Count: 0 })
+            return results;
+
+        const string baseSql = """
+            SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
+            FROM def_patches
+            """;
+
+        if (packageIds is null)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = baseSql + ";";
+            ReadPatchesInto(cmd, results);
+            return results;
+        }
+
+        var idList = packageIds.ToList();
+        const int batchSize = 500;
+        for (var offset = 0; offset < idList.Count; offset += batchSize)
+        {
+            var count = Math.Min(batchSize, idList.Count - offset);
+            using var cmd = conn.CreateCommand();
+            var placeholders = BuildPackageInClause(cmd, idList, offset, count);
+            cmd.CommandText = $"{baseSql} WHERE mod_package_id COLLATE NOCASE IN ({placeholders});";
+            ReadPatchesInto(cmd, results);
+        }
+
+        return results;
+    }
+
+    public static void ReadRawDefsAndPatches(
+        string dbPath,
+        IReadOnlySet<string>? packageIds,
+        List<RawDefRow> rawDefs,
+        List<DefPatchFileRow> patchFiles)
+    {
+        using var conn = Open(dbPath, readOnly: true);
+        rawDefs.AddRange(ReadRawDefs(conn, packageIds));
+        patchFiles.AddRange(ReadPatches(conn, packageIds));
+    }
+
+    private static string BuildPackageInClause(SqliteCommand cmd, List<string> ids, int offset, int count)
+    {
+        var names = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            var name = $"$p{i}";
+            names[i] = name;
+            cmd.Parameters.AddWithValue(name, ids[offset + i]);
+        }
+
+        return string.Join(", ", names);
+    }
+
+    private static void ReadRawDefsInto(SqliteCommand cmd, List<RawDefRow> results)
+    {
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new RawDefRow(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.GetInt32(5) != 0,
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.GetString(10),
+                reader.GetString(11),
+                reader.GetString(12),
+                reader.GetString(13),
+                reader.GetInt32(14),
+                reader.GetInt32(15),
+                reader.GetString(16)));
+        }
+    }
+
+    private static void ReadPatchesInto(SqliteCommand cmd, List<DefPatchFileRow> results)
+    {
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new DefPatchFileRow(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetString(5)));
+        }
+    }
+
     private static void InsertSource(SqliteConnection conn, SqliteTransaction tx, DefSourceRow source)
     {
         using var cmd = conn.CreateCommand();

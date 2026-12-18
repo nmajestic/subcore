@@ -16,8 +16,6 @@ public static class PluginBundle
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private static readonly HashSet<string> MutatingMcpTools = new(
         ["subcore_config", "subcore_dev", "subcore_link_act", "subcore_project", "subcore_scenario"],
         StringComparer.Ordinal);
@@ -320,7 +318,7 @@ public static class PluginBundle
             return baseRules;
 
         var resolved = ModelRoutingCompiler.Resolve(models);
-        var maxSectionBytes = Math.Max(0, ModelRoutingCompiler.MaxManagedBlockBytes - Utf8NoBom.GetByteCount(baseRules) - 45);
+        var maxSectionBytes = Math.Max(0, ModelRoutingCompiler.MaxManagedBlockBytes - AtomicFile.Utf8NoBom.GetByteCount(baseRules) - 45);
         var routingSection = ModelRoutingCompiler.RenderT3RoleRoutingSection(resolved, maxSectionBytes);
         if (string.IsNullOrEmpty(routingSection))
             return baseRules;
@@ -384,7 +382,7 @@ public static class PluginBundle
         {
             var named = $"subcore-{agent.Name}";
             var resolvedRole = resolved?.GetRole(agent.Name);
-            var frontmatter = BuildT3ClaudeAgentFrontmatter(agent, named, resolvedRole);
+            var frontmatter = BuildAgentFrontmatter(agent, isAntigravity: false, resolvedRole, nameOverride: named, includePluginMcpPrefix: false);
             var body = ReadResource($"Subcore.Plugin.agents.{agent.Name}.body.md");
             files[$"{named}.md"] = BuildSkill(frontmatter, body);
         }
@@ -427,7 +425,7 @@ public static class PluginBundle
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(configPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
                 return false;
 
             var expected = BuildOpenCodeAgentsNode(models);
@@ -464,6 +462,14 @@ public static class PluginBundle
             return false;
         }
         catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
         {
             return false;
         }
@@ -528,8 +534,15 @@ public static class PluginBundle
             var full = Path.Combine(directory, rel);
             if (!File.Exists(full))
                 return false;
-            if (!string.Equals(File.ReadAllText(full, Utf8NoBom), content, StringComparison.Ordinal))
+            try
+            {
+                if (!string.Equals(File.ReadAllText(full, AtomicFile.Utf8NoBom), content, StringComparison.Ordinal))
+                    return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
                 return false;
+            }
         }
 
         var relComparer = OperatingSystem.IsWindows()
@@ -581,7 +594,7 @@ public static class PluginBundle
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
                 return null;
             if (root["mcpServers"] is not JsonObject servers)
                 return null;
@@ -616,6 +629,14 @@ public static class PluginBundle
         {
             return null;
         }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     public static bool ClaudeDesktopHasServer(string configPath, McpServerCommand expected) =>
@@ -636,7 +657,7 @@ public static class PluginBundle
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
                 return (null, false);
             if (root["mcp"] is not JsonObject mcp)
                 return (null, false);
@@ -675,6 +696,14 @@ public static class PluginBundle
         {
             return (null, false);
         }
+        catch (IOException)
+        {
+            return (null, false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (null, false);
+        }
     }
 
     public static bool OpenCodeHasServer(string configPath, McpServerCommand expected)
@@ -686,23 +715,35 @@ public static class PluginBundle
             && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
     }
 
-    public static McpServerCommand? TryReadVsCodeServer(string jsonPath)
+    public static McpServerCommand? TryReadVsCodeServer(string jsonPath) =>
+        TryReadVsCodeServerCore(jsonPath, requireStdioType: false);
+
+    public static bool VsCodeHasServer(string configPath, McpServerCommand expected)
+    {
+        var registered = TryReadVsCodeServerCore(configPath, requireStdioType: true);
+        return registered is not null
+            && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
+            && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
+    }
+
+    private static McpServerCommand? TryReadVsCodeServerCore(string jsonPath, bool requireStdioType)
     {
         if (!File.Exists(jsonPath))
             return null;
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(jsonPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(jsonPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
                 return null;
             if (root["servers"] is not JsonObject servers)
                 return null;
             if (servers["subcore"] is not JsonObject subcore)
                 return null;
 
-            if (subcore["type"] is not null)
+            var typeNode = subcore["type"];
+            if (requireStdioType || typeNode is not null)
             {
-                var type = subcore["type"]!.GetValue<string>();
+                var type = typeNode?.GetValue<string>();
                 if (!string.Equals(type, "stdio", StringComparison.Ordinal))
                     return null;
             }
@@ -735,35 +776,14 @@ public static class PluginBundle
         {
             return null;
         }
-    }
-
-    public static bool VsCodeHasServer(string configPath, McpServerCommand expected)
-    {
-        if (!File.Exists(configPath))
-            return false;
-
-        try
+        catch (IOException)
         {
-            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject root)
-                return false;
-            if (root["servers"] is not JsonObject servers || servers["subcore"] is not JsonObject subcore)
-                return false;
-            if (!string.Equals(subcore["type"]?.GetValue<string>(), "stdio", StringComparison.Ordinal))
-                return false;
+            return null;
         }
-        catch (JsonException)
+        catch (UnauthorizedAccessException)
         {
-            return false;
+            return null;
         }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-
-        var registered = TryReadVsCodeServer(configPath);
-        return registered is not null
-            && string.Equals(registered.Command, expected.Command, StringComparison.Ordinal)
-            && registered.Args.SequenceEqual(expected.Args, StringComparer.Ordinal);
     }
 
     public static (McpServerCommand? Command, bool Disabled) TryReadCodexServer(string configPath)
@@ -849,45 +869,16 @@ public static class PluginBundle
         return sb.ToString();
     }
 
-    private static string BuildT3ClaudeAgentFrontmatter(AgentSpec agent, string named, ResolvedRoleBinding? resolvedRole = null)
+    private static string BuildAgentFrontmatter(
+        AgentSpec agent,
+        bool isAntigravity,
+        ResolvedRoleBinding? resolvedRole = null,
+        string? nameOverride = null,
+        bool includePluginMcpPrefix = true)
     {
         var sb = new StringBuilder();
         sb.AppendLine("---");
-        sb.Append("name: ").AppendLine(named);
-        AppendAgentDescription(sb, agent, resolvedRole, isAntigravity: false);
-        AppendClaudeModel(sb, resolvedRole);
-
-        var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
-        var mcpTools = effectiveReadOnly
-            ? agent.McpTools.Where(t => !MutatingMcpTools.Contains(t)).ToArray()
-            : agent.McpTools;
-
-        var claudeTools = mcpTools.Select(t => $"mcp__subcore__{t}");
-        if (agent.ClaudeFileTools is { Length: > 0 })
-        {
-            var fileTools = effectiveReadOnly
-                ? agent.ClaudeFileTools.Where(t => !MutatingClaudeFileTools.Contains(t))
-                : agent.ClaudeFileTools;
-            claudeTools = claudeTools.Concat(fileTools);
-        }
-
-        var claudeToolList = claudeTools.ToArray();
-        sb.Append("tools: ").AppendLine(claudeToolList.Length > 0 ? string.Join(", ", claudeToolList) : "Read");
-        if (effectiveReadOnly)
-        {
-            sb.AppendLine("disallowedTools: Write, Edit, MultiEdit, Bash");
-            sb.AppendLine("permissionMode: plan");
-        }
-
-        sb.Append("---");
-        return sb.ToString();
-    }
-
-    private static string BuildAgentFrontmatter(AgentSpec agent, bool isAntigravity, ResolvedRoleBinding? resolvedRole = null)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("---");
-        sb.Append("name: ").AppendLine(agent.Name);
+        sb.Append("name: ").AppendLine(nameOverride ?? agent.Name);
         AppendAgentDescription(sb, agent, resolvedRole, isAntigravity);
 
         var effectiveReadOnly = resolvedRole?.ReadOnly ?? agent.ReadOnly;
@@ -918,11 +909,13 @@ public static class PluginBundle
         {
             AppendClaudeModel(sb, resolvedRole);
 
-            var claudeTools = mcpTools.SelectMany(t => new[]
-            {
-                $"mcp__subcore__{t}",
-                $"mcp__plugin_subcore_subcore__{t}",
-            });
+            var claudeTools = includePluginMcpPrefix
+                ? mcpTools.SelectMany(t => new[]
+                {
+                    $"mcp__subcore__{t}",
+                    $"mcp__plugin_subcore_subcore__{t}",
+                })
+                : mcpTools.Select(t => $"mcp__subcore__{t}");
             if (agent.ClaudeFileTools is { Length: > 0 })
             {
                 var fileTools = effectiveReadOnly
@@ -972,7 +965,7 @@ public static class PluginBundle
         var assembly = typeof(PluginBundle).Assembly;
         using var stream = assembly.GetManifestResourceStream(logicalName)
             ?? throw new InvalidOperationException($"Missing embedded plugin resource: {logicalName}");
-        using var reader = new StreamReader(stream, Utf8NoBom);
+        using var reader = new StreamReader(stream, AtomicFile.Utf8NoBom);
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 }

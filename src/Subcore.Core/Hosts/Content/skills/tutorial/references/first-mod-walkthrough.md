@@ -1,15 +1,15 @@
 # First Mod Walkthrough & Glossary
 
-Follow this concrete 5-step checklist when teaching a first-time RimWorld modder. Do not dump all concepts up front — introduce each term at the exact step where it is used.
+Follow this concrete 5-step checklist when teaching a first-time RimWorld modder. Do not dump all concepts up front; introduce each term at the exact step where it is used.
 
 ## 5-Step Checklist
 
 ### Step 1: Scaffold an XML-Only Mod
 - Call `subcore_project(action="new", template="xml")` with a short mod name and author.
 - Show the generated layout:
-  - `About/About.xml` — mod title, author, package ID, and `supportedVersions` (`1.7`).
-  - `LoadFolders.xml` — tells RimWorld which subfolders (`1.7/`) to load for each game version.
-  - `1.7/Defs/` — where new XML definitions live.
+  - `About/About.xml`: mod title, author, package ID, and `supportedVersions` (`1.7`).
+  - `LoadFolders.xml`: tells RimWorld which subfolders (`1.7/`) to load for each game version.
+  - `1.7/Defs/`: where new XML definitions live.
 
 ### Step 2: Inspect a Similar Vanilla Item
 - Pick a simple item close to what the user wants (e.g., a meal, melee weapon, or resource).

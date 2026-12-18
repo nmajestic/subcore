@@ -326,7 +326,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         else
         {
             SetRole(state, models, name, new RoleBindingConfig { Tier = "inherit" });
-            FormRow.SetText(_newRoleName, string.Empty);
+            TuiHelpers.SetTextBoxState(_newRoleName, string.Empty);
             var names = GetRoleNames(state.DraftConfig.Models ?? new ModelsConfig());
             _selectedRole = Math.Max(0, names.IndexOf(name));
         }
@@ -464,7 +464,7 @@ internal sealed class ModelRolesTab : IConfigTuiTab
         _newAliasTarget = null;
         _aliasError = null;
         _aliasModel.Reset();
-        FormRow.SetText(_aliasName, name ?? string.Empty);
+        TuiHelpers.SetTextBoxState(_aliasName, name ?? string.Empty);
     }
 
     private void SaveAlias(

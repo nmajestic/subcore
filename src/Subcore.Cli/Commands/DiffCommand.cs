@@ -71,7 +71,7 @@ public static class DiffCommand
             var reporter = Reporter.For(args);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             var text = result.Ok ? CodeDiffService.FormatReport(result) : null;
-            return reporter.Finish(text, BuildCodePayload(result), exitCode, result.Error);
+            return reporter.Finish(text, result, exitCode, result.Error);
         });
 
         return sub;
@@ -102,7 +102,7 @@ public static class DiffCommand
             var name = args.GetValue(nameOpt);
             var limit = args.GetValue(limitOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var oldDefs = ResolveDefsHandle(host, config, overrides, fromBuild);
             var newDefs = ResolveDefsHandle(host, config, overrides, toBuild);
 
@@ -116,7 +116,7 @@ public static class DiffCommand
             var reporter = Reporter.For(args);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             var text = result.Ok ? DefDiffService.FormatReport(result) : null;
-            return reporter.Finish(text, BuildDefsPayload(result), exitCode, result.Error);
+            return reporter.Finish(text, result, exitCode, result.Error);
         });
 
         return sub;
@@ -151,7 +151,7 @@ public static class DiffCommand
             var all = args.GetValue(allOpt);
             var limit = Math.Max(0, args.GetValue(limitOpt));
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var manager = new IndexManager(host, config, overrides);
             var oldCode = OpenIndexedCodeBuild(manager, fromBuild, includeMods: false);
             var newCode = OpenIndexedCodeBuild(manager, toBuild, includeMods: false);
@@ -219,7 +219,7 @@ public static class DiffCommand
 
     private static IndexManager CreateIndexManager(ParseResult args)
     {
-        var (host, config, overrides) = ReadEnv(args);
+        var (host, config, overrides) = GlobalOptions.ReadEnv(args);
         return new IndexManager(host, config, overrides);
     }
 
@@ -244,31 +244,13 @@ public static class DiffCommand
         if (File.Exists(dbPath))
             return new DefDatabaseHandle(buildKey, dbPath, null, []);
 
-        try
-        {
-            return new DefDatabaseManager(host, config, overrides).EnsureReady(buildKey, includeMods: false);
-        }
-        catch (SubcoreException)
-        {
-            return new DefDatabaseHandle(buildKey, dbPath, null, []);
-        }
+        return new DefDatabaseManager(host, config, overrides).EnsureReady(buildKey, includeMods: false);
     }
 
     private static DefDatabaseHandle? TryResolveExistingDefsHandle(HostEnvironment host, string buildKey)
     {
         var dbPath = DefCachePaths.GameDefsDbPath(host, buildKey);
         return File.Exists(dbPath) ? new DefDatabaseHandle(buildKey, dbPath, null, []) : null;
-    }
-
-    private static (HostEnvironment Host, SubcoreConfig Config, PathOverrides Overrides) ReadEnv(ParseResult args)
-    {
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
-        return (host, config, overrides);
     }
 
     private static string FormatBuildsText(IReadOnlyList<IndexedBuildInfo> builds)
@@ -287,33 +269,6 @@ public static class DiffCommand
 
         return sb.ToString().TrimEnd();
     }
-
-    private static object BuildCodePayload(CodeDiffResult r) => new
-    {
-        r.OldBuildKey,
-        r.NewBuildKey,
-        r.TotalTypeChanges,
-        r.TotalMemberChanges,
-        r.ByNamespace,
-        r.TypeChanges,
-        r.MemberChanges,
-        r.LeftOut,
-        r.Hint,
-    };
-
-    private static object BuildDefsPayload(DefDiffResult r) => new
-    {
-        r.OldBuildKey,
-        r.NewBuildKey,
-        r.TotalAdded,
-        r.TotalRemoved,
-        r.TotalModified,
-        r.TotalXPathImpacts,
-        r.ByDefType,
-        r.Changes,
-        r.LeftOut,
-        r.Hint,
-    };
 
     private static object BuildSingleImpactPayload(ModImpactReport r) => new
     {

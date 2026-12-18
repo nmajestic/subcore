@@ -222,6 +222,66 @@ public class CSharpHotReloaderTests
     }
 
     [Test]
+    public void EmitDelta_reports_restart_required_for_field_type_and_static_flip()
+    {
+        const string v1 = """
+            namespace SampleMod;
+
+            public class StateHolder
+            {
+                public int Count;
+                public int Value;
+            }
+            """;
+
+        const string changedType = """
+            namespace SampleMod;
+
+            public class StateHolder
+            {
+                public long Count;
+                public int Value;
+            }
+            """;
+
+        const string flippedStatic = """
+            namespace SampleMod;
+
+            public class StateHolder
+            {
+                public int Count;
+                public static int Value;
+            }
+            """;
+
+        var (projectPath, dllPath, pdbPath, sourcePath, refs, baselineDir) = BuildSyntheticLibrary("SampleModFieldRude", v1);
+        using var session = new CSharpHotReloadSession();
+        session.CaptureBaseline(
+            projectPath,
+            dllPath,
+            pdbPath,
+            baselineDir,
+            [sourcePath],
+            refs);
+
+        var typeDelta = session.EmitDelta(new Dictionary<string, string> { [sourcePath] = changedType });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(typeDelta.Ok, Is.False);
+            Assert.That(typeDelta.RestartRequired, Is.True);
+            Assert.That(typeDelta.RudeEdits, Is.Not.Empty);
+        }
+
+        var staticDelta = session.EmitDelta(new Dictionary<string, string> { [sourcePath] = flippedStatic });
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(staticDelta.Ok, Is.False);
+            Assert.That(staticDelta.RestartRequired, Is.True);
+            Assert.That(staticDelta.RudeEdits, Is.Not.Empty);
+        }
+    }
+
+    [Test]
     public void CaptureBaseline_copies_outside_mod_folder_and_matches_dll_mvid()
     {
         const string source = """

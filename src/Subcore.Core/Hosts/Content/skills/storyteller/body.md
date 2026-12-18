@@ -4,11 +4,11 @@ Storytellers schedule colony events through `StorytellerDef` -> `StorytellerComp
 
 ## Core Types & Defs to Inspect
 
-- `subcore_def(action="fields", target="StorytellerDef")` — top-level storyteller definition, `comps` list, and population curves.
-- `subcore_def(action="fields", target="IncidentDef")` — `category` (`IncidentCategoryDef`), `workerClass`, `baseChance`, `minRefireDays`, `earliestDay`, `pointsScaleable`.
-- `subcore_src(action="subtypes", target="RimWorld.StorytellerComp")` — interval, threat-cycle, MTB, and on-off cadence components (`StorytellerCompProperties` + `StorytellerComp`).
-- `subcore_src(action="subtypes", target="RimWorld.IncidentWorker")` — `CanFireNowSub(IncidentParms)` and `TryExecuteWorker(IncidentParms)` hooks.
-- `subcore_src(action="type", target="RimWorld.StoryState")` — last-fired ticks and recent incident history used for cooldowns and `minRefireDays`.
+- `subcore_def(action="fields", target="StorytellerDef")`: top-level storyteller definition, `comps` list, and population curves.
+- `subcore_def(action="fields", target="IncidentDef")`: `category` (`IncidentCategoryDef`), `workerClass`, `baseChance`, `minRefireDays`, `earliestDay`, `pointsScaleable`.
+- `subcore_src(action="subtypes", target="RimWorld.StorytellerComp")`: interval, threat-cycle, MTB, and on-off cadence components (`StorytellerCompProperties` + `StorytellerComp`).
+- `subcore_src(action="subtypes", target="RimWorld.IncidentWorker")`: `CanFireNowSub(IncidentParms)` and `TryExecuteWorker(IncidentParms)` hooks.
+- `subcore_src(action="type", target="RimWorld.StoryState")`: last-fired ticks and recent incident history used for cooldowns and `minRefireDays`.
 
 ## Pacing & Verification
 

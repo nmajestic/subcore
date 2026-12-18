@@ -509,22 +509,6 @@ public static class PreflightService
         return idx < 0 ? SectionOrder.Length : idx;
     }
 
-    private static string? ToRelativeOrOriginal(string root, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-
-        try
-        {
-            var full = Path.GetFullPath(path);
-            var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
-                return Path.GetRelativePath(root, full).Replace('\\', '/');
-        }
-        catch (Exception)
-        {
-        }
-
-        return path.Replace('\\', '/');
-    }
+    private static string? ToRelativeOrOriginal(string root, string? path) =>
+        string.IsNullOrWhiteSpace(path) ? null : PathHelpers.NormalizeSlashes(PathHelpers.ToRelativeOrOriginal(root, path));
 }

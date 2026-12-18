@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Subcore.Link;
 
 namespace Subcore.Core.Link;
 
@@ -43,6 +44,9 @@ public static class MethodAttributionResolver
         "Assembly-CSharp",
         "UnityEngine",
         "Unity.",
+        "UnityStubs",
+        "Waylith",
+        "RimWorldWaylith",
     ];
 
     private static readonly string[] FrameworkAssemblyPrefixes =
@@ -52,9 +56,11 @@ public static class MethodAttributionResolver
         "netstandard",
         "Microsoft.",
         "Mono.",
+        "MonoMod",
         "0Harmony",
         "HarmonyLib",
         "Subcore.Link",
+        "Brutal",
     ];
 
     public static string ResolveMod(
@@ -437,42 +443,41 @@ public static class MethodProfileFormatter
             return null;
         }
 
-        var topMethods = new List<MethodProfileEntry>();
-        if (TryGetPropertyIgnoreCase(profileObj, "top_methods", out var topProp)
-            && topProp.ValueKind == JsonValueKind.Array)
+        MethodProfileResult? parsed;
+        try
         {
-            foreach (var item in topProp.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object)
-                    continue;
-
-                var symbol = ReadString(item, "symbol") ?? string.Empty;
-                var mod = ReadString(item, "mod") ?? "unknown";
-                var calls = ReadLong(item, "calls");
-                var meanMs = ReadDouble(item, "mean_ms");
-                var p99Ms = ReadDouble(item, "p99_ms");
-                var totalMs = ReadDouble(item, "total_ms");
-                var bytesPerTick = ReadDouble(item, "bytes_per_tick");
-                topMethods.Add(new MethodProfileEntry(symbol, mod, calls, meanMs, p99Ms, totalMs, bytesPerTick));
-            }
+            parsed = JsonSerializer.Deserialize<MethodProfileResult>(profileObj, LinkProtocol.JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
 
-        return new MethodProfileResult(
-            Enabled: ReadBool(profileObj, "enabled", defaultValue: true),
-            Mode: ReadString(profileObj, "mode") ?? "unknown",
-            InstrumentedCount: ReadInt(profileObj, "instrumented_count"),
-            TotalTrackedMethods: ReadInt(profileObj, "total_tracked_methods", topMethods.Count),
-            TicksSampled: ReadInt(profileObj, "ticks_sampled"),
-            SampledElapsedMs: ReadDouble(profileObj, "sampled_elapsed_ms"),
-            AttributedTotalMs: ReadDouble(profileObj, "attributed_total_ms"),
-            UnattributedMs: ReadDouble(profileObj, "unattributed_ms"),
-            UnattributedPct: ReadDouble(profileObj, "unattributed_pct"),
-            UnattributedBytesPerTick: ReadDouble(profileObj, "unattributed_bytes_per_tick"),
-            UnattributedSummary: ReadString(profileObj, "unattributed_summary") ?? string.Empty,
-            TopMethods: topMethods,
-            Note: ReadString(profileObj, "note"),
-            MaxMeanMs: ReadNullableDouble(profileObj, "max_mean_ms"),
-            MaxBytesPerTick: ReadNullableDouble(profileObj, "max_bytes_per_tick"));
+        if (parsed is null)
+            return null;
+
+        var topMethods = parsed.TopMethods is null
+            ? Array.Empty<MethodProfileEntry>()
+            : parsed.TopMethods
+                .Where(static e => e is not null)
+                .Select(static e => e with
+                {
+                    Symbol = e.Symbol ?? string.Empty,
+                    Mod = e.Mod ?? "unknown",
+                })
+                .ToArray();
+
+        var hasEnabled = TryGetPropertyIgnoreCase(profileObj, "enabled", out _);
+        var hasTotalTracked = TryGetPropertyIgnoreCase(profileObj, "total_tracked_methods", out _);
+
+        return parsed with
+        {
+            Enabled = hasEnabled ? parsed.Enabled : true,
+            Mode = parsed.Mode ?? "unknown",
+            TotalTrackedMethods = hasTotalTracked ? parsed.TotalTrackedMethods : topMethods.Length,
+            UnattributedSummary = parsed.UnattributedSummary ?? string.Empty,
+            TopMethods = topMethods,
+        };
     }
 
     private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
@@ -491,52 +496,6 @@ public static class MethodProfileFormatter
 
         value = default;
         return false;
-    }
-
-    private static string? ReadString(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
-
-    private static int ReadInt(JsonElement obj, string name, int defaultValue = 0) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop)
-        && prop.ValueKind == JsonValueKind.Number
-        && prop.TryGetInt32(out var val)
-            ? val
-            : defaultValue;
-
-    private static long ReadLong(JsonElement obj, string name, long defaultValue = 0) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop)
-        && prop.ValueKind == JsonValueKind.Number
-        && prop.TryGetInt64(out var val)
-            ? val
-            : defaultValue;
-
-    private static double ReadDouble(JsonElement obj, string name, double defaultValue = 0) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop)
-        && prop.ValueKind == JsonValueKind.Number
-        && prop.TryGetDouble(out var val)
-            ? val
-            : defaultValue;
-
-    private static double? ReadNullableDouble(JsonElement obj, string name) =>
-        TryGetPropertyIgnoreCase(obj, name, out var prop)
-        && prop.ValueKind == JsonValueKind.Number
-        && prop.TryGetDouble(out var val)
-            ? val
-            : null;
-
-    private static bool ReadBool(JsonElement obj, string name, bool defaultValue = false)
-    {
-        if (!TryGetPropertyIgnoreCase(obj, name, out var prop))
-            return defaultValue;
-
-        return prop.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => defaultValue,
-        };
     }
 }
 
@@ -593,20 +552,10 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         _dispatch = dispatch;
     }
 
-    public static Type? FindHarmonyType()
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var type = assembly.GetType("HarmonyLib.Harmony", throwOnError: false);
-            if (type is not null)
-                return type;
-        }
-
-        return null;
-    }
+    public static Type? FindHarmonyType() => HarmonyReflectionBridge.FindHarmonyType();
 
     public static Type? FindHarmonyMethodType(Type harmonyType) =>
-        harmonyType.Assembly.GetType("HarmonyLib.HarmonyMethod", throwOnError: false);
+        HarmonyReflectionBridge.FindHarmonyMethodType(harmonyType);
 
     public static IReadOnlyList<(MethodBase PatchMethod, string Owner)> DiscoverActiveHarmonyPatchMethods(
         Type harmonyType,
@@ -664,7 +613,7 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
 
             foreach (var propName in patchListProperties)
             {
-                if (GetMemberValue(info, propName) is not IEnumerable patches)
+                if (HarmonyReflectionBridge.GetMemberValue(info, propName) is not IEnumerable patches)
                     continue;
 
                 foreach (var patch in patches)
@@ -672,14 +621,14 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
                     if (patch is null)
                         continue;
 
-                    var owner = GetMemberValue(patch, "owner")?.ToString() ?? string.Empty;
+                    var owner = HarmonyReflectionBridge.GetMemberValue(patch, "owner")?.ToString() ?? string.Empty;
                     if (!string.IsNullOrEmpty(excludeHarmonyId)
                         && string.Equals(owner, excludeHarmonyId, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    if (GetMemberValue(patch, "PatchMethod") is MethodBase patchMethod
+                    if (HarmonyReflectionBridge.GetMemberValue(patch, "PatchMethod") is MethodBase patchMethod
                         && seen.Add(patchMethod))
                     {
                         results.Add((patchMethod, owner));
@@ -711,7 +660,7 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         if (harmonyMethodType is null)
             return new ReflectionHarmonyMethodPatcher(harmonyId, null, null, dispatch);
 
-        var patchMethod = FindPatchMethod(harmonyType, harmonyMethodType);
+        var patchMethod = HarmonyReflectionBridge.FindPatchMethod(harmonyType, harmonyMethodType, minParams: 3);
         if (patchMethod is null)
             return new ReflectionHarmonyMethodPatcher(harmonyId, null, null, dispatch);
 
@@ -734,8 +683,8 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         var patcher = new ReflectionHarmonyMethodPatcher(harmonyId, harmonyType, harmonyInstance, dispatch);
         try
         {
-            var prefixHm = CreateHarmonyMethod(harmonyMethodType, PrefixMethodInfo, priority: 800);
-            var finalizerHm = CreateHarmonyMethod(harmonyMethodType, FinalizerMethodInfo, priority: 0);
+            var prefixHm = HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, PrefixMethodInfo, priority: 800);
+            var finalizerHm = HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, FinalizerMethodInfo, priority: 0);
             if (prefixHm is null || finalizerHm is null)
             {
                 patcher.Dispose();
@@ -907,28 +856,6 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         }
     }
 
-    private static MethodInfo? FindPatchMethod(Type harmonyType, Type harmonyMethodType)
-    {
-        MethodInfo? best = null;
-        foreach (var m in harmonyType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (m.Name != "Patch")
-                continue;
-
-            var ps = m.GetParameters();
-            if (ps.Length < 3 || ps[0].ParameterType != typeof(MethodBase))
-                continue;
-
-            if (ps[1].ParameterType != harmonyMethodType || ps[2].ParameterType != harmonyMethodType)
-                continue;
-
-            if (best is null || ps.Length > best.GetParameters().Length)
-                best = m;
-        }
-
-        return best;
-    }
-
     private static int FindParamIndex(ParameterInfo[] parameters, string name, int fallback)
     {
         for (var i = 1; i < parameters.Length; i++)
@@ -938,35 +865,5 @@ public sealed class ReflectionHarmonyMethodPatcher : IDisposable
         }
 
         return fallback < parameters.Length ? fallback : -1;
-    }
-
-    private static object? CreateHarmonyMethod(Type harmonyMethodType, MethodInfo method, int priority)
-    {
-        var hm = Activator.CreateInstance(harmonyMethodType, method);
-        if (hm is null)
-            return null;
-
-        var priorityField = harmonyMethodType.GetField("priority", BindingFlags.Public | BindingFlags.Instance);
-        if (priorityField is not null && priorityField.FieldType == typeof(int))
-            priorityField.SetValue(hm, priority);
-        else
-        {
-            var priorityProp = harmonyMethodType.GetProperty("priority", BindingFlags.Public | BindingFlags.Instance);
-            if (priorityProp is not null && priorityProp.CanWrite && priorityProp.PropertyType == typeof(int))
-                priorityProp.SetValue(hm, priority);
-        }
-
-        return hm;
-    }
-
-    private static object? GetMemberValue(object instance, string name)
-    {
-        var type = instance.GetType();
-        var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (prop is not null)
-            return prop.GetValue(instance);
-
-        var field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        return field?.GetValue(instance);
     }
 }

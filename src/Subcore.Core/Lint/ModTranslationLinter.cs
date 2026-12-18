@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Microsoft.Data.Sqlite;
 using Subcore.Core.Defs;
 
 namespace Subcore.Core.Lint;
@@ -137,8 +136,7 @@ internal static partial class ModTranslationLinter
             if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
                 continue;
 
-            using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-            conn.Open();
+            using var conn = SqliteSchemaHelper.Open(dbPath, readOnly: true);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT DISTINCT def_name FROM defs WHERE def_name IS NOT NULL";
             using var reader = cmd.ExecuteReader();

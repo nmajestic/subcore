@@ -8,6 +8,7 @@ using Subcore.Core.Lint;
 
 namespace Subcore.Tests;
 
+[NonParallelizable]
 public class SemanticLintTests
 {
     private static readonly string[] RoslynRuleCodes =

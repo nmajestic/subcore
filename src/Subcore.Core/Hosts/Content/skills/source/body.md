@@ -5,7 +5,7 @@ Use `subcore_src` to explore RimWorld 1.7's codebase. **Never** open, read, or g
 ## Required Query Order (Outline First, Single Members Second)
 
 1. **`find`:** Locate candidate types or members by partial name (`subcore_src(action="find", target="CompTick")`). Narrow with `kind` (`type`, `method`, `field`, `property`) or `namespace_filter` (`Verse`, `RimWorld`).
-2. **`type`:** Inspect a type's compact outline (base type, interfaces, member signatures — no bodies) before reading any method (`subcore_src(action="type", target="Verse.ThingComp")`).
+2. **`type`:** Inspect a type's compact outline (base type, interfaces, member signatures, no bodies) before reading any method (`subcore_src(action="type", target="Verse.ThingComp")`).
 3. **`callers` / `callees`:** Trace control flow from IL edges (`subcore_src(action="callers", target="Verse.Pawn.Kill")`). Starts at `depth=1`; raise `depth` only when needed. Compiler-generated lambdas, iterators, and async state machines are already attributed to their owning method.
 4. **`refs`:** Find exact IL field reads, field writes, or type references (`subcore_src(action="refs", target="Verse.ThingDef.tradeability", kind="read")`).
 5. **`overrides` / `subtypes`:** Find every override of a virtual method (`overrides`) or every subclass/implementation of a base type or interface (`subtypes`, e.g. `IExposable`, `ThingComp`, `JobDriver`, `StorytellerComp`).

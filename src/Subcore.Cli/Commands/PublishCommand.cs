@@ -98,7 +98,7 @@ public static class PublishCommand
             var result = PublishPrepService.Prepare(request);
             var exitCode = result.Ok ? ExitCodes.Success : ExitCodes.Failure;
             var error = result.Ok ? null : string.Join("; ", result.Errors);
-            return reporter.Finish(PublishPrepService.FormatReport(result), BuildPayload(result), exitCode, error);
+            return reporter.Finish(PublishPrepService.FormatReport(result), result, exitCode, error);
         });
 
         return command;
@@ -125,21 +125,4 @@ public static class PublishCommand
                 return false;
         }
     }
-
-    private static object BuildPayload(PublishPrepResult r) => new
-    {
-        r.ModRoot,
-        r.PackageId,
-        r.OldVersion,
-        r.NewVersion,
-        r.PreservedPublishedFileId,
-        r.PublishedFileId,
-        r.ReleaseFolder,
-        r.ZipPath,
-        r.FileCount,
-        r.UpdatedFiles,
-        r.Errors,
-        r.Warnings,
-        r.Checklist,
-    };
 }

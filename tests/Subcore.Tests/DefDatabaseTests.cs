@@ -370,6 +370,59 @@ public class DefDatabaseTests
         Assert.That(Convert.ToInt32(betaCmd.ExecuteScalar()), Is.EqualTo(0));
     }
 
+    [Test]
+    public void EnsureReady_preserves_existing_historical_build_defs_db_without_clobbering()
+    {
+        var gameDir = Path.Combine(_tempDir, "Game");
+        WriteFile(gameDir, "Version.txt", "1.7.5028");
+        WriteFile(gameDir, "Assembly-CSharp.dll", "fake");
+        WriteFile(gameDir, "Data/Core/About/About.xml", """
+            <ModMetaData><packageId>ludeon.rimworld</packageId><name>Core</name></ModMetaData>
+            """);
+        WriteFile(gameDir, "Data/Core/Defs/New.xml", """
+            <Defs><ThingDef><defName>CurrentGameDef</defName></ThingDef></Defs>
+            """);
+
+        var homeDir = Path.Combine(_tempDir, "home");
+        var cacheDir = Path.Combine(_tempDir, "cache");
+        var configDir = Path.Combine(_tempDir, "config");
+        var host = new HostEnvironment(homeDir, name => name switch
+        {
+            "XDG_CONFIG_HOME" => configDir,
+            "XDG_CACHE_HOME" => cacheDir,
+            _ => null
+        });
+        var config = new SubcoreConfig { GameDir = gameDir };
+        var manager = new DefDatabaseManager(host, config);
+
+        const string oldBuildKey = "1.6.4000__unknown";
+        var oldDbPath = DefCachePaths.GameDefsDbPath(host, oldBuildKey);
+        using (var conn = DefDatabaseSchema.Open(oldDbPath))
+        {
+            DefDatabaseSchema.Initialize(conn);
+            DefDatabaseSchema.SetMeta(conn, "build_key", oldBuildKey);
+            var src = new DefSourceRow("ludeon.rimworld", "Core", "core", "/old/Core", 0, "old-hash", DateTimeOffset.UtcNow);
+            var def = new RawDefRow(
+                "ludeon.rimworld|Defs/Old.xml|1|ThingDef|OldGameDef",
+                "ThingDef", "OldGameDef", null, null, false, null, null, null, null,
+                "ludeon.rimworld", "Core", "Defs/Old.xml", "/old/Core/Defs/Old.xml", 1, 1,
+                "<ThingDef><defName>OldGameDef</defName></ThingDef>");
+            DefDatabaseSchema.InsertSourceBatch(conn, src, [def], [], [], []);
+        }
+
+        var oldHandle = manager.EnsureReady(oldBuildKey, includeMods: false);
+        using var verifyConn = DefDatabaseSchema.Open(oldHandle.GameDefsDbPath, readOnly: true);
+        var defs = DefDatabaseSchema.ReadRawDefs(verifyConn);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defs, Has.Count.EqualTo(1));
+            Assert.That(defs[0].DefName, Is.EqualTo("OldGameDef"));
+        }
+
+        Assert.Throws<Subcore.Core.SubcoreException>(() =>
+            manager.EnsureReady("1.5.9999__missing", includeMods: false));
+    }
+
     private static void WriteFile(string root, string relativePath, string content)
     {
         var full = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));

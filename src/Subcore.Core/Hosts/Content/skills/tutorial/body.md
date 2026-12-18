@@ -1,6 +1,6 @@
 # Your First RimWorld 1.7 Mod (Tutorial)
 
-Guide a beginner through building, validating, and spawning their first RimWorld 1.7 mod by doing — every step produces a real result. Keep explanations concrete, and explain jargon (`Def`, `defName`, `ParentName`, `PatchOperation`, `LoadFolders.xml`) in plain English **only** when the user first encounters it.
+Guide a beginner through building, validating, and spawning their first RimWorld 1.7 mod by doing. Every step produces a real result. Keep explanations concrete, and explain jargon (`Def`, `defName`, `ParentName`, `PatchOperation`, `LoadFolders.xml`) in plain English **only** when the user first encounters it.
 
 ## 5-Step Beginner Path (XML-First)
 
@@ -15,6 +15,6 @@ Guide a beginner through building, validating, and spawning their first RimWorld
 - **XML Defs (`1.7/Defs/`):** Enough for new items, meals, weapons, apparel, buildings, or recipes that use vanilla behaviors.
 - **XML Patches (`1.7/Patches/`):** Use `PatchOperation` rules (`patches` skill) when modifying existing vanilla/DLC defs without copying them.
 - **C# (`ThingComp`, `MapComponent`, `JobDriver`):** Introduce only when the mod needs custom per-tick behavior, state, or UI that XML cannot express.
-- **Harmony (`harmony` skill):** Last resort — use only when altering vanilla C# logic that has no comp, def, or virtual hook.
+- **Harmony (`harmony` skill):** Last resort. Use only when altering vanilla C# logic that has no comp, def, or virtual hook.
 
 For the full step-by-step checklist and plain-language glossary, read [references/first-mod-walkthrough.md](./references/first-mod-walkthrough.md).

@@ -822,4 +822,136 @@ public class ScenarioParserTests
                 ["ThingDef.Steel.label"] = "steel"
             },
             RecentErrors: logErrors > 0 ? ["NullReferenceException in TestPatch"] : []);
+
+    [Test]
+    public void Parse_json_and_yaml_produce_equivalent_definitions_and_enforce_type_edge_cases()
+    {
+        const string yaml = """
+            name: "Parity Test"
+            seed: "null"
+            repeat: 2
+            map_size: 100
+            storyteller: null
+            difficulty: "Rough"
+            mods: [Core, "null"]
+            fast_mode: false
+            storyteller_only_mode: true
+            allow_errors: true
+            max_wall_seconds: 120
+            run:
+              ticks: 3000
+              days: 0.05
+            setup:
+              - type: spawn
+                def: Steel
+                count: 50
+                forced: true
+                stuff: null
+                faction: "null"
+                quality: ""
+            assertions:
+              - metric: colonists
+                between: [2, 5]
+                target: null
+                label: "Colonist range"
+              - metric: program_state
+                string_equals: "Playing"
+            """;
+
+        const string json = """
+            {
+              "name": "Parity Test",
+              "seed": "null",
+              "repeat": 2,
+              "map_size": 100,
+              "storyteller": null,
+              "difficulty": "Rough",
+              "mods": ["Core", "null"],
+              "fast_mode": false,
+              "storyteller_only_mode": true,
+              "allow_errors": true,
+              "max_wall_seconds": 120,
+              "run": { "ticks": 3000, "days": 0.05 },
+              "setup": [
+                {
+                  "type": "spawn",
+                  "def": "Steel",
+                  "count": 50,
+                  "forced": true,
+                  "stuff": null,
+                  "faction": "null",
+                  "quality": ""
+                }
+              ],
+              "assertions": [
+                {
+                  "metric": "colonists",
+                  "between": [2, 5],
+                  "target": null,
+                  "label": "Colonist range"
+                },
+                {
+                  "metric": "program_state",
+                  "string_equals": "Playing"
+                }
+              ]
+            }
+            """;
+
+        var yamlDef = ScenarioParser.Parse(yaml);
+        var jsonDef = ScenarioParser.Parse(json);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(jsonDef.Name, Is.EqualTo(yamlDef.Name));
+            Assert.That(jsonDef.Seed, Is.EqualTo(yamlDef.Seed));
+            Assert.That(jsonDef.Repeat, Is.EqualTo(yamlDef.Repeat));
+            Assert.That(jsonDef.MapSize, Is.EqualTo(yamlDef.MapSize));
+            Assert.That(jsonDef.Storyteller, Is.EqualTo(yamlDef.Storyteller));
+            Assert.That(jsonDef.Difficulty, Is.EqualTo(yamlDef.Difficulty));
+            Assert.That(jsonDef.Mods, Is.EqualTo(yamlDef.Mods));
+            Assert.That(jsonDef.FastMode, Is.EqualTo(yamlDef.FastMode));
+            Assert.That(jsonDef.StorytellerOnlyMode, Is.EqualTo(yamlDef.StorytellerOnlyMode));
+            Assert.That(jsonDef.AllowErrors, Is.EqualTo(yamlDef.AllowErrors));
+            Assert.That(jsonDef.MaxWallSeconds, Is.EqualTo(yamlDef.MaxWallSeconds));
+            Assert.That(jsonDef.RunTicks, Is.EqualTo(yamlDef.RunTicks));
+            Assert.That(jsonDef.RunDays, Is.EqualTo(yamlDef.RunDays).Within(1e-9));
+            Assert.That(jsonDef.EffectiveRunTicks, Is.EqualTo(yamlDef.EffectiveRunTicks));
+
+            Assert.That(jsonDef.Setup, Has.Count.EqualTo(yamlDef.Setup.Count));
+            Assert.That(jsonDef.Setup[0].Type, Is.EqualTo(yamlDef.Setup[0].Type));
+            Assert.That(jsonDef.Setup[0].Line, Is.EqualTo(1));
+            Assert.That(jsonDef.Setup[0].Params, Is.EquivalentTo(yamlDef.Setup[0].Params));
+
+            Assert.That(jsonDef.Assertions, Has.Count.EqualTo(yamlDef.Assertions.Count));
+            Assert.That(jsonDef.Assertions[0].Line, Is.EqualTo(1));
+            Assert.That(jsonDef.Assertions[0].Metric, Is.EqualTo(yamlDef.Assertions[0].Metric));
+            Assert.That(jsonDef.Assertions[0].Min, Is.EqualTo(yamlDef.Assertions[0].Min));
+            Assert.That(jsonDef.Assertions[0].Max, Is.EqualTo(yamlDef.Assertions[0].Max));
+            Assert.That(jsonDef.Assertions[0].Target, Is.EqualTo(yamlDef.Assertions[0].Target));
+            Assert.That(jsonDef.Assertions[0].Label, Is.EqualTo(yamlDef.Assertions[0].Label));
+            Assert.That(jsonDef.Assertions[1].StringEquals, Is.EqualTo(yamlDef.Assertions[1].StringEquals));
+
+            var exNumName = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "name": 123 }"""));
+            Assert.That(exNumName!.Message, Does.StartWith("Line 1:").And.Contain("'name'"));
+
+            var exBoolSeed = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "seed": true }"""));
+            Assert.That(exBoolSeed!.Message, Does.StartWith("Line 1:").And.Contain("'seed'"));
+
+            var exNullName = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "name": null }"""));
+            Assert.That(exNullName!.Message, Does.StartWith("Line 1:").And.Contain("'name'"));
+
+            var exQuotedRepeat = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "repeat": "2" }"""));
+            Assert.That(exQuotedRepeat!.Message, Does.StartWith("Line 1:").And.Contain("integer"));
+
+            var exQuotedBool = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "fast_mode": "true" }"""));
+            Assert.That(exQuotedBool!.Message, Does.StartWith("Line 1:").And.Contain("boolean"));
+
+            var exNullSetup = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "setup": null }"""));
+            Assert.That(exNullSetup!.Message, Does.StartWith("Line 1:").And.Contain("'setup'"));
+
+            var exExactDup = Assert.Throws<SubcoreException>(() => ScenarioParser.Parse("""{ "seed": "a", "seed": "b" }"""));
+            Assert.That(exExactDup!.Message, Does.StartWith("Line 1:").And.Contain("Duplicate key"));
+        }
+    }
 }

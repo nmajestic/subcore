@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
 using Subcore.Core.Index;
 
@@ -48,12 +47,12 @@ internal static class DefCommand
             var limit = args.GetValue(limitOpt);
             var includeMods = !args.GetValue(noModsOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var defHandle = new DefDatabaseManager(host, config, overrides).EnsureReady(includeMods: includeMods);
             var result = DefQueryService.FindDefs(defHandle, query, defType, modFilter, limit, includeMods);
 
             var reporter = Reporter.For(args);
-            return reporter.Finish(FormatFindText(result), BuildFindPayload(result));
+            return reporter.Finish(FormatFindText(result), result);
         });
 
         return sub;
@@ -83,15 +82,15 @@ internal static class DefCommand
             var includeMods = !args.GetValue(noModsOpt);
 
             var mode = raw ? DefResolutionMode.Raw : written ? DefResolutionMode.AsWritten : DefResolutionMode.AsLoaded;
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var defHandle = new DefDatabaseManager(host, config, overrides).EnsureReady(includeMods: includeMods);
             var result = DefQueryService.ShowDef(defHandle, target, defType, mode, provenance, new PatchEngine(), includeMods);
 
             var reporter = Reporter.For(args);
             if (!result.Ok)
-                return reporter.Finish(result.Hint, BuildShowPayload(result), ExitCodes.Failure, result.Error);
+                return reporter.Finish(result.Hint, result, ExitCodes.Failure, result.Error);
 
-            return reporter.Finish(FormatShowText(result), BuildShowPayload(result));
+            return reporter.Finish(FormatShowText(result), result);
         });
 
         return sub;
@@ -120,15 +119,15 @@ internal static class DefCommand
             var limit = args.GetValue(limitOpt);
             var includeMods = args.GetValue(modsOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var sourceHandle = new IndexManager(host, config, overrides).EnsureReady(includeMods: includeMods);
             var result = DefQueryService.ListFields(sourceHandle, defType, filter, limit, includeMods);
 
             var reporter = Reporter.For(args);
             if (!result.Ok)
-                return reporter.Finish(result.Hint, BuildFieldsPayload(result), ExitCodes.Failure, result.Error);
+                return reporter.Finish(result.Hint, result, ExitCodes.Failure, result.Error);
 
-            return reporter.Finish(FormatFieldsText(result), BuildFieldsPayload(result));
+            return reporter.Finish(FormatFieldsText(result), result);
         });
 
         return sub;
@@ -157,15 +156,15 @@ internal static class DefCommand
             var limit = args.GetValue(limitOpt);
             var includeMods = args.GetValue(modsOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var sourceHandle = new IndexManager(host, config, overrides).EnsureReady(includeMods: includeMods);
             var result = DefFieldUsageService.FindUsage(sourceHandle, target, ns, limit, includeMods);
 
             var reporter = Reporter.For(args);
             if (!result.Ok)
-                return reporter.Finish(result.Hint, BuildUsagePayload(result), ExitCodes.Failure, result.Error);
+                return reporter.Finish(result.Hint, result, ExitCodes.Failure, result.Error);
 
-            return reporter.Finish(FormatUsageText(result), BuildUsagePayload(result));
+            return reporter.Finish(FormatUsageText(result), result);
         });
 
         return sub;
@@ -194,15 +193,15 @@ internal static class DefCommand
             var limit = args.GetValue(limitOpt);
             var includeMods = !args.GetValue(noModsOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             var defHandle = new DefDatabaseManager(host, config, overrides).EnsureReady(includeMods: includeMods);
             var result = DefQueryService.FindRefs(defHandle, defName, defType, limit, includeMods);
 
             var reporter = Reporter.For(args);
             if (!result.Ok)
-                return reporter.Finish(result.Hint, BuildRefsPayload(result), ExitCodes.Failure, result.Error);
+                return reporter.Finish(result.Hint, result, ExitCodes.Failure, result.Error);
 
-            return reporter.Finish(FormatRefsText(result), BuildRefsPayload(result));
+            return reporter.Finish(FormatRefsText(result), result);
         });
 
         return sub;
@@ -229,7 +228,7 @@ internal static class DefCommand
             var includeMods = !args.GetValue(noModsOpt);
             var checkAll = args.GetValue(allOpt);
 
-            var (host, config, overrides) = ReadEnv(args);
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
             string? targetPkg = null;
             string? targetRoot = null;
             if (!checkAll)
@@ -244,21 +243,10 @@ internal static class DefCommand
             var report = DefQueryService.CheckDefs(defHandle, sourceHandle, targetPkg, targetRoot, includeMods);
             var reporter = Reporter.For(args);
             var exitCode = report.ErrorCount > 0 ? ExitCodes.Failure : ExitCodes.Success;
-            return reporter.Finish(FormatCheckText(report), BuildCheckPayload(report), exitCode);
+            return reporter.Finish(FormatCheckText(report), report, exitCode);
         });
 
         return sub;
-    }
-
-    private static (HostEnvironment Host, SubcoreConfig Config, PathOverrides Overrides) ReadEnv(ParseResult args)
-    {
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
-        return (host, config, overrides);
     }
 
     private static string FormatFindText(DefFindResult result)
@@ -354,87 +342,4 @@ internal static class DefCommand
         }
         return string.Join('\n', lines);
     }
-
-    private static object BuildFindPayload(DefFindResult r) => new
-    {
-        r.BuildKey,
-        r.Query,
-        r.DefType,
-        r.ModFilter,
-        r.Results,
-        r.Total,
-        r.LeftOut,
-        r.Breakdown,
-        r.Hint,
-    };
-
-    private static object BuildShowPayload(DefShowResult r) => new
-    {
-        r.BuildKey,
-        r.Target,
-        r.Mode,
-        r.DefType,
-        r.DefName,
-        r.XmlName,
-        r.ParentName,
-        r.IsAbstract,
-        r.ModPackageId,
-        r.SourceFile,
-        r.StartLine,
-        r.InheritanceChain,
-        r.Xml,
-        r.Provenance,
-        r.Warnings,
-        r.Hint,
-    };
-
-    private static object BuildFieldsPayload(DefFieldsResult r) => new
-    {
-        r.BuildKey,
-        r.XmlTypeName,
-        r.ResolvedType,
-        r.BaseType,
-        r.HasCustomXmlLoader,
-        r.Results,
-        r.Total,
-        r.LeftOut,
-        r.Hint,
-    };
-
-    private static object BuildUsagePayload(DefFieldUsageResult r) => new
-    {
-        r.BuildKey,
-        r.Query,
-        r.ResolvedFieldId,
-        r.ResolvedFieldDisplay,
-        r.FieldType,
-        r.Results,
-        r.DirectCount,
-        r.IndirectCount,
-        r.Total,
-        r.LeftOut,
-        r.Breakdown,
-        r.Hint,
-    };
-
-    private static object BuildRefsPayload(DefRefsResult r) => new
-    {
-        r.BuildKey,
-        r.Target,
-        r.Results,
-        r.IncomingCount,
-        r.OutgoingCount,
-        r.Total,
-        r.LeftOut,
-        r.Hint,
-    };
-
-    private static object BuildCheckPayload(DefValidationReport r) => new
-    {
-        r.TargetMod,
-        r.DefsChecked,
-        r.ErrorCount,
-        r.WarningCount,
-        r.Files,
-    };
 }

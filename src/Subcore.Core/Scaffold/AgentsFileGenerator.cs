@@ -22,8 +22,6 @@ public static class AgentsFileGenerator
         Follow `@AGENTS.md` for this repository's RimWorld 1.7 modding workflow and rules.
         """;
 
-    internal static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static bool TryParseMode(string? raw, out AgentsToolMode mode, out string? error)
     {
         error = null;
@@ -168,7 +166,7 @@ public static class AgentsFileGenerator
         if (!TryBuildManagedBlock(request, targetDir, out var managedBlock, out var packageId, out var kind, out var buildWarnings, out var buildError))
             return Fail("check", targetDir, request, agentsPath, buildError!);
 
-        var managedBytes = Utf8NoBom.GetByteCount(managedBlock + "\n");
+        var managedBytes = AtomicFile.Utf8NoBom.GetByteCount(managedBlock + "\n");
         var reasons = new List<string>();
         var warnings = new List<string>(buildWarnings);
         string? diffSummary = null;
@@ -183,7 +181,7 @@ public static class AgentsFileGenerator
         else
         {
             var existingRaw = NormalizeLf(File.ReadAllText(agentsPath));
-            totalBytes = Utf8NoBom.GetByteCount(existingRaw);
+            totalBytes = AtomicFile.Utf8NoBom.GetByteCount(existingRaw);
 
             var startIdx = existingRaw.IndexOf(StartMarker, StringComparison.Ordinal);
             var lastStartIdx = existingRaw.LastIndexOf(StartMarker, StringComparison.Ordinal);
@@ -301,20 +299,11 @@ public static class AgentsFileGenerator
         return profile!;
     }
 
-    public static WorkspaceProfile InspectWorkspace(string workspaceRoot, IReadOnlyList<string>? ignoreProjects = null) =>
-        AgentsRepoInspector.InspectWorkspace(workspaceRoot, ignoreProjects);
-
     public static string RenderManagedBlock(
         ModRepoProfile profile,
         AgentsToolMode mode = AgentsToolMode.Mcp,
         ModelsConfig? globalModels = null) =>
         AgentsSectionRenderer.RenderManagedBlock(profile, mode, globalModels, warnings: null);
-
-    public static string RenderWorkspaceManagedBlock(
-        WorkspaceProfile profile,
-        AgentsToolMode mode = AgentsToolMode.Mcp,
-        ModelsConfig? globalModels = null) =>
-        AgentsSectionRenderer.RenderWorkspaceManagedBlock(profile, mode, globalModels, warnings: null);
 
     public static string FormatReport(AgentsActionResult result)
     {
@@ -407,7 +396,7 @@ public static class AgentsFileGenerator
 
         var agentsChanged = !string.Equals(existingContent, merged, StringComparison.Ordinal);
         if (agentsChanged)
-            WriteFileAtomic(agentsPath, merged);
+            AtomicFile.WriteText(agentsPath, merged);
 
         var warnings = new List<string>(buildWarnings);
         var shimResults = new List<AgentsShimResult>(requestedShims.Count);
@@ -421,7 +410,7 @@ public static class AgentsFileGenerator
 
             if (!File.Exists(fullPath))
             {
-                WriteFileAtomic(fullPath, expected);
+                AtomicFile.WriteText(fullPath, expected);
                 shimResults.Add(new AgentsShimResult(shim, relPath, AgentsShimStatus.Created));
                 anyShimChanged = true;
             }
@@ -434,7 +423,7 @@ public static class AgentsFileGenerator
                 }
                 else if (request.Overwrite)
                 {
-                    WriteFileAtomic(fullPath, expected);
+                    AtomicFile.WriteText(fullPath, expected);
                     shimResults.Add(new AgentsShimResult(shim, relPath, AgentsShimStatus.Updated, "Replaced existing file (--overwrite)."));
                     anyShimChanged = true;
                 }
@@ -460,8 +449,8 @@ public static class AgentsFileGenerator
             }
         }
 
-        var managedBytes = Utf8NoBom.GetByteCount(managedBlock + "\n");
-        var totalBytes = Utf8NoBom.GetByteCount(merged);
+        var managedBytes = AtomicFile.Utf8NoBom.GetByteCount(managedBlock + "\n");
+        var totalBytes = AtomicFile.Utf8NoBom.GetByteCount(merged);
         if (managedBytes > MaxManagedUtf8Bytes)
             warnings.Add($"Managed AGENTS.md block is {managedBytes} bytes (exceeds {MaxManagedUtf8Bytes}-byte budget).");
 
@@ -661,8 +650,8 @@ public static class AgentsFileGenerator
         var added = expectedLines.Where(l => !currentSet.Contains(l)).Take(4).ToList();
 
         var sb = new StringBuilder();
-        var curBytes = Utf8NoBom.GetByteCount(currentBlock);
-        var expBytes = Utf8NoBom.GetByteCount(expectedBlock);
+        var curBytes = AtomicFile.Utf8NoBom.GetByteCount(currentBlock);
+        var expBytes = AtomicFile.Utf8NoBom.GetByteCount(expectedBlock);
         sb.AppendLine($"managed bytes: actual={curBytes}, expected={expBytes}");
         foreach (var line in removed)
             sb.AppendLine($"- {line}");
@@ -676,33 +665,6 @@ public static class AgentsFileGenerator
         string.IsNullOrWhiteSpace(path)
             ? string.Empty
             : Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-
-    private static void WriteFileAtomic(string path, string content)
-    {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        var tmp = Path.Combine(dir ?? ".", $".{Path.GetFileName(path)}.tmp.{Guid.NewGuid():N}");
-        try
-        {
-            File.WriteAllText(tmp, content, Utf8NoBom);
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch
-        {
-            try
-            {
-                if (File.Exists(tmp))
-                    File.Delete(tmp);
-            }
-            catch
-            {
-            }
-
-            throw;
-        }
-    }
 
     internal static string NormalizeLf(string value) => value.Replace("\r\n", "\n");
 

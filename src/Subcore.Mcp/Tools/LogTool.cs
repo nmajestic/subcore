@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
 using Subcore.Core;
@@ -67,80 +66,33 @@ public sealed class LogTool(HostEnvironment host)
                 ["ok"] = !summary.Failed,
                 ["untrusted_data_notice"] = ProjectsBoundary.UntrustedDataNotice,
             };
-            var details = JsonSerializer.SerializeToNode(
-                McpFormat.LogSummaryObject(summary, filterMod, all),
-                McpJson.Options)!.AsObject();
+            var details = McpFormat.LogSummaryObject(summary, filterMod, all);
             foreach (var (name, value) in details)
                 result.Add(name, value?.DeepClone());
             return result.ToJsonString(McpJson.Options);
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail("log", e.Message, "loop");
+            return McpErrors.Fail("log", e, "loop");
         }
     }
 
     private static string ValidateSaveFilePath(string saveFile, HostEnvironment host, PathResolver paths)
     {
         var trimmed = saveFile.Trim();
-        var expanded = trimmed == "~"
-            ? host.Home
-            : trimmed.StartsWith("~/", StringComparison.Ordinal)
-                || (host.IsWindows && trimmed.StartsWith("~\\", StringComparison.Ordinal))
-                ? Path.Combine(host.Home, trimmed[2..])
-                : trimmed;
+        var expanded = McpPathValidation.ExpandHome(trimmed, host);
         var canonicalPath = ProjectsBoundary.Canonicalize(expanded);
 
         if (!HasSaveExtension(trimmed) || !HasSaveExtension(canonicalPath))
             throw new SubcoreException("save_file must point to a .rws or .rws.old RimWorld save file.");
 
-        var allowOutside = string.Equals(
-            host.Variable("SUBCORE_ALLOW_OUTSIDE_PROJECTS")
-                ?? Environment.GetEnvironmentVariable("SUBCORE_ALLOW_OUTSIDE_PROJECTS"),
-            "1",
-            StringComparison.Ordinal);
-
-        if (!allowOutside)
-        {
-            var allowedRoots = new List<string>();
-            var hasProjectsDir = false;
-            try
-            {
-                allowedRoots.Add(paths.ProjectsDir().Path);
-                hasProjectsDir = true;
-            }
-            catch (SubcoreException)
-            {
-            }
-
-            allowedRoots.Add(PlatformPaths.RimWorldSavesDir(host));
-            allowedRoots.Add(host.SubcoreCacheDir);
-
-            var insideAllowedRoot = allowedRoots.Any(root =>
-                ProjectsBoundary.IsInsideRoot(canonicalPath, root));
-            if (!insideAllowedRoot && hasProjectsDir)
-            {
-                try
-                {
-                    ProjectsBoundary.RequireInsideProjectsRoot(
-                        canonicalPath,
-                        paths,
-                        "save_file",
-                        ignoreProjects: null,
-                        host: host);
-                    insideAllowedRoot = true;
-                }
-                catch (SubcoreException)
-                {
-                }
-            }
-
-            if (!insideAllowedRoot)
-            {
-                throw new SubcoreException(
-                    $"Refusing to inspect save_file outside allowed roots ({string.Join(", ", allowedRoots)}): '{canonicalPath}'. Place the save under your projects folder, RimWorld Saves directory, or Subcore cache, or set SUBCORE_ALLOW_OUTSIDE_PROJECTS=1.");
-            }
-        }
+        McpPathValidation.RequireAllowedPath(
+            canonicalPath,
+            host,
+            paths,
+            "save_file",
+            [PlatformPaths.RimWorldSavesDir(host), host.SubcoreCacheDir],
+            allowedRoots => $"Refusing to inspect save_file outside allowed roots ({string.Join(", ", allowedRoots)}): '{canonicalPath}'. Place the save under your projects folder, RimWorld Saves directory, or Subcore cache, or set SUBCORE_ALLOW_OUTSIDE_PROJECTS=1.");
 
         return canonicalPath;
     }

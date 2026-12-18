@@ -1,6 +1,6 @@
 # RimWorld 1.7 Waylith / Vulkan Rendering
 
-RimWorld 1.7 moved off Unity onto the **Waylith** engine on **.NET 10** with **Vulkan** rendering. Legacy RimWorld 1.4–1.6 Unity `ShaderLab` and `AssetBundle` workflows do **not** apply — always verify current 1.7 rendering types via `subcore_src` and `subcore_def` before designing custom shaders, graphics, or render nodes.
+RimWorld 1.7 moved off Unity onto the **Waylith** engine on **.NET 10** with **Vulkan** rendering. Legacy RimWorld 1.4-1.6 Unity `ShaderLab` and `AssetBundle` workflows do **not** apply. Always verify current 1.7 rendering types via `subcore_src` and `subcore_def` before designing custom shaders, graphics, or render nodes.
 
 ## Key 1.7 Rendering Concepts
 

@@ -42,7 +42,7 @@ public static partial class ShaderCheck
                 validator,
                 [
                     "--quiet", "--target-env", "vulkan1.2", "-P#extension GL_GOOGLE_include_directive : enable",
-                    .. includes, "-S", Stage(shader)!, "-o", "/dev/null", shader.FullPath,
+                    .. includes, "-S", Stage(shader)!, "-o", OperatingSystem.IsWindows() ? "NUL" : "/dev/null", shader.FullPath,
                 ],
                 mod.Root,
                 alwaysCapture: true);

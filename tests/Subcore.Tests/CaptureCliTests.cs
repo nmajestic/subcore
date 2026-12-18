@@ -197,6 +197,66 @@ public class CaptureCliTests
         Assert.That(File.Exists(outPath), Is.True);
     }
 
+    [Test]
+    public async Task Windows_json_handles_cancellation_cleanly()
+    {
+        var socketPath = Path.Combine(_temp, "link.sock");
+        using var cts = new CancellationTokenSource();
+        using var transport = new LinkSocketTransport(
+            socketPath,
+            async (req, serverCt) =>
+            {
+                if (req.Method == LinkMethods.Handshake)
+                {
+                    return new LinkHandshakeResult(
+                        LinkMarkers.ProtocolVersion,
+                        LinkMarkers.LinkVersion,
+                        "1.7.5028",
+                        Environment.ProcessId,
+                        "Playing",
+                        true,
+                        ["ludeon.rimworld", LinkMarkers.PackageId],
+                        [LinkMethods.Handshake, LinkMethods.Ping, LinkMethods.CaptureWindowsList]);
+                }
+
+                if (req.Method == LinkMethods.CaptureWindowsList)
+                {
+                    cts.Cancel();
+                    await Task.Delay(Timeout.Infinite, serverCt).ConfigureAwait(false);
+                    return null;
+                }
+
+                throw new LinkTransportException(LinkErrorCodes.MethodNotFound, $"Unknown method '{req.Method}'.");
+            });
+        transport.Start();
+
+        var root = new RootCommand { CaptureCommand.Create() };
+        root.Options.Add(new Option<bool>("--json") { Recursive = true });
+        var parseResult = root.Parse(["capture", "windows", "--socket", socketPath, "--json"]);
+
+        var originalOut = Console.Out;
+        using var sw = new StringWriter();
+        Console.SetOut(sw);
+        int exitCode;
+        try
+        {
+            exitCode = await parseResult.InvokeAsync(
+                new InvocationConfiguration { EnableDefaultExceptionHandler = false },
+                cts.Token);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+
+        Assert.That(exitCode, Is.Not.EqualTo(0));
+        using var doc = JsonDocument.Parse(sw.ToString());
+        var rootJson = doc.RootElement;
+        Assert.That(rootJson.GetProperty("ok").GetBoolean(), Is.False);
+        Assert.That(rootJson.GetProperty("command").GetString(), Is.EqualTo("windows"));
+        Assert.That(rootJson.GetProperty("error").GetString(), Does.Contain("cancel").IgnoreCase);
+    }
+
     private static (int ExitCode, string Stdout) InvokeCapture(params string[] args)
     {
         var root = new RootCommand { CaptureCommand.Create() };

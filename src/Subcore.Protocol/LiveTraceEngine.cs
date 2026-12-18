@@ -197,13 +197,11 @@ public static class LiveTraceEngine
 
     private sealed class TraceFrame(
         HarmonyTraceSession session,
-        MethodBase method,
         long startTimestamp,
         double timestampMs,
         string[] args)
     {
         public HarmonyTraceSession Session { get; } = session;
-        public MethodBase Method { get; } = method;
         public long StartTimestamp { get; } = startTimestamp;
         public double TimestampMs { get; } = timestampMs;
         public string[] Args { get; } = args;
@@ -211,9 +209,6 @@ public static class LiveTraceEngine
     }
 
     private static readonly ConcurrentDictionary<MethodBase, HarmonyTraceSession> ActiveSessions = new();
-
-    [ThreadStatic]
-    private static Stack<TraceFrame>? _callStack;
 
     private static readonly MethodInfo PrefixHook =
         typeof(LiveTraceEngine).GetMethod(nameof(TracePrefix), BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -233,7 +228,7 @@ public static class LiveTraceEngine
         var targetMethod = ResolveTargetMethod(targetSpec.Trim());
         var formattedTarget = FormatMethodSignature(targetMethod);
 
-        var (harmonyType, harmonyMethodType) = FindHarmonyTypes();
+        var (harmonyType, harmonyMethodType) = HarmonyReflectionBridge.FindHarmonyTypes();
         if (harmonyType is null || harmonyMethodType is null)
         {
             throw new LinkTransportException(
@@ -243,7 +238,7 @@ public static class LiveTraceEngine
 
         var harmonyCtor = harmonyType.GetConstructor([typeof(string)]);
         var harmonyMethodCtor = harmonyMethodType.GetConstructor([typeof(MethodInfo)]);
-        var patchMethod = FindHarmonyPatchMethod(harmonyType, harmonyMethodType);
+        var patchMethod = HarmonyReflectionBridge.FindPatchMethod(harmonyType, harmonyMethodType, minParams: 5);
         var unpatchAllMethod = harmonyType.GetMethod(
             "UnpatchAll",
             BindingFlags.Public | BindingFlags.Instance,
@@ -278,16 +273,16 @@ public static class LiveTraceEngine
 
         try
         {
-            var prefixHm = CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, PrefixHook, PriorityFirst);
+            var prefixHm = HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, PrefixHook, PriorityFirst);
             var canCaptureReturn = targetMethod is MethodInfo mi
                 && mi.ReturnType != typeof(void)
                 && !mi.ReturnType.IsByRef
                 && !mi.ReturnType.IsByRefLike
                 && !mi.ReturnType.IsPointer;
             var postfixHm = canCaptureReturn
-                ? CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, PostfixHook, PriorityLast)
+                ? HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, PostfixHook, PriorityLast)
                 : null;
-            var finalizerHm = CreateHarmonyMethod(harmonyMethodCtor, harmonyMethodType, FinalizerHook, PriorityLast);
+            var finalizerHm = HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, FinalizerHook, PriorityLast);
 
             var patchParams = patchMethod.GetParameters();
             var invokeArgs = new object?[patchParams.Length];
@@ -453,8 +448,9 @@ public static class LiveTraceEngine
     internal static void UnregisterSession(MethodBase targetMethod, HarmonyTraceSession session) =>
         ActiveSessions.TryRemove(new KeyValuePair<MethodBase, HarmonyTraceSession>(targetMethod, session));
 
-    private static void TracePrefix(MethodBase __originalMethod, object[] __args)
+    private static void TracePrefix(MethodBase __originalMethod, object[] __args, out TraceFrame? __state)
     {
+        __state = null;
         try
         {
             if (!ActiveSessions.TryGetValue(__originalMethod, out var session))
@@ -464,15 +460,11 @@ public static class LiveTraceEngine
                 return;
 
             var argSummaries = SummarizeArgs(__args);
-            var frame = new TraceFrame(
+            __state = new TraceFrame(
                 session,
-                __originalMethod,
                 Stopwatch.GetTimestamp(),
                 session.GetRelativeTimestampMs(),
                 argSummaries);
-
-            _callStack ??= new Stack<TraceFrame>(4);
-            _callStack.Push(frame);
         }
         catch
         {
@@ -480,18 +472,14 @@ public static class LiveTraceEngine
         }
     }
 
-    private static void TracePostfix(MethodBase __originalMethod, object? __result)
+    private static void TracePostfix(object? __result, TraceFrame? __state)
     {
         try
         {
-            if (_callStack is not { Count: > 0 } stack)
+            if (__state is null)
                 return;
 
-            var top = stack.Peek();
-            if (!ReferenceEquals(top.Method, __originalMethod))
-                return;
-
-            top.ReturnSummary = LiveObjectInspector.FormatCompactSummary(__result, MaxReturnSummaryChars);
+            __state.ReturnSummary = LiveObjectInspector.FormatCompactSummary(__result, MaxReturnSummaryChars);
         }
         catch
         {
@@ -499,14 +487,13 @@ public static class LiveTraceEngine
         }
     }
 
-    private static Exception? TraceFinalizer(MethodBase __originalMethod, Exception? __exception)
+    private static Exception? TraceFinalizer(Exception? __exception, TraceFrame? __state)
     {
         try
         {
-            if (_callStack is { Count: > 0 } stack && ReferenceEquals(stack.Peek().Method, __originalMethod))
+            if (__state is not null)
             {
-                var frame = stack.Pop();
-                var durationMs = Math.Round(Stopwatch.GetElapsedTime(frame.StartTimestamp).TotalMilliseconds, 4);
+                var durationMs = Math.Round(Stopwatch.GetElapsedTime(__state.StartTimestamp).TotalMilliseconds, 4);
                 string? exceptionSummary = null;
                 if (__exception is not null)
                 {
@@ -516,11 +503,11 @@ public static class LiveTraceEngine
                     exceptionSummary = $"{__exception.GetType().Name}: {msg}";
                 }
 
-                frame.Session.TryRecord(new TraceCallRecord(
-                    frame.TimestampMs,
+                __state.Session.TryRecord(new TraceCallRecord(
+                    __state.TimestampMs,
                     durationMs,
-                    frame.Args,
-                    frame.ReturnSummary,
+                    __state.Args,
+                    __state.ReturnSummary,
                     exceptionSummary));
             }
         }
@@ -591,55 +578,5 @@ public static class LiveTraceEngine
         }
 
         return true;
-    }
-
-    private static (Type? HarmonyType, Type? HarmonyMethodType) FindHarmonyTypes()
-    {
-        Type? harmonyType = null;
-        Type? harmonyMethodType = null;
-
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            harmonyType ??= assembly.GetType("HarmonyLib.Harmony", throwOnError: false);
-            harmonyMethodType ??= assembly.GetType("HarmonyLib.HarmonyMethod", throwOnError: false);
-            if (harmonyType is not null && harmonyMethodType is not null)
-                break;
-        }
-
-        return (harmonyType, harmonyMethodType);
-    }
-
-    private static MethodInfo? FindHarmonyPatchMethod(Type harmonyType, Type harmonyMethodType)
-    {
-        foreach (var method in harmonyType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (!string.Equals(method.Name, "Patch", StringComparison.Ordinal))
-                continue;
-
-            var parameters = method.GetParameters();
-            if (parameters.Length >= 5
-                && parameters[0].ParameterType == typeof(MethodBase)
-                && parameters[1].ParameterType == harmonyMethodType
-                && parameters[2].ParameterType == harmonyMethodType
-                && parameters[3].ParameterType == harmonyMethodType
-                && parameters[4].ParameterType == harmonyMethodType)
-            {
-                return method;
-            }
-        }
-
-        return null;
-    }
-
-    private static object CreateHarmonyMethod(
-        ConstructorInfo ctor,
-        Type harmonyMethodType,
-        MethodInfo method,
-        int priority)
-    {
-        var hm = ctor.Invoke([method]);
-        var priorityField = harmonyMethodType.GetField("priority", BindingFlags.Public | BindingFlags.Instance);
-        priorityField?.SetValue(hm, priority);
-        return hm;
     }
 }

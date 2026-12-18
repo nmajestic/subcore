@@ -1,7 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -16,11 +13,6 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider indexProvider, BackgroundOperations ops)
 {
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
         "il", "patch_new", "patch_check", "conflicts", "transpile_match",
@@ -134,7 +126,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "harmony");
+            return McpErrors.Fail(normalized, e, "harmony");
         }
     }
 
@@ -172,7 +164,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
         if (!res.Ok)
         {
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 Ok = false,
                 Action = "il",
@@ -182,7 +174,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             });
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "il",
@@ -253,7 +245,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
 
         if (!res.Ok)
         {
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 Ok = false,
                 Action = "patch_new",
@@ -263,7 +255,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             });
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = true,
             Action = "patch_new",
@@ -302,7 +294,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             report = HarmonyPatchChecker.CheckMod(handle, root!, gameDir, pkg, redirects);
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "patch_check",
@@ -360,7 +352,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             report = HarmonyConflictDetector.DetectForMod(handle, root!, gameDir, pkg, redirects, effectiveLimit);
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "conflicts",
@@ -417,7 +409,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         var snapshot = RuntimeHarmonyConflicts.ParseSnapshot(raw);
         var report = RuntimeHarmonyConflicts.Analyze(snapshot, targetPackageId, allMode: all || targetPackageId is null, limit: effectiveLimit);
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "conflicts",
@@ -465,7 +457,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
                     FollowStateMachine: followStateMachine),
                 redirects);
 
-            return SerializeCompact(new
+            return McpJson.SerializeCompact(new
             {
                 res.Ok,
                 Action = "transpile_match",
@@ -552,7 +544,7 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
                 return McpErrors.Fail("transpile_match", "No matching transpiler patches found in mod.", "harmony");
         }
 
-        return SerializeCompact(new
+        return McpJson.SerializeCompact(new
         {
             Ok = dryRunResults.All(r => r.Ok),
             Action = "transpile_match",
@@ -573,52 +565,17 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
             return assemblyPaths[0];
 
         var searchDirs = gameDir is not null && Directory.Exists(gameDir) ? new[] { Path.GetFullPath(gameDir) } : null;
-        foreach (var path in assemblyPaths)
-        {
-            var scan = HarmonyPatchReader.ReadAssembly(path, modLabel, redirects, searchDirs);
-            if (scan.Patches.Any(p => string.Equals(p.PatchClassFullName, typeFullName, StringComparison.Ordinal)))
-                return path;
-        }
-
-        return null;
+        return HarmonyWorkflowHelpers.FindAssemblyContainingType(assemblyPaths, typeFullName, redirects, searchDirs, modLabel);
     }
 
-    private static (string TypeFullName, string MethodName) SplitTranspilerName(string raw)
-    {
-        var lastDot = raw.LastIndexOf('.');
-        if (lastDot > 0 && lastDot < raw.Length - 1)
-            return (raw[..lastDot], raw[(lastDot + 1)..]);
+    private static (string TypeFullName, string MethodName) SplitTranspilerName(string raw) =>
+        HarmonyWorkflowHelpers.SplitTranspilerSpec(raw);
 
-        return (raw, "Transpiler");
-    }
+    private static bool IsDirectDll(string? mod, out string fullPath) =>
+        HarmonyWorkflowHelpers.IsDirectDll(mod, out fullPath);
 
-    private static bool IsDirectDll(string? mod, out string fullPath)
-    {
-        if (!string.IsNullOrWhiteSpace(mod))
-        {
-            var trimmed = mod.Trim();
-            if (trimmed.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(trimmed))
-            {
-                fullPath = Path.GetFullPath(trimmed);
-                return true;
-            }
-        }
-
-        fullPath = string.Empty;
-        return false;
-    }
-
-    private string? TryGameDir(SubcoreConfig config)
-    {
-        try
-        {
-            return new PathResolver(host, config, new PathOverrides()).GameDir().Path;
-        }
-        catch (SubcoreException)
-        {
-            return null;
-        }
-    }
+    private string? TryGameDir(SubcoreConfig config) =>
+        new PathResolver(host, config, new PathOverrides()).TryGameDir();
 
     private static bool TryParseIlRange(
         string? range,
@@ -627,117 +584,13 @@ public sealed class HarmonyTool(HostEnvironment host, ISourceIndexProvider index
         out int? startIndex,
         out int? endIndex,
         out int? csharpLine,
-        out string? error)
-    {
-        startOffset = null;
-        endOffset = null;
-        startIndex = null;
-        endIndex = null;
-        csharpLine = null;
-        error = null;
-
-        if (string.IsNullOrWhiteSpace(range))
-            return true;
-
-        var trimmed = range.Trim();
-        if (trimmed.StartsWith("line:", StringComparison.OrdinalIgnoreCase))
-        {
-            if (int.TryParse(trimmed[5..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var line) && line > 0)
-            {
-                csharpLine = line;
-                return true;
-            }
-
-            error = $"Invalid line range '{range}'. Expected 'line:N'.";
-            return false;
-        }
-
-        if (trimmed.StartsWith("idx:", StringComparison.OrdinalIgnoreCase))
-        {
-            var parts = trimmed[4..].Split(':');
-            if (parts.Length == 2
-                && TryParseOptionalInt(parts[0], out startIndex)
-                && TryParseOptionalInt(parts[1], out endIndex))
-            {
-                return true;
-            }
-
-            error = $"Invalid index range '{range}'. Expected 'idx:start:end'.";
-            return false;
-        }
-
-        if (trimmed.Contains(':', StringComparison.Ordinal))
-        {
-            var parts = trimmed.Split(':');
-            if (parts.Length == 2
-                && TryParseOptionalOffset(parts[0], out startOffset)
-                && TryParseOptionalOffset(parts[1], out endOffset))
-            {
-                return true;
-            }
-
-            error = $"Invalid offset range '{range}'. Expected 'start:end'.";
-            return false;
-        }
-
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var plainLine) && plainLine > 0)
-        {
-            csharpLine = plainLine;
-            return true;
-        }
-
-        error = $"Invalid range '{range}'. Expected 'line:N', 'N', 'start:end', or 'idx:start:end'.";
-        return false;
-    }
-
-    private static bool TryParseOptionalInt(string raw, out int? value)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            value = null;
-            return true;
-        }
-
-        if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0)
-        {
-            value = parsed;
-            return true;
-        }
-
-        value = null;
-        return false;
-    }
-
-    private static bool TryParseOptionalOffset(string raw, out int? value)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            value = null;
-            return true;
-        }
-
-        var s = raw.Trim();
-        if (s.StartsWith("IL_", StringComparison.OrdinalIgnoreCase))
-            s = s[3..];
-        else if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            s = s[2..];
-
-        if ((raw.Trim().StartsWith("IL_", StringComparison.OrdinalIgnoreCase) || raw.Trim().StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            && int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex))
-        {
-            value = hex;
-            return true;
-        }
-
-        if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var dec) && dec >= 0)
-        {
-            value = dec;
-            return true;
-        }
-
-        value = null;
-        return false;
-    }
-
-    private static string SerializeCompact(object value) => JsonSerializer.Serialize(value, CompactJson);
+        out string? error) =>
+        HarmonyWorkflowHelpers.TryParseIlRange(
+            range,
+            out startOffset,
+            out endOffset,
+            out startIndex,
+            out endIndex,
+            out csharpLine,
+            out error);
 }

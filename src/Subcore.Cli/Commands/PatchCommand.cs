@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
 
 namespace Subcore.Cli.Commands;
@@ -53,12 +52,7 @@ internal static class PatchCommand
                 }
             }
 
-            var host = HostEnvironment.Current;
-            var config = GlobalOptions.Config();
-            var overrides = new PathOverrides(
-                args.GetValue<string?>("--projects-dir"),
-                args.GetValue<string?>("--game-dir"),
-                args.GetValue<string?>("--mods-dir"));
+            var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
             var (targetPkg, targetName, targetRoot) = DefQueryService.ResolveTargetMod(host, config, overrides, modArg);
             IReadOnlyList<string>? extraPaths = targetRoot is not null ? [targetRoot] : null;
@@ -77,7 +71,7 @@ internal static class PatchCommand
 
             var reporter = Reporter.For(args);
             var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;
-            return reporter.Finish(FormatTestText(report), BuildTestPayload(report), exitCode);
+            return reporter.Finish(FormatTestText(report), report, exitCode);
         });
 
         return sub;
@@ -109,16 +103,4 @@ internal static class PatchCommand
 
         return string.Join('\n', lines);
     }
-
-    private static object BuildTestPayload(PatchDryRunReport r) => new
-    {
-        r.TargetMod,
-        r.FilesTested,
-        r.TotalOperations,
-        r.SucceededOperations,
-        r.FailedOperations,
-        r.SkippedOperations,
-        r.UnsupportedOperations,
-        r.Files,
-    };
 }

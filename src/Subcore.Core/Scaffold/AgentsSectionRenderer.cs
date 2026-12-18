@@ -28,7 +28,7 @@ internal static class AgentsSectionRenderer
             ModTemplateKind.CSharp => "C#",
             _ => "XML-only",
         };
-        var versions = profile.SupportedVersions.Count > 0 ? string.Join("/", profile.SupportedVersions) : "1.7";
+        var versions = profile.SupportedVersions.Count > 0 ? string.Join("/", profile.SupportedVersions) : ScaffoldDefaults.RimWorldVersion;
         var authorPart = string.IsNullOrWhiteSpace(profile.Author) ? string.Empty : $", by {profile.Author}";
         sb.AppendLine($"RimWorld {versions} {kindLabel} mod (`{profile.PackageId}`{authorPart}).");
         sb.AppendLine();
@@ -44,7 +44,7 @@ internal static class AgentsSectionRenderer
         }
 
         var parallelLine = BuildModParallelLine(profile.ModModels, globalModels);
-        var parallelBytes = parallelLine is null ? 0 : AgentsFileGenerator.Utf8NoBom.GetByteCount(parallelLine);
+        var parallelBytes = parallelLine is null ? 0 : AtomicFile.Utf8NoBom.GetByteCount(parallelLine);
         var reservedForParallel = parallelLine is not null && parallelBytes <= RemainingBudgetBytes(sb)
             ? parallelBytes + 1
             : 0;
@@ -200,9 +200,9 @@ internal static class AgentsSectionRenderer
 
         var contentParts = new List<string>();
         if (profile.HasDefs)
-            contentParts.Add(Directory.Exists(Path.Combine(profile.Root, "1.7", "Defs")) ? "`1.7/Defs`" : "`Defs`");
+            contentParts.Add(Directory.Exists(Path.Combine(profile.Root, ScaffoldDefaults.RimWorldVersion, "Defs")) ? "`1.7/Defs`" : "`Defs`");
         if (profile.HasPatches)
-            contentParts.Add(Directory.Exists(Path.Combine(profile.Root, "1.7", "Patches")) ? "`1.7/Patches`" : "`Patches`");
+            contentParts.Add(Directory.Exists(Path.Combine(profile.Root, ScaffoldDefaults.RimWorldVersion, "Patches")) ? "`1.7/Patches`" : "`Patches`");
         if (profile.HasScenarios)
             contentParts.Add("`Scenarios/`");
         if (profile.HasDocs)
@@ -463,12 +463,12 @@ internal static class AgentsSectionRenderer
                 ? "\nModel routing: enabled via global config; run each role on its set model, never your own (inspect with `subcore config roles show`; `architect` is strictly read-only)."
                 : "\nModel routing: enabled via global config; run each role on its set model, never your own (inspect with `subcore_config(action=\"get\")`; `architect` is strictly read-only).";
 
-        if (AgentsFileGenerator.Utf8NoBom.GetByteCount(notice) > remaining)
+        if (AtomicFile.Utf8NoBom.GetByteCount(notice) > remaining)
             notice = notice.Replace(UseSetModels, string.Empty, StringComparison.Ordinal);
 
         void AppendNoticeOrWarn(bool hadOverrides)
         {
-            if (AgentsFileGenerator.Utf8NoBom.GetByteCount(notice) <= remaining)
+            if (AtomicFile.Utf8NoBom.GetByteCount(notice) <= remaining)
             {
                 sb.AppendLine(notice);
                 if (hadOverrides)
@@ -487,7 +487,7 @@ internal static class AgentsSectionRenderer
         }
 
         const string header = "\n## Model Routing\n- Overrides (`architect` strictly read-only): ";
-        var headerBytes = AgentsFileGenerator.Utf8NoBom.GetByteCount(header);
+        var headerBytes = AtomicFile.Utf8NoBom.GetByteCount(header);
         if (headerBytes >= remaining)
         {
             AppendNoticeOrWarn(hadOverrides: true);
@@ -505,8 +505,8 @@ internal static class AgentsSectionRenderer
             var separator = included.Count == 0 ? string.Empty : ", ";
             var remainingCount = formatted.Count - (i + 1);
             var overflowSuffix = remainingCount > 0 ? $" (+{remainingCount} more; see {overflowTarget})" : string.Empty;
-            var candidateBytes = AgentsFileGenerator.Utf8NoBom.GetByteCount(separator + item);
-            var overflowBytes = AgentsFileGenerator.Utf8NoBom.GetByteCount(overflowSuffix);
+            var candidateBytes = AtomicFile.Utf8NoBom.GetByteCount(separator + item);
+            var overflowBytes = AtomicFile.Utf8NoBom.GetByteCount(overflowSuffix);
 
             if (usedBytes + candidateBytes + overflowBytes <= remaining)
             {
@@ -544,7 +544,7 @@ internal static class AgentsSectionRenderer
         if (parallelLine is null)
             return true;
 
-        if (AgentsFileGenerator.Utf8NoBom.GetByteCount(parallelLine) <= RemainingBudgetBytes(sb))
+        if (AtomicFile.Utf8NoBom.GetByteCount(parallelLine) <= RemainingBudgetBytes(sb))
         {
             sb.AppendLine(parallelLine);
             return true;
@@ -570,10 +570,10 @@ internal static class AgentsSectionRenderer
             ? "subcore config roles show"
             : "subcore_config(action=\"get\")";
         var notice = $"\nModel routing: enabled via global config; run each role on its set model, never your own (`architect` strictly read-only; inspect via `{inspectCmd}`).";
-        if (AgentsFileGenerator.Utf8NoBom.GetByteCount(notice) > RemainingBudgetBytes(sb))
+        if (AtomicFile.Utf8NoBom.GetByteCount(notice) > RemainingBudgetBytes(sb))
             notice = notice.Replace(UseSetModels, string.Empty, StringComparison.Ordinal);
 
-        if (AgentsFileGenerator.Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
+        if (AtomicFile.Utf8NoBom.GetByteCount(notice) <= RemainingBudgetBytes(sb))
             sb.AppendLine(notice);
         else
             warnings?.Add("AGENTS.md has no room for the model routing note.");
@@ -581,8 +581,8 @@ internal static class AgentsSectionRenderer
 
     private static int RemainingBudgetBytes(StringBuilder sb)
     {
-        var currentBytes = AgentsFileGenerator.Utf8NoBom.GetByteCount(AgentsFileGenerator.NormalizeLf(sb.ToString()));
-        var endMarkerBytes = AgentsFileGenerator.Utf8NoBom.GetByteCount(AgentsFileGenerator.EndMarker + "\n");
+        var currentBytes = AtomicFile.Utf8NoBom.GetByteCount(AgentsFileGenerator.NormalizeLf(sb.ToString()));
+        var endMarkerBytes = AtomicFile.Utf8NoBom.GetByteCount(AgentsFileGenerator.EndMarker + "\n");
         // Strictly < MaxManagedUtf8Bytes (i.e. <= MaxManagedUtf8Bytes - 1), plus 1 byte for AppendLine's trailing '\n' before EndMarker.
         return Math.Max(0, AgentsFileGenerator.MaxManagedUtf8Bytes - 1 - currentBytes - endMarkerBytes - 1);
     }

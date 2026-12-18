@@ -1,6 +1,6 @@
 # Writing and Testing RimWorld XML Patches
 
-Use XML patches (`Patches/*.xml`) whenever modifying existing vanilla, DLC, or other mods' defs (e.g. "make steel walls cheaper", tweaking stats, adding comps) — **never** copy and overwrite a vanilla def when a patch works.
+Use XML patches (`Patches/*.xml`) whenever modifying existing vanilla, DLC, or other mods' defs (e.g. "make steel walls cheaper", tweaking stats, adding comps). **Never** copy and overwrite a vanilla def when a patch works.
 
 ## Required Workflow
 

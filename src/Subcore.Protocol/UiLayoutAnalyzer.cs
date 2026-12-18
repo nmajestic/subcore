@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Subcore.Link;
 
 namespace Subcore.Core.Link;
 
@@ -95,14 +96,6 @@ public static class UiLayoutAnalyzer
     public const string CodeOverlap = "overlap";
 
     private const double Epsilon = 0.5;
-
-    private static readonly JsonSerializerOptions SnakeCaseJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = false,
-    };
 
     public static UiLayoutReport Analyze(UiLayoutSnapshot snapshot, UiLayoutOptions? options = null)
     {
@@ -281,7 +274,7 @@ public static class UiLayoutAnalyzer
 
         try
         {
-            return element.Deserialize<UiLayoutReport>(SnakeCaseJsonOptions);
+            return element.Deserialize<UiLayoutReport>(LinkProtocol.JsonOptions);
         }
         catch (JsonException)
         {

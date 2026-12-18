@@ -6,7 +6,7 @@ Keep mod documentation standardized under `docs/` so it validates cleanly and sy
 
 - Maintain `docs/index.md` (required) plus topic pages under `docs/guides/` and `docs/api/`.
 - Every `.md`/`.mdx` page must start with YAML frontmatter containing non-empty `title` and `description` (and optional `sidebar` metadata).
-- Do not add a duplicate `# Heading` in the body—Starlight renders `title` as the page H1.
+- Do not add a duplicate `# Heading` in the body. Starlight renders `title` as the page H1.
 - Keep all relative links and image references inside `docs/`.
 - Configure `docs_slug` in `subcore.json` if the Starlight URL slug differs from the kebab-cased mod name.
 

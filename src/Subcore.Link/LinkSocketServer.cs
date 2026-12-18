@@ -10,7 +10,6 @@ internal static class LinkSocketServer
     private static readonly object Gate = new();
 
     private static LinkSocketTransport? _transport;
-    private static LinkCommandRegistry? _registry;
     private static Stopwatch? _uptime;
 
     public static bool IsActive
@@ -36,7 +35,6 @@ internal static class LinkSocketServer
             var registry = new LinkCommandRegistry();
             RegisterBuiltIns(registry);
             registry.RegisterModulesFromAssembly(typeof(LinkModEntry).Assembly);
-            _registry = registry;
 
             var transport = new LinkSocketTransport(
                 socketPath,
@@ -44,11 +42,11 @@ internal static class LinkSocketServer
                 heartbeatProvider: behaviour.GetHeartbeat,
                 logError: msg => Log.Error($"[Subcore Link] {msg}"));
 
-            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-            Application.quitting += OnApplicationQuitting;
-
             transport.Start();
             _transport = transport;
+
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            Application.quitting += OnApplicationQuitting;
         }
     }
 
@@ -77,7 +75,6 @@ internal static class LinkSocketServer
         {
             transport = _transport;
             _transport = null;
-            _registry = null;
         }
 
         if (transport is null)
@@ -125,7 +122,7 @@ internal static class LinkSocketServer
                 VersionControl.CurrentVersionStringWithRev,
                 Environment.ProcessId,
                 Current.ProgramState.ToString(),
-                IsHarmonyLoaded(),
+                HarmonyReflectionBridge.IsHarmonyLoaded(),
                 activeMods,
                 ctx.Registry.RegisteredMethods);
         });
@@ -147,20 +144,6 @@ internal static class LinkSocketServer
             FrameCount: Time.frameCount,
             RegisteredMethodCount: ctx.Registry.RegisteredMethods.Count,
             UptimeSeconds: _uptime?.Elapsed.TotalSeconds ?? 0));
-    }
-
-    private static bool IsHarmonyLoaded()
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (string.Equals(assembly.GetName().Name, "0Harmony", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            if (assembly.GetType("HarmonyLib.Harmony", throwOnError: false) is not null)
-                return true;
-        }
-
-        return false;
     }
 
     private static void OnProcessExit(object? sender, EventArgs e) => Stop();

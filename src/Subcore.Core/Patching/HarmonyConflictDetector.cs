@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Reflection.Metadata.Ecma335;
 using System.Text;
 using ICSharpCode.Decompiler.TypeSystem;
 using Microsoft.Data.Sqlite;
@@ -124,7 +123,10 @@ public static class HarmonyConflictDetector
             otherAssembliesOverride,
             gameDir,
             effectiveRedirects,
-            limit);
+            limit,
+            symbolsConn,
+            assemblyPathsByName,
+            searchDirs);
     }
 
     public static HarmonyConflictReport AnalyzeAll(
@@ -300,13 +302,17 @@ public static class HarmonyConflictDetector
         IReadOnlyList<(string ModPackageId, string AssemblyPath)>? otherAssembliesOverride,
         string? gameDir,
         AssemblyRedirects effectiveRedirects,
-        int limit)
+        int limit,
+        SqliteConnection? preopenedSymbolsConn = null,
+        Dictionary<string, string>? preloadedAssemblyPaths = null,
+        List<string>? prebuiltSearchDirs = null)
     {
         var clampedLimit = Math.Clamp(limit, 1, MaxLimit);
 
-        using var symbolsConn = SymbolGraphSchema.Open(handle.SymbolsDbPath, readOnly: true);
-        var assemblyPathsByName = LoadAssemblyPaths(symbolsConn);
-        var searchDirs = BuildSearchDirs(gameDir, assemblyPathsByName);
+        using var ownedConn = preopenedSymbolsConn is null ? SymbolGraphSchema.Open(handle.SymbolsDbPath, readOnly: true) : null;
+        var symbolsConn = preopenedSymbolsConn ?? ownedConn!;
+        var assemblyPathsByName = preloadedAssemblyPaths ?? LoadAssemblyPaths(symbolsConn);
+        var searchDirs = prebuiltSearchDirs ?? BuildSearchDirs(gameDir, assemblyPathsByName);
 
         var warnings = new List<string>();
         foreach (var scan in targetScans)
@@ -529,6 +535,8 @@ public static class HarmonyConflictDetector
             if (ScanCache.TryGet(candidate.FullPath, candidate.CacheKey, out var cached))
             {
                 scans.Add(cached!);
+                foreach (var w in cached!.Warnings)
+                    scanWarnings.Add(w);
             }
             else
             {
@@ -631,7 +639,7 @@ public static class HarmonyConflictDetector
             && !string.IsNullOrWhiteSpace(patch.InfixTargetDescription))
         {
             var infixDesc = patch.InfixTargetDescription.Trim();
-            var infixKey = $"infix:{infixDesc}";
+            var infixKey = $"infix:{resolved.TargetKey}:{infixDesc}";
             var infixDisplay = $"{resolved.TargetDisplay} [infix: {infixDesc}]";
             var infixEntry = CreatePatchEntry(patch, isInfixInnerTarget: true);
             AddToBucket(buckets, infixKey, infixDisplay, resolved.ResolvedMemberId, resolved.TargetAssembly, infixEntry, isTargetMod);
@@ -739,145 +747,22 @@ public static class HarmonyConflictDetector
     private static List<ConflictRisk> EvaluateSingleModRisks(
         string targetDisplay,
         IReadOnlyList<ConflictPatchEntry> modPatches,
-        IReadOnlyList<ConflictPatchEntry> otherPatches)
-    {
-        var risks = new List<ConflictRisk>();
-
-        var modTranspilers = modPatches.Count(p => p.Kind == HarmonyPatchKind.Transpiler);
-        var otherTranspilers = otherPatches.Where(p => p.Kind == HarmonyPatchKind.Transpiler).ToList();
-        if (modTranspilers >= 1 && otherTranspilers.Count >= 1)
-        {
-            var otherMods = string.Join(", ", otherTranspilers.Select(p => p.ModPackageId).Distinct(StringComparer.OrdinalIgnoreCase));
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"Multiple transpilers on same method: your mod and {otherMods} both transpile {targetDisplay}."));
-        }
-        else if (otherTranspilers.Count >= 2)
-        {
-            var otherMods = string.Join(", ", otherTranspilers.Select(p => p.ModPackageId).Distinct(StringComparer.OrdinalIgnoreCase));
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"{otherTranspilers.Count} other mods transpile {targetDisplay} ({otherMods}); verify patch ordering."));
-        }
-
-        foreach (var p in otherPatches)
-        {
-            if (p.Kind is HarmonyPatchKind.Prefix or HarmonyPatchKind.InnerPrefix && p.CanPrefixSkipOriginal == true)
-            {
-                risks.Add(new ConflictRisk(
-                    ConflictRiskKinds.SkippingPrefix,
-                    "high",
-                    $"Skipping bool prefix from {p.ModPackageId} ({p.PatchClassFullName}.{p.PatchMethodName}) can return false and skip the original (and downstream prefixes/postfixes)."));
-            }
-        }
-
-        if (modPatches.Any(p => p.Kind is HarmonyPatchKind.Prefix or HarmonyPatchKind.InnerPrefix && p.CanPrefixSkipOriginal == true))
-        {
-            var otherMods = string.Join(", ", otherPatches.Select(p => p.ModPackageId).Distinct(StringComparer.OrdinalIgnoreCase));
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.SkippingPrefix,
-                "high",
-                $"Your skipping bool prefix can skip original execution for {otherMods}."));
-        }
-
-        foreach (var modId in modPatches.Concat(otherPatches)
-                     .Where(p => p.IsUncheckedReferenceBinding)
-                     .Select(p => p.ModPackageId)
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.UncheckedReferenceBinding,
-                "medium",
-                $"Mod {modId} uses [HarmonyUncheckedReferenceBinding] on {targetDisplay}, disabling Harmony 3.0 type checks."));
-        }
-
-        return risks;
-    }
+        IReadOnlyList<ConflictPatchEntry> otherPatches) =>
+        HarmonyConflictEvaluator.EvaluateSingleModRisks(targetDisplay, modPatches, otherPatches);
 
     private static List<ConflictRisk> EvaluateAllModeRisks(
         string targetDisplay,
         IReadOnlyList<ConflictPatchEntry> patches,
         int distinctModCount,
         int skippingPrefixCount,
-        int transpilerCount)
-    {
-        var risks = new List<ConflictRisk>();
+        int transpilerCount) =>
+        HarmonyConflictEvaluator.EvaluateAllModeRisks(targetDisplay, patches, distinctModCount, skippingPrefixCount, transpilerCount);
 
-        if (transpilerCount >= 2)
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"Multiple transpilers ({transpilerCount}) on {targetDisplay}."));
-        }
+    private static int CompareConflictItems(MethodConflictItem a, MethodConflictItem b) =>
+        HarmonyConflictEvaluator.CompareConflictItems(a, b);
 
-        if (skippingPrefixCount >= 1 && distinctModCount >= 2)
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.SkippingPrefix,
-                "high",
-                $"{skippingPrefixCount} skipping bool prefix(es) on {targetDisplay} across {distinctModCount} mods can skip original execution."));
-        }
-
-        foreach (var modId in patches
-                     .Where(p => p.IsUncheckedReferenceBinding)
-                     .Select(p => p.ModPackageId)
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.UncheckedReferenceBinding,
-                "medium",
-                $"Mod {modId} uses [HarmonyUncheckedReferenceBinding] on {targetDisplay}, disabling Harmony 3.0 type checks."));
-        }
-
-        return risks;
-    }
-
-    private static int CompareConflictItems(MethodConflictItem a, MethodConflictItem b)
-    {
-        var sevCmp = MaxSeverityRank(a.Risks).CompareTo(MaxSeverityRank(b.Risks));
-        if (sevCmp != 0)
-            return sevCmp;
-
-        var otherCmp = b.OtherPatches.Count.CompareTo(a.OtherPatches.Count);
-        if (otherCmp != 0)
-            return otherCmp;
-
-        return StringComparer.OrdinalIgnoreCase.Compare(a.TargetDisplay, b.TargetDisplay);
-    }
-
-    private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b)
-    {
-        var modCmp = b.ModCount.CompareTo(a.ModCount);
-        if (modCmp != 0)
-            return modCmp;
-
-        var sevCmp = MaxSeverityRank(a.Risks).CompareTo(MaxSeverityRank(b.Risks));
-        if (sevCmp != 0)
-            return sevCmp;
-
-        var patchCmp = b.PatchCount.CompareTo(a.PatchCount);
-        if (patchCmp != 0)
-            return patchCmp;
-
-        return StringComparer.OrdinalIgnoreCase.Compare(a.TargetDisplay, b.TargetDisplay);
-    }
-
-    private static int MaxSeverityRank(IReadOnlyList<ConflictRisk> risks)
-    {
-        var rank = 2;
-        foreach (var r in risks)
-        {
-            if (r.Severity == "high")
-                return 0;
-            if (r.Severity == "medium")
-                rank = 1;
-        }
-
-        return rank;
-    }
+    private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b) =>
+        HarmonyConflictEvaluator.CompareHotItems(a, b);
 
     private static string? FormatRiskTag(IReadOnlyList<ConflictRisk> risks)
     {
@@ -898,221 +783,42 @@ public static class HarmonyConflictDetector
         return $"{p.Kind} {p.PatchClassFullName}.{p.PatchMethodName} (priority={p.Priority}{before}{after}){skip}{uncheckedTag}";
     }
 
-    private static List<string> BuildSearchDirs(string? gameDir, Dictionary<string, string> assemblyPathsByName)
-    {
-        var dirs = new List<string>();
-        if (!string.IsNullOrWhiteSpace(gameDir) && Directory.Exists(gameDir))
-            dirs.Add(Path.GetFullPath(gameDir));
+    private static List<string> BuildSearchDirs(string? gameDir, Dictionary<string, string> assemblyPathsByName) =>
+        HarmonySymbolHelpers.BuildSearchDirs(gameDir, assemblyPathsByName);
 
-        foreach (var path in assemblyPathsByName.Values)
-        {
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrWhiteSpace(dir) && !dirs.Contains(dir, StringComparer.OrdinalIgnoreCase))
-                dirs.Add(dir);
-        }
+    private static Dictionary<string, string> LoadAssemblyPaths(SqliteConnection conn) =>
+        HarmonySymbolHelpers.LoadAssemblyPaths(conn);
 
-        return dirs;
-    }
-
-    private static Dictionary<string, string> LoadAssemblyPaths(SqliteConnection conn)
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT name, path FROM assemblies;";
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            map[reader.GetString(0)] = reader.GetString(1);
-        }
-
-        return map;
-    }
-
-    private static string QualifyTargetSignature(string typeFullName, string signature)
-    {
-        if (string.IsNullOrWhiteSpace(typeFullName) || signature.StartsWith(typeFullName + ".", StringComparison.Ordinal))
-            return signature;
-
-        return $"{typeFullName}.{signature}";
-    }
+    private static string QualifyTargetSignature(string typeFullName, string signature) =>
+        HarmonySymbolHelpers.QualifyTargetSignature(typeFullName, signature);
 
     private sealed record TypeRowInfo(string Id, string Assembly, string FullName);
 
     private sealed record MemberRowInfo(string Id, string Assembly, string Signature, int MetadataToken);
 
-    private static TypeRowInfo? ResolveType(SqliteConnection conn, string rawFullName)
-    {
-        var normalizedDot = rawFullName.Trim().Replace('+', '.').Replace('/', '.');
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, assembly, full_name
-            FROM types
-            WHERE full_name = $exact OR full_name = $dot
-            ORDER BY CASE WHEN assembly = 'Assembly-CSharp' THEN 0 ELSE 1 END, id
-            LIMIT 1;
-            """;
-        cmd.Parameters.AddWithValue("$exact", rawFullName.Trim());
-        cmd.Parameters.AddWithValue("$dot", normalizedDot);
-
-        using var reader = cmd.ExecuteReader();
-        return reader.Read() ? new TypeRowInfo(reader.GetString(0), reader.GetString(1), reader.GetString(2)) : null;
-    }
+    private static TypeRowInfo? ResolveType(SqliteConnection conn, string rawFullName) =>
+        HarmonySymbolHelpers.ResolveType(conn, rawFullName) is { } r ? new TypeRowInfo(r.Id, r.Assembly, r.FullName) : null;
 
     private static string? ResolveTargetMemberName(DiscoveredHarmonyPatch patch) =>
-        patch.TargetMethodKind switch
-        {
-            HarmonyMethodKind.Getter => patch.TargetMethodName is not null ? "get_" + patch.TargetMethodName : null,
-            HarmonyMethodKind.Setter => patch.TargetMethodName is not null ? "set_" + patch.TargetMethodName : null,
-            HarmonyMethodKind.Constructor => ".ctor",
-            HarmonyMethodKind.StaticConstructor => ".cctor",
-            _ => patch.TargetMethodName
-        };
+        HarmonySymbolHelpers.ResolveTargetMemberName(patch);
 
     private static List<MemberRowInfo> QueryCandidateMembers(
         SqliteConnection conn,
         string typeId,
         string memberName,
-        HarmonyMethodKind methodKind)
-    {
-        var results = new List<MemberRowInfo>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, assembly, signature, metadata_token
-            FROM members
-            WHERE type_id = $typeId
-              AND name = $name
-              AND ($isCtor = 1 OR kind = 'method');
-            """;
-        cmd.Parameters.AddWithValue("$typeId", typeId);
-        cmd.Parameters.AddWithValue("$name", memberName);
-        cmd.Parameters.AddWithValue("$isCtor", methodKind is HarmonyMethodKind.Constructor or HarmonyMethodKind.StaticConstructor ? 1 : 0);
+        HarmonyMethodKind methodKind) =>
+        HarmonySymbolHelpers.QueryCandidateMembers(conn, typeId, memberName, methodKind)
+            .Select(m => new MemberRowInfo(m.Id, m.Assembly, m.Signature, m.MetadataToken))
+            .ToList();
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            results.Add(new MemberRowInfo(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetInt32(3)));
-        }
+    private static IMethod? TryResolveMethod(DecompilerTypeSystem ts, int metadataToken) =>
+        HarmonySymbolHelpers.TryResolveMethod(ts, metadataToken);
 
-        return results;
-    }
+    private static bool MatchesArgumentTypes(IMethod method, IReadOnlyList<string> expectedArgs) =>
+        HarmonySymbolHelpers.MatchesArgumentTypes(method, expectedArgs);
 
-    private static IMethod? TryResolveMethod(DecompilerTypeSystem ts, int metadataToken)
-    {
-        try
-        {
-            var handle = MetadataTokens.MethodDefinitionHandle(metadataToken);
-            return ts.MainModule.ResolveEntity(handle) as IMethod;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static bool MatchesArgumentTypes(IMethod method, IReadOnlyList<string> expectedArgs)
-    {
-        if (method.Parameters.Count != expectedArgs.Count)
-            return false;
-
-        for (var i = 0; i < expectedArgs.Count; i++)
-        {
-            var actual = NormalizeTypeName(HarmonyPatchReader.FormatTypeName(method.Parameters[i].Type));
-            var expected = NormalizeTypeName(expectedArgs[i]);
-            if (!string.Equals(actual, expected, StringComparison.Ordinal))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static string NormalizeTypeName(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return string.Empty;
-
-        var s = raw.Trim().Replace('+', '.').Replace('/', '.').Replace('@', '&');
-        if (s.StartsWith("global::", StringComparison.Ordinal))
-            s = s[8..];
-
-        var suffix = string.Empty;
-        while (s.EndsWith('&') || s.EndsWith('*') || s.EndsWith("[]", StringComparison.Ordinal))
-        {
-            if (s.EndsWith("[]", StringComparison.Ordinal))
-            {
-                suffix = "[]" + suffix;
-                s = s[..^2];
-            }
-            else
-            {
-                suffix = s[^1] + suffix;
-                s = s[..^1];
-            }
-        }
-
-        if (s.EndsWith('?') && !s.Contains('<'))
-        {
-            s = $"System.Nullable<{NormalizeTypeName(s[..^1])}>";
-        }
-
-        var ltIdx = s.IndexOf('<');
-        if (ltIdx > 0 && s.EndsWith('>'))
-        {
-            var outer = s[..ltIdx];
-            var inner = s[(ltIdx + 1)..^1];
-            var parts = SplitTopLevelGenericArgs(inner).Select(NormalizeTypeName);
-            return $"{MapBuiltinAlias(outer)}<{string.Join(", ", parts)}>{suffix}";
-        }
-
-        return MapBuiltinAlias(s) + suffix;
-    }
-
-    private static string MapBuiltinAlias(string s) =>
-        s switch
-        {
-            "int" => "System.Int32",
-            "uint" => "System.UInt32",
-            "long" => "System.Int64",
-            "ulong" => "System.UInt64",
-            "short" => "System.Int16",
-            "ushort" => "System.UInt16",
-            "byte" => "System.Byte",
-            "sbyte" => "System.SByte",
-            "bool" => "System.Boolean",
-            "float" => "System.Single",
-            "double" => "System.Double",
-            "decimal" => "System.Decimal",
-            "char" => "System.Char",
-            "string" => "System.String",
-            "object" => "System.Object",
-            "void" => "System.Void",
-            _ => s
-        };
-
-    private static IEnumerable<string> SplitTopLevelGenericArgs(string inner)
-    {
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i < inner.Length; i++)
-        {
-            var c = inner[i];
-            if (c == '<')
-                depth++;
-            else if (c == '>')
-                depth--;
-            else if (c == ',' && depth == 0)
-            {
-                yield return inner[start..i].Trim();
-                start = i + 1;
-            }
-        }
-
-        if (start <= inner.Length)
-            yield return inner[start..].Trim();
-    }
+    private static string NormalizeTypeName(string raw) =>
+        HarmonySymbolHelpers.NormalizeTypeName(raw);
 
     private sealed class BoundedScanCache
     {

@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -13,11 +11,6 @@ namespace Subcore.Mcp.Tools;
 [McpServerToolType]
 public sealed class ProjectTool(HostEnvironment host)
 {
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly HashSet<string> ValidActions = new(StringComparer.Ordinal)
     {
         "new", "adopt", "docs_sync", "publish", "agents_sync", "agents_check",
@@ -75,7 +68,7 @@ public sealed class ProjectTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, skill);
+            return McpErrors.Fail(normalized, e, skill);
         }
     }
 
@@ -118,7 +111,7 @@ public sealed class ProjectTool(HostEnvironment host)
         if (!result.Ok)
             return McpErrors.Fail("new", result.Error ?? "Mod scaffolding failed.", "new");
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "new",
@@ -128,7 +121,7 @@ public sealed class ProjectTool(HostEnvironment host)
             result.CreatedFiles,
             result.GitInitialized,
             Warnings = result.Warnings.Count > 0 ? result.Warnings : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunAdoptAsync(McpServer? server, SubcoreConfig config, PathResolver paths, string? mod, bool dryRun, CancellationToken cancellationToken)
@@ -145,7 +138,7 @@ public sealed class ProjectTool(HostEnvironment host)
         if (!result.Ok)
             return McpErrors.Fail("adopt", result.Error ?? "Adopt failed.", "adopt");
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "adopt",
@@ -161,7 +154,7 @@ public sealed class ProjectTool(HostEnvironment host)
             result.UnknownTopLevelItems,
             result.RegeneratedFiles,
             Warnings = result.Warnings.Count > 0 ? result.Warnings : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunDocsSyncAsync(
@@ -188,7 +181,7 @@ public sealed class ProjectTool(HostEnvironment host)
         {
             var projectsDir = paths.ProjectsDir().Path;
             var allResult = ModDocsService.ProcessAll(projectsDir, config.IgnoreProjects, options);
-            return JsonSerializer.Serialize(new
+            return McpJson.SerializeCompact(new
             {
                 allResult.Ok,
                 Action = "docs_sync",
@@ -196,14 +189,14 @@ public sealed class ProjectTool(HostEnvironment host)
                 allResult.ModsProcessed,
                 allResult.ModsFailed,
                 allResult.Mods,
-            }, CompactJson);
+            });
         }
 
         var modRoot = await ResolveModRootAsync(server, mod, cancellationToken).ConfigureAwait(false);
         ProjectsBoundary.RequireInsideProjectsRoot(modRoot, paths, "docs_sync");
 
         var result = ModDocsService.ProcessMod(modRoot, options);
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "docs_sync",
@@ -217,7 +210,7 @@ public sealed class ProjectTool(HostEnvironment host)
             result.SyncedFileCount,
             result.RemovedStaleFiles,
             Issues = result.Issues.Count > 0 ? result.Issues : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunPublishAsync(
@@ -241,7 +234,7 @@ public sealed class ProjectTool(HostEnvironment host)
             ExplicitVersion: string.IsNullOrWhiteSpace(version) ? null : version.Trim(),
             DryRun: dryRun));
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = "publish",
@@ -257,7 +250,7 @@ public sealed class ProjectTool(HostEnvironment host)
             result.Checklist,
             Errors = result.Errors.Count > 0 ? result.Errors : null,
             Warnings = result.Warnings.Count > 0 ? result.Warnings : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunAgentsAsync(
@@ -291,7 +284,7 @@ public sealed class ProjectTool(HostEnvironment host)
             if (!string.IsNullOrEmpty(allResult.Error))
                 return McpErrors.Fail(actionName, allResult.Error, "new");
 
-            return JsonSerializer.Serialize(new
+            return McpJson.SerializeCompact(new
             {
                 allResult.Ok,
                 Action = actionName,
@@ -302,7 +295,7 @@ public sealed class ProjectTool(HostEnvironment host)
                 allResult.ModsFailed,
                 Workspace = allResult.WorkspaceResult is null ? null : ToAgentsSummary(allResult.WorkspaceResult),
                 Mods = allResult.Mods.Select(ToAgentsSummary).ToList(),
-            }, CompactJson);
+            });
         }
 
         string targetDir;
@@ -333,7 +326,7 @@ public sealed class ProjectTool(HostEnvironment host)
         if (!string.IsNullOrEmpty(result.Error))
             return McpErrors.Fail(actionName, result.Error, "new");
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             result.Ok,
             Action = actionName,
@@ -357,7 +350,7 @@ public sealed class ProjectTool(HostEnvironment host)
             Reasons = result.Reasons.Count > 0 ? result.Reasons : null,
             Warnings = result.Warnings.Count > 0 ? result.Warnings : null,
             result.DiffSummary,
-        }, CompactJson);
+        });
     }
 
     private static object ToAgentsSummary(AgentsActionResult r) => new

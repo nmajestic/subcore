@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -16,8 +15,6 @@ public static class T3PresetGenerator
     public const string FileName = "t3.json";
     public const string SchemaUrl = "https://t3.codes/schema/t3.json";
     public const string DefaultThreadEnvMode = "worktree";
-
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
@@ -40,29 +37,7 @@ public static class T3PresetGenerator
     {
         var (result, content) = ComputePlan(repoRoot, overwrite);
         if (result.Changed && content is not null)
-        {
-            var dir = Path.GetDirectoryName(result.Path)!;
-            Directory.CreateDirectory(dir);
-            var tmp = Path.Combine(dir, $".{Path.GetFileName(result.Path)}.{Guid.NewGuid():N}.tmp");
-            try
-            {
-                File.WriteAllText(tmp, content, Utf8NoBom);
-                File.Move(tmp, result.Path, overwrite: true);
-            }
-            catch
-            {
-                try
-                {
-                    if (File.Exists(tmp))
-                        File.Delete(tmp);
-                }
-                catch
-                {
-                }
-
-                throw;
-            }
-        }
+            AtomicFile.WriteText(result.Path, content);
 
         return result;
     }

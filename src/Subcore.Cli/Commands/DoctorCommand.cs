@@ -1,6 +1,5 @@
 using System.CommandLine;
 using Subcore.Core;
-using Subcore.Core.Configuration;
 using Subcore.Core.Hosts;
 
 namespace Subcore.Cli.Commands;
@@ -16,12 +15,7 @@ internal static class DoctorCommand
 
     private static int Run(ParseResult args)
     {
-        var host = HostEnvironment.Current;
-        var config = GlobalOptions.Config();
-        var overrides = new PathOverrides(
-            args.GetValue<string?>("--projects-dir"),
-            args.GetValue<string?>("--game-dir"),
-            args.GetValue<string?>("--mods-dir"));
+        var (host, config, overrides) = GlobalOptions.ReadEnv(args);
 
         var report = DoctorChecker.Run(host, config, overrides);
         var exitCode = report.Ok ? ExitCodes.Success : ExitCodes.Failure;

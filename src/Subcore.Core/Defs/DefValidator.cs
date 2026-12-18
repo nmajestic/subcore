@@ -117,7 +117,7 @@ public static class DefValidator
             var classAttr = row.ClassAttr ?? GetAttributeValue(root, "Class");
 
             var schema = mapper.ResolveType(classAttr ?? row.DefType);
-            if (schema is not null && mapper.ResolveType(row.DefType) is not null)
+            if (schema is not null && (classAttr is null || mapper.ResolveType(row.DefType) is not null))
                 knownDefTypeNames.Add(row.DefType);
 
             var rootDefTypeKey = schema is not null
@@ -240,13 +240,30 @@ public static class DefValidator
         var effectiveTargetPkg = targetModPackageId;
         string? targetModName = null;
 
+        List<DefValidationIssue> aboutIssues = [];
         if (!string.IsNullOrWhiteSpace(targetModRoot))
         {
             var aboutPath = Path.Combine(targetModRoot, "About", "About.xml");
             if (File.Exists(aboutPath))
             {
-                var aboutDoc = XDocument.Load(aboutPath);
-                if (aboutDoc.Root is { } aboutRoot)
+                XDocument? aboutDoc = null;
+                try
+                {
+                    aboutDoc = XmlHelpers.LoadSafe(aboutPath);
+                }
+                catch (Exception ex) when (ex is System.Xml.XmlException or IOException or UnauthorizedAccessException)
+                {
+                    aboutIssues.Add(new DefValidationIssue(
+                        DefIssueSeverity.Error,
+                        "invalid_about_xml",
+                        aboutPath,
+                        1,
+                        null,
+                        $"Failed to parse About.xml: {ex.Message}",
+                        "Fix the malformed XML in About/About.xml."));
+                }
+
+                if (aboutDoc?.Root is { } aboutRoot)
                 {
                     if (string.IsNullOrWhiteSpace(effectiveTargetPkg))
                         effectiveTargetPkg = TextHelpers.TrimOrNull(aboutRoot.Element("packageId")?.Value);
@@ -284,7 +301,15 @@ public static class DefValidator
         rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a, b, loadOrderByPkg));
 
         using var mapper = new DefFieldMapper(sourceHandle, includeMods);
-        return Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds, loadOrderByPkg);
+        var report = Validate(rawDefs, mapper, activePackageIds, effectiveTargetPkg, declaredDependencies, dlcPackageIds, loadOrderByPkg);
+        if (aboutIssues.Count == 0)
+            return report;
+
+        var combinedIssues = report.Files
+            .SelectMany(f => f.Errors.Concat(f.Warnings))
+            .Concat(aboutIssues)
+            .ToList();
+        return BuildReport(report.TargetMod, report.DefsChecked, combinedIssues);
     }
 
     public static string FormatReport(DefValidationReport report)
@@ -489,11 +514,6 @@ public static class DefValidator
                     $"Remove '{childName}' from XML; [Unsaved] fields are not loaded from defs."));
             }
 
-            var childClassAttr = GetAttributeValue(child, "Class");
-            var childSchema = !string.IsNullOrWhiteSpace(childClassAttr)
-                ? universe.Mapper.ResolveType(childClassAttr)
-                : null;
-
             switch (field.Kind)
             {
                 case XmlFieldKind.Primitive:
@@ -611,6 +631,10 @@ public static class DefValidator
                     break;
 
                 case XmlFieldKind.Object:
+                    var childClassAttr = GetAttributeValue(child, "Class");
+                    var childSchema = !string.IsNullOrWhiteSpace(childClassAttr)
+                        ? universe.Mapper.ResolveType(childClassAttr)
+                        : null;
                     var objSchema = childSchema ?? universe.Mapper.ResolveByTypeId(field.FieldTypeId);
                     if (objSchema is not null && !objSchema.HasCustomXmlLoader && child.HasElements)
                         ValidateElementFields(child, objSchema, hasDlcGuard, def, universe, issues);
@@ -1005,7 +1029,7 @@ public static class DefValidator
         foreach (var kvp in schema.FieldLookup)
         {
             var candidate = kvp.Key;
-            var dist = LevenshteinDistance(query, candidate);
+            var dist = LevenshteinDistance(query, candidate, threshold);
             if (dist > threshold)
                 continue;
 
@@ -1034,7 +1058,7 @@ public static class DefValidator
             if (string.IsNullOrWhiteSpace(candidate))
                 continue;
 
-            var dist = LevenshteinDistance(query, candidate);
+            var dist = LevenshteinDistance(query, candidate, threshold);
             if (dist <= threshold && dist < bestDist)
             {
                 bestDist = dist;
@@ -1045,8 +1069,10 @@ public static class DefValidator
         return best;
     }
 
-    private static int LevenshteinDistance(string a, string b)
+    private static int LevenshteinDistance(string a, string b, int maxDistance = int.MaxValue)
     {
+        if (Math.Abs(a.Length - b.Length) > maxDistance)
+            return maxDistance + 1;
         if (a.Length == 0)
             return b.Length;
         if (b.Length == 0)
@@ -1142,39 +1168,6 @@ public static class DefValidator
         List<RawDefRow> rawDefs)
     {
         using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                   may_require, may_require_any_of, label, mod_package_id, mod_name,
-                   source_file, full_file_path, start_line, end_line, raw_xml
-            FROM defs;
-            """;
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            var modPkg = reader.GetString(10);
-            if (!activePackageIds.Contains(modPkg))
-                continue;
-
-            rawDefs.Add(new RawDefRow(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetInt32(5) != 0,
-                reader.IsDBNull(6) ? null : reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.IsDBNull(8) ? null : reader.GetString(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9),
-                modPkg,
-                reader.GetString(11),
-                reader.GetString(12),
-                reader.GetString(13),
-                reader.GetInt32(14),
-                reader.GetInt32(15),
-                reader.GetString(16)));
-        }
+        rawDefs.AddRange(DefDatabaseSchema.ReadRawDefs(conn, activePackageIds));
     }
 }

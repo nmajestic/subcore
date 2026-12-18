@@ -2,8 +2,11 @@ using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
+using Subcore.Core.Index;
 using Subcore.Core.Launch;
 using Subcore.Core.LoadOrder;
+using Subcore.Core.Mods;
+using Subcore.Mcp;
 
 namespace Subcore.Tests;
 
@@ -276,6 +279,32 @@ public class McpAsyncOpsTests
             Assert.That(afterStop.GetProperty("game_running").GetBoolean(), Is.False, afterStop.ToString());
             Assert.That(afterStop.GetProperty("active_game").ValueKind, Is.EqualTo(JsonValueKind.Null));
         }
+    }
+
+    [Test]
+    public void BackgroundOperations_rejects_start_after_dispose()
+    {
+        var modRepo = ModRepo.Open(_game.WriteMod("projects/disposed-test"));
+        var store = new RuntimeSessionStore(_game.Host);
+        var ops = new BackgroundOperations(_game.Host, store, new NoOpIndexProvider());
+        ops.Dispose();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.Throws<ObjectDisposedException>(() => ops.StartIndex("after-dispose", includeMods: false));
+            Assert.Throws<ObjectDisposedException>(() => ops.StartLaunch(
+                modRepo, "default", noMap: true, strict: false, restart: false, showWindow: false, timeoutSeconds: 10));
+            Assert.Throws<ObjectDisposedException>(() => ops.StartDeploy(
+                modRepo, "default", launch: false, noBuild: true, noTest: true, takeover: false, gameRefs: false, noMap: true, strict: false, showWindow: false, timeoutSeconds: 10));
+        }
+    }
+
+    private sealed class NoOpIndexProvider : ISourceIndexProvider
+    {
+        public SourceIndexHandle EnsureReady(string? buildKey = null, bool includeMods = false, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public bool IsBuildIndexed(string? buildKey = null) => false;
     }
 
     private static async Task<JsonElement> CallJsonAsync(

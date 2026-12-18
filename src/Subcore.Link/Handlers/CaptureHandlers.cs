@@ -342,19 +342,9 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
                 "No open windows in Find.WindowStack.");
         }
 
-        if (string.IsNullOrWhiteSpace(windowQuery))
-            return openWindows[^1];
-
-        for (var i = openWindows.Count - 1; i >= 0; i--)
-        {
-            var w = openWindows[i];
-            var type = w.GetType();
-            if (type.Name.Contains(windowQuery, StringComparison.OrdinalIgnoreCase)
-                || (type.FullName?.Contains(windowQuery, StringComparison.OrdinalIgnoreCase) ?? false))
-            {
-                return w;
-            }
-        }
+        var match = TryFindTargetWindow(openWindows, windowQuery, fallback: null);
+        if (match is not null)
+            return match;
 
         var openTypes = openWindows.Select(w => w.GetType().FullName ?? w.GetType().Name);
         throw new LinkCommandException(
@@ -368,7 +358,12 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         if (openWindows is null || openWindows.Count == 0)
             return null;
 
-        if (openWindows.Contains(fallback))
+        return TryFindTargetWindow(openWindows, windowQuery, fallback);
+    }
+
+    private static Window? TryFindTargetWindow(IList<Window> openWindows, string? windowQuery, Window? fallback)
+    {
+        if (fallback is not null && openWindows.Contains(fallback))
             return fallback;
 
         if (string.IsNullOrWhiteSpace(windowQuery))
@@ -456,7 +451,7 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
         int timeoutMs,
         bool needsUi,
         Action? onCapture,
-        Func<ScreenshotCaptureResult, object?> buildResult) : ILinkMultiTickOperation
+        Func<ScreenshotCaptureResult, object?> buildResult) : ILinkMultiTickOperation, IDisposable
     {
         private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         private static readonly byte[] PngIendTrailer = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
@@ -556,6 +551,16 @@ internal sealed class CaptureCommandModule : ILinkCommandModule
             }
 
             return false;
+        }
+
+        public void Dispose()
+        {
+            if (_offscreen is null)
+                return;
+
+            if (!_offscreen.IsDone)
+                UnityEngine.Object.Destroy(_offscreen.gameObject);
+            _offscreen = null;
         }
 
         private void StartOffscreen()

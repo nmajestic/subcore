@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Configuration;
@@ -19,11 +17,6 @@ public sealed class VerifyTool(
     IPatchApplicator patchApplicator)
 {
     private const int MaxSnippetChars = 400;
-
-    private static readonly JsonSerializerOptions CompactJson = new(McpJson.Options)
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
     [McpServerTool(Name = "subcore_verify", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Verify preflight, XML patches, lint, compat, or docs.")]
@@ -75,7 +68,7 @@ public sealed class VerifyTool(
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, skill);
+            return McpErrors.Fail(normalized, e, skill);
         }
     }
 
@@ -146,7 +139,7 @@ public sealed class VerifyTool(
             DefSkipReason: defSkipReason,
             IndexSkipReason: indexSkipReason));
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "preflight",
@@ -159,7 +152,7 @@ public sealed class VerifyTool(
             report.Sections,
             Text = PreflightService.FormatReport(report),
             Issues = report.Issues.Count > 0 ? report.Issues : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunPatchTestAsync(
@@ -232,7 +225,7 @@ public sealed class VerifyTool(
             resolvedPatchFile,
             includeMods);
 
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             report.Ok,
             Action = "patch_test",
@@ -264,7 +257,7 @@ public sealed class VerifyTool(
                     Warnings = o.Warnings.Count > 0 ? o.Warnings : null,
                 }),
             }),
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunLintAsync(
@@ -300,7 +293,7 @@ public sealed class VerifyTool(
         }
 
         var ok = report.Ok && (!strict || report.WarningCount == 0);
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             Ok = ok,
             Action = "lint",
@@ -311,7 +304,7 @@ public sealed class VerifyTool(
             report.CountsByArea,
             Text = ModLinter.FormatReport(report),
             Issues = report.Issues.Count > 0 ? report.Issues : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunCompatAsync(
@@ -362,7 +355,7 @@ public sealed class VerifyTool(
                 PatchApplicator: patchApplicator));
 
         var ok = report.Ok && (!strict || report.WarningCount == 0);
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             Ok = ok,
             Action = "compat",
@@ -373,7 +366,7 @@ public sealed class VerifyTool(
             report.Profiles,
             Text = ModCompatService.FormatReport(report),
             Issues = report.Issues.Count > 0 ? report.Issues : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> RunDocsCheckAsync(
@@ -398,7 +391,7 @@ public sealed class VerifyTool(
                 DocsSlugOverride: string.IsNullOrWhiteSpace(slug) ? null : slug.Trim()));
 
         var ok = result.Ok && (!strict || result.Issues.Count == 0);
-        return JsonSerializer.Serialize(new
+        return McpJson.SerializeCompact(new
         {
             Ok = ok,
             Action = "docs_check",
@@ -410,7 +403,7 @@ public sealed class VerifyTool(
             result.Synced,
             result.SyncTargetDir,
             Issues = result.Issues.Count > 0 ? result.Issues : null,
-        }, CompactJson);
+        });
     }
 
     private async Task<string> ResolveModRootAsync(McpServer? server, string? mod, CancellationToken cancellationToken)

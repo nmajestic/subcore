@@ -4,7 +4,7 @@ namespace Subcore.Core.Mods;
 
 public sealed record WatchBatch(bool Rebuild, IReadOnlyList<string> Changes);
 
-public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, TimeSpan? quiet = null, bool builds = true)
+public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, TimeSpan? quiet = null, bool builds = true) : IDisposable
 {
     // Linux error codes, which .NET passes on as the HResult.
     private const int TooManyInstances = 24, TooManyWatches = 28;
@@ -15,6 +15,12 @@ public sealed class ModWatcher(string root, Func<WatchBatch, bool> redeploy, Tim
     private readonly List<FileSystemWatcher> _watchers = [];
     private volatile bool _restart;
     private volatile Exception? _error;
+
+    public void Dispose()
+    {
+        StopWatching();
+        _changed.Dispose();
+    }
 
     public void Run(CancellationToken cancel)
     {

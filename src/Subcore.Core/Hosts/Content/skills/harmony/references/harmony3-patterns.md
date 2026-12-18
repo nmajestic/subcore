@@ -52,7 +52,7 @@ Harmony 3.0 validates injected parameter types when applying patches and rejects
 - **`ref __result`**: match the original's exact return type (never on `void` methods, and never an interface type for a value-type return).
 - **`__state`**: use `out` in Prefix and matching type in Postfix/Finalizer.
 - **`___privateField`**: exact field name after `___` and compatible type.
-- **Original arguments**: name injections after the exact original parameter names (use `subcore_src` or `subcore_harmony(action="patch_new")` — never guess). Use `ref` only on real `ref`/`out` arguments, `__result`, `__state`, or struct `__instance`.
+- **Original arguments**: name injections after the exact original parameter names (use `subcore_src` or `subcore_harmony(action="patch_new")`, never guess). Use `ref` only on real `ref`/`out` arguments, `__result`, `__state`, or struct `__instance`.
 - **Never** put `ref` on value-only injections like `__originalMethod` or `__args` (rejected in 3.0).
 - **Never** emit `[HarmonyUncheckedReferenceBinding]`; it disables these checks and risks runtime failures.
 

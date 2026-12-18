@@ -9,6 +9,9 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
     private readonly IReadOnlyList<string> _searchDirs;
     private readonly ConcurrentDictionary<string, MetadataFile?> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentBag<PEFile> _ownedPeFiles = [];
+    private readonly List<SkippedAssembly> _skipped = [];
+    private readonly HashSet<(string Assembly, string Path, string Reason)> _skippedKeys = [];
+    private readonly Lock _skippedLock = new();
     private readonly object _resolveLock = new();
     private bool _disposed;
 
@@ -23,7 +26,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
         _inner = new UniversalAssemblyResolver(primaryAssemblyPath, throwOnError: false, targetFramework: null);
 
         var dirs = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.FromComparison(PathHelpers.PathComparison));
 
         void TryAddDir(string? dir)
         {
@@ -51,6 +54,12 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
 
     public AssemblyRedirects Redirects { get; }
 
+    public IReadOnlyList<SkippedAssembly> GetSkippedAssemblies()
+    {
+        lock (_skippedLock)
+            return [.. _skipped];
+    }
+
     public MetadataFile? Resolve(IAssemblyReference name)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -71,7 +80,9 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
             if (_cache.TryGetValue(lookupName, out cached))
                 return cached;
 
-            var resolved = ResolveUncached(name, lookupName, isRedirected: redirectedName is not null && !string.Equals(redirectedName, name.Name, StringComparison.Ordinal));
+            var isRedirected = redirectedName is not null &&
+                !string.Equals(redirectedName, name.Name, StringComparison.Ordinal);
+            var resolved = ResolveUncached(name, lookupName, isRedirected);
             _cache[lookupName] = resolved;
             return resolved;
         }
@@ -90,7 +101,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
         var candidate = Path.Combine(mainDir, moduleName);
         if (File.Exists(candidate))
         {
-            var pe = TryOpenPeFile(candidate);
+            var pe = TryOpenPeFile(moduleName, candidate);
             if (pe is not null)
                 return pe;
         }
@@ -99,8 +110,9 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
         {
             return _inner.ResolveModule(mainModule, moduleName);
         }
-        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsExpectedResolutionException(ex))
         {
+            RecordSkipped(moduleName, path: null, ex);
             return null;
         }
     }
@@ -125,7 +137,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
         var filePath = FindAssemblyFile(lookupName);
         if (filePath is not null)
         {
-            var pe = TryOpenPeFile(filePath);
+            var pe = TryOpenPeFile(lookupName, filePath);
             if (pe is not null)
                 return pe;
         }
@@ -137,8 +149,9 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
                 : originalRef;
             return _inner.Resolve(targetRef);
         }
-        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsExpectedResolutionException(ex))
         {
+            RecordSkipped(lookupName, path: null, ex);
             return null;
         }
     }
@@ -164,18 +177,16 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
                         return candidate;
                 }
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-            }
-            catch (UnauthorizedAccessException)
-            {
+                RecordSkipped(assemblyName, dir, ex);
             }
         }
 
         return null;
     }
 
-    private PEFile? TryOpenPeFile(string path)
+    private PEFile? TryOpenPeFile(string assemblyName, string path)
     {
         try
         {
@@ -183,9 +194,34 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
             _ownedPeFiles.Add(peFile);
             return peFile;
         }
-        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsExpectedPeLoadException(ex))
         {
+            RecordSkipped(assemblyName, path, ex);
             return null;
         }
     }
+
+    private void RecordSkipped(string assembly, string? path, Exception ex)
+    {
+        var reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+        var key = (assembly.ToLowerInvariant(), (path ?? string.Empty).ToLowerInvariant(), reason);
+        lock (_skippedLock)
+        {
+            if (_skippedKeys.Add(key))
+                _skipped.Add(new SkippedAssembly(assembly, path, reason));
+        }
+    }
+
+    private static bool IsExpectedPeLoadException(Exception ex) =>
+        ex is BadImageFormatException
+            or MetadataFileNotSupportedException
+            or IOException
+            or UnauthorizedAccessException;
+
+    private static bool IsExpectedResolutionException(Exception ex) =>
+        ex is ResolutionException
+            or BadImageFormatException
+            or MetadataFileNotSupportedException
+            or IOException
+            or UnauthorizedAccessException;
 }

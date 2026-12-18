@@ -206,19 +206,8 @@ public static class ModLinter
         return true;
     }
 
-    internal static bool IsPathWithinRoot(string candidatePath, string rootPath)
-    {
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var normalizedRoot = Path.TrimEndingDirectorySeparator(rootPath);
-        var normalizedCandidate = Path.TrimEndingDirectorySeparator(candidatePath);
-        if (string.Equals(normalizedCandidate, normalizedRoot, comparison))
-            return true;
-
-        var prefix = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? normalizedRoot
-            : normalizedRoot + Path.DirectorySeparatorChar;
-        return normalizedCandidate.StartsWith(prefix, comparison);
-    }
+    internal static bool IsPathWithinRoot(string candidatePath, string rootPath) =>
+        PathHelpers.IsPathWithinRoot(rootPath, candidatePath, allowEqual: true);
 
     internal static IEnumerable<string> FindContentXmlFiles(string root, List<string> activeFolders, string contentFolder)
     {
@@ -243,7 +232,7 @@ public static class ModLinter
     {
         try
         {
-            return XDocument.Load(filePath, LoadOptions.SetLineInfo);
+            return XmlHelpers.LoadSafe(filePath, LoadOptions.SetLineInfo);
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -258,18 +247,9 @@ public static class ModLinter
             || p.Equals("obj", StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static string ToRelativeOrOriginal(string root, string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return path;
-
-        var full = Path.GetFullPath(path);
-        if (full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            return Path.GetRelativePath(root, full).Replace('\\', '/');
-
-        return path;
-    }
+    internal static string ToRelativeOrOriginal(string root, string path) =>
+        PathHelpers.ToRelativeOrOriginal(root, path);
 
     internal static int? LineOf(XObject? obj) =>
-        obj is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber : null;
+        XmlHelpers.LineOf(obj);
 }

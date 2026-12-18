@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using ModelContextProtocol.Server;
 using Subcore.Core;
 using Subcore.Core.Build;
@@ -59,7 +58,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(act, e.Message, "loop");
+            return McpErrors.Fail(act, e, "loop");
         }
     }
 
@@ -78,11 +77,11 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var tasks = CreateTasks(modRepo, paths, gameRefs, cancellationToken);
-            return CollectSteps(tasks, execute(tasks), cancellationToken);
+            return BackgroundOperations.CollectSteps(execute(tasks), cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
         var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result.Name).ToList();
         var ok = failed.Count == 0;
-        var error = ok ? null : BuildStepError(steps);
+        var error = ok ? null : BackgroundOperations.BuildStepError(steps);
         return McpJson.Serialize(new
         {
             Ok = ok,
@@ -136,7 +135,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var tasks = CreateTasks(modRepo, paths, gameRefs, cancellationToken);
-            var collected = CollectSteps(tasks, tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover), cancellationToken);
+            var collected = BackgroundOperations.CollectSteps(tasks.Deploy(modsDir, build: !noBuild, test: !noTest, takeover), cancellationToken);
             if (collected.All(s => !s.Result.Failed))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -149,7 +148,7 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         }, cancellationToken).ConfigureAwait(false);
         var stepsOk = steps.All(s => !s.Result.Failed);
 
-        var error = stepsOk ? null : BuildStepError(steps);
+        var error = stepsOk ? null : BackgroundOperations.BuildStepError(steps);
         deployLease.Complete(stepsOk, error);
         return McpJson.Serialize(new
         {
@@ -408,44 +407,5 @@ public sealed class DevTool(HostEnvironment host, BackgroundOperations ops)
         string.IsNullOrWhiteSpace(profile) ? TestProfile.DefaultName : profile;
 
     private static ModTasks CreateTasks(ModRepo modRepo, PathResolver paths, bool gameRefs, CancellationToken cancellationToken = default) =>
-        new(modRepo, new ToolRunner(capture: true, cancellationToken), gameRefs ? GameReferences.Find(paths) : null, () => TryGameShaders(paths));
-
-    private static List<(StepResult Result, double Seconds)> CollectSteps(
-        ModTasks _,
-        IEnumerable<StepResult> steps,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var results = new List<(StepResult Result, double Seconds)>();
-        var watch = Stopwatch.StartNew();
-        foreach (var step in steps)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            results.Add((step, Math.Round(watch.Elapsed.TotalSeconds, 1)));
-            watch.Restart();
-        }
-        return results;
-    }
-
-    private static string BuildStepError(IReadOnlyList<(StepResult Result, double Seconds)> steps)
-    {
-        var failed = steps.Where(s => s.Result.Failed).Select(s => s.Result).ToList();
-        var first = failed[0];
-        var detail = first.Detail ?? first.Output;
-        return detail is null
-            ? $"Step '{first.Name}' failed."
-            : McpErrors.OneLine($"Step '{first.Name}' failed: {detail}");
-    }
-
-    private static string? TryGameShaders(PathResolver paths)
-    {
-        try
-        {
-            return Path.Combine(paths.GameDir().Path, "Data/Core/Shaders");
-        }
-        catch (SubcoreException)
-        {
-            return null;
-        }
-    }
+        new(modRepo, new ToolRunner(capture: true, cancellationToken), gameRefs ? GameReferences.Find(paths) : null, () => BackgroundOperations.TryGameShaders(paths));
 }

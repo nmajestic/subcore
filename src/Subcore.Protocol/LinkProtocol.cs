@@ -131,13 +131,22 @@ public static class LinkProtocol
     public static JsonElement? ToJsonElement(object? value) =>
         value is null ? null : JsonSerializer.SerializeToElement(value, JsonOptions);
 
-    public static bool TryParseRequest(string line, out LinkRpcRequest? request, out string? error)
+    public static bool TryParseRequest(string line, out LinkRpcRequest? request, out string? error) =>
+        TryParseRequest(line, out request, out _, out error);
+
+    internal static bool TryParseRequest(
+        string line,
+        out LinkRpcRequest? request,
+        out int errorCode,
+        out string? error)
     {
         request = null;
+        errorCode = LinkErrorCodes.ParseError;
         error = null;
 
         if (string.IsNullOrWhiteSpace(line))
         {
+            errorCode = LinkErrorCodes.InvalidRequest;
             error = "Empty request line.";
             return false;
         }
@@ -147,6 +156,7 @@ public static class LinkProtocol
             var parsed = JsonSerializer.Deserialize<LinkRpcRequest>(line, JsonOptions);
             if (parsed is null || string.IsNullOrWhiteSpace(parsed.Method))
             {
+                errorCode = LinkErrorCodes.InvalidRequest;
                 error = "Request must be a JSON object with a non-empty 'method' field.";
                 return false;
             }
@@ -156,6 +166,7 @@ public static class LinkProtocol
         }
         catch (JsonException ex)
         {
+            errorCode = LinkErrorCodes.ParseError;
             error = ex.Message;
             return false;
         }
@@ -455,6 +466,7 @@ public sealed class LinkSocketTransport : IDisposable
     private Socket? _listener;
     private Task? _acceptTask;
     private int _nextClientId;
+    private int _started;
     private int _disposed;
     private volatile bool _hasCompletedStartup;
 
@@ -502,44 +514,56 @@ public sealed class LinkSocketTransport : IDisposable
     public void Start()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
+            throw new InvalidOperationException("LinkSocketTransport has already been started.");
 
-        var dir = Path.GetDirectoryName(Path.GetFullPath(SocketPath));
-        if (!string.IsNullOrEmpty(dir))
+        try
         {
-            if (!Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
+            var dir = Path.GetDirectoryName(Path.GetFullPath(SocketPath));
+            if (!string.IsNullOrEmpty(dir))
+            {
+                if (!Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(
+                        dir,
+                        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+            }
+
+            if (File.Exists(SocketPath))
+                File.Delete(SocketPath);
+
+            _listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            _listener.Bind(new UnixDomainSocketEndPoint(SocketPath));
 
             if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(SocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            _listener.Listen(16);
+
+            lock (_heartbeatLock)
             {
-                File.SetUnixFileMode(
-                    dir,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                _lastFrameChangedTimestamp = Stopwatch.GetTimestamp();
+                if (_heartbeatProvider is not null)
+                {
+                    var (frame, _) = _heartbeatProvider();
+                    _lastObservedFrame = frame;
+                    _hasEverTicked = frame > 0;
+                }
             }
+
+            _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
         }
-
-        if (File.Exists(SocketPath))
-            File.Delete(SocketPath);
-
-        _listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        _listener.Bind(new UnixDomainSocketEndPoint(SocketPath));
-
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(SocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-
-        _listener.Listen(16);
-
-        lock (_heartbeatLock)
+        catch
         {
-            _lastFrameChangedTimestamp = Stopwatch.GetTimestamp();
-            if (_heartbeatProvider is not null)
-            {
-                var (frame, _) = _heartbeatProvider();
-                _lastObservedFrame = frame;
-                _hasEverTicked = frame > 0;
-            }
+            try { _listener?.Dispose(); } catch { }
+            _listener = null;
+            Volatile.Write(ref _started, 0);
+            throw;
         }
-
-        _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
 
     public void BroadcastEvent(string eventName, object? data = null)
@@ -680,7 +704,7 @@ public sealed class LinkSocketTransport : IDisposable
 
     private async Task<LinkRpcResponse> ProcessLineAsync(string line, CancellationToken ct)
     {
-        if (!TryParseRequestWithCode(line, out var request, out var errorCode, out var parseError))
+        if (!LinkProtocol.TryParseRequest(line, out var request, out var errorCode, out var parseError))
         {
             return new LinkRpcResponse(
                 request?.Id,
@@ -837,36 +861,6 @@ public sealed class LinkSocketTransport : IDisposable
             TaskScheduler.Default);
     }
 
-    private static bool TryParseRequestWithCode(
-        string line,
-        out LinkRpcRequest? request,
-        out int errorCode,
-        out string? error)
-    {
-        request = null;
-        errorCode = LinkErrorCodes.ParseError;
-        error = null;
-
-        try
-        {
-            request = JsonSerializer.Deserialize<LinkRpcRequest>(line, LinkProtocol.JsonOptions);
-            if (request is null || string.IsNullOrWhiteSpace(request.Method))
-            {
-                errorCode = LinkErrorCodes.InvalidRequest;
-                error = "Request must be a JSON object with a non-empty 'method' field.";
-                return false;
-            }
-
-            return true;
-        }
-        catch (JsonException ex)
-        {
-            errorCode = LinkErrorCodes.ParseError;
-            error = ex.Message;
-            return false;
-        }
-    }
-
     private void LogError(string message)
     {
         try { _logError?.Invoke(message); } catch { }
@@ -885,9 +879,16 @@ public sealed class LinkSocketTransport : IDisposable
             tasksToWait.Add(_acceptTask);
         tasksToWait.AddRange(_clientTasks.Values);
 
+        var allDrained = true;
         if (tasksToWait.Count > 0)
         {
-            try { Task.WhenAll(tasksToWait).Wait(TimeSpan.FromMilliseconds(500)); } catch { }
+            try
+            {
+                allDrained = Task.WhenAll(tasksToWait).Wait(TimeSpan.FromMilliseconds(500));
+            }
+            catch
+            {
+            }
         }
 
         try
@@ -899,6 +900,7 @@ public sealed class LinkSocketTransport : IDisposable
         {
         }
 
-        _cts.Dispose();
+        if (allDrained)
+            _cts.Dispose();
     }
 }

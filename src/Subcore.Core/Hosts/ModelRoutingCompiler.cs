@@ -10,8 +10,6 @@ public static class ModelRoutingCompiler
 {
     public const int MaxManagedBlockBytes = 3180;
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static ResolvedModelsConfig Resolve(ModelsConfig? models) =>
         ModelRoutingResolver.Resolve(new SubcoreConfig { Models = models });
 
@@ -65,9 +63,6 @@ public static class ModelRoutingCompiler
             ?? (role.Fallback is not null ? MapOpenCodeTarget(role.Fallback) : null);
     }
 
-    public static string RenderT3RoleRoutingSection(ResolvedModelsConfig resolved) =>
-        RenderT3RoleRoutingSection(resolved, maxSectionBytes: 1120);
-
     public static string RenderT3RoleRoutingSection(ResolvedModelsConfig resolved, int maxSectionBytes)
     {
         ArgumentNullException.ThrowIfNull(resolved);
@@ -105,7 +100,7 @@ public static class ModelRoutingCompiler
                 : string.Empty;
 
             var candidate = sb.ToString() + row + "\n" + overflowSuffix;
-            if (Utf8NoBom.GetByteCount(candidate) > maxSectionBytes)
+            if (AtomicFile.Utf8NoBom.GetByteCount(candidate) > maxSectionBytes)
             {
                 truncatedCount = configured.Count - i;
                 break;
@@ -118,7 +113,7 @@ public static class ModelRoutingCompiler
         if (rowsAdded == 0)
         {
             const string compactFallback = "\n## Role Routing\n\nConfigured via `config.json`; run `subcore_config(action=\"get\")` (`architect` is strictly read-only).\n";
-            return Utf8NoBom.GetByteCount(compactFallback) <= maxSectionBytes
+            return AtomicFile.Utf8NoBom.GetByteCount(compactFallback) <= maxSectionBytes
                 ? compactFallback
                 : string.Empty;
         }
@@ -221,7 +216,7 @@ public static class ModelRoutingCompiler
         };
 
         var json = JsonSerializer.Serialize(normalized);
-        var hash = SHA256.HashData(Utf8NoBom.GetBytes(json));
+        var hash = SHA256.HashData(AtomicFile.Utf8NoBom.GetBytes(json));
         var fingerprint = Convert.ToHexStringLower(hash)[..16];
         return parallel.Enabled ? $"{fingerprint}-parallel-{parallel.MaxAgents}" : fingerprint;
     }
@@ -244,7 +239,7 @@ public static class ModelRoutingCompiler
     private static bool IsClaudeCompatible(ResolvedModelTarget target)
     {
         if (!string.IsNullOrWhiteSpace(target.Provider))
-            return string.Equals(T3CodeSettings.CanonicalProviderKey(target.Provider), "claude", StringComparison.Ordinal);
+            return string.Equals(Providers.CanonicalProviderKey(target.Provider), "claude", StringComparison.Ordinal);
 
         if (string.IsNullOrWhiteSpace(target.Model))
             return true;
@@ -262,7 +257,7 @@ public static class ModelRoutingCompiler
     private static bool IsAntigravityCompatible(ResolvedModelTarget target)
     {
         if (!string.IsNullOrWhiteSpace(target.Provider))
-            return string.Equals(T3CodeSettings.CanonicalProviderKey(target.Provider), "antigravity", StringComparison.Ordinal);
+            return string.Equals(Providers.CanonicalProviderKey(target.Provider), "antigravity", StringComparison.Ordinal);
 
         if (string.IsNullOrWhiteSpace(target.Model))
             return true;
@@ -382,7 +377,7 @@ public static class ModelRoutingCompiler
         if (string.IsNullOrWhiteSpace(target.Provider))
             return null;
 
-        var canonical = T3CodeSettings.CanonicalProviderKey(target.Provider);
+        var canonical = Providers.CanonicalProviderKey(target.Provider);
         var openCodeProvider = canonical switch
         {
             "claude" => "anthropic",
@@ -396,11 +391,11 @@ public static class ModelRoutingCompiler
             : $"{openCodeProvider}/{model}";
     }
 
-    private static string FormatTarget(ResolvedModelTarget target)
+    internal static string FormatTarget(ResolvedModelTarget target)
     {
         var provider = string.IsNullOrWhiteSpace(target.Provider)
             ? null
-            : T3CodeSettings.CanonicalProviderKey(target.Provider);
+            : Providers.CanonicalProviderKey(target.Provider);
         var modelOrTier = !string.IsNullOrWhiteSpace(target.Model)
             ? target.Model
             : !string.IsNullOrWhiteSpace(target.Tier)

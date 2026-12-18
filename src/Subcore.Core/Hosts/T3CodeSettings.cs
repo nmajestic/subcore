@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
@@ -9,8 +8,6 @@ public sealed record T3ProviderInstance(string Id, string Driver, bool Enabled);
 
 public static class T3CodeSettings
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static string ResolveBaseDir(HostEnvironment host)
     {
         var envHome = host.Variable("T3CODE_HOME");
@@ -49,7 +46,7 @@ public static class T3CodeSettings
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(settingsPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(settingsPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
                 return false;
 
             return root["mcpServers"] is null or JsonObject;
@@ -59,6 +56,10 @@ public static class T3CodeSettings
             return false;
         }
         catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
         {
             return false;
         }
@@ -91,7 +92,7 @@ public static class T3CodeSettings
         JsonObject root;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(settingsPath, Utf8NoBom)) is not JsonObject parsed)
+            if (JsonNode.Parse(File.ReadAllText(settingsPath, AtomicFile.Utf8NoBom)) is not JsonObject parsed)
                 return (null, false, false, false);
 
             root = parsed;
@@ -101,6 +102,10 @@ public static class T3CodeSettings
             return (null, false, false, false);
         }
         catch (IOException)
+        {
+            return (null, false, false, false);
+        }
+        catch (UnauthorizedAccessException)
         {
             return (null, false, false, false);
         }
@@ -220,7 +225,7 @@ public static class T3CodeSettings
         {
             try
             {
-                if (JsonNode.Parse(File.ReadAllText(claudeJsonPath, Utf8NoBom)) is JsonObject claudeRoot)
+                if (JsonNode.Parse(File.ReadAllText(claudeJsonPath, AtomicFile.Utf8NoBom)) is JsonObject claudeRoot)
                 {
                     if (claudeRoot["mcpServers"] is JsonObject userServers && userServers.ContainsKey("subcore"))
                     {
@@ -249,6 +254,9 @@ public static class T3CodeSettings
             catch (IOException)
             {
             }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         return conflicts;
@@ -262,7 +270,7 @@ public static class T3CodeSettings
         JsonObject root;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(settingsPath, Utf8NoBom)) is not JsonObject parsed)
+            if (JsonNode.Parse(File.ReadAllText(settingsPath, AtomicFile.Utf8NoBom)) is not JsonObject parsed)
                 return [];
 
             root = parsed;
@@ -325,25 +333,8 @@ public static class T3CodeSettings
         return instances;
     }
 
-    public static string CanonicalProviderKey(string providerOrDriver)
-    {
-        if (string.IsNullOrWhiteSpace(providerOrDriver))
-            return string.Empty;
-
-        var normalized = providerOrDriver.Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "claude" or "claudeagent" or "claude-agent" or "claude-code" or "claude_code" or "claude-desktop" or "claude_desktop" or "anthropic" => "claude",
-            "antigravity" or "antigravity-app" or "antigravity_app" or "antigravity-cli" or "antigravity_cli" or "agy" or "gemini" or "google" => "antigravity",
-            "codex" or "codex-cli" or "codex_cli" or "openai" => "codex",
-            "cursor" => "cursor",
-            "opencode" or "open-code" or "open_code" => "opencode",
-            "vscode" or "vs-code" or "vs_code" or "copilot" => "vscode",
-            "t3-code" or "t3_code" or "t3code" => "t3-code",
-            "inherit" => "inherit",
-            _ => normalized,
-        };
-    }
+    public static string CanonicalProviderKey(string providerOrDriver) =>
+        Providers.CanonicalProviderKey(providerOrDriver);
 
     private static List<string>? ReadArgs(JsonNode? argsNode)
     {

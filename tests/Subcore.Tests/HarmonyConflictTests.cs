@@ -598,4 +598,34 @@ public class HarmonyConflictTests
         Assert.That(proc.ExitCode, Is.EqualTo(0), $"dotnet build failed for {assemblyName}:{Environment.NewLine}{stdout}{Environment.NewLine}{stderr}");
         return Path.Combine(projectDir, "bin", "Release", "net10.0", $"{assemblyName}.dll");
     }
+
+    [Test]
+    public void Infix_conflict_keys_include_outer_target_so_distinct_targets_do_not_collide()
+    {
+        var methodA = new RuntimePatchedMethodDto(
+            TargetMethod: "Game.Alpha.Run()",
+            TargetAssembly: "Assembly-CSharp",
+            Patches:
+            [
+                new RuntimePatchEntryDto("prefix", "owner.a", "mod.a", "ModA", "ModA.PatchA", "Inner", 400, 0, [], [], false, InfixTarget: "SharedHelper")
+            ]);
+        var methodB = new RuntimePatchedMethodDto(
+            TargetMethod: "Game.Beta.Execute()",
+            TargetAssembly: "Assembly-CSharp",
+            Patches:
+            [
+                new RuntimePatchEntryDto("prefix", "owner.b", "mod.b", "ModB", "ModB.PatchB", "Inner", 400, 0, [], [], false, InfixTarget: "SharedHelper")
+            ]);
+
+        var snapshot = new RuntimePatchSnapshot(
+            HarmonyLoaded: true,
+            HarmonyVersion: "3.0.0",
+            TotalMethods: 2,
+            TotalPatches: 2,
+            Methods: [methodA, methodB],
+            Note: null);
+
+        var report = RuntimeHarmonyConflicts.Analyze(snapshot, targetModPackageId: "mod.a");
+        Assert.That(report.Conflicts, Is.Empty);
+    }
 }

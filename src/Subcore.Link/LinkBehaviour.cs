@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using UnityEngine;
 using Verse;
 
@@ -73,6 +74,7 @@ internal sealed class LinkBehaviour : MonoBehaviour
         return tcs.Task;
     }
 
+    [SuppressMessage("CodeQuality", "IDE0051", Justification = "Unity message")]
     private void Update()
     {
         Volatile.Write(ref _lastUpdateFrame, Time.frameCount);
@@ -145,8 +147,12 @@ internal sealed class LinkBehaviour : MonoBehaviour
         }
     }
 
+    [SuppressMessage("CodeQuality", "IDE0051", Justification = "Unity message")]
     private void OnDestroy()
     {
+        while (_queue.TryDequeue(out var item))
+            item.Tcs.TrySetCanceled(item.Ct);
+
         for (var i = _activeMultiTick.Count - 1; i >= 0; i--)
         {
             DisposeOperation(_activeMultiTick[i].Operation);

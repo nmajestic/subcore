@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection.Metadata;
-using System.Reflection.Metadata.Ecma335;
 using System.Text;
 using ICSharpCode.Decompiler.Metadata;
 using ICSharpCode.Decompiler.TypeSystem;
@@ -637,120 +636,14 @@ public static class HarmonyPatchChecker
         return null;
     }
 
-    private static bool MatchesArgumentTypes(IMethod method, IReadOnlyList<string> expectedArgs)
-    {
-        if (method.Parameters.Count != expectedArgs.Count)
-            return false;
+    private static bool MatchesArgumentTypes(IMethod method, IReadOnlyList<string> expectedArgs) =>
+        HarmonySymbolHelpers.MatchesArgumentTypes(method, expectedArgs);
 
-        for (var i = 0; i < expectedArgs.Count; i++)
-        {
-            var actual = NormalizeTypeName(HarmonyPatchReader.FormatTypeName(method.Parameters[i].Type));
-            var expected = NormalizeTypeName(expectedArgs[i]);
-            if (!string.Equals(actual, expected, StringComparison.Ordinal))
-                return false;
-        }
+    private static string NormalizeTypeName(string raw) =>
+        HarmonySymbolHelpers.NormalizeTypeName(raw);
 
-        return true;
-    }
-
-    private static string NormalizeTypeName(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return string.Empty;
-
-        var s = raw.Trim().Replace('+', '.').Replace('/', '.').Replace('@', '&');
-        if (s.StartsWith("global::", StringComparison.Ordinal))
-            s = s[8..];
-
-        var suffix = string.Empty;
-        while (s.EndsWith('&') || s.EndsWith('*') || s.EndsWith("[]", StringComparison.Ordinal))
-        {
-            if (s.EndsWith("[]", StringComparison.Ordinal))
-            {
-                suffix = "[]" + suffix;
-                s = s[..^2];
-            }
-            else
-            {
-                suffix = s[^1] + suffix;
-                s = s[..^1];
-            }
-        }
-
-        if (s.EndsWith('?') && !s.Contains('<'))
-        {
-            s = $"System.Nullable<{NormalizeTypeName(s[..^1])}>";
-        }
-
-        var ltIdx = s.IndexOf('<');
-        if (ltIdx > 0 && s.EndsWith('>'))
-        {
-            var outer = s[..ltIdx];
-            var inner = s[(ltIdx + 1)..^1];
-            var parts = SplitTopLevelGenericArgs(inner).Select(NormalizeTypeName);
-            return $"{MapBuiltinAlias(outer)}<{string.Join(", ", parts)}>{suffix}";
-        }
-
-        return MapBuiltinAlias(s) + suffix;
-    }
-
-    private static string MapBuiltinAlias(string s) =>
-        s switch
-        {
-            "int" => "System.Int32",
-            "uint" => "System.UInt32",
-            "long" => "System.Int64",
-            "ulong" => "System.UInt64",
-            "short" => "System.Int16",
-            "ushort" => "System.UInt16",
-            "byte" => "System.Byte",
-            "sbyte" => "System.SByte",
-            "bool" => "System.Boolean",
-            "float" => "System.Single",
-            "double" => "System.Double",
-            "decimal" => "System.Decimal",
-            "char" => "System.Char",
-            "string" => "System.String",
-            "object" => "System.Object",
-            "void" => "System.Void",
-            _ => s
-        };
-
-    private static IEnumerable<string> SplitTopLevelGenericArgs(string inner)
-    {
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i < inner.Length; i++)
-        {
-            var c = inner[i];
-            if (c == '<')
-                depth++;
-            else if (c == '>')
-                depth--;
-            else if (c == ',' && depth == 0)
-            {
-                yield return inner[start..i].Trim();
-                start = i + 1;
-            }
-        }
-
-        if (start <= inner.Length)
-            yield return inner[start..].Trim();
-    }
-
-    private static Dictionary<string, string> LoadAssemblyPaths(SqliteConnection conn)
-    {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT name, path FROM assemblies;";
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            map[reader.GetString(0)] = reader.GetString(1);
-        }
-
-        return map;
-    }
+    private static Dictionary<string, string> LoadAssemblyPaths(SqliteConnection conn) =>
+        HarmonySymbolHelpers.LoadAssemblyPaths(conn);
 
     private static TypeRowInfo? ResolveType(SqliteConnection conn, string rawFullName)
     {
@@ -779,69 +672,22 @@ public static class HarmonyPatchChecker
     }
 
     private static string? ResolveTargetMemberName(DiscoveredHarmonyPatch patch) =>
-        patch.TargetMethodKind switch
-        {
-            HarmonyMethodKind.Getter => patch.TargetMethodName is not null ? "get_" + patch.TargetMethodName : null,
-            HarmonyMethodKind.Setter => patch.TargetMethodName is not null ? "set_" + patch.TargetMethodName : null,
-            HarmonyMethodKind.Constructor => ".ctor",
-            HarmonyMethodKind.StaticConstructor => ".cctor",
-            _ => patch.TargetMethodName
-        };
+        HarmonySymbolHelpers.ResolveTargetMemberName(patch);
 
     private static List<MemberRowInfo> QueryCandidateMembers(
         SqliteConnection conn,
         string typeId,
         string memberName,
-        HarmonyMethodKind methodKind)
-    {
-        var results = new List<MemberRowInfo>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT id, assembly, kind, name, signature, metadata_token
-            FROM members
-            WHERE type_id = $typeId
-              AND name = $name
-              AND ($isCtor = 1 OR kind = 'method');
-            """;
-        cmd.Parameters.AddWithValue("$typeId", typeId);
-        cmd.Parameters.AddWithValue("$name", memberName);
-        cmd.Parameters.AddWithValue("$isCtor", methodKind is HarmonyMethodKind.Constructor or HarmonyMethodKind.StaticConstructor ? 1 : 0);
+        HarmonyMethodKind methodKind) =>
+        HarmonySymbolHelpers.QueryCandidateMembers(conn, typeId, memberName, methodKind)
+            .Select(m => new MemberRowInfo(m.Id, m.Assembly, m.Kind, m.Name, m.Signature, m.MetadataToken))
+            .ToList();
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            results.Add(new MemberRowInfo(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetInt32(5)));
-        }
+    private static IMethod? TryResolveMethod(DecompilerTypeSystem ts, int metadataToken) =>
+        HarmonySymbolHelpers.TryResolveMethod(ts, metadataToken);
 
-        return results;
-    }
-
-    private static IMethod? TryResolveMethod(DecompilerTypeSystem ts, int metadataToken)
-    {
-        try
-        {
-            var handle = MetadataTokens.MethodDefinitionHandle(metadataToken);
-            return ts.MainModule.ResolveEntity(handle) as IMethod;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string QualifyTargetSignature(string typeFullName, string signature)
-    {
-        if (string.IsNullOrWhiteSpace(typeFullName) || signature.StartsWith(typeFullName + ".", StringComparison.Ordinal))
-            return signature;
-
-        return $"{typeFullName}.{signature}";
-    }
+    private static string QualifyTargetSignature(string typeFullName, string signature) =>
+        HarmonySymbolHelpers.QualifyTargetSignature(typeFullName, signature);
 
     private static PatchCheckItem BuildItem(
         DiscoveredHarmonyPatch patch,

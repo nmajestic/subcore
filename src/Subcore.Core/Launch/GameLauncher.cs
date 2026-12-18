@@ -298,23 +298,24 @@ public sealed class GameLauncher(
                     entries.Where(entry => entry.Time >= log.Started).ToList().ForEach(progress.Add);
 
                 if (linkClient is null && connectTask is null && File.Exists(socketPath))
-                    connectTask = LinkClient.ConnectAsync(socketPath, TimeSpan.FromSeconds(2), stop);
+                {
+                    connectTask = LinkClient.ConnectAsync(
+                        socketPath,
+                        TimeSpan.FromSeconds(2),
+                        stop,
+                        evt =>
+                        {
+                            if (string.Equals(evt.Event, expectedEvent, StringComparison.Ordinal))
+                                Volatile.Write(ref linkReady, true);
+                        });
+                }
 
                 if (connectTask is { IsCompleted: true })
                 {
                     if (connectTask.IsCompletedSuccessfully)
-                    {
                         linkClient = connectTask.Result;
-                        linkClient.EventReceived += evt =>
-                        {
-                            if (string.Equals(evt.Event, expectedEvent, StringComparison.Ordinal))
-                                Volatile.Write(ref linkReady, true);
-                        };
-                    }
                     else
-                    {
                         _ = connectTask.Exception;
-                    }
 
                     connectTask = null;
                 }

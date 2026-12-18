@@ -129,7 +129,7 @@ public sealed class ScenarioTool(HostEnvironment host)
         }
         catch (Exception e) when (McpErrors.IsExpected(e))
         {
-            return McpErrors.Fail(normalized, e.Message, "scenario");
+            return McpErrors.Fail(normalized, e, "scenario");
         }
     }
 

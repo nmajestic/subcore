@@ -5,7 +5,7 @@ description: >-
   Use when asked to test a mod, run /test, or verify mod changes in-game.
 ---
 
-# /test — Deploy, Launch, and Report Mod Errors
+# /test: Deploy, Launch, and Report Mod Errors
 
 Run one complete test round on the current RimWorld 1.7 mod (or a mod path/profile provided in the request):
 

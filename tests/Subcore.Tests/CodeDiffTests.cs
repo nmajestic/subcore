@@ -349,4 +349,46 @@ public class CodeDiffTests
             Assert.That(modTouched.MemberChanges[0].NewId, Is.EqualTo("M:Alpha.Core.Processor.BodyChangedMethod(System.Int32)"));
         }
     }
+
+    [Test]
+    public void Diff_greedy_signature_pairing_does_not_unmark_already_paired_old_member()
+    {
+        var oldDbPath = Path.Combine(_rootTempDir, "greedy-old.db");
+        var newDbPath = Path.Combine(_rootTempDir, "greedy-new.db");
+        var asmRow = new AssemblyRow("Game", "1.0.0.0", "mvid-g", "sha-g", "/fake/Game.dll", null, DateTimeOffset.UtcNow);
+        var typeRow = new TypeRow("T:Game.Svc", "Game", "Game", "Svc", "Game.Svc", "class", "public", false, false, false, null, "", null, 1, null, null, null);
+
+        using (var oldDb = SymbolGraphSchema.Open(oldDbPath))
+        {
+            SymbolGraphSchema.Initialize(oldDb);
+            SymbolGraphSchema.InsertBatch(oldDb, asmRow, [typeRow], [],
+            [
+                new MemberRow("M:Game.Svc.Foo(System.Int32)", typeRow.Id, "Game", MemberKinds.Method, "Foo", "Foo(int)", "T:System.Void", "void", "public", false, false, false, false, 1, "hash-a", null, null, null)
+            ], [], []);
+        }
+
+        using (var newDb = SymbolGraphSchema.Open(newDbPath))
+        {
+            SymbolGraphSchema.Initialize(newDb);
+            SymbolGraphSchema.InsertBatch(newDb, asmRow, [typeRow], [],
+            [
+                new MemberRow("M:Game.Svc.Foo(System.Int32,System.Boolean)", typeRow.Id, "Game", MemberKinds.Method, "Foo", "Foo(int, bool)", "T:System.Void", "void", "public", false, false, false, false, 1, "hash-a", null, null, null),
+                new MemberRow("M:Game.Svc.Foo(System.String)", typeRow.Id, "Game", MemberKinds.Method, "Foo", "Foo(string)", "T:System.Void", "void", "public", false, false, false, false, 2, "hash-b", null, null, null)
+            ], [], []);
+        }
+
+        var result = CodeDiffService.Diff(
+            new SourceIndexHandle("old", oldDbPath, _rootTempDir, null, null),
+            new SourceIndexHandle("new", newDbPath, _rootTempDir, null, null),
+            new CodeDiffRequest(IncludeDetails: true));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Ok, Is.True);
+            Assert.That(result.MemberChanges.Count(m => m.OldId == "M:Game.Svc.Foo(System.Int32)"), Is.EqualTo(1));
+            Assert.That(result.MemberChanges.Any(m => m.Kind == CodeChangeKind.Removed && m.OldId == "M:Game.Svc.Foo(System.Int32)"), Is.False);
+            Assert.That(result.MemberChanges.Any(m => m.Kind == CodeChangeKind.SignatureChanged && m.NewId == "M:Game.Svc.Foo(System.Int32,System.Boolean)"), Is.True);
+            Assert.That(result.MemberChanges.Any(m => m.Kind == CodeChangeKind.Added && m.NewId == "M:Game.Svc.Foo(System.String)"), Is.True);
+        }
+    }
 }

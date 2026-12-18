@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using Subcore.Core.Mods;
 
 namespace Subcore.Core.Docs;
@@ -10,7 +9,6 @@ public static partial class ModDocsService
 {
     private const string MetaStartMarker = "<!-- subcore:meta:start -->";
     private const string MetaEndMarker = "<!-- subcore:meta:end -->";
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     public static ModDocsResult ProcessMod(string modRoot, ModDocsOptions? options = null)
     {
@@ -23,12 +21,13 @@ public static partial class ModDocsService
         var slug = !string.IsNullOrWhiteSpace(options.DocsSlugOverride)
             ? options.DocsSlugOverride.Trim()
             : DeriveSlug(modRoot, meta.Name);
+        ValidateSlug(slug);
 
         var siteRoot = !string.IsNullOrWhiteSpace(options.DocsSitePath)
             ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.DocsSitePath))
             : null;
         var syncTargetDir = siteRoot is not null
-            ? Path.Combine(siteRoot, "src", "content", "docs", slug)
+            ? ResolveSyncTargetDir(siteRoot, slug)
             : null;
 
         var docsDir = Path.Combine(modRoot, "docs");
@@ -232,9 +231,9 @@ public static partial class ModDocsService
         try
         {
             var about = ModRepo.ReadXml(aboutPath);
-            var packageId = ElementText(about, "packageId") ?? fallbackName;
-            var name = ElementText(about, "name") ?? packageId;
-            var version = ElementText(about, "modVersion");
+            var packageId = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "packageId")) ?? fallbackName;
+            var name = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "name")) ?? packageId;
+            var version = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "modVersion"));
             var supportedVersions = about.Element("supportedVersions")?
                 .Elements("li")
                 .Select(x => x.Value.Trim())
@@ -275,7 +274,7 @@ public static partial class ModDocsService
             var updated = string.Join(newline, lines);
             if (endsWithNewline)
                 updated += newline;
-            File.WriteAllText(filePath, updated, Utf8NoBom);
+            AtomicFile.WriteText(filePath, updated);
         }
 
         ValidateBody(docsDir, filePath, relPath, lines, bodyStartIndex, issues);
@@ -617,7 +616,7 @@ public static partial class ModDocsService
         }
 
         var resolved = Path.GetFullPath(Path.Combine(fileDir, target));
-        if (!IsInsideDirectory(resolved, docsDir))
+        if (!PathHelpers.IsPathWithinRoot(docsDir, resolved, allowEqual: true))
         {
             issues.Add(new DocsIssue(
                 DocsIssueSeverity.Error,
@@ -660,7 +659,7 @@ public static partial class ModDocsService
             return true;
 
         var trimmed = resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!IsInsideDirectory(trimmed, docsDir))
+        if (!PathHelpers.IsPathWithinRoot(docsDir, trimmed, allowEqual: true))
             return false;
 
         if (string.IsNullOrEmpty(Path.GetExtension(trimmed)) &&
@@ -746,6 +745,29 @@ public static partial class ModDocsService
         }
     }
 
+    private static void ValidateSlug(string slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug)
+            || slug is "." or ".."
+            || slug.Contains('/')
+            || slug.Contains('\\')
+            || slug.Contains(':')
+            || slug.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            throw new SubcoreException($"Invalid docs slug '{slug}'. Expected a single path segment without separators or traversal.");
+        }
+    }
+
+    private static string ResolveSyncTargetDir(string siteRoot, string slug)
+    {
+        var docsContentRoot = Path.Combine(siteRoot, "src", "content", "docs");
+        var targetDir = Path.GetFullPath(Path.Combine(docsContentRoot, slug));
+        if (!PathHelpers.IsPathWithinRoot(docsContentRoot, targetDir, allowEqual: false))
+            throw new SubcoreException($"Invalid docs slug '{slug}': target escapes '{docsContentRoot}'.");
+
+        return targetDir;
+    }
+
     private static (int SyncedCount, int RemovedStaleCount) SyncDocsDirectory(
         string docsDir,
         string targetDir,
@@ -821,16 +843,6 @@ public static partial class ModDocsService
         return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
     }
 
-    private static bool IsInsideDirectory(string candidatePath, string rootDir)
-    {
-        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath));
-        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDir));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-        return fullCandidate.Equals(fullRoot, comparison) ||
-            fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison);
-    }
-
     private static string ToKebabCase(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -867,9 +879,6 @@ public static partial class ModDocsService
     }
 
     private static string NormalizeRelativePath(string path) => path.Replace('\\', '/');
-
-    private static string? ElementText(XElement parent, string name) =>
-        parent.Element(name)?.Value.Trim() is { Length: > 0 } value ? value : null;
 
     private static List<string> SplitLines(string text)
     {

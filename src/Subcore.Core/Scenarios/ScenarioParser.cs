@@ -131,309 +131,81 @@ public static class ScenarioParser
                 throw Error(sourcePath, 1, "Scenario JSON root must be an object.");
             }
 
-            return BuildFromJson(doc.RootElement, sourcePath);
+            var root = (YamlMappingNode)ToYamlNode(doc.RootElement, sourcePath);
+            return BuildFromYaml(root, sourcePath);
         }
     }
 
-    private static ScenarioDefinition BuildFromJson(JsonElement root, string? sourcePath)
+    private static YamlNode ToYamlNode(JsonElement element, string? sourcePath)
     {
-        var name = DefaultName(sourcePath);
-        var seed = "subcore-seed-1";
-        var repeat = 1;
-        var seeds = new List<string>();
-        var mapSize = 75;
-        string? storyteller = null;
-        string? difficulty = null;
-        var mods = new List<string>();
-        var fastMode = true;
-        var storytellerOnlyMode = false;
-        var allowErrors = false;
-        var maxWallSeconds = 300;
-        var runTicks = 0;
-        var runDays = 0.0;
-        var setup = new List<ScenarioStep>();
-        var assertions = new List<ScenarioAssertion>();
-        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var prop in root.EnumerateObject())
+        switch (element.ValueKind)
         {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw Error(sourcePath, 1, $"Duplicate key '{prop.Name}'.");
-            }
-
-            var key = prop.Name.ToLowerInvariant();
-            var val = prop.Value;
-            switch (key)
-            {
-                case "name":
-                    name = ReadJsonString(val, key, sourcePath, 1);
-                    break;
-                case "seed":
-                    seed = ReadJsonString(val, key, sourcePath, 1);
-                    break;
-                case "repeat":
-                    repeat = ReadJsonInt(val, key, sourcePath, 1);
-                    break;
-                case "seeds":
-                    seeds = ReadJsonStringList(val, key, sourcePath, 1);
-                    break;
-                case "map_size":
-                    mapSize = ReadJsonInt(val, key, sourcePath, 1);
-                    break;
-                case "storyteller":
-                    storyteller = val.ValueKind == JsonValueKind.Null ? null : ReadJsonString(val, key, sourcePath, 1);
-                    break;
-                case "difficulty":
-                    difficulty = val.ValueKind == JsonValueKind.Null ? null : ReadJsonString(val, key, sourcePath, 1);
-                    break;
-                case "mods":
-                    mods = ReadJsonStringList(val, key, sourcePath, 1);
-                    break;
-                case "fast_mode":
-                    fastMode = ReadJsonBool(val, key, sourcePath, 1);
-                    break;
-                case "storyteller_only_mode":
-                    storytellerOnlyMode = ReadJsonBool(val, key, sourcePath, 1);
-                    break;
-                case "allow_errors":
-                    allowErrors = ReadJsonBool(val, key, sourcePath, 1);
-                    break;
-                case "max_wall_seconds":
-                    maxWallSeconds = ReadJsonInt(val, key, sourcePath, 1);
-                    break;
-                case "run_ticks":
-                    runTicks = ReadJsonInt(val, key, sourcePath, 1);
-                    break;
-                case "run_days":
-                    runDays = ReadJsonDouble(val, key, sourcePath, 1);
-                    break;
-                case "run":
-                    if (val.ValueKind != JsonValueKind.Object)
+            case JsonValueKind.Object:
+                {
+                    var mapping = new YamlMappingNode();
+                    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var prop in element.EnumerateObject())
                     {
-                        throw Error(sourcePath, 1, "'run' must be an object.");
-                    }
-
-                    var seenRunKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var runProp in val.EnumerateObject())
-                    {
-                        if (!seenRunKeys.Add(runProp.Name))
+                        if (!seenKeys.Add(prop.Name))
                         {
-                            throw Error(sourcePath, 1, $"Duplicate key '{runProp.Name}'.");
+                            throw Error(sourcePath, 1, $"Duplicate key '{prop.Name}'.");
                         }
 
-                        var rKey = runProp.Name.ToLowerInvariant();
-                        switch (rKey)
-                        {
-                            case "ticks":
-                                runTicks = ReadJsonInt(runProp.Value, "run.ticks", sourcePath, 1);
-                                break;
-                            case "days":
-                                runDays = ReadJsonDouble(runProp.Value, "run.days", sourcePath, 1);
-                                break;
-                            default:
-                                throw Error(sourcePath, 1, $"Unknown key '{runProp.Name}' in 'run' block.");
-                        }
-                    }
-                    break;
-                case "setup":
-                    if (val.ValueKind != JsonValueKind.Array)
-                    {
-                        throw Error(sourcePath, 1, "'setup' must be an array.");
+                        mapping.Add(new YamlScalarNode(prop.Name), ToYamlNode(prop.Value, sourcePath));
                     }
 
-                    var stepIndex = 0;
-                    foreach (var item in val.EnumerateArray())
-                    {
-                        stepIndex++;
-                        if (item.ValueKind != JsonValueKind.Object)
-                        {
-                            throw Error(sourcePath, 1, $"setup[{stepIndex}] must be an object.");
-                        }
+                    return mapping;
+                }
 
-                        setup.Add(ParseJsonStep(item, sourcePath, 1));
-                    }
-                    break;
-                case "assertions":
-                    if (val.ValueKind != JsonValueKind.Array)
+            case JsonValueKind.Array:
+                {
+                    var sequence = new YamlSequenceNode();
+                    foreach (var item in element.EnumerateArray())
                     {
-                        throw Error(sourcePath, 1, "'assertions' must be an array.");
+                        sequence.Add(ToYamlNode(item, sourcePath));
                     }
 
-                    var assertIndex = 0;
-                    foreach (var item in val.EnumerateArray())
-                    {
-                        assertIndex++;
-                        if (item.ValueKind != JsonValueKind.Object)
-                        {
-                            throw Error(sourcePath, 1, $"assertions[{assertIndex}] must be an object.");
-                        }
+                    return sequence;
+                }
 
-                        assertions.Add(ParseJsonAssertion(item, sourcePath, 1));
-                    }
-                    break;
-                default:
-                    throw Error(sourcePath, 1, $"Unknown scenario key '{prop.Name}'.");
-            }
+            case JsonValueKind.String:
+                return new YamlScalarNode(element.GetString() ?? string.Empty)
+                {
+                    Style = ScalarStyle.DoubleQuoted
+                };
+
+            case JsonValueKind.Number:
+                return new YamlScalarNode(element.GetRawText())
+                {
+                    Style = ScalarStyle.Plain,
+                    Tag = "tag:yaml.org,2002:float"
+                };
+
+            case JsonValueKind.True:
+                return new YamlScalarNode("true")
+                {
+                    Style = ScalarStyle.Plain,
+                    Tag = "tag:yaml.org,2002:bool"
+                };
+
+            case JsonValueKind.False:
+                return new YamlScalarNode("false")
+                {
+                    Style = ScalarStyle.Plain,
+                    Tag = "tag:yaml.org,2002:bool"
+                };
+
+            case JsonValueKind.Null:
+                return new YamlScalarNode("null")
+                {
+                    Style = ScalarStyle.Plain,
+                    Tag = "tag:yaml.org,2002:null"
+                };
+
+            default:
+                throw Error(sourcePath, 1, $"Unsupported JSON value kind '{element.ValueKind}'.");
         }
-
-        return new ScenarioDefinition(
-            name,
-            sourcePath,
-            seed,
-            repeat,
-            seeds,
-            mapSize,
-            storyteller,
-            difficulty,
-            mods,
-            fastMode,
-            storytellerOnlyMode,
-            allowErrors,
-            maxWallSeconds,
-            runTicks,
-            runDays,
-            setup,
-            assertions);
     }
-
-    private static ScenarioStep ParseJsonStep(JsonElement obj, string? sourcePath, int line)
-    {
-        string? type = null;
-        var stepParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw Error(sourcePath, line, $"Duplicate key '{prop.Name}'.");
-            }
-
-            var key = prop.Name.ToLowerInvariant();
-            if (key == "type")
-            {
-                type = ReadJsonString(prop.Value, "type", sourcePath, line);
-            }
-            else
-            {
-                stepParams[key] = JsonScalarToString(prop.Value, key, sourcePath, line);
-            }
-        }
-
-        return ValidateAndBuildStep(type, stepParams, sourcePath, line);
-    }
-
-    private static ScenarioAssertion ParseJsonAssertion(JsonElement obj, string? sourcePath, int line)
-    {
-        string? metric = null;
-        string? target = null;
-        double? equalTo = null;
-        double? min = null;
-        double? max = null;
-        string? stringEquals = null;
-        string? contains = null;
-        string? label = null;
-        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (!seenKeys.Add(prop.Name))
-            {
-                throw Error(sourcePath, line, $"Duplicate key '{prop.Name}'.");
-            }
-
-            var key = prop.Name.ToLowerInvariant();
-            switch (key)
-            {
-                case "metric":
-                    metric = ReadJsonString(prop.Value, key, sourcePath, line);
-                    break;
-                case "target":
-                    target = prop.Value.ValueKind == JsonValueKind.Null ? null : ReadJsonString(prop.Value, key, sourcePath, line);
-                    break;
-                case "equals":
-                case "equal_to":
-                    equalTo = ReadJsonDouble(prop.Value, key, sourcePath, line);
-                    break;
-                case "min":
-                    min = ReadJsonDouble(prop.Value, key, sourcePath, line);
-                    break;
-                case "max":
-                    max = ReadJsonDouble(prop.Value, key, sourcePath, line);
-                    break;
-                case "between":
-                    if (prop.Value.ValueKind != JsonValueKind.Array || prop.Value.GetArrayLength() != 2)
-                    {
-                        throw Error(sourcePath, line, "'between' must be a 2-element array [min, max].");
-                    }
-
-                    min = ReadJsonDouble(prop.Value[0], "between[0]", sourcePath, line);
-                    max = ReadJsonDouble(prop.Value[1], "between[1]", sourcePath, line);
-                    break;
-                case "string_equals":
-                    stringEquals = ReadJsonString(prop.Value, key, sourcePath, line);
-                    break;
-                case "contains":
-                    contains = ReadJsonString(prop.Value, key, sourcePath, line);
-                    break;
-                case "label":
-                    label = prop.Value.ValueKind == JsonValueKind.Null ? null : ReadJsonString(prop.Value, key, sourcePath, line);
-                    break;
-                default:
-                    throw Error(sourcePath, line, $"Unknown assertion key '{prop.Name}'.");
-            }
-        }
-
-        return ValidateAndBuildAssertion(metric, target, equalTo, min, max, stringEquals, contains, label, sourcePath, line);
-    }
-
-    private static string ReadJsonString(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind == JsonValueKind.String
-            ? el.GetString() ?? string.Empty
-            : throw Error(sourcePath, line, $"'{key}' must be a string.");
-
-    private static int ReadJsonInt(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val)
-            ? val
-            : throw Error(sourcePath, line, $"'{key}' must be an integer.");
-
-    private static double ReadJsonDouble(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val) && double.IsFinite(val)
-            ? val
-            : throw Error(sourcePath, line, $"'{key}' must be a number.");
-
-    private static bool ReadJsonBool(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? el.GetBoolean()
-            : throw Error(sourcePath, line, $"'{key}' must be a boolean.");
-
-    private static List<string> ReadJsonStringList(JsonElement el, string key, string? sourcePath, int line)
-    {
-        if (el.ValueKind != JsonValueKind.Array)
-        {
-            throw Error(sourcePath, line, $"'{key}' must be an array.");
-        }
-
-        var list = new List<string>();
-        foreach (var item in el.EnumerateArray())
-        {
-            list.Add(ReadJsonString(item, key, sourcePath, line));
-        }
-
-        return list;
-    }
-
-    private static string JsonScalarToString(JsonElement el, string key, string? sourcePath, int line) =>
-        el.ValueKind switch
-        {
-            JsonValueKind.String => el.GetString() ?? string.Empty,
-            JsonValueKind.Number => el.GetRawText(),
-            JsonValueKind.True => "true",
-            JsonValueKind.False => "false",
-            JsonValueKind.Null => string.Empty,
-            _ => throw Error(sourcePath, line, $"Step parameter '{key}' must be a scalar value.")
-        };
 
     #endregion
 
@@ -739,9 +511,14 @@ public static class ScenarioParser
         && scalar.Tag.IsEmpty
         && string.IsNullOrEmpty(scalar.Value);
 
+    private static bool IsTypedNonStringScalar(YamlScalarNode scalar) =>
+        !scalar.Tag.IsEmpty
+        && scalar.Tag != "tag:yaml.org,2002:str"
+        && scalar.Tag != "tag:yaml.org,2002:null";
+
     private static string ReadYamlString(YamlNode node, string key, string? sourcePath)
     {
-        if (node is not YamlScalarNode s || ScenarioYamlLoader.IsYamlNull(s))
+        if (node is not YamlScalarNode s || ScenarioYamlLoader.IsYamlNull(s) || IsTypedNonStringScalar(s))
         {
             throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a scalar string.");
         }
@@ -751,7 +528,7 @@ public static class ScenarioParser
 
     private static string? ReadYamlNullableString(YamlNode node, string key, string? sourcePath)
     {
-        if (node is not YamlScalarNode s)
+        if (node is not YamlScalarNode s || IsTypedNonStringScalar(s))
         {
             throw Error(sourcePath, ScenarioYamlLoader.LineOf(node), $"'{key}' must be a scalar string.");
         }

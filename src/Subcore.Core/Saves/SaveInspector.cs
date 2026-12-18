@@ -1020,22 +1020,24 @@ public static class SaveInspector
         var orphansList = orphanedNodes.Take(limit).ToList();
         var warningsList = warnings.Take(limit).ToList();
 
-        var modsLeftOut = mods.Count - modsList.Count;
-        var missingModsLeftOut = missingLocalMods.Count - missingModsList.Count;
-        var missingDefsLeftOut = missingDefs.Count - missingDefsList.Count;
-        var brokenRefsLeftOut = brokenScribeRefs.Count - brokenRefsList.Count;
-        var orphansLeftOut = orphanedNodes.Count - orphansList.Count;
-        var warningsLeftOut = warnings.Count - warningsList.Count;
+        static List<T> Slice<T>(List<T> source, int keep) =>
+            keep >= source.Count ? source : source.GetRange(0, Math.Max(0, keep));
 
-        SaveInspectionReport Build()
+        SaveInspectionReport BuildCounts(
+            int modsKeep,
+            int missingModsKeep,
+            int missingDefsKeep,
+            int brokenRefsKeep,
+            int orphansKeep,
+            int warningsKeep)
         {
             var leftOut = new SaveLeftOutCounts(
-                modsLeftOut,
-                missingModsLeftOut,
-                missingDefsLeftOut,
-                brokenRefsLeftOut,
-                orphansLeftOut,
-                warningsLeftOut);
+                mods.Count - modsKeep,
+                missingLocalMods.Count - missingModsKeep,
+                missingDefs.Count - missingDefsKeep,
+                brokenScribeRefs.Count - brokenRefsKeep,
+                orphanedNodes.Count - orphansKeep,
+                warnings.Count - warningsKeep);
 
             return new SaveInspectionReport(
                 Ok: ok,
@@ -1043,106 +1045,135 @@ public static class SaveInspector
                 FileSizeBytes: fileSizeBytes,
                 GameVersion: gameVersion,
                 TotalModCount: totalModCount,
-                Mods: modsList,
-                MissingLocalMods: missingModsList,
-                MissingDefs: missingDefsList,
-                BrokenScribeRefs: brokenRefsList,
-                OrphanedNodes: orphansList,
+                Mods: Slice(modsList, modsKeep),
+                MissingLocalMods: Slice(missingModsList, missingModsKeep),
+                MissingDefs: Slice(missingDefsList, missingDefsKeep),
+                BrokenScribeRefs: Slice(brokenRefsList, brokenRefsKeep),
+                OrphanedNodes: Slice(orphansList, orphansKeep),
                 ModFilteredCount: modFilteredCount,
-                Warnings: warningsList,
+                Warnings: Slice(warningsList, warningsKeep),
                 Truncated: leftOut.Total > 0,
                 LeftOut: leftOut,
                 ModFilter: modFilter);
         }
 
-        var report = Build();
-        if (maxJsonBytes is not { } budget || budget <= 0)
+        static int MeasureBytes(SaveInspectionReport candidate) =>
+            JsonSerializer.SerializeToUtf8Bytes(candidate, BudgetJsonOptions).Length;
+
+        var modsKeep = modsList.Count;
+        var missingModsKeep = missingModsList.Count;
+        var missingDefsKeep = missingDefsList.Count;
+        var brokenRefsKeep = brokenRefsList.Count;
+        var orphansKeep = orphansList.Count;
+        var warningsKeep = warningsList.Count;
+
+        var report = BuildCounts(modsKeep, missingModsKeep, missingDefsKeep, brokenRefsKeep, orphansKeep, warningsKeep);
+        if (maxJsonBytes is not { } budget || budget <= 0 || MeasureBytes(report) <= budget)
             return report;
 
-        while (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(report, BudgetJsonOptions)) > budget)
+        // Trim mods first once they exceed a small preview so issues retain space.
+        if (modsKeep > 5)
         {
-            // Trim mods and warnings first once they exceed a small preview so issues retain space.
-            if (modsList.Count > 5)
+            var minMods = 5;
+            var candidateAtMin = BuildCounts(minMods, missingModsKeep, missingDefsKeep, brokenRefsKeep, orphansKeep, warningsKeep);
+            if (MeasureBytes(candidateAtMin) <= budget)
             {
-                var remove = Math.Max(1, modsList.Count / 2);
-                modsList.RemoveRange(modsList.Count - remove, remove);
-                modsLeftOut += remove;
-            }
-            else if (warningsList.Count > 2)
-            {
-                warningsList.RemoveAt(warningsList.Count - 1);
-                warningsLeftOut++;
-            }
-            else if (!TrimLargestList(
-                modsList, ref modsLeftOut,
-                missingModsList, ref missingModsLeftOut,
-                missingDefsList, ref missingDefsLeftOut,
-                brokenRefsList, ref brokenRefsLeftOut,
-                orphansList, ref orphansLeftOut,
-                warningsList, ref warningsLeftOut))
-            {
-                break;
+                var lo = minMods;
+                var hi = modsKeep;
+                report = candidateAtMin;
+                while (lo < hi)
+                {
+                    var mid = lo + ((hi - lo + 1) / 2);
+                    var midReport = BuildCounts(mid, missingModsKeep, missingDefsKeep, brokenRefsKeep, orphansKeep, warningsKeep);
+                    if (MeasureBytes(midReport) <= budget)
+                    {
+                        lo = mid;
+                        report = midReport;
+                    }
+                    else
+                    {
+                        hi = mid - 1;
+                    }
+                }
+
+                return report;
             }
 
-            report = Build();
+            modsKeep = minMods;
+            report = candidateAtMin;
+        }
+
+        // Trim warnings next once they exceed a small preview so issues retain space.
+        if (warningsKeep > 2)
+        {
+            var minWarnings = 2;
+            var candidateAtMin = BuildCounts(modsKeep, missingModsKeep, missingDefsKeep, brokenRefsKeep, orphansKeep, minWarnings);
+            if (MeasureBytes(candidateAtMin) <= budget)
+            {
+                var lo = minWarnings;
+                var hi = warningsKeep;
+                report = candidateAtMin;
+                while (lo < hi)
+                {
+                    var mid = lo + ((hi - lo + 1) / 2);
+                    var midReport = BuildCounts(modsKeep, missingModsKeep, missingDefsKeep, brokenRefsKeep, orphansKeep, mid);
+                    if (MeasureBytes(midReport) <= budget)
+                    {
+                        lo = mid;
+                        report = midReport;
+                    }
+                    else
+                    {
+                        hi = mid - 1;
+                    }
+                }
+
+                return report;
+            }
+
+            warningsKeep = minWarnings;
+            report = candidateAtMin;
+        }
+
+        var maxCount = Math.Max(
+            Math.Max(Math.Max(modsKeep, missingModsKeep), Math.Max(missingDefsKeep, brokenRefsKeep)),
+            Math.Max(orphansKeep, warningsKeep));
+
+        if (maxCount == 0)
+            return report;
+
+        SaveInspectionReport BuildAtWaterLevel(int level) =>
+            BuildCounts(
+                Math.Min(modsKeep, level),
+                Math.Min(missingModsKeep, level),
+                Math.Min(missingDefsKeep, level),
+                Math.Min(brokenRefsKeep, level),
+                Math.Min(orphansKeep, level),
+                Math.Min(warningsKeep, level));
+
+        var emptyReport = BuildAtWaterLevel(0);
+        if (MeasureBytes(emptyReport) > budget)
+            return emptyReport;
+
+        var waterLo = 0;
+        var waterHi = maxCount;
+        report = emptyReport;
+        while (waterLo < waterHi)
+        {
+            var mid = waterLo + ((waterHi - waterLo + 1) / 2);
+            var midReport = BuildAtWaterLevel(mid);
+            if (MeasureBytes(midReport) <= budget)
+            {
+                waterLo = mid;
+                report = midReport;
+            }
+            else
+            {
+                waterHi = mid - 1;
+            }
         }
 
         return report;
-    }
-
-    private static bool TrimLargestList(
-        List<SaveModEntry> modsList, ref int modsLeftOut,
-        List<string> missingModsList, ref int missingModsLeftOut,
-        List<MissingDefEntry> missingDefsList, ref int missingDefsLeftOut,
-        List<BrokenScribeRefEntry> brokenRefsList, ref int brokenRefsLeftOut,
-        List<OrphanedNodeEntry> orphansList, ref int orphansLeftOut,
-        List<string> warningsList, ref int warningsLeftOut)
-    {
-        var maxCount = Math.Max(
-            Math.Max(Math.Max(modsList.Count, missingModsList.Count), Math.Max(missingDefsList.Count, brokenRefsList.Count)),
-            Math.Max(orphansList.Count, warningsList.Count));
-
-        if (maxCount == 0)
-            return false;
-
-        if (modsList.Count == maxCount)
-        {
-            modsList.RemoveAt(modsList.Count - 1);
-            modsLeftOut++;
-            return true;
-        }
-
-        if (missingDefsList.Count == maxCount)
-        {
-            missingDefsList.RemoveAt(missingDefsList.Count - 1);
-            missingDefsLeftOut++;
-            return true;
-        }
-
-        if (brokenRefsList.Count == maxCount)
-        {
-            brokenRefsList.RemoveAt(brokenRefsList.Count - 1);
-            brokenRefsLeftOut++;
-            return true;
-        }
-
-        if (orphansList.Count == maxCount)
-        {
-            orphansList.RemoveAt(orphansList.Count - 1);
-            orphansLeftOut++;
-            return true;
-        }
-
-        if (missingModsList.Count == maxCount)
-        {
-            missingModsList.RemoveAt(missingModsList.Count - 1);
-            missingModsLeftOut++;
-            return true;
-        }
-
-        warningsList.RemoveAt(warningsList.Count - 1);
-        warningsLeftOut++;
-        return true;
     }
 
     private static string? ClassifyPolyContainer(List<StackFrame> stack)

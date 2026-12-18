@@ -214,7 +214,7 @@ public static class PublishPrepService
         }
 
         var releaseFiles = CollectReleaseFiles(mod);
-        WriteReleaseFolder(plannedReleaseFolder, releaseFiles);
+        WriteReleaseFolder(mod.Root, plannedReleaseFolder, releaseFiles);
 
         var zipParent = Path.GetDirectoryName(plannedReleaseFolder) ?? mod.Root;
         var zipPath = Path.Combine(zipParent, $"{mod.FolderName}-{newVersion}.zip");
@@ -432,7 +432,7 @@ public static class PublishPrepService
 
         if (!File.Exists(changelogPath))
         {
-            File.WriteAllText(changelogPath, $"# Changelog\n\n{section}", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            AtomicFile.WriteText(changelogPath, $"# Changelog\n\n{section}");
             return;
         }
 
@@ -462,7 +462,7 @@ public static class PublishPrepService
                 : $"{section}\n{trimmed}";
         }
 
-        File.WriteAllText(changelogPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        AtomicFile.WriteText(changelogPath, updated);
     }
 
     private static IReadOnlyList<PlayerFile> CollectReleaseFiles(ModRepo mod)
@@ -491,25 +491,72 @@ public static class PublishPrepService
         return segments.Any(segment => ExcludedSegments.Contains(segment, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static void WriteReleaseFolder(string releaseFolder, IReadOnlyList<PlayerFile> files)
+    private static void WriteReleaseFolder(string modRoot, string releaseFolder, IReadOnlyList<PlayerFile> files)
     {
-        if (Directory.Exists(releaseFolder))
-            Directory.Delete(releaseFolder, recursive: true);
-        Directory.CreateDirectory(releaseFolder);
+        var fullRelease = Path.TrimEndingDirectorySeparator(Path.GetFullPath(releaseFolder));
+        var pathRoot = Path.GetPathRoot(fullRelease);
+        if (string.IsNullOrEmpty(pathRoot) || string.Equals(fullRelease, Path.TrimEndingDirectorySeparator(pathRoot), PathHelpers.PathComparison))
+            throw new SubcoreException($"Refusing to write release output to filesystem root '{fullRelease}'.");
 
-        foreach (var file in files)
+        if (PathHelpers.IsPathWithinRoot(fullRelease, modRoot, allowEqual: true))
+            throw new SubcoreException($"Refusing to overwrite mod repository or ancestor directory '{fullRelease}'.");
+
+        var parentDir = Path.GetDirectoryName(fullRelease)
+            ?? throw new SubcoreException($"Cannot determine parent directory for release output '{fullRelease}'.");
+        Directory.CreateDirectory(parentDir);
+
+        var stagingDir = Path.Combine(parentDir, $".{Path.GetFileName(fullRelease)}.staging.{Guid.NewGuid():N}");
+        var backupDir = Path.Combine(parentDir, $".{Path.GetFileName(fullRelease)}.backup.{Guid.NewGuid():N}");
+
+        try
         {
-            var dest = Path.Combine(releaseFolder, file.Path.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file.FullPath, dest, overwrite: true);
+            Directory.CreateDirectory(stagingDir);
+            foreach (var file in files)
+            {
+                var dest = Path.Combine(stagingDir, file.Path.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(file.FullPath, dest, overwrite: true);
+            }
+
+            if (Directory.Exists(fullRelease))
+            {
+                Directory.Move(fullRelease, backupDir);
+                try
+                {
+                    Directory.Move(stagingDir, fullRelease);
+                }
+                catch
+                {
+                    if (!Directory.Exists(fullRelease) && Directory.Exists(backupDir))
+                        Directory.Move(backupDir, fullRelease);
+                    throw;
+                }
+
+                if (Directory.Exists(backupDir))
+                    Directory.Delete(backupDir, recursive: true);
+            }
+            else
+            {
+                Directory.Move(stagingDir, fullRelease);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(stagingDir))
+                    Directory.Delete(stagingDir, recursive: true);
+            }
+            catch
+            {
+            }
         }
     }
 
     private static void WriteDeterministicZip(string zipPath, string folderName, IReadOnlyList<PlayerFile> files)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
-        var partial = zipPath + ".tmp";
-        File.Delete(partial);
+        var partial = $"{zipPath}.{Guid.NewGuid():N}.tmp";
         try
         {
             using (var archive = ZipFile.Open(partial, ZipArchiveMode.Create))
@@ -528,7 +575,14 @@ public static class PublishPrepService
         }
         finally
         {
-            File.Delete(partial);
+            try
+            {
+                if (File.Exists(partial))
+                    File.Delete(partial);
+            }
+            catch
+            {
+            }
         }
     }
 

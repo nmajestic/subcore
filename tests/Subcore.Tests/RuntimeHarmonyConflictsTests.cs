@@ -222,7 +222,7 @@ public class RuntimeHarmonyConflictsTests
             Assert.That(tickConflict.Risks.Any(r => r.Kind == ConflictRiskKinds.UncheckedReferenceBinding && r.Severity == "medium"), Is.True);
         }
 
-        var infixConflict = report.Conflicts.SingleOrDefault(c => c.TargetKey == "infix:FieldRead:Verse.Pawn.health");
+        var infixConflict = report.Conflicts.SingleOrDefault(c => c.TargetKey == "infix:Verse.Pawn.Kill():FieldRead:Verse.Pawn.health");
         Assert.That(infixConflict, Is.Not.Null);
         using (Assert.EnterMultipleScope())
         {

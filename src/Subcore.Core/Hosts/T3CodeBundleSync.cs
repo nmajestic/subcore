@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
@@ -13,10 +12,21 @@ public sealed record T3BundleUninstallResult(bool RemovedAny, IReadOnlyList<stri
 
 public static class T3CodeBundleSync
 {
-    public const string BeginMarker = "<!-- subcore:begin -->";
-    public const string EndMarker = "<!-- subcore:end -->";
+    public const string BeginMarker = ManagedBlockFile.BeginMarker;
+    public const string EndMarker = ManagedBlockFile.EndMarker;
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    internal static (bool Antigravity, bool Claude, bool Codex) DetectEffectiveProviders(
+        HostEnvironment host,
+        string t3BaseDir,
+        string? t3SettingsPath,
+        IReadOnlyList<DetectedHost> detected)
+    {
+        var (antigravity, claude, codex) = DetectActiveT3Providers(host, t3BaseDir, t3SettingsPath);
+        antigravity |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
+        claude |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
+        codex |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+        return (antigravity, claude, codex);
+    }
 
     public static (bool Antigravity, bool Claude, bool Codex) DetectActiveT3Providers(
         HostEnvironment host,
@@ -30,35 +40,25 @@ public static class T3CodeBundleSync
         var codex = Directory.Exists(Path.Combine(t3BaseDir, "userdata", "providers", "codex"))
             || Directory.Exists(Path.Combine(host.Home, ".codex"));
 
-        if (!string.IsNullOrWhiteSpace(t3SettingsPath) && File.Exists(t3SettingsPath))
+        if (!string.IsNullOrWhiteSpace(t3SettingsPath))
         {
-            try
+            foreach (var inst in T3CodeSettings.ReadProviderInstances(t3SettingsPath))
             {
-                if (JsonNode.Parse(File.ReadAllText(t3SettingsPath, Utf8NoBom)) is JsonObject root
-                    && root["providerInstances"] is JsonObject instances)
+                if (!inst.Enabled)
+                    continue;
+
+                switch (Providers.CanonicalProviderKey(inst.Driver))
                 {
-                    foreach (var (_, value) in instances)
-                    {
-                        if (value is not JsonObject inst)
-                            continue;
-                        var driver = inst["driver"]?.GetValue<string>();
-                        if (string.Equals(driver, "antigravity", StringComparison.OrdinalIgnoreCase))
-                            antigravity = true;
-                        else if (string.Equals(driver, "claudeAgent", StringComparison.OrdinalIgnoreCase))
-                            claude = true;
-                        else if (string.Equals(driver, "codex", StringComparison.OrdinalIgnoreCase))
-                            codex = true;
-                    }
+                    case "antigravity":
+                        antigravity = true;
+                        break;
+                    case "claude":
+                        claude = true;
+                        break;
+                    case "codex":
+                        codex = true;
+                        break;
                 }
-            }
-            catch (JsonException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            catch (IOException)
-            {
             }
         }
 
@@ -169,7 +169,7 @@ public static class T3CodeBundleSync
         string? version = null;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(manifestPath, Utf8NoBom)) is not JsonObject root)
+            if (JsonNode.Parse(File.ReadAllText(manifestPath, AtomicFile.Utf8NoBom)) is not JsonObject root)
             {
                 issues.Add($"Invalid JSON object in '{manifestPath}'.");
             }
@@ -218,7 +218,7 @@ public static class T3CodeBundleSync
             {
                 issues.Add($"Missing bundle file '{full}'.");
             }
-            else if (!string.Equals(File.ReadAllText(full, Utf8NoBom), content, StringComparison.Ordinal))
+            else if (!string.Equals(File.ReadAllText(full, AtomicFile.Utf8NoBom), content, StringComparison.Ordinal))
             {
                 issues.Add($"Outdated bundle file '{full}'.");
             }
@@ -254,7 +254,7 @@ public static class T3CodeBundleSync
                 var agentPath = Path.Combine(claudeAgentsRoot, fileName);
                 if (!File.Exists(agentPath))
                     issues.Add($"Missing T3 Claude agent '{agentPath}'.");
-                else if (!string.Equals(File.ReadAllText(agentPath, Utf8NoBom), content, StringComparison.Ordinal))
+                else if (!string.Equals(File.ReadAllText(agentPath, AtomicFile.Utf8NoBom), content, StringComparison.Ordinal))
                     issues.Add($"Outdated T3 Claude agent '{agentPath}'.");
             }
         }
@@ -392,32 +392,8 @@ public static class T3CodeBundleSync
         return new T3BundleUninstallResult(removedPaths.Count > 0, removedPaths);
     }
 
-    public static bool IsManagedBlockOnly(string path)
-    {
-        if (!File.Exists(path))
-            return false;
-
-        try
-        {
-            var original = File.ReadAllText(path, Utf8NoBom).Replace("\r\n", "\n", StringComparison.Ordinal);
-            var begin = original.IndexOf(BeginMarker, StringComparison.Ordinal);
-            var end = begin >= 0 ? original.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
-            if (begin < 0 || end < 0)
-                return false;
-
-            var before = original[..begin];
-            var after = original[(end + EndMarker.Length)..];
-            return string.IsNullOrWhiteSpace(before) && string.IsNullOrWhiteSpace(after);
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    public static bool IsManagedBlockOnly(string path) =>
+        ManagedBlockFile.IsOnlyManagedBlock(path);
 
     private static bool IsAllowedManifestTarget(
         HostEnvironment host,
@@ -563,7 +539,7 @@ public static class T3CodeBundleSync
 
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(manifestPath, Utf8NoBom)) is not JsonObject root
+            if (JsonNode.Parse(File.ReadAllText(manifestPath, AtomicFile.Utf8NoBom)) is not JsonObject root
                 || root["managed_targets"] is not JsonArray arr)
                 return [];
 
@@ -577,7 +553,7 @@ public static class T3CodeBundleSync
 
             return targets;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             return [];
         }
@@ -601,131 +577,42 @@ public static class T3CodeBundleSync
 
     private static void CheckManagedBlock(string path, string rulesMarkdown, string providerLabel, List<string> issues)
     {
-        if (!File.Exists(path))
+        switch (ManagedBlockFile.Check(path, rulesMarkdown))
         {
-            issues.Add($"Missing {providerLabel} rules file '{path}'.");
-            return;
+            case ManagedBlockStatus.MissingFile:
+                issues.Add($"Missing {providerLabel} rules file '{path}'.");
+                break;
+            case ManagedBlockStatus.Unreadable:
+                issues.Add($"Could not read {providerLabel} rules file '{path}'.");
+                break;
+            case ManagedBlockStatus.Malformed:
+                issues.Add($"Malformed Subcore managed block in {providerLabel} rules file '{path}': found '{BeginMarker}' without matching '{EndMarker}'.");
+                break;
+            case ManagedBlockStatus.MissingBlock:
+                issues.Add($"Missing Subcore managed block in {providerLabel} rules file '{path}'.");
+                break;
+            case ManagedBlockStatus.Outdated:
+                issues.Add($"Outdated Subcore managed block in {providerLabel} rules file '{path}'.");
+                break;
         }
-
-        var text = File.ReadAllText(path, Utf8NoBom).Replace("\r\n", "\n", StringComparison.Ordinal);
-        var expectedBlock = FormatManagedBlock(rulesMarkdown);
-        var begin = text.IndexOf(BeginMarker, StringComparison.Ordinal);
-        var end = begin >= 0 ? text.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
-        if (begin >= 0 && end < 0)
-        {
-            issues.Add($"Malformed Subcore managed block in {providerLabel} rules file '{path}': found '{BeginMarker}' without matching '{EndMarker}'.");
-            return;
-        }
-
-        if (begin < 0 || end < 0)
-        {
-            issues.Add($"Missing Subcore managed block in {providerLabel} rules file '{path}'.");
-            return;
-        }
-
-        var actualBlock = text.Substring(begin, end + EndMarker.Length - begin);
-        if (!string.Equals(actualBlock, expectedBlock, StringComparison.Ordinal))
-            issues.Add($"Outdated Subcore managed block in {providerLabel} rules file '{path}'.");
     }
 
-    private static string FormatManagedBlock(string rulesMarkdown) =>
-        $"{BeginMarker}\n{rulesMarkdown.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n')}\n{EndMarker}";
+    internal static bool UpsertManagedBlock(string path, string rulesMarkdown) =>
+        ManagedBlockFile.Upsert(path, rulesMarkdown);
 
-    internal static bool UpsertManagedBlock(string path, string rulesMarkdown)
-    {
-        var block = FormatManagedBlock(rulesMarkdown);
-        if (!File.Exists(path))
-        {
-            HostInstaller.WriteAtomic(path, block + "\n");
-            return true;
-        }
-
-        var original = File.ReadAllText(path, Utf8NoBom);
-        var usesCrLf = original.Contains("\r\n", StringComparison.Ordinal);
-        var normalized = usesCrLf ? original.Replace("\r\n", "\n", StringComparison.Ordinal) : original;
-        var begin = normalized.IndexOf(BeginMarker, StringComparison.Ordinal);
-        var end = begin >= 0 ? normalized.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
-
-        string updated;
-        if (begin >= 0 && end < 0)
-        {
-            throw new SubcoreException(
-                $"Orphaned '{BeginMarker}' without matching '{EndMarker}' in '{path}'. Fix or remove the orphaned marker before syncing.");
-        }
-
-        if (begin >= 0 && end >= 0)
-        {
-            updated = string.Concat(
-                normalized.AsSpan(0, begin),
-                block,
-                normalized.AsSpan(end + EndMarker.Length));
-        }
-        else if (string.IsNullOrWhiteSpace(normalized))
-        {
-            updated = block + "\n";
-        }
-        else
-        {
-            updated = normalized.TrimEnd('\n') + "\n\n" + block + "\n";
-        }
-
-        if (usesCrLf)
-            updated = updated.Replace("\n", "\r\n", StringComparison.Ordinal);
-
-        if (string.Equals(original, updated, StringComparison.Ordinal))
-            return false;
-
-        HostInstaller.WriteAtomic(path, updated);
-        return true;
-    }
-
-    internal static bool StripManagedBlock(string path)
-    {
-        if (!File.Exists(path))
-            return false;
-
-        var raw = File.ReadAllText(path, Utf8NoBom);
-        var usesCrLf = raw.Contains("\r\n", StringComparison.Ordinal);
-        var original = usesCrLf ? raw.Replace("\r\n", "\n", StringComparison.Ordinal) : raw;
-        var begin = original.IndexOf(BeginMarker, StringComparison.Ordinal);
-        var end = begin >= 0 ? original.IndexOf(EndMarker, begin + BeginMarker.Length, StringComparison.Ordinal) : -1;
-        if (begin < 0 || end < 0)
-            return false;
-
-        var before = original[..begin].TrimEnd('\n');
-        var after = original[(end + EndMarker.Length)..].TrimStart('\n');
-
-        string updated;
-        if (string.IsNullOrWhiteSpace(before) && string.IsNullOrWhiteSpace(after))
-        {
-            DeleteFileClearingReadOnly(path);
-            return true;
-        }
-
-        if (string.IsNullOrWhiteSpace(before))
-            updated = after.TrimEnd('\n') + "\n";
-        else if (string.IsNullOrWhiteSpace(after))
-            updated = before + "\n";
-        else
-            updated = before + "\n\n" + after.TrimEnd('\n') + "\n";
-
-        if (usesCrLf)
-            updated = updated.Replace("\n", "\r\n", StringComparison.Ordinal);
-
-        HostInstaller.WriteAtomic(path, updated);
-        return true;
-    }
+    internal static bool StripManagedBlock(string path) =>
+        ManagedBlockFile.Strip(path, DeleteFileClearingReadOnly);
 
     private static bool WriteIfChanged(string path, string content)
     {
-        if (File.Exists(path) && string.Equals(File.ReadAllText(path, Utf8NoBom), content, StringComparison.Ordinal))
+        if (File.Exists(path) && string.Equals(File.ReadAllText(path, AtomicFile.Utf8NoBom), content, StringComparison.Ordinal))
             return false;
 
-        HostInstaller.WriteAtomic(path, content);
+        AtomicFile.WriteText(path, content);
         return true;
     }
 
-    private static bool SyncLayout(string dir, PluginLayout layout)
+    internal static bool SyncLayout(string dir, PluginLayout layout)
     {
         var relComparer = OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase
@@ -792,26 +679,7 @@ public static class T3CodeBundleSync
         }
     }
 
-    internal static bool IsReparsePoint(string path)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(path);
-        if (string.IsNullOrEmpty(normalized))
-            return false;
-
-        try
-        {
-            var fi = new FileInfo(normalized);
-            if (fi.LinkTarget is not null)
-                return true;
-
-            var attrs = File.GetAttributes(normalized);
-            return (attrs & FileAttributes.ReparsePoint) != 0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    internal static bool IsReparsePoint(string path) => AtomicFile.IsReparsePoint(path);
 
     internal static (List<string> Files, List<string> Directories) WalkWithoutFollowingReparsePoints(string rootDir)
     {
@@ -858,52 +726,6 @@ public static class T3CodeBundleSync
         File.Delete(normalized);
     }
 
-    internal static void DeleteDirectoryClearingReadOnly(string path)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(path);
-        var isReparse = IsReparsePoint(normalized);
-        if (!isReparse && !Directory.Exists(normalized))
-            return;
-
-        if (isReparse)
-        {
-            try
-            {
-                var attrs = File.GetAttributes(normalized);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(normalized, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-
-            Directory.Delete(normalized, recursive: false);
-            return;
-        }
-
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            IgnoreInaccessible = true,
-        };
-        foreach (var entry in Directory.EnumerateFileSystemEntries(normalized, "*", options))
-        {
-            try
-            {
-                var attrs = File.GetAttributes(entry);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-
-        var rootAttrs = File.GetAttributes(normalized);
-        if ((rootAttrs & FileAttributes.ReadOnly) != 0)
-            File.SetAttributes(normalized, rootAttrs & ~FileAttributes.ReadOnly);
-
-        Directory.Delete(normalized, recursive: true);
-    }
+    internal static void DeleteDirectoryClearingReadOnly(string path) =>
+        AtomicFile.DeleteDirectoryClearingReadOnly(path);
 }

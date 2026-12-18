@@ -176,6 +176,35 @@ public class SharedHelpersTests
         }
     }
 
+    [Test]
+    public void SqliteSchemaHelper_sets_busy_timeout_on_readonly_and_readwrite_connections()
+    {
+        var temp = Directory.CreateTempSubdirectory("subcore-sqlite-helper-").FullName;
+        try
+        {
+            var dbPath = Path.Combine(temp, "test.db");
+            using (var rw = SqliteSchemaHelper.Open(dbPath, readOnly: false))
+            {
+                using var cmd = rw.CreateCommand();
+                cmd.CommandText = "PRAGMA busy_timeout;";
+                var rwTimeout = Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.That(rwTimeout, Is.EqualTo(5000));
+            }
+
+            using (var ro = SqliteSchemaHelper.Open(dbPath, readOnly: true))
+            {
+                using var cmd = ro.CreateCommand();
+                cmd.CommandText = "PRAGMA busy_timeout;";
+                var roTimeout = Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.That(roTimeout, Is.EqualTo(5000));
+            }
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
+
     private static void AssertAllEnumValues<TEnum>(Dictionary<TEnum, string> expected)
         where TEnum : struct, Enum
     {

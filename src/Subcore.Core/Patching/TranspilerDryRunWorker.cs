@@ -74,6 +74,14 @@ public static class TranspilerDryRunWorker
             {
             }
 
+            try
+            {
+                proc.WaitForExit(TimeSpan.FromSeconds(5));
+            }
+            catch
+            {
+            }
+
             return FailedResult(
                 request.TargetAssemblyPath,
                 transpilerFullName,
@@ -122,21 +130,37 @@ public static class TranspilerDryRunWorker
 
     public static int RunFromStdin()
     {
+        var originalOut = Console.Out;
         TranspilerDryRunResult result;
         try
         {
             var input = Console.In.ReadToEnd();
             var request = JsonSerializer.Deserialize<TranspilerDryRunRequest>(input);
-            result = request is null
-                ? FailedResult(string.Empty, string.Empty, nameof(ArgumentException), "Empty or null dry-run request on stdin.")
-                : RunInProcess(request);
+            if (request is null)
+            {
+                result = FailedResult(string.Empty, string.Empty, nameof(ArgumentException), "Empty or null dry-run request on stdin.");
+            }
+            else
+            {
+                // Redirect stdout so mod Console.WriteLine calls cannot corrupt the JSON response.
+                Console.SetOut(TextWriter.Null);
+                try
+                {
+                    result = RunInProcess(request);
+                }
+                finally
+                {
+                    Console.SetOut(originalOut);
+                }
+            }
         }
         catch (Exception ex)
         {
+            Console.SetOut(originalOut);
             result = FailedResult(string.Empty, string.Empty, ex.GetType().Name, $"Failed to process dry-run request: {ex.Message}");
         }
 
-        Console.Out.WriteLine(JsonSerializer.Serialize(result));
+        originalOut.WriteLine(JsonSerializer.Serialize(result));
         return 0;
     }
 
