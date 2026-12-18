@@ -37,7 +37,7 @@ internal sealed class GameProcesses
         if (OperatingSystem.IsWindows())
             return FindWindows(profile);
 
-        // Links in /proc have the real path, so get that of the lock file in the same way without locking it.
+        // Links in /proc hold real paths; resolve without opening or locking the file.
         string lockFile;
         try
         {

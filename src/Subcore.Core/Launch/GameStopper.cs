@@ -39,10 +39,7 @@ public static class GameStopper
             .GetAwaiter()
             .GetResult();
 
-    /// <summary>
-    /// Asynchronously stops a running test game, waiting with <see cref="Task.Delay(int, CancellationToken)"/>
-    /// instead of blocking the calling thread.
-    /// </summary>
+    /// <inheritdoc cref="Stop"/>
     public static Task<StopResult> StopAsync(
         TestProfile profile,
         int? onlyPid = null,
@@ -236,7 +233,7 @@ public static class GameStopper
                     position += read;
                 }
 
-                // Check an unterminated trailing line for the crash marker without advancing _offset past it.
+                // Leave _offset before an unterminated line so it is rescanned once completed.
                 if (_headerDone && _isCurrent && partial is { Length: > 0 })
                 {
                     var trailing = TrimTrailingCarriageReturn(partial.GetBuffer().AsSpan(0, (int)partial.Length));
