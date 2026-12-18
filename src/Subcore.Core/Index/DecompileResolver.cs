@@ -100,11 +100,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
         var mainDir = Path.GetDirectoryName(mainModule.FileName) ?? string.Empty;
         var candidate = Path.Combine(mainDir, moduleName);
         if (File.Exists(candidate))
-        {
-            var pe = TryOpenPeFile(moduleName, candidate);
-            if (pe is not null)
-                return pe;
-        }
+            return TryOpenPeFile(moduleName, candidate);
 
         try
         {
@@ -136,11 +132,7 @@ public sealed class DecompileResolver : IAssemblyResolver, IDisposable
     {
         var filePath = FindAssemblyFile(lookupName);
         if (filePath is not null)
-        {
-            var pe = TryOpenPeFile(lookupName, filePath);
-            if (pe is not null)
-                return pe;
-        }
+            return TryOpenPeFile(lookupName, filePath);
 
         try
         {
