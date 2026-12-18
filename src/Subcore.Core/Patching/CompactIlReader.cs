@@ -292,20 +292,22 @@ public static class CompactIlReader
             return [];
 
         var matches = new List<IlMatchWindow>();
+        var failedStates = new HashSet<(int InstrIdx, int StepIdx)>();
         var idx = 0;
 
         while (idx < allInstructions.Count)
         {
-            if (TryMatchAt(allInstructions, idx, steps, 0, out var matchEndIdx))
+            if (TryMatchAt(allInstructions, idx, steps, 0, failedStates, out var matchEndIdx))
             {
+                var clampedEndIdx = Math.Clamp(matchEndIdx, idx, allInstructions.Count - 1);
                 var winStart = Math.Max(0, idx - clampedContext);
-                var winEnd = Math.Min(allInstructions.Count - 1, matchEndIdx + clampedContext);
+                var winEnd = Math.Min(allInstructions.Count - 1, clampedEndIdx + clampedContext);
                 var slice = new List<IlInstructionLine>(winEnd - winStart + 1);
                 for (var k = winStart; k <= winEnd; k++)
                     slice.Add(allInstructions[k]);
 
                 int? csharpLine = null;
-                for (var k = idx; k <= matchEndIdx; k++)
+                for (var k = idx; k <= clampedEndIdx; k++)
                 {
                     if (allInstructions[k].CSharpLine is { } ln)
                     {
@@ -317,13 +319,13 @@ public static class CompactIlReader
                 matches.Add(new IlMatchWindow(
                     MatchIndex: matches.Count + 1,
                     StartInstructionIndex: idx,
-                    EndInstructionIndex: matchEndIdx,
+                    EndInstructionIndex: clampedEndIdx,
                     StartOffset: allInstructions[idx].ByteOffset,
-                    EndOffset: allInstructions[matchEndIdx].ByteOffset,
+                    EndOffset: allInstructions[clampedEndIdx].ByteOffset,
                     CSharpLine: csharpLine,
                     Instructions: slice));
 
-                idx = matchEndIdx + 1;
+                idx = clampedEndIdx + 1;
             }
             else
             {
@@ -1330,12 +1332,19 @@ public static class CompactIlReader
         int instrIdx,
         List<PatternStep> steps,
         int stepIdx,
+        HashSet<(int InstrIdx, int StepIdx)> failedStates,
         out int matchEndIdx)
     {
         if (stepIdx >= steps.Count)
         {
-            matchEndIdx = instrIdx - 1;
+            matchEndIdx = Math.Clamp(instrIdx - 1, 0, instructions.Count - 1);
             return true;
+        }
+
+        if (failedStates.Contains((instrIdx, stepIdx)))
+        {
+            matchEndIdx = -1;
+            return false;
         }
 
         var step = steps[stepIdx];
@@ -1344,20 +1353,22 @@ public static class CompactIlReader
             var maxSkip = Math.Min(gap.MaxGap, instructions.Count - instrIdx);
             for (var skip = 0; skip <= maxSkip; skip++)
             {
-                if (TryMatchAt(instructions, instrIdx + skip, steps, stepIdx + 1, out matchEndIdx))
+                if (TryMatchAt(instructions, instrIdx + skip, steps, stepIdx + 1, failedStates, out matchEndIdx))
                 {
                     if (matchEndIdx < instrIdx)
-                        matchEndIdx = instrIdx;
+                        matchEndIdx = Math.Min(instrIdx, instructions.Count - 1);
                     return true;
                 }
             }
 
+            failedStates.Add((instrIdx, stepIdx));
             matchEndIdx = -1;
             return false;
         }
 
         if (instrIdx >= instructions.Count)
         {
+            failedStates.Add((instrIdx, stepIdx));
             matchEndIdx = -1;
             return false;
         }
@@ -1371,6 +1382,7 @@ public static class CompactIlReader
 
         if (!matched)
         {
+            failedStates.Add((instrIdx, stepIdx));
             matchEndIdx = -1;
             return false;
         }
@@ -1381,7 +1393,11 @@ public static class CompactIlReader
             return true;
         }
 
-        return TryMatchAt(instructions, instrIdx + 1, steps, stepIdx + 1, out matchEndIdx);
+        if (TryMatchAt(instructions, instrIdx + 1, steps, stepIdx + 1, failedStates, out matchEndIdx))
+            return true;
+
+        failedStates.Add((instrIdx, stepIdx));
+        return false;
     }
 
     private static bool MatchesInstructionStep(IlInstructionLine instr, string[] terms)

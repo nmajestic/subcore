@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Globalization;
 using Subcore.Core;
 using Subcore.Core.Configuration;
 using Subcore.Core.Defs;
@@ -582,31 +581,8 @@ public static class HarmonyCommand
         }
     }
 
-    private static int? ParseOffset(string? raw, string optionName)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var trimmed = raw.Trim();
-        if (trimmed.StartsWith("IL_", StringComparison.OrdinalIgnoreCase))
-        {
-            if (int.TryParse(trimmed[3..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var ilOffset) && ilOffset >= 0)
-                return ilOffset;
-            throw new SubcoreException($"Invalid {optionName} value '{raw}'. Expected a non-negative integer, 0x... hex offset, or IL_... label.");
-        }
-
-        if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-        {
-            if (int.TryParse(trimmed[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexOffset) && hexOffset >= 0)
-                return hexOffset;
-            throw new SubcoreException($"Invalid {optionName} value '{raw}'. Expected a non-negative integer, 0x... hex offset, or IL_... label.");
-        }
-
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decOffset) && decOffset >= 0)
-            return decOffset;
-
-        throw new SubcoreException($"Invalid {optionName} value '{raw}'. Expected a non-negative integer, 0x... hex offset, or IL_... label.");
-    }
+    private static int? ParseOffset(string? raw, string optionName) =>
+        HarmonyWorkflowHelpers.ParseOffset(raw, optionName);
 
     private static IReadOnlyList<string> ResolveModAssemblies(
         HostEnvironment host,
@@ -643,42 +619,18 @@ public static class HarmonyCommand
         return assemblies;
     }
 
-    private static (string TypeFullName, string MethodName) SplitTranspilerSpec(string spec)
-    {
-        var trimmed = spec.Trim();
-        var lastDot = trimmed.LastIndexOf('.');
-        if (lastDot <= 0 || lastDot == trimmed.Length - 1)
-            return (trimmed, "Transpiler");
-
-        return (trimmed[..lastDot], trimmed[(lastDot + 1)..]);
-    }
+    private static (string TypeFullName, string MethodName) SplitTranspilerSpec(string spec) =>
+        HarmonyWorkflowHelpers.SplitTranspilerSpec(spec);
 
     private static string? FindAssemblyContainingType(
         IReadOnlyList<string> assemblyPaths,
         string typeFullName,
         AssemblyRedirects redirects,
-        string[]? searchDirs)
-    {
-        foreach (var path in assemblyPaths)
-        {
-            var scan = HarmonyPatchReader.ReadAssembly(path, redirects: redirects, additionalSearchDirs: searchDirs);
-            if (scan.Patches.Any(p =>
-                    p.PatchClassFullName.Equals(typeFullName, StringComparison.Ordinal) ||
-                    p.PatchClassFullName.EndsWith("." + typeFullName, StringComparison.Ordinal)))
-            {
-                return path;
-            }
-        }
+        string[]? searchDirs) =>
+        HarmonyWorkflowHelpers.FindAssemblyContainingType(assemblyPaths, typeFullName, redirects, searchDirs);
 
-        return null;
-    }
-
-    private static bool MatchesTypeAndMethod(DiscoveredHarmonyPatch patch, string typeFullName, string methodName)
-    {
-        var typeMatches = patch.PatchClassFullName.Equals(typeFullName, StringComparison.Ordinal)
-            || patch.PatchClassFullName.EndsWith("." + typeFullName, StringComparison.Ordinal);
-        return typeMatches && patch.PatchMethodName.Equals(methodName, StringComparison.Ordinal);
-    }
+    private static bool MatchesTypeAndMethod(DiscoveredHarmonyPatch patch, string typeFullName, string methodName) =>
+        HarmonyWorkflowHelpers.MatchesTypeAndMethod(patch, typeFullName, methodName);
 
     private static bool MatchesTargetFilter(DiscoveredHarmonyPatch patch, string targetFilter)
     {

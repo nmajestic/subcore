@@ -363,4 +363,22 @@ public class TranspilerMatchTests
 
         Assert.That(proc.ExitCode, Is.EqualTo(0), $"Build failed in {projDir}:\n{stdout}\n{stderr}");
     }
+
+    [Test]
+    public void SearchInstructions_handles_trailing_gap_wildcard_without_out_of_range()
+    {
+        IReadOnlyList<IlInstructionLine> instructions =
+        [
+            new(0, 0, "IL_0000", "ldarg.0", null, null, null, null, null, null, null, null, "IL_0000: ldarg.0"),
+            new(1, 1, "IL_0001", "ret", null, null, null, null, null, null, null, null, "IL_0001: ret"),
+        ];
+
+        var matches = CompactIlReader.SearchInstructions(instructions, "ret; ...");
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(matches, Has.Count.EqualTo(1));
+            Assert.That(matches[0].EndInstructionIndex, Is.EqualTo(1));
+            Assert.That(matches[0].EndOffset, Is.EqualTo(1));
+        }
+    }
 }

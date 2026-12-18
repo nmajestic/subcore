@@ -212,7 +212,7 @@ public static class RuntimeHarmonyConflicts
                     && !string.IsNullOrWhiteSpace(patch.InfixTarget))
                 {
                     var infixDesc = patch.InfixTarget.Trim();
-                    var infixKey = $"infix:{infixDesc}";
+                    var infixKey = $"infix:{method.TargetMethod}:{infixDesc}";
                     var infixDisplay = $"{method.TargetMethod} [infix: {infixDesc}]";
                     var infixEntry = CreateConflictEntry(patch, modId, kind, isInfixInnerTarget: true);
                     AddToBucket(buckets, infixKey, infixDisplay, method.TargetAssembly, infixEntry, isTargetMod);
@@ -389,115 +389,23 @@ public static class RuntimeHarmonyConflicts
     private static List<ConflictRisk> EvaluateSingleModRisks(
         string targetDisplay,
         IReadOnlyList<ConflictPatchEntry> modPatches,
-        IReadOnlyList<ConflictPatchEntry> otherPatches)
-    {
-        var risks = new List<ConflictRisk>();
-
-        var modTranspilers = modPatches.Count(p => p.Kind == HarmonyPatchKind.Transpiler);
-        var otherTranspilers = otherPatches.Where(p => p.Kind == HarmonyPatchKind.Transpiler).ToList();
-        if (modTranspilers >= 1 && otherTranspilers.Count >= 1)
-        {
-            var otherMods = string.Join(", ", otherTranspilers.Select(p => p.ModPackageId).Distinct(StringComparer.OrdinalIgnoreCase));
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"Multiple transpilers on same method: your mod and {otherMods} both transpile {targetDisplay}."));
-        }
-        else if (otherTranspilers.Count >= 2)
-        {
-            var otherMods = string.Join(", ", otherTranspilers.Select(p => p.ModPackageId).Distinct(StringComparer.OrdinalIgnoreCase));
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"{otherTranspilers.Count} other mods transpile {targetDisplay} ({otherMods}); verify patch ordering."));
-        }
-
-        foreach (var modId in modPatches.Concat(otherPatches)
-                     .Where(p => p.IsUncheckedReferenceBinding)
-                     .Select(p => p.ModPackageId)
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.UncheckedReferenceBinding,
-                "medium",
-                $"Mod {modId} uses [HarmonyUncheckedReferenceBinding] on {targetDisplay}, disabling Harmony 3.0 type checks."));
-        }
-
-        return risks;
-    }
+        IReadOnlyList<ConflictPatchEntry> otherPatches) =>
+        HarmonyConflictEvaluator.EvaluateSingleModRisks(targetDisplay, modPatches, otherPatches);
 
     private static List<ConflictRisk> EvaluateAllModeRisks(
         string targetDisplay,
         IReadOnlyList<ConflictPatchEntry> patches,
-        int transpilerCount)
-    {
-        var risks = new List<ConflictRisk>();
+        int transpilerCount) =>
+        HarmonyConflictEvaluator.EvaluateAllModeRisks(targetDisplay, patches, distinctModCount: 0, skippingPrefixCount: 0, transpilerCount);
 
-        if (transpilerCount >= 2)
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.MultipleTranspilers,
-                "high",
-                $"Multiple transpilers ({transpilerCount}) on {targetDisplay}."));
-        }
+    private static int CompareConflictItems(MethodConflictItem a, MethodConflictItem b) =>
+        HarmonyConflictEvaluator.CompareConflictItems(a, b);
 
-        foreach (var modId in patches
-                     .Where(p => p.IsUncheckedReferenceBinding)
-                     .Select(p => p.ModPackageId)
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            risks.Add(new ConflictRisk(
-                ConflictRiskKinds.UncheckedReferenceBinding,
-                "medium",
-                $"Mod {modId} uses [HarmonyUncheckedReferenceBinding] on {targetDisplay}, disabling Harmony 3.0 type checks."));
-        }
+    private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b) =>
+        HarmonyConflictEvaluator.CompareHotItems(a, b);
 
-        return risks;
-    }
-
-    private static int CompareConflictItems(MethodConflictItem a, MethodConflictItem b)
-    {
-        var sevCmp = MaxSeverityRank(a.Risks).CompareTo(MaxSeverityRank(b.Risks));
-        if (sevCmp != 0)
-            return sevCmp;
-
-        var otherCmp = b.OtherPatches.Count.CompareTo(a.OtherPatches.Count);
-        if (otherCmp != 0)
-            return otherCmp;
-
-        return StringComparer.OrdinalIgnoreCase.Compare(a.TargetDisplay, b.TargetDisplay);
-    }
-
-    private static int CompareHotItems(HotPatchedMethodItem a, HotPatchedMethodItem b)
-    {
-        var modCmp = b.ModCount.CompareTo(a.ModCount);
-        if (modCmp != 0)
-            return modCmp;
-
-        var sevCmp = MaxSeverityRank(a.Risks).CompareTo(MaxSeverityRank(b.Risks));
-        if (sevCmp != 0)
-            return sevCmp;
-
-        var patchCmp = b.PatchCount.CompareTo(a.PatchCount);
-        if (patchCmp != 0)
-            return patchCmp;
-
-        return StringComparer.OrdinalIgnoreCase.Compare(a.TargetDisplay, b.TargetDisplay);
-    }
-
-    private static int MaxSeverityRank(IReadOnlyList<ConflictRisk> risks)
-    {
-        var rank = 2;
-        foreach (var r in risks)
-        {
-            if (r.Severity == "high")
-                return 0;
-            if (r.Severity == "medium")
-                rank = 1;
-        }
-
-        return rank;
-    }
+    private static int MaxSeverityRank(IReadOnlyList<ConflictRisk> risks) =>
+        HarmonyConflictEvaluator.MaxSeverityRank(risks);
 
     private static string? GetString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String

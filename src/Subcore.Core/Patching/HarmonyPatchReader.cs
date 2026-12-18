@@ -54,7 +54,6 @@ public static class HarmonyPatchReader
 
         var patches = new List<DiscoveredHarmonyPatch>();
         var obsoleteCalls = new List<ObsoleteHarmonyApiCall>();
-        var warnings = new List<string>();
         var methodByClassAndName = new Dictionary<(string ClassFullName, string MethodName), List<IMethod>>();
 
         foreach (var typeDef in mainModule.TypeDefinitions)
@@ -116,7 +115,7 @@ public static class HarmonyPatchReader
             }
         }
 
-        return new AssemblyPatchScan(packageId, assemblyName, fullPath, patches, obsoleteCalls, warnings);
+        return new AssemblyPatchScan(packageId, assemblyName, fullPath, patches, obsoleteCalls, []);
     }
 
     private static void ExtractAttributePatches(
@@ -554,28 +553,15 @@ public static class HarmonyPatchReader
             _ => HarmonyMethodKind.Other
         };
 
-    private static bool TryReadTypeArray(CustomAttributeTypedArgument<IType> arg, out IReadOnlyList<string> types)
+    private static bool TryReadTypeArray(CustomAttributeTypedArgument<IType> arg, out IReadOnlyList<string> types) =>
+        TryReadTypeArrayCore(arg.Value, out types);
+
+    private static bool TryReadTypeArray(CustomAttributeNamedArgument<IType> arg, out IReadOnlyList<string> types) =>
+        TryReadTypeArrayCore(arg.Value, out types);
+
+    private static bool TryReadTypeArrayCore(object? value, out IReadOnlyList<string> types)
     {
-        if (arg.Value is ImmutableArray<CustomAttributeTypedArgument<IType>> arr)
-        {
-            var list = new List<string>(arr.Length);
-            foreach (var elem in arr)
-            {
-                if (elem.Value is IType t)
-                    list.Add(FormatTypeName(t));
-            }
-
-            types = list;
-            return true;
-        }
-
-        types = [];
-        return false;
-    }
-
-    private static bool TryReadTypeArray(CustomAttributeNamedArgument<IType> arg, out IReadOnlyList<string> types)
-    {
-        if (arg.Value is ImmutableArray<CustomAttributeTypedArgument<IType>> arr)
+        if (value is ImmutableArray<CustomAttributeTypedArgument<IType>> arr)
         {
             var list = new List<string>(arr.Length);
             foreach (var elem in arr)
@@ -750,6 +736,9 @@ public static class HarmonyPatchReader
 
     private abstract record StackVal
     {
+        public static readonly Unknown UnknownInstance = new();
+        public static readonly Null NullInstance = new();
+
         public sealed record Unknown : StackVal;
         public sealed record Null : StackVal;
         public sealed record Int(long Value) : StackVal;
@@ -874,7 +863,7 @@ public static class HarmonyPatchReader
         List<DiscoveredHarmonyPatch> patches)
     {
         const int offset = 1;
-        var originalVal = args.Count > offset ? args[offset] : new StackVal.Unknown();
+        var originalVal = args.Count > offset ? args[offset] : StackVal.UnknownInstance;
         var targetInfo = originalVal is StackVal.MethodTarget mt ? mt.Info : null;
         var hasDynamicTarget = targetInfo is null ||
                                targetInfo.TargetTypeFullName is null ||
@@ -980,7 +969,7 @@ public static class HarmonyPatchReader
         StackVal Pop()
         {
             if (stack.Count == 0)
-                return new StackVal.Unknown();
+                return StackVal.UnknownInstance;
             var val = stack[^1];
             stack.RemoveAt(stack.Count - 1);
             return val;
@@ -998,7 +987,7 @@ public static class HarmonyPatchReader
                     break;
 
                 case ILOpCode.Dup:
-                    Push(stack.Count > 0 ? stack[^1] : new StackVal.Unknown());
+                    Push(stack.Count > 0 ? stack[^1] : StackVal.UnknownInstance);
                     break;
 
                 case ILOpCode.Pop:
@@ -1006,7 +995,7 @@ public static class HarmonyPatchReader
                     break;
 
                 case ILOpCode.Ldnull:
-                    Push(new StackVal.Null());
+                    Push(StackVal.NullInstance);
                     break;
 
                 case ILOpCode.Ldc_i4_m1:
@@ -1052,7 +1041,7 @@ public static class HarmonyPatchReader
                 case ILOpCode.Ldtoken:
                     {
                         var type = TryResolveTypeToken(mainModule, instr.TokenOperand);
-                        Push(type is not null ? new StackVal.TypeRef(type) : new StackVal.Unknown());
+                        Push(type is not null ? new StackVal.TypeRef(type) : StackVal.UnknownInstance);
                         break;
                     }
 
@@ -1063,7 +1052,7 @@ public static class HarmonyPatchReader
                         if (elemType?.FullName == "System.Type" && lenVal is StackVal.Int len && len.Value is >= 0 and <= 64)
                             Push(new StackVal.TypeArr(new IType?[len.Value]));
                         else
-                            Push(new StackVal.Unknown());
+                            Push(StackVal.UnknownInstance);
                         break;
                     }
 
@@ -1099,20 +1088,20 @@ public static class HarmonyPatchReader
                     break;
 
                 case ILOpCode.Ldloc_0:
-                    Push(locals.GetValueOrDefault(0, new StackVal.Unknown()));
+                    Push(locals.GetValueOrDefault(0, StackVal.UnknownInstance));
                     break;
                 case ILOpCode.Ldloc_1:
-                    Push(locals.GetValueOrDefault(1, new StackVal.Unknown()));
+                    Push(locals.GetValueOrDefault(1, StackVal.UnknownInstance));
                     break;
                 case ILOpCode.Ldloc_2:
-                    Push(locals.GetValueOrDefault(2, new StackVal.Unknown()));
+                    Push(locals.GetValueOrDefault(2, StackVal.UnknownInstance));
                     break;
                 case ILOpCode.Ldloc_3:
-                    Push(locals.GetValueOrDefault(3, new StackVal.Unknown()));
+                    Push(locals.GetValueOrDefault(3, StackVal.UnknownInstance));
                     break;
                 case ILOpCode.Ldloc_s:
                 case ILOpCode.Ldloc:
-                    Push(locals.GetValueOrDefault((int)instr.IntOperand, new StackVal.Unknown()));
+                    Push(locals.GetValueOrDefault((int)instr.IntOperand, StackVal.UnknownInstance));
                     break;
 
                 case ILOpCode.Ldarg_0:
@@ -1125,12 +1114,12 @@ public static class HarmonyPatchReader
                 case ILOpCode.Ldftn:
                 case ILOpCode.Ldc_r4:
                 case ILOpCode.Ldc_r8:
-                    Push(new StackVal.Unknown());
+                    Push(StackVal.UnknownInstance);
                     break;
 
                 case ILOpCode.Ldfld:
                     Pop();
-                    Push(new StackVal.Unknown());
+                    Push(StackVal.UnknownInstance);
                     break;
 
                 case ILOpCode.Stfld:
@@ -1227,7 +1216,7 @@ public static class HarmonyPatchReader
         if (targetInfo is not null)
             return new StackVal.MethodTarget(targetInfo);
 
-        return new StackVal.Unknown();
+        return StackVal.UnknownInstance;
     }
 
     private static StaticTargetInfo? TryInterpretTargetFactoryCall(IMethod? callee, IReadOnlyList<StackVal> args)
