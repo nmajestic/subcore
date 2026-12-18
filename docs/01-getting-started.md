@@ -6,6 +6,14 @@ sidebar:
   label: Getting started
 ---
 
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/subcore-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/subcore-logo-light.svg" />
+    <img alt="Subcore" src="assets/subcore-logo-light.svg" height="48" />
+  </picture>
+</p>
+
 This guide takes you from a fresh download to a verified Subcore setup on Linux or Windows. By the end, you will have `subcore` installed, your RimWorld 1.7 environment checked with `subcore doctor`, and your AI coding assistant ready to inspect and test mods.
 
 ## What you need
