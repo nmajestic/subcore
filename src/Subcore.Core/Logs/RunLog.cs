@@ -26,12 +26,17 @@ public sealed class RunLog
     private readonly DateTime _runSaved;
     private readonly ModIndex _mods;
     private readonly LogReader _reader;
-    private readonly LogItems _items = new();
-    private readonly HashSet<string> _crashes = [];
-    private int _reportCount;
-    private DateTimeOffset? _started;
-    private bool _closedCleanly;
-    private bool _replaced;
+    private readonly RunReadState _state = new();
+
+    private sealed class RunReadState
+    {
+        public readonly LogItems Items = new();
+        public readonly HashSet<string> Crashes = [];
+        public int ReportCount;
+        public DateTimeOffset? Started;
+        public bool ClosedCleanly;
+        public bool Replaced;
+    }
 
     private RunLog(TestProfile profile, TestRun run)
     {
@@ -92,62 +97,39 @@ public sealed class RunLog
         var cursorValid = TryParseCursor(since.Trim(), out var expectedHash, out var sinceOffset, out var sinceReportCount);
         var inUse = _profile.InUse;
         var reader = new LogReader(_profile.PlayerLog, _mods);
-        var fullItems = new LogItems();
+        var state = new RunReadState();
         var runEntries = new List<(LogEntry Entry, long StartOffset, LogItem? FullItem)>();
 
-        DateTimeOffset? started = null;
-        var replaced = false;
-        foreach (var (entry, startOffset) in reader.ReadWithOffsets(flush: true))
+        foreach (var (entry, startOffset) in ReadRunEntries(reader, state, flush: true))
         {
-            if (started is null && reader.Started is { } readerStarted && readerStarted.UtcDateTime >= _runSaved)
-                started = readerStarted;
-            if (started is null)
-                continue;
-            if (reader.Started is { } now && now != started)
-            {
-                replaced = true;
-                break;
-            }
-
-            var fullItem = fullItems.AddOrMerge(entry, out _);
+            var fullItem = state.Items.AddOrMerge(entry, out _);
             runEntries.Add((entry, startOffset, fullItem));
         }
 
-        var closedCleanly = started is not null && reader.ClosedCleanly;
         var reportEntries = new List<(LogEntry Entry, LogItem? FullItem)>();
-        if (started is not null && !replaced)
+        foreach (var entry in ReadReportEntries(state))
         {
-            var seenCrashes = new HashSet<string>();
-            var refusals = HarmonyLog.Read(Path.Combine(Path.GetDirectoryName(_profile.PlayerLog)!, HarmonyLog.FileName), started, _mods)
-                .Where(entry => !fullItems.Problems.Any(item => SameError(item.Entry, entry)));
-            var crashes = CrashReports.Read(Path.Combine(_profile.DataFolder, "Crashes"), started, _mods)
-                .Where(entry => seenCrashes.Add(entry.Source));
-            foreach (var entry in refusals.Concat(crashes))
-            {
-                var fullItem = fullItems.AddOrMerge(entry, out _);
-                reportEntries.Add((entry, fullItem));
-            }
+            var fullItem = state.Items.AddOrMerge(entry, out _);
+            reportEntries.Add((entry, fullItem));
         }
 
-        var state = ComputeState(fullItems, started, closedCleanly, inUse, replaced);
-        var currentHash = ComputeRunHash(_profile.PlayerLog, started, reader.Pid, reader.HeaderFingerprint, _runSaved);
+        var (runState, currentHash, newCursor) = BuildStateAndCursor(reader, state, inUse);
         var currentFileLength = File.Exists(_profile.PlayerLog) ? new FileInfo(_profile.PlayerLog).Length : 0L;
-        var newCursor = FormatCursor(currentHash, reader.Offset, reportEntries.Count);
 
         var cursorMatches = cursorValid
             && string.Equals(expectedHash, currentHash, StringComparison.Ordinal)
             && currentFileLength >= sinceOffset
-            && reportEntries.Count >= sinceReportCount;
+            && state.ReportCount >= sinceReportCount;
 
-        var allFull = fullItems.All();
+        var allFull = state.Items.All();
         if (!cursorMatches)
         {
             return new LogSummary(
                 _run,
-                state,
-                started,
+                runState,
+                state.Started,
                 allFull,
-                fullItems.Engine,
+                state.Items.Engine,
                 Cursor: newCursor,
                 NewEntriesOnly: false,
                 CursorReset: true);
@@ -181,8 +163,8 @@ public sealed class RunLog
 
         return new LogSummary(
             _run,
-            state,
-            started,
+            runState,
+            state.Started,
             deltaList,
             deltaItems.Engine,
             Cursor: newCursor,
@@ -193,7 +175,7 @@ public sealed class RunLog
     public IEnumerable<LogItem> Follow(CancellationToken stop)
     {
         var size = -1L;
-        while (!stop.IsCancellationRequested && !_replaced)
+        while (!stop.IsCancellationRequested && !_state.Replaced)
         {
             var inUse = _profile.InUse;
             // The last entry may still grow. When the log stood still for a while, it is complete.
@@ -212,44 +194,61 @@ public sealed class RunLog
 
     private IEnumerable<LogItem> ReadLog(bool flush)
     {
-        if (_replaced)
-            yield break;
-        foreach (var entry in _reader.Read(flush))
+        foreach (var (entry, _) in ReadRunEntries(_reader, _state, flush))
         {
-            // The log of the run before stays until the game starts its own.
-            if (_started is null && _reader.Started is { } started && started.UtcDateTime >= _runSaved)
-                _started = started;
-            if (_started is null)
-                continue;
-            // Someone started another game in the profile. Its log is not this run's.
-            if (_reader.Started is { } now && now != _started)
-            {
-                _replaced = true;
-                yield break;
-            }
-
-            if (_items.Add(entry) is { } item)
+            if (_state.Items.Add(entry) is { } item)
                 yield return item;
         }
-
-        _closedCleanly = _started is not null && _reader.ClosedCleanly;
     }
 
     private IEnumerable<LogItem> AddReports()
     {
-        if (_started is null || _replaced)
+        foreach (var entry in ReadReportEntries(_state))
+        {
+            if (_state.Items.Add(entry) is { } item)
+                yield return item;
+        }
+    }
+
+    private IEnumerable<(LogEntry Entry, long StartOffset)> ReadRunEntries(LogReader reader, RunReadState state, bool flush)
+    {
+        if (state.Replaced)
             yield break;
 
-        var refusals = HarmonyLog.Read(Path.Combine(Path.GetDirectoryName(_profile.PlayerLog)!, HarmonyLog.FileName), _started, _mods)
+        foreach (var (entry, startOffset) in reader.ReadWithOffsets(flush))
+        {
+            // The log of the run before stays until the game starts its own.
+            if (state.Started is null && reader.Started is { } started && started.UtcDateTime >= _runSaved)
+                state.Started = started;
+            if (state.Started is null)
+                continue;
+            // Someone started another game in the profile. Its log is not this run's.
+            if (reader.Started is { } now && now != state.Started)
+            {
+                state.Replaced = true;
+                yield break;
+            }
+
+            yield return (entry, startOffset);
+        }
+
+        state.ClosedCleanly = state.Started is not null && reader.ClosedCleanly;
+    }
+
+    private IEnumerable<LogEntry> ReadReportEntries(RunReadState state)
+    {
+        if (state.Started is null || state.Replaced)
+            yield break;
+
+        var refusals = HarmonyLog.Read(Path.Combine(Path.GetDirectoryName(_profile.PlayerLog)!, HarmonyLog.FileName), state.Started, _mods)
             // The game's log has those that the mod did not catch, or logged itself.
-            .Where(entry => !_items.Problems.Any(item => SameError(item.Entry, entry)));
-        var crashes = CrashReports.Read(Path.Combine(_profile.DataFolder, "Crashes"), _started, _mods)
-            .Where(entry => _crashes.Add(entry.Source));
+            .Where(entry => !state.Items.Problems.Any(item => SameError(item.Entry, entry)));
+        var crashes = CrashReports.Read(Path.Combine(_profile.DataFolder, "Crashes"), state.Started, _mods)
+            .Where(entry => state.Crashes.Add(entry.Source));
         foreach (var entry in refusals.Concat(crashes))
         {
-            _reportCount++;
-            if (_items.Add(entry) is { } item)
-                yield return item;
+            state.ReportCount++;
+            yield return entry;
         }
     }
 
@@ -259,10 +258,16 @@ public sealed class RunLog
 
     private LogSummary Summary(bool inUse)
     {
-        var state = ComputeState(_items, _started, _closedCleanly, inUse, _replaced);
-        var runHash = ComputeRunHash(_profile.PlayerLog, _started, _reader.Pid, _reader.HeaderFingerprint, _runSaved);
-        var cursor = FormatCursor(runHash, _reader.Offset, _reportCount);
-        return new LogSummary(_run, state, _started, _items.All(), _items.Engine, Cursor: cursor);
+        var (state, _, cursor) = BuildStateAndCursor(_reader, _state, inUse);
+        return new LogSummary(_run, state, _state.Started, _state.Items.All(), _state.Items.Engine, Cursor: cursor);
+    }
+
+    private (RunState State, string RunHash, string Cursor) BuildStateAndCursor(LogReader reader, RunReadState state, bool inUse)
+    {
+        var runState = ComputeState(state.Items, state.Started, state.ClosedCleanly, inUse, state.Replaced);
+        var runHash = ComputeRunHash(_profile.PlayerLog, state.Started, reader.Pid, reader.HeaderFingerprint, _runSaved);
+        var cursor = FormatCursor(runHash, reader.Offset, state.ReportCount);
+        return (runState, runHash, cursor);
     }
 
     private static RunState ComputeState(LogItems items, DateTimeOffset? started, bool closedCleanly, bool inUse, bool replaced) =>

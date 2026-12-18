@@ -376,6 +376,50 @@ public class ScenarioRunnerTests
         }
     }
 
+    [Test]
+    public async Task RunAsync_surfaces_throwing_ReadLogCounts_as_error_and_warning()
+    {
+        var warnings = new ConcurrentQueue<string>();
+        await using var harness = new MockLinkHarness(
+            _temp,
+            (req, _) => Task.FromResult<object?>(req.Method switch
+            {
+                LinkMethods.SimSetup => new { ok = true },
+                LinkMethods.StateOverview => new
+                {
+                    ticks_game = 100,
+                    colonist_count = 3,
+                    wealth_total = 4000.0,
+                    program_state = "Playing",
+                },
+                LinkMethods.StateStoryteller => new { storyteller_def = "Cassandra" },
+                _ => throw new LinkTransportException(LinkErrorCodes.MethodNotFound, $"Unknown method '{req.Method}'."),
+            }),
+            logCountsBySeed: _ => throw new IOException("log file locked"));
+
+        var runner = new ScenarioRunner(harness.CreateSessionAsync, warnings.Enqueue);
+        var scenario = ScenarioParser.Parse("""
+            name: throwing-log-counts
+            seed: s1
+            assertions:
+              - metric: colonists
+                min: 1
+            """);
+
+        var report = await runner.RunAsync(scenario, mod: null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(report.Ok, Is.False);
+            Assert.That(report.SeedsFailed, Is.EqualTo(1));
+            Assert.That(report.Runs[0].Passed, Is.False);
+            Assert.That(report.Runs[0].LogErrors, Is.EqualTo(1));
+            Assert.That(report.Runs[0].Error, Does.Contain("Failed to read scenario log counts").And.Contain("log file locked"));
+            Assert.That(report.Runs[0].Assertions.Any(a => !a.Passed && a.Metric == "log_errors"), Is.True);
+            Assert.That(warnings.ToArray(), Has.Some.Contains("log file locked"));
+        }
+    }
+
     private sealed class MockLinkHarness : IAsyncDisposable
     {
         private readonly string _socketPath;
@@ -418,7 +462,7 @@ public class ScenarioRunnerTests
             CancellationToken ct)
         {
             var client = await LinkClient.ConnectAsync(_socketPath, options.RpcTimeout, ct).ConfigureAwait(false);
-            return new MockScenarioSession(client, _logCountsBySeed(seed));
+            return new MockScenarioSession(client, () => _logCountsBySeed(seed));
         }
 
         public ValueTask DisposeAsync()
@@ -430,11 +474,11 @@ public class ScenarioRunnerTests
 
     private sealed class MockScenarioSession(
         LinkClient client,
-        (int Errors, int Warnings, IReadOnlyList<string> RecentErrors) logCounts) : IScenarioSession
+        Func<(int Errors, int Warnings, IReadOnlyList<string> RecentErrors)> readLogCounts) : IScenarioSession
     {
         public LinkClient Client { get; } = client;
 
-        public (int Errors, int Warnings, IReadOnlyList<string> RecentErrors) ReadLogCounts() => logCounts;
+        public (int Errors, int Warnings, IReadOnlyList<string> RecentErrors) ReadLogCounts() => readLogCounts();
 
         public ValueTask DisposeAsync() => Client.DisposeAsync();
     }

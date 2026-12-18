@@ -31,6 +31,7 @@ internal sealed class OffscreenRenderer : MonoBehaviour
     private int _height;
     private int _frames;
     private (int Width, int Height) _previousScreen;
+    private bool _restoreScreenPending;
 
     public bool IsDone { get; private set; }
 
@@ -44,9 +45,10 @@ internal sealed class OffscreenRenderer : MonoBehaviour
         var renderer = new GameObject("SubcoreOffscreenRenderer").AddComponent<OffscreenRenderer>();
         renderer._width = width;
         renderer._height = height;
-        renderer._previousScreen = (UI.screenWidth, UI.screenHeight);
         if (UI.screenWidth <= 0 || UI.screenHeight <= 0)
         {
+            renderer._previousScreen = (UI.screenWidth, UI.screenHeight);
+            renderer._restoreScreenPending = true;
             UI.screenWidth = Mathf.RoundToInt(width / Prefs.UIScale);
             UI.screenHeight = Mathf.RoundToInt(height / Prefs.UIScale);
         }
@@ -69,10 +71,24 @@ internal sealed class OffscreenRenderer : MonoBehaviour
         }
         finally
         {
-            (UI.screenWidth, UI.screenHeight) = _previousScreen;
+            RestoreScreenSize();
             IsDone = true;
             Destroy(gameObject);
         }
+    }
+
+    private void OnDestroy()
+    {
+        RestoreScreenSize();
+    }
+
+    private void RestoreScreenSize()
+    {
+        if (!_restoreScreenPending)
+            return;
+
+        _restoreScreenPending = false;
+        (UI.screenWidth, UI.screenHeight) = _previousScreen;
     }
 
     private static byte[] Draw(int width, int height)

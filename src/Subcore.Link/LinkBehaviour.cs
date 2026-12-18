@@ -147,6 +147,9 @@ internal sealed class LinkBehaviour : MonoBehaviour
 
     private void OnDestroy()
     {
+        while (_queue.TryDequeue(out var item))
+            item.Tcs.TrySetCanceled(item.Ct);
+
         for (var i = _activeMultiTick.Count - 1; i >= 0; i--)
         {
             DisposeOperation(_activeMultiTick[i].Operation);

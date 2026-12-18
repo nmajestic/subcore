@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Subcore.Core.Mods;
 
 namespace Subcore.Core.Launch;
 
@@ -36,9 +37,16 @@ internal sealed class GameProcesses
         if (OperatingSystem.IsWindows())
             return FindWindows(profile);
 
-        // Links in /proc have the real path, so get that of the lock file in the same way.
-        using var file = FileLock.OpenFile(profile.LockFile, out _);
-        var lockFile = new FileInfo($"/proc/self/fd/{file.DangerousGetHandle()}").LinkTarget;
+        // Links in /proc have the real path, so get that of the lock file in the same way without locking it.
+        string lockFile;
+        try
+        {
+            lockFile = ModInstaller.RealPath(Path.GetFullPath(profile.LockFile));
+        }
+        catch (IOException)
+        {
+            return new([]);
+        }
 
         List<int> ids = [.. Directory.EnumerateDirectories("/proc")
             .Select(folder => int.TryParse(Path.GetFileName(folder), CultureInfo.InvariantCulture, out var id) ? id : 0)

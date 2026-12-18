@@ -36,13 +36,15 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
     private bool _writeInterrupted;
     private Task? _disposeTask;
 
-    private LinkClient(Socket socket)
+    private LinkClient(Socket socket, Action<LinkRpcEvent>? onEvent = null)
     {
         _socket = socket;
         _stream = new NetworkStream(socket, ownsSocket: false);
         _reader = new StreamReader(_stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         _writer = new StreamWriter(_stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
         _disposeToken = _disposeCts.Token;
+        if (onEvent is not null)
+            EventReceived += onEvent;
         _readTask = Task.Run(() => ReadLoopAsync(_disposeToken));
     }
 
@@ -53,7 +55,8 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
     public static async Task<LinkClient> ConnectAsync(
         string socketPath,
         TimeSpan? timeout = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<LinkRpcEvent>? onEvent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(socketPath);
 
@@ -74,7 +77,7 @@ public sealed class LinkClient : IAsyncDisposable, IDisposable
             throw;
         }
 
-        var client = new LinkClient(socket);
+        var client = new LinkClient(socket, onEvent);
         try
         {
             client.HandshakeInfo = await client.HandshakeAsync(effectiveTimeout, ct).ConfigureAwait(false);

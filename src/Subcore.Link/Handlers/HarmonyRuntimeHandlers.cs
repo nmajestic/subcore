@@ -26,7 +26,7 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 
     private static HarmonyRuntimePatchesResponse HandleHarmonyPatches(LinkCommandContext ctx)
     {
-        var harmonyType = FindHarmonyType();
+        var harmonyType = HarmonyReflectionBridge.FindHarmonyType();
         if (harmonyType is null)
             return HarmonyRuntimeContracts.BuildUnavailableResponse("Harmony is not loaded in this game session.");
 
@@ -85,18 +85,6 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         return HarmonyRuntimeContracts.BuildLoadedResponse(harmonyVersion, methods, req.Limit);
     }
 
-    private static Type? FindHarmonyType()
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var type = assembly.GetType("HarmonyLib.Harmony", throwOnError: false);
-            if (type is not null)
-                return type;
-        }
-
-        return null;
-    }
-
     private static string? ReadHarmonyVersion(Type harmonyType)
     {
         var versionInfo = harmonyType.GetMethod("VersionInfo", BindingFlags.Public | BindingFlags.Static);
@@ -146,7 +134,7 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 
     private static bool HasAnyOwners(object patchInfo)
     {
-        var owners = GetMemberValue(patchInfo, "Owners");
+        var owners = HarmonyReflectionBridge.GetMemberValue(patchInfo, "Owners");
         if (owners is ICollection collection)
             return collection.Count > 0;
 
@@ -168,7 +156,7 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 
         foreach (var (propertyName, kind) in PatchListMappings)
         {
-            if (GetMemberValue(patchInfo, propertyName) is not IEnumerable list)
+            if (HarmonyReflectionBridge.GetMemberValue(patchInfo, propertyName) is not IEnumerable list)
                 continue;
 
             var isInfix = kind.StartsWith("Inner", StringComparison.Ordinal);
@@ -178,8 +166,8 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
                 if (patch is null)
                     continue;
 
-                var owner = GetMemberValue(patch, "owner")?.ToString() ?? string.Empty;
-                var patchMethod = GetMemberValue(patch, "PatchMethod") as MethodBase;
+                var owner = HarmonyReflectionBridge.GetMemberValue(patch, "owner")?.ToString() ?? string.Empty;
+                var patchMethod = HarmonyReflectionBridge.GetMemberValue(patch, "PatchMethod") as MethodBase;
                 var declaringType = patchMethod?.DeclaringType;
                 var assembly = declaringType?.Assembly;
 
@@ -193,10 +181,10 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 
                 var patchClass = declaringType?.FullName ?? string.Empty;
                 var patchMethodName = patchMethod?.Name ?? string.Empty;
-                var priority = GetMemberValue(patch, "priority") is int p ? p : 400;
-                var index = GetMemberValue(patch, "index") is int i ? i : 0;
-                var before = ReadStringArray(GetMemberValue(patch, "before"));
-                var after = ReadStringArray(GetMemberValue(patch, "after"));
+                var priority = HarmonyReflectionBridge.GetMemberValue(patch, "priority") is int p ? p : 400;
+                var index = HarmonyReflectionBridge.GetMemberValue(patch, "index") is int i ? i : 0;
+                var before = ReadStringArray(HarmonyReflectionBridge.GetMemberValue(patch, "before"));
+                var after = ReadStringArray(HarmonyReflectionBridge.GetMemberValue(patch, "after"));
                 var uncheckedRef = IsUncheckedReferenceBinding(patch, patchMethod);
                 var infixTarget = isInfix ? ExtractInfixTarget(patch) : null;
 
@@ -221,7 +209,7 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
 
     private static bool IsUncheckedReferenceBinding(object patch, MethodBase? patchMethod)
     {
-        if (GetMemberValue(patch, "uncheckedReferenceBinding") is true)
+        if (HarmonyReflectionBridge.GetMemberValue(patch, "uncheckedReferenceBinding") is true)
             return true;
 
         if (patchMethod is null)
@@ -251,19 +239,19 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
     {
         string? baseTarget = null;
 
-        var innerMethodObj = GetMemberValue(patch, "innerMethod");
-        if (innerMethodObj is not null && GetMemberValue(innerMethodObj, "Method") is MemberInfo methodMember)
+        var innerMethodObj = HarmonyReflectionBridge.GetMemberValue(patch, "innerMethod");
+        if (innerMethodObj is not null && HarmonyReflectionBridge.GetMemberValue(innerMethodObj, "Method") is MemberInfo methodMember)
         {
             baseTarget = HarmonyRuntimeContracts.FormatMember(methodMember);
         }
         else
         {
-            var innerTargetObj = GetMemberValue(patch, "innerTarget");
+            var innerTargetObj = HarmonyReflectionBridge.GetMemberValue(patch, "innerTarget");
             if (innerTargetObj is not null)
             {
-                var kind = GetMemberValue(innerTargetObj, "Kind")?.ToString();
-                var member = GetMemberValue(innerTargetObj, "Member") as MemberInfo;
-                var constantValue = GetMemberValue(innerTargetObj, "ConstantValue");
+                var kind = HarmonyReflectionBridge.GetMemberValue(innerTargetObj, "Kind")?.ToString();
+                var member = HarmonyReflectionBridge.GetMemberValue(innerTargetObj, "Member") as MemberInfo;
+                var constantValue = HarmonyReflectionBridge.GetMemberValue(innerTargetObj, "ConstantValue");
 
                 if (member is not null)
                 {
@@ -287,21 +275,10 @@ internal sealed class HarmonyRuntimeCommandModule : ILinkCommandModule
         if (string.IsNullOrEmpty(baseTarget))
             return null;
 
-        var positions = ReadIntList(GetMemberValue(patch, "positions"));
+        var positions = ReadIntList(HarmonyReflectionBridge.GetMemberValue(patch, "positions"));
         return positions.Count > 0
             ? $"{baseTarget} [positions: {string.Join(",", positions)}]"
             : baseTarget;
-    }
-
-    private static object? GetMemberValue(object instance, string name)
-    {
-        var type = instance.GetType();
-        var prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (prop is not null)
-            return prop.GetValue(instance);
-
-        var field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        return field?.GetValue(instance);
     }
 
     private static string[] ReadStringArray(object? value)

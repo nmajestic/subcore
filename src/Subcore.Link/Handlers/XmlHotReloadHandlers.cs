@@ -22,13 +22,14 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
         registry.RegisterMultiTick(LinkMethods.ReloadXml, ctx => new XmlHotReloadOperation(ctx), requiresPlaying: false);
     }
 
-    private sealed class XmlHotReloadOperation : ILinkMultiTickOperation
+    private sealed class XmlHotReloadOperation : ILinkMultiTickOperation, IDisposable
     {
         private readonly XmlHotReloadRequest _request;
 
         private Stopwatch? _elapsed;
         private bool _started;
         private bool _hotReloadFinished;
+        private bool _ownsNewDefsFlag;
         private int _texturesReplaced;
 
         public XmlHotReloadOperation(LinkCommandContext context)
@@ -64,7 +65,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                     var newDefs = diskDefs.Where(d => !liveDefs.Contains(d)).OrderBy(d => d.DefName, StringComparer.Ordinal).ToList();
                     if (newDefs.Count > 0)
                     {
-                        if (!_request.AllowNewDefs || !IsHarmonyLoaded())
+                        if (!_request.AllowNewDefs || !HarmonyReflectionBridge.IsHarmonyLoaded())
                         {
                             _elapsed.Stop();
                             result = XmlHotReloadContracts.BuildNewDefsRestartResponse(
@@ -77,6 +78,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                         EnsureHarmonyNewDefPostfix();
                         s_newDefsRegisteredCount = 0;
                         s_hotReloadNewDefsActive = true;
+                        _ownsNewDefsFlag = true;
                     }
                     else
                     {
@@ -106,6 +108,7 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                 return false;
             }
 
+            _ownsNewDefsFlag = false;
             s_hotReloadNewDefsActive = false;
             var newDefsRegistered = s_newDefsRegisteredCount;
             s_newDefsRegisteredCount = 0;
@@ -118,6 +121,16 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
                 _texturesReplaced,
                 newDefsRegistered);
             return true;
+        }
+
+        public void Dispose()
+        {
+            if (!_ownsNewDefsFlag)
+                return;
+
+            _ownsNewDefsFlag = false;
+            s_hotReloadNewDefsActive = false;
+            s_newDefsRegisteredCount = 0;
         }
     }
 
@@ -305,19 +318,29 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
 
             var bytes = File.ReadAllBytes(entry.FilePath);
             var tex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: true);
-            ImageConversion.LoadImage(tex, bytes, markNonReadable: false);
-            tex.name = entry.TexPath;
-
-            var holder = FindTextureContentHolder(targetMod, entry.TexPath);
-            if (holder is null)
+            var ownershipTransferred = false;
+            try
             {
-                throw new LinkCommandException(
-                    LinkErrorCodes.InvalidParams,
-                    $"No active mod texture content holder found for '{entry.TexPath}'.");
-            }
+                ImageConversion.LoadImage(tex, bytes, markNonReadable: false);
+                tex.name = entry.TexPath;
 
-            holder.contentList[entry.TexPath] = tex;
-            replaced++;
+                var holder = FindTextureContentHolder(targetMod, entry.TexPath);
+                if (holder is null)
+                {
+                    throw new LinkCommandException(
+                        LinkErrorCodes.InvalidParams,
+                        $"No active mod texture content holder found for '{entry.TexPath}'.");
+                }
+
+                holder.contentList[entry.TexPath] = tex;
+                ownershipTransferred = true;
+                replaced++;
+            }
+            finally
+            {
+                if (!ownershipTransferred)
+                    UnityEngine.Object.Destroy(tex);
+            }
         }
 
         return replaced;
@@ -344,27 +367,12 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
         return null;
     }
 
-    private static bool IsHarmonyLoaded() => FindLoadedType("HarmonyLib.Harmony") is not null;
-
-    private static Type? FindLoadedType(string fullName)
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var type = assembly.GetType(fullName, throwOnError: false);
-            if (type is not null)
-                return type;
-        }
-
-        return null;
-    }
-
     private static void EnsureHarmonyNewDefPostfix()
     {
         if (s_harmonyPatched)
             return;
 
-        var harmonyType = FindLoadedType("HarmonyLib.Harmony");
-        var harmonyMethodType = FindLoadedType("HarmonyLib.HarmonyMethod");
+        var (harmonyType, harmonyMethodType) = HarmonyReflectionBridge.FindHarmonyTypes();
         if (harmonyType is null || harmonyMethodType is null)
             return;
 
@@ -384,27 +392,16 @@ internal sealed class XmlHotReloadCommandModule : ILinkCommandModule
             return;
 
         var harmonyInstance = Activator.CreateInstance(harmonyType, "subcore.link.xmlhotreload");
-        var harmonyPostfix = Activator.CreateInstance(harmonyMethodType, postfixMethod);
-
-        var patchMethod = harmonyType
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .FirstOrDefault(m =>
-            {
-                if (m.Name != "Patch")
-                    return false;
-
-                var ps = m.GetParameters();
-                return ps.Length >= 3
-                    && ps[0].ParameterType == typeof(MethodBase)
-                    && ps[1].ParameterType == harmonyMethodType
-                    && ps[2].ParameterType == harmonyMethodType;
-            });
+        var harmonyPostfix = HarmonyReflectionBridge.CreateHarmonyMethod(harmonyMethodType, postfixMethod);
+        var patchMethod = HarmonyReflectionBridge.FindPatchMethod(harmonyType, harmonyMethodType, minParams: 3);
 
         if (patchMethod is null || harmonyInstance is null || harmonyPostfix is null)
             return;
 
         var parameters = patchMethod.GetParameters();
         var args = new object?[parameters.Length];
+        for (var i = 0; i < parameters.Length; i++)
+            args[i] = parameters[i].HasDefaultValue ? parameters[i].DefaultValue : null;
         args[0] = targetMethod;
         args[2] = harmonyPostfix;
         patchMethod.Invoke(harmonyInstance, args);

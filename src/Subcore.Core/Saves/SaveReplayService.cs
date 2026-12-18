@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Subcore.Core.Configuration;
@@ -488,7 +489,7 @@ public sealed class SaveReplayService
                     {
                         try
                         {
-                            GameStopper.Stop(profile, pid);
+                            await GameStopper.StopAsync(profile, pid).ConfigureAwait(false);
                         }
                         catch (SubcoreException ex)
                         {
@@ -541,14 +542,19 @@ public sealed class SaveReplayService
                     {
                         try
                         {
-                            linkClient = await LinkClient.ConnectAsync(socketPath, TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
-                            linkClient.EventReceived += evt =>
-                            {
-                                if (string.Equals(evt.Event, LinkEvents.MapReady, StringComparison.Ordinal))
-                                    Volatile.Write(ref mapReadyViaLink, true);
-                            };
+                            linkClient = await LinkClient.ConnectAsync(
+                                socketPath,
+                                TimeSpan.FromSeconds(2),
+                                ct,
+                                evt =>
+                                {
+                                    if (string.Equals(evt.Event, LinkEvents.MapReady, StringComparison.Ordinal))
+                                        Volatile.Write(ref mapReadyViaLink, true);
+                                }).ConfigureAwait(false);
                         }
-                        catch (Exception) when (!ct.IsCancellationRequested)
+                        catch (Exception ex) when (
+                            !ct.IsCancellationRequested
+                            && ex is IOException or SocketException or TimeoutException or OperationCanceledException or SubcoreException or LinkTransportException)
                         {
                         }
                     }

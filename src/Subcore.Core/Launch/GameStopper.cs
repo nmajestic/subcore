@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 
 namespace Subcore.Core.Launch;
 
@@ -33,35 +34,64 @@ public static class GameStopper
     /// Dispose the <see cref="ProfileLock"/> first, or the profile never becomes free.
     /// </summary>
     public static StopResult Stop(
-        TestProfile profile, int? onlyPid = null, TimeSpan? exitTimeout = null, TimeSpan? crashTimeout = null, TimeSpan? startTimeout = null)
+        TestProfile profile, int? onlyPid = null, TimeSpan? exitTimeout = null, TimeSpan? crashTimeout = null, TimeSpan? startTimeout = null) =>
+        StopCoreAsync(profile, onlyPid, exitTimeout, crashTimeout, startTimeout, async: false, CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+
+    /// <summary>
+    /// Asynchronously stops a running test game, waiting with <see cref="Task.Delay(int, CancellationToken)"/>
+    /// instead of blocking the calling thread.
+    /// </summary>
+    public static Task<StopResult> StopAsync(
+        TestProfile profile,
+        int? onlyPid = null,
+        TimeSpan? exitTimeout = null,
+        TimeSpan? crashTimeout = null,
+        TimeSpan? startTimeout = null,
+        CancellationToken ct = default) =>
+        StopCoreAsync(profile, onlyPid, exitTimeout, crashTimeout, startTimeout, async: true, ct);
+
+    private static async Task<StopResult> StopCoreAsync(
+        TestProfile profile,
+        int? onlyPid,
+        TimeSpan? exitTimeout,
+        TimeSpan? crashTimeout,
+        TimeSpan? startTimeout,
+        bool async,
+        CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+
         if (onlyPid is not null && profile.GamePid != onlyPid)
             return new StopResult(StopOutcome.NotRunning, null);
-        if (WaitForGame(profile, startTimeout ?? StartTimeout) is not { } pid || pid != (onlyPid ?? pid))
+        if (await WaitForGameAsync(profile, startTimeout ?? StartTimeout, async, ct).ConfigureAwait(false) is not { } pid
+            || pid != (onlyPid ?? pid))
             return new StopResult(StopOutcome.NotRunning, null);
 
         var exitLimit = exitTimeout ?? ExitTimeout;
+        var crashScanner = new CrashLogScanner(profile, pid);
 
         var crashed = HasCrashed();
         if (!crashed)
         {
             GameProcesses.Find(profile).Signal(GameProcesses.Terminate);
-            WaitUntil(() => HasEnded() || (crashed = HasCrashed()), exitLimit);
+            await WaitUntilAsync(() => HasEnded() || (crashed = HasCrashed()), exitLimit, async, ct).ConfigureAwait(false);
             crashed = crashed || HasCrashed();
         }
 
         if (crashed)
         {
             // The crash handler holds the lock too, so once that is free the report is complete.
-            if (WaitUntil(() => HasEnded() || FindReport(profile) is not null, crashTimeout ?? CrashTimeout))
-                WaitUntil(HasEnded, exitLimit);
+            if (await WaitUntilAsync(() => HasEnded() || FindReport(profile) is not null, crashTimeout ?? CrashTimeout, async, ct).ConfigureAwait(false))
+                await WaitUntilAsync(HasEnded, exitLimit, async, ct).ConfigureAwait(false);
         }
 
         var killed = !HasEnded();
         if (killed)
         {
             GameProcesses.Find(profile).Signal(GameProcesses.Kill);
-            if (!WaitUntil(HasEnded, KillTimeout))
+            if (!await WaitUntilAsync(HasEnded, KillTimeout, async, ct).ConfigureAwait(false))
             {
                 var inspectCmd = OperatingSystem.IsWindows() ? $"tasklist /FI \"PID eq {pid}\"" : $"ps -s {pid}";
                 throw new SubcoreException(
@@ -79,7 +109,7 @@ public static class GameStopper
         bool HasEnded() => profile.GamePid != pid;
 
         // Only an unhandled exception is logged. A crash in native code just starts the handler.
-        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || LogHasCrash(profile, pid) || FindReport(profile) is not null;
+        bool HasCrashed() => GameProcesses.Find(profile).HandlingCrash || crashScanner.HasCrash() || FindReport(profile) is not null;
     }
 
     internal static string? FindReport(TestProfile profile)
@@ -93,40 +123,156 @@ public static class GameStopper
             .MaxBy(file => file.LastWriteTimeUtc)?.FullName;
     }
 
-    private static int? WaitForGame(TestProfile profile, TimeSpan limit)
+    private static async ValueTask<int?> WaitForGameAsync(TestProfile profile, TimeSpan limit, bool async, CancellationToken ct)
     {
         // Between taking the lock and starting the game there is no process id, or only an old one.
         int? pid = null;
-        if (!WaitUntil(() => (pid = profile.GamePid) is null ? !profile.InUse : GameProcesses.Find(profile).Any, limit))
+        if (!await WaitUntilAsync(() => (pid = profile.GamePid) is null ? !profile.InUse : GameProcesses.Find(profile).Any, limit, async, ct).ConfigureAwait(false))
             throw new SubcoreException(
                 $"Profile '{profile.Name}' is in use, but no game is running in it. Another Subcore command may be about to start one. Try again in a moment.");
         return pid;
     }
 
-    private static bool LogHasCrash(TestProfile profile, int pid)
+    private sealed class CrashLogScanner(TestProfile profile, int pid)
     {
-        // An earlier game can have had the same process id. The lock file was written when this one started.
-        var log = profile.PlayerLog;
-        if (!File.Exists(log) || File.GetLastWriteTimeUtc(log) < File.GetLastWriteTimeUtc(profile.LockFile))
-            return false;
+        private const int ReadBufferSize = 16 * 1024;
+        private static ReadOnlySpan<byte> CrashMarkerBytes => " CRIT [Crash] === CRASH ==="u8;
 
-        using var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        private long _offset;
+        private bool _headerDone;
+        private bool _isCurrent;
+        private bool _crashFound;
 
-        // The header ends at the first empty line. Without this pid in it, the log is from an earlier game.
-        var isCurrent = false;
-        while (reader.ReadLine() is { Length: > 0 } line)
+        public bool HasCrash()
         {
-            if (IsCurrentProcessLine(line, pid))
-                isCurrent = true;
-        }
-
-        while (isCurrent && reader.ReadLine() is { } line)
-        {
-            if (line.EndsWith(" CRIT [Crash] === CRASH ===", StringComparison.Ordinal))
+            if (_crashFound)
                 return true;
+
+            // An earlier game can have had the same process id. The lock file was written when this one started.
+            var log = profile.PlayerLog;
+            try
+            {
+                if (!File.Exists(log) || File.GetLastWriteTimeUtc(log) < File.GetLastWriteTimeUtc(profile.LockFile))
+                    return false;
+
+                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var length = stream.Length;
+                if (length < _offset)
+                    Reset();
+
+                if (length == _offset || (_headerDone && !_isCurrent))
+                    return false;
+
+                stream.Seek(_offset, SeekOrigin.Begin);
+                return ScanFromCurrentPosition(stream);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException)
+            {
+                return false;
+            }
         }
 
-        return false;
+        private void Reset()
+        {
+            _offset = 0;
+            _headerDone = false;
+            _isCurrent = false;
+        }
+
+        private bool ScanFromCurrentPosition(FileStream stream)
+        {
+            var buffer = new byte[ReadBufferSize];
+            MemoryStream? partial = null;
+            var position = _offset;
+
+            try
+            {
+                while (true)
+                {
+                    var read = stream.Read(buffer, 0, buffer.Length);
+                    if (read == 0)
+                        break;
+
+                    var segmentStart = 0;
+                    for (var i = 0; i < read; i++)
+                    {
+                        if (buffer[i] != (byte)'\n')
+                            continue;
+
+                        var segment = buffer.AsSpan(segmentStart, i - segmentStart);
+                        ReadOnlySpan<byte> lineBytes;
+                        if (partial is { Length: > 0 })
+                        {
+                            partial.Write(segment);
+                            lineBytes = partial.GetBuffer().AsSpan(0, (int)partial.Length);
+                        }
+                        else
+                        {
+                            lineBytes = segment;
+                        }
+
+                        var matched = ProcessCompleteLine(TrimTrailingCarriageReturn(lineBytes));
+                        partial?.SetLength(0);
+
+                        segmentStart = i + 1;
+                        _offset = position + segmentStart;
+
+                        if (matched)
+                        {
+                            _crashFound = true;
+                            return true;
+                        }
+
+                        if (_headerDone && !_isCurrent)
+                            return false;
+                    }
+
+                    if (segmentStart < read)
+                    {
+                        partial ??= new MemoryStream();
+                        partial.Write(buffer.AsSpan(segmentStart, read - segmentStart));
+                    }
+
+                    position += read;
+                }
+
+                // Check an unterminated trailing line for the crash marker without advancing _offset past it.
+                if (_headerDone && _isCurrent && partial is { Length: > 0 })
+                {
+                    var trailing = TrimTrailingCarriageReturn(partial.GetBuffer().AsSpan(0, (int)partial.Length));
+                    if (trailing.EndsWith(CrashMarkerBytes))
+                    {
+                        _crashFound = true;
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                partial?.Dispose();
+            }
+        }
+
+        private bool ProcessCompleteLine(ReadOnlySpan<byte> line)
+        {
+            // The header ends at the first empty line. Without this pid in it, the log is from an earlier game.
+            if (!_headerDone)
+            {
+                if (line.Length == 0)
+                    _headerDone = true;
+                else if (!_isCurrent && IsCurrentProcessLine(Encoding.UTF8.GetString(line), pid))
+                    _isCurrent = true;
+
+                return false;
+            }
+
+            return _isCurrent && line.EndsWith(CrashMarkerBytes);
+        }
+
+        private static ReadOnlySpan<byte> TrimTrailingCarriageReturn(ReadOnlySpan<byte> line) =>
+            line.Length > 0 && line[^1] == (byte)'\r' ? line[..^1] : line;
     }
 
     private static bool IsCurrentProcessLine(string line, int pid)
@@ -146,14 +292,23 @@ public static class GameStopper
             && GameProcesses.IsInProcessGroup(loggedPid, pid);
     }
 
-    private static bool WaitUntil(Func<bool> condition, TimeSpan limit)
+    private static async ValueTask<bool> WaitUntilAsync(Func<bool> condition, TimeSpan limit, bool async, CancellationToken ct)
     {
         var watch = Stopwatch.StartNew();
         while (!condition())
         {
             if (watch.Elapsed > limit)
                 return false;
-            Thread.Sleep(50);
+
+            if (async)
+            {
+                await Task.Delay(50, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(50);
+            }
         }
 
         return true;

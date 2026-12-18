@@ -161,7 +161,7 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
         Assembly assembly,
         int[] updatedMethodTokens)
     {
-        var harmonyType = FindTypeAcrossAppDomain("HarmonyLib.Harmony");
+        var harmonyType = HarmonyReflectionBridge.FindLoadedType("HarmonyLib.Harmony");
         if (harmonyType is null)
             return (0, false, null);
 
@@ -273,7 +273,7 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
 
     private static Delegate? FindHarmonyRegenerateDelegate()
     {
-        var injectionType = FindTypeAcrossAppDomain("Waylith.Injection.Injection");
+        var injectionType = HarmonyReflectionBridge.FindLoadedType("Waylith.Injection.Injection");
         if (injectionType is null)
             return null;
 
@@ -283,18 +283,6 @@ internal sealed class CSharpHotReloadCommandModule : ILinkCommandModule
 
         var field = injectionType.GetField("HarmonyRegenerate", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
         return field?.GetValue(null) as Delegate;
-    }
-
-    private static Type? FindTypeAcrossAppDomain(string fullTypeName)
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var type = assembly.GetType(fullTypeName, throwOnError: false);
-            if (type is not null)
-                return type;
-        }
-
-        return null;
     }
 
     private static string FormatMethod(MethodBase method)

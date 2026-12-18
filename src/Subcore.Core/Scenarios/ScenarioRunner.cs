@@ -158,7 +158,8 @@ public sealed class ScenarioRunner
             if (advanceMetrics.TimedOut)
             {
                 seedWatch.Stop();
-                var (errCount, _, _) = SafeReadLogCounts(session);
+                var (errCount, _, _, logReadError) = SafeReadLogCounts(session, _warn);
+                var timeoutError = $"sim.advance timed out after {advanceMetrics.TicksAdvanced} ticks ({advanceMetrics.WallSeconds:F2}s).";
                 return new ScenarioSeedResult(
                     Seed: seed,
                     Passed: false,
@@ -169,10 +170,10 @@ public sealed class ScenarioRunner
                     LogErrors: errCount,
                     Assertions: [],
                     KeyNumbers: BuildAdvanceKeyNumbers(advanceMetrics, errCount),
-                    Error: $"sim.advance timed out after {advanceMetrics.TicksAdvanced} ticks ({advanceMetrics.WallSeconds:F2}s).");
+                    Error: logReadError is null ? timeoutError : $"{timeoutError} {logReadError}");
             }
 
-            var snapshot = await CollectSnapshotAsync(
+            var (snapshot, snapshotLogReadError) = await CollectSnapshotAsync(
                 session,
                 scenario,
                 seed,
@@ -194,7 +195,7 @@ public sealed class ScenarioRunner
                 LogErrors: snapshot.LogErrorCount,
                 Assertions: assertionResults,
                 KeyNumbers: BuildSnapshotKeyNumbers(snapshot),
-                Error: allPassed ? null : "One or more scenario assertions failed.");
+                Error: allPassed ? null : snapshotLogReadError ?? "One or more scenario assertions failed.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -351,7 +352,7 @@ public sealed class ScenarioRunner
         };
     }
 
-    private static async Task<ScenarioGameSnapshot> CollectSnapshotAsync(
+    private async Task<(ScenarioGameSnapshot Snapshot, string? LogReadError)> CollectSnapshotAsync(
         IScenarioSession session,
         ScenarioDefinition scenario,
         string seed,
@@ -439,7 +440,7 @@ public sealed class ScenarioRunner
             }
         }
 
-        var (logErrors, logWarnings, recentErrors) = SafeReadLogCounts(session);
+        var (logErrors, logWarnings, recentErrors, logReadError) = SafeReadLogCounts(session, _warn);
         var parsedOverview = overview.ValueKind == JsonValueKind.Object
             ? overview.Deserialize<StateOverviewResult>(LinkProtocol.JsonOptions)
             : null;
@@ -454,7 +455,7 @@ public sealed class ScenarioRunner
             ?? client.HandshakeInfo?.ProgramState
             ?? "Playing";
 
-        return new ScenarioGameSnapshot(
+        var snapshot = new ScenarioGameSnapshot(
             Seed: seed,
             ProgramState: programState,
             TicksElapsed: ticksElapsed,
@@ -471,6 +472,7 @@ public sealed class ScenarioRunner
             DefFieldValues: defFieldValues,
             RecentErrors: recentErrors,
             MethodProfile: methodProfile);
+        return (snapshot, logReadError);
     }
 
     private static bool HasMethodPerfAssertions(IReadOnlyList<ScenarioAssertion> assertions) =>
@@ -582,15 +584,20 @@ public sealed class ScenarioRunner
         return converted;
     }
 
-    private static (int Errors, int Warnings, IReadOnlyList<string> RecentErrors) SafeReadLogCounts(IScenarioSession session)
+    private static (int Errors, int Warnings, IReadOnlyList<string> RecentErrors, string? LogReadError) SafeReadLogCounts(
+        IScenarioSession session,
+        Action<string> warn)
     {
         try
         {
-            return session.ReadLogCounts();
+            var (errors, warnings, recentErrors) = session.ReadLogCounts();
+            return (errors, warnings, recentErrors, null);
         }
-        catch
+        catch (Exception ex)
         {
-            return (0, 0, []);
+            var message = $"Failed to read scenario log counts: {ex.Message}";
+            warn(message);
+            return (1, 0, [message], message);
         }
     }
 
@@ -634,8 +641,10 @@ public sealed class ScenarioRunner
             return 0;
         }
 
-        var total = ReadInt(obj, "total", -1);
-        if (total >= 0)
+        if (TryGetPropertyIgnoreCase(obj, "total", out var totalProp)
+            && totalProp.ValueKind == JsonValueKind.Number
+            && totalProp.TryGetInt32(out var total)
+            && total >= 0)
         {
             return total;
         }
@@ -672,18 +681,6 @@ public sealed class ScenarioRunner
 
         value = default;
         return false;
-    }
-
-    private static int ReadInt(JsonElement obj, string name, int defaultValue = 0)
-    {
-        if (TryGetPropertyIgnoreCase(obj, name, out var prop)
-            && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetInt32(out var value))
-        {
-            return value;
-        }
-
-        return defaultValue;
     }
 
     private static string JsonValueToString(JsonElement value) =>
@@ -747,7 +744,7 @@ public sealed class ScenarioRunner
             {
                 try
                 {
-                    GameStopper.Stop(launched.Profile, launched.Pid);
+                    await GameStopper.StopAsync(launched.Profile, launched.Pid).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -817,7 +814,7 @@ public sealed class ScenarioRunner
             {
                 try
                 {
-                    GameStopper.Stop(launchedGame.Profile, launchedGame.Pid);
+                    await GameStopper.StopAsync(launchedGame.Profile, launchedGame.Pid).ConfigureAwait(false);
                 }
                 catch
                 {

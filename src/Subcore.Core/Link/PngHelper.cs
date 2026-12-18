@@ -426,25 +426,8 @@ public static class PngHelper
         output.Write(crcBytes);
     }
 
-    private static void WriteBytesAtomically(string path, byte[] bytes)
-    {
-        var fullPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        var tempPath = Path.Combine(directory ?? ".", $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllBytes(tempPath, bytes);
-            File.Move(tempPath, fullPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
-    }
+    private static void WriteBytesAtomically(string path, byte[] bytes) =>
+        AtomicFile.WriteBytes(path, bytes);
 
     private static uint[] BuildCrcTable()
     {

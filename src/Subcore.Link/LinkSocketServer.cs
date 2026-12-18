@@ -44,11 +44,11 @@ internal static class LinkSocketServer
                 heartbeatProvider: behaviour.GetHeartbeat,
                 logError: msg => Log.Error($"[Subcore Link] {msg}"));
 
-            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-            Application.quitting += OnApplicationQuitting;
-
             transport.Start();
             _transport = transport;
+
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            Application.quitting += OnApplicationQuitting;
         }
     }
 
@@ -125,7 +125,7 @@ internal static class LinkSocketServer
                 VersionControl.CurrentVersionStringWithRev,
                 Environment.ProcessId,
                 Current.ProgramState.ToString(),
-                IsHarmonyLoaded(),
+                HarmonyReflectionBridge.IsHarmonyLoaded(),
                 activeMods,
                 ctx.Registry.RegisteredMethods);
         });
@@ -147,20 +147,6 @@ internal static class LinkSocketServer
             FrameCount: Time.frameCount,
             RegisteredMethodCount: ctx.Registry.RegisteredMethods.Count,
             UptimeSeconds: _uptime?.Elapsed.TotalSeconds ?? 0));
-    }
-
-    private static bool IsHarmonyLoaded()
-    {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (string.Equals(assembly.GetName().Name, "0Harmony", StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            if (assembly.GetType("HarmonyLib.Harmony", throwOnError: false) is not null)
-                return true;
-        }
-
-        return false;
     }
 
     private static void OnProcessExit(object? sender, EventArgs e) => Stop();
