@@ -34,7 +34,7 @@ public static class HostDetector
         string[] searchDirs = host.IsWindows
             ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm"), Path.Combine(host.LocalAppData, "Programs", "claude")]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
-        var binary = overrideBin ?? FindCommand("claude", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("claude", searchDirs, host);
 
         var versionsDir = Path.Combine(host.Home, ".local", "share", "claude", "versions");
         var hasVersions = Directory.Exists(versionsDir) && Directory.EnumerateFileSystemEntries(versionsDir).Any();
@@ -133,10 +133,10 @@ public static class HostDetector
             ? [.. sys.PathDirs, .. installDirs]
             : [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")];
         var binary = overrideBin
-            ?? FindCommand("claude-desktop", searchDirs, host)
-            ?? FindCommand("claude-desktop-native", searchDirs, host)
-            ?? FindCommand("claude-desktop-app", searchDirs, host)
-            ?? (host.IsWindows ? FindCommand("claude", installDirs, host) : null);
+            ?? PlatformPaths.FindCommand("claude-desktop", searchDirs, host)
+            ?? PlatformPaths.FindCommand("claude-desktop-native", searchDirs, host)
+            ?? PlatformPaths.FindCommand("claude-desktop-app", searchDirs, host)
+            ?? (host.IsWindows ? PlatformPaths.FindCommand("claude", installDirs, host) : null);
 
         var desktop = host.IsWindows
             ? null
@@ -234,7 +234,7 @@ public static class HostDetector
         string[] searchDirs = host.IsWindows
             ? [.. sys.PathDirs, Path.Combine(host.LocalAppData, "Programs", "Antigravity"), Path.Combine(host.LocalAppData, "Programs", "Antigravity", "bin")]
             : [.. sys.PathDirs, sys.UsrBinDir, sys.UsrLocalBinDir, Path.Combine(host.Home, ".local", "bin")];
-        var binary = overrideBin ?? FindCommand("antigravity", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("antigravity", searchDirs, host);
 
         var desktop = host.IsWindows
             ? null
@@ -346,7 +346,7 @@ public static class HostDetector
         string[] searchDirs = host.IsWindows
             ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm"), Path.Combine(host.LocalAppData, "Programs", "agy")]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
-        var binary = overrideBin ?? FindCommand("agy", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("agy", searchDirs, host);
 
         var cliDir = Path.Combine(host.Home, ".gemini", "antigravity-cli");
         var hasCliDir = Directory.Exists(cliDir);
@@ -414,7 +414,7 @@ public static class HostDetector
         string[] searchDirs = host.IsWindows
             ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.AppData, "npm")]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
-        var binary = overrideBin ?? FindCommand("codex", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("codex", searchDirs, host);
 
         var codexDir = Path.Combine(host.Home, ".codex");
         var hasCodexDir = Directory.Exists(codexDir) && HasStandaloneCodexState(codexDir, host.IsWindows);
@@ -456,7 +456,7 @@ public static class HostDetector
                 Path.Combine(WindowsProgramFiles(host), "cursor", "resources", "app", "bin"),
             ]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
-        var binary = overrideBin ?? FindCommand("cursor", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("cursor", searchDirs, host);
 
         var desktop = host.IsWindows
             ? null
@@ -543,7 +543,7 @@ public static class HostDetector
         string[] searchDirs = host.IsWindows
             ? [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), Path.Combine(host.AppData, "npm")]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), Path.Combine(host.Home, ".opencode", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
-        var binary = overrideBin ?? FindCommand("opencode", searchDirs, host);
+        var binary = overrideBin ?? PlatformPaths.FindCommand("opencode", searchDirs, host);
 
         var configDir = Path.Combine(host.ConfigHome, "opencode");
         var hasConfigDir = Directory.Exists(configDir);
@@ -598,8 +598,8 @@ public static class HostDetector
             ]
             : [.. sys.PathDirs, Path.Combine(host.Home, ".local", "bin"), sys.UsrLocalBinDir, sys.UsrBinDir];
         var binary = overrideBin
-            ?? FindCommand("code", searchDirs, host)
-            ?? FindCommand("code-insiders", searchDirs, host);
+            ?? PlatformPaths.FindCommand("code", searchDirs, host)
+            ?? PlatformPaths.FindCommand("code-insiders", searchDirs, host);
 
         var desktop = host.IsWindows
             ? null
@@ -701,8 +701,8 @@ public static class HostDetector
                 .. winInstallDirs,
             ];
             binary = overrideBin
-                ?? FindCommand("t3", winSearchDirs, host)
-                ?? FindCommand("t3code", winSearchDirs, host);
+                ?? PlatformPaths.FindCommand("t3", winSearchDirs, host)
+                ?? PlatformPaths.FindCommand("t3code", winSearchDirs, host);
             installDir = winInstallDirs.FirstOrDefault(Directory.Exists);
         }
         else
@@ -725,8 +725,8 @@ public static class HostDetector
                 Path.Combine(host.Home, ".local", "bin"),
             ];
             binary = overrideBin
-                ?? FindCommand("t3", t3SearchDirs, host)
-                ?? FindCommand("t3code", t3CodeSearchDirs, host);
+                ?? PlatformPaths.FindCommand("t3", t3SearchDirs, host)
+                ?? PlatformPaths.FindCommand("t3code", t3CodeSearchDirs, host);
         }
 
         var desktop = host.IsWindows
@@ -876,9 +876,6 @@ public static class HostDetector
         }
     }
 
-    private static string? FindCommand(string name, IEnumerable<string> dirs, HostEnvironment host) =>
-        PlatformPaths.FindCommand(name, dirs, host);
-
     private static string WindowsProgramFiles(HostEnvironment host) =>
         host.Variable("ProgramFiles") ?? @"C:\Program Files";
 
@@ -942,7 +939,7 @@ public static class HostDetector
                 Path.Combine(WindowsProgramFiles(host), "Antigravity"),
                 Path.Combine(WindowsProgramFiles(host), "Antigravity", "bin"),
             ];
-            return FindCommand("antigravity", winDirs, host);
+            return PlatformPaths.FindCommand("antigravity", winDirs, host);
         }
 
         List<string> dirs =

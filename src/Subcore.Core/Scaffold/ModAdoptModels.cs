@@ -11,8 +11,8 @@ public sealed record ModAdoptRequest(
     bool WipeUnknown = false,
     IReadOnlyList<string>? KeepPaths = null,
     string BranchName = "subcore/adopt",
-    string RimWorldRefVersion = "1.7.5028",
-    string HarmonyRefVersion = "3.0.0-rc.11",
+    string RimWorldRefVersion = ScaffoldDefaults.RimWorldRefVersion,
+    string HarmonyRefVersion = ScaffoldDefaults.HarmonyRefVersion,
     bool T3 = false,
     ModelsConfig? GlobalModels = null);
 

@@ -154,22 +154,23 @@ internal static class ConfigCommand
 
         command.SetAction(args => RunRolesSet(
             args,
-            modOpt,
-            syncOpt,
-            roleArg,
-            useOpt,
-            providerOpt,
-            modelOpt,
-            tierOpt,
-            effortOpt,
-            clearEffortOpt,
-            fallbackOpt,
-            fallbackProviderOpt,
-            fallbackModelOpt,
-            fallbackTierOpt,
-            fallbackEffortOpt,
-            clearFallbackOpt,
-            readOnlyOpt));
+            new RoleSetInput(
+                ModPath: args.GetValue(modOpt),
+                SyncRequested: args.GetValue(syncOpt),
+                RoleName: args.GetValue(roleArg)!,
+                Use: args.GetValue(useOpt),
+                Provider: args.GetValue(providerOpt),
+                Model: args.GetValue(modelOpt),
+                Tier: args.GetValue(tierOpt),
+                Effort: args.GetValue(effortOpt),
+                ClearEffort: args.GetValue(clearEffortOpt),
+                FallbackUse: args.GetValue(fallbackOpt),
+                FallbackProvider: args.GetValue(fallbackProviderOpt),
+                FallbackModel: args.GetValue(fallbackModelOpt),
+                FallbackTier: args.GetValue(fallbackTierOpt),
+                FallbackEffort: args.GetValue(fallbackEffortOpt),
+                ClearFallback: args.GetValue(clearFallbackOpt),
+                ReadOnly: args.GetValue(readOnlyOpt))));
 
         return command;
     }
@@ -561,40 +562,23 @@ internal static class ConfigCommand
             });
     }
 
-    private static int RunRolesSet(
-        ParseResult args,
-        Option<string?> modOpt,
-        Option<bool> syncOpt,
-        Argument<string> roleArg,
-        Option<string?> useOpt,
-        Option<string?> providerOpt,
-        Option<string?> modelOpt,
-        Option<string?> tierOpt,
-        Option<string?> effortOpt,
-        Option<bool> clearEffortOpt,
-        Option<string?> fallbackOpt,
-        Option<string?> fallbackProviderOpt,
-        Option<string?> fallbackModelOpt,
-        Option<string?> fallbackTierOpt,
-        Option<string?> fallbackEffortOpt,
-        Option<bool> clearFallbackOpt,
-        Option<bool?> readOnlyOpt)
+    private static int RunRolesSet(ParseResult args, RoleSetInput input)
     {
-        var roleName = args.GetValue(roleArg)!;
-        var use = args.GetValue(useOpt);
-        var provider = args.GetValue(providerOpt);
-        var model = args.GetValue(modelOpt);
-        var tier = args.GetValue(tierOpt);
-        var effort = args.GetValue(effortOpt);
-        var clearEffort = args.GetValue(clearEffortOpt);
-        var fallbackUse = args.GetValue(fallbackOpt);
-        var fallbackProvider = args.GetValue(fallbackProviderOpt);
-        var fallbackModel = args.GetValue(fallbackModelOpt);
-        var fallbackTier = args.GetValue(fallbackTierOpt);
-        var fallbackEffort = args.GetValue(fallbackEffortOpt);
-        var clearFallback = args.GetValue(clearFallbackOpt);
-        var readOnly = args.GetValue(readOnlyOpt);
-        var syncRequested = args.GetValue(syncOpt);
+        var roleName = input.RoleName;
+        var use = input.Use;
+        var provider = input.Provider;
+        var model = input.Model;
+        var tier = input.Tier;
+        var effort = input.Effort;
+        var clearEffort = input.ClearEffort;
+        var fallbackUse = input.FallbackUse;
+        var fallbackProvider = input.FallbackProvider;
+        var fallbackModel = input.FallbackModel;
+        var fallbackTier = input.FallbackTier;
+        var fallbackEffort = input.FallbackEffort;
+        var clearFallback = input.ClearFallback;
+        var readOnly = input.ReadOnly;
+        var syncRequested = input.SyncRequested;
 
         if (clearEffort && effort is not null)
             throw new SubcoreException("Cannot mix '--clear-effort' with '--effort'.");
@@ -612,7 +596,7 @@ internal static class ConfigCommand
             throw new SubcoreException("Cannot mix '--fallback' with inline fallback options (--fallback-provider, --fallback-model, --fallback-tier).");
 
         var host = HostEnvironment.Current;
-        var modTarget = ResolveModTarget(args.GetValue(modOpt));
+        var modTarget = ResolveModTarget(input.ModPath);
 
         RoleBindingConfig BuildUpdatedBinding(IReadOnlyDictionary<string, RoleBindingConfig> existingRoles)
         {
@@ -957,6 +941,24 @@ internal static class ConfigCommand
             });
     }
 
+    private sealed record RoleSetInput(
+        string? ModPath,
+        bool SyncRequested,
+        string RoleName,
+        string? Use,
+        string? Provider,
+        string? Model,
+        string? Tier,
+        string? Effort,
+        bool ClearEffort,
+        string? FallbackUse,
+        string? FallbackProvider,
+        string? FallbackModel,
+        string? FallbackTier,
+        string? FallbackEffort,
+        bool ClearFallback,
+        bool? ReadOnly);
+
     private sealed record ModTarget(string ModDir, string ConfigPath);
 
     private sealed record MutatedState(
@@ -1048,8 +1050,8 @@ internal static class ConfigCommand
 
         if (modTarget is not null)
         {
-            var aboutXml = Path.Combine(modTarget.ModDir, "About", "About.xml");
-            if (!File.Exists(aboutXml))
+            var modSync = ConfigSyncService.SyncMod(modTarget.ModDir, global);
+            if (modSync.Skipped || modSync.Agents is not { } result)
             {
                 return new SyncResult(
                     $"sync: skipped (no About/About.xml in {modTarget.ModDir})",
@@ -1062,13 +1064,6 @@ internal static class ConfigCommand
                     });
             }
 
-            var agentsPath = Path.Combine(modTarget.ModDir, "AGENTS.md");
-            var detectedMode = AgentsFileGenerator.DetectExistingMode(agentsPath);
-            var result = AgentsFileGenerator.Sync(new AgentsRequest(
-                modTarget.ModDir,
-                Mode: detectedMode,
-                Shims: [],
-                GlobalModels: global.Models));
             if (!result.Ok)
                 throw new SubcoreException(result.Error ?? $"Failed to sync AGENTS.md in {modTarget.ModDir}.");
 
@@ -1095,24 +1090,20 @@ internal static class ConfigCommand
                 });
         }
 
-        var mcp = McpServerLocator.Resolve(host, global);
-        var hosts = HostInstaller.InstallAll(host, global, mcp);
-        var installed = hosts.Count(h => h.Status == InstallStatus.Installed);
-        var upToDate = hosts.Count(h => h.Status == InstallStatus.UpToDate);
-        var skipped = hosts.Count(h => h.Status == InstallStatus.Skipped);
-        var manual = hosts.Count(h => h.Status == InstallStatus.Manual);
+        var globalSync = ConfigSyncService.SyncGlobal(host, global);
 
         return new SyncResult(
-            $"sync: {installed} installed, {upToDate} up to date, {skipped} skipped" + (manual > 0 ? $", {manual} manual" : string.Empty),
+            $"sync: {globalSync.Installed} installed, {globalSync.UpToDate} up to date, {globalSync.Skipped} skipped"
+                + (globalSync.Manual > 0 ? $", {globalSync.Manual} manual" : string.Empty),
             new
             {
                 Performed = true,
                 Scope = "global",
-                Installed = installed,
-                UpToDate = upToDate,
-                Skipped = skipped,
-                Manual = manual,
-                Hosts = hosts.Select(h => new
+                globalSync.Installed,
+                globalSync.UpToDate,
+                globalSync.Skipped,
+                globalSync.Manual,
+                Hosts = globalSync.Hosts.Select(h => new
                 {
                     h.Id,
                     Status = h.Status switch

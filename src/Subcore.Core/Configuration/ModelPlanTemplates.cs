@@ -1,5 +1,3 @@
-using Subcore.Core.Hosts;
-
 namespace Subcore.Core.Configuration;
 
 public sealed record ModelPlanTemplateCompatibility(
@@ -65,7 +63,7 @@ public sealed record ModelPlanTemplate(
         var missing = new List<string>();
         foreach (var provider in RequiredProviders)
         {
-            var canonical = T3CodeSettings.CanonicalProviderKey(provider);
+            var canonical = Providers.CanonicalProviderKey(provider);
             if (string.IsNullOrEmpty(canonical) || !availableProviders.Contains(canonical))
                 missing.Add(string.IsNullOrEmpty(canonical) ? provider : canonical);
         }

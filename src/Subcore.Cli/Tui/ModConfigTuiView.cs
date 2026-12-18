@@ -16,7 +16,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
     private readonly TextBoxState _solutionState = new();
     private readonly TextBoxState _docsSlugState = new();
     private readonly TextBoxState _extraFileInputState = new();
-    private string _extraFileInput = string.Empty;
     private int _selectedExtraFileIndex;
     private readonly ModModelsSection _models = new();
 
@@ -48,7 +47,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         TuiHelpers.SetTextBoxState(_solutionState, mod.Solution ?? string.Empty);
         TuiHelpers.SetTextBoxState(_docsSlugState, mod.DocsSlug ?? string.Empty);
         TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
-        _extraFileInput = string.Empty;
         _selectedExtraFileIndex = 0;
         _models.Reset();
     }
@@ -80,7 +78,7 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         Action invalidate)
     {
         var mod = state.DraftModConfig ?? new ModConfig();
-        var folderError = GetFolderValidationError(mod.Folder);
+        var folderError = ConfigTuiState.ValidateModFolder(mod.Folder);
         var profileOptions = BuildTestProfileOptions(state, mod.TestProfile);
         var profileIndex = ResolveSelectedProfileIndex(profileOptions, mod.TestProfile);
 
@@ -169,7 +167,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
 
         Hex1bWidget addInput = v.TextBox()
             .State(_extraFileInputState)
-            .OnTextChanged(e => _extraFileInput = e.NewText)
             .OnSubmit(_ => AddExtraFile(state, invalidate))
             .FixedWidth(36);
 
@@ -216,10 +213,9 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
     private void AddExtraFile(ConfigTuiState state, Action invalidate)
     {
         var mod = state.DraftModConfig ?? new ModConfig();
-        var trimmed = _extraFileInput.Trim();
+        var trimmed = _extraFileInputState.Text.Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            _extraFileInput = string.Empty;
             TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
             invalidate();
             return;
@@ -228,7 +224,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         if (mod.ExtraFiles.Contains(trimmed, StringComparer.Ordinal))
         {
             state.SetStatus($"'{trimmed}' is already in extra_files.", isError: true);
-            _extraFileInput = string.Empty;
             TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
             invalidate();
             return;
@@ -237,7 +232,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         state.UpdateMod(m => m with { ExtraFiles = [.. m.ExtraFiles, trimmed] },
             $"Added '{trimmed}' to extra_files");
         _selectedExtraFileIndex = mod.ExtraFiles.Count;
-        _extraFileInput = string.Empty;
         TuiHelpers.SetTextBoxState(_extraFileInputState, string.Empty);
         invalidate();
     }
@@ -287,21 +281,6 @@ internal sealed class ModConfigTuiView : IModConfigTuiView
         }
 
         return 0;
-    }
-
-    private static string? GetFolderValidationError(string? folder)
-    {
-        if (folder is null)
-            return null;
-
-        if (string.IsNullOrWhiteSpace(folder))
-            return "Mod folder name cannot be empty or whitespace.";
-        if (folder.StartsWith('.'))
-            return $"Mod folder '{folder}' cannot start with '.'.";
-        if (folder.Contains('/') || folder.Contains('\\'))
-            return $"Mod folder '{folder}' cannot contain '/' or '\\'.";
-
-        return null;
     }
 
     private static void ClearErrorStatusIfNeeded(ConfigTuiState state)

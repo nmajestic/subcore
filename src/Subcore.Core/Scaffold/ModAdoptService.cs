@@ -11,8 +11,6 @@ namespace Subcore.Core.Scaffold;
 
 public static partial class ModAdoptService
 {
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-
     private static readonly JsonSerializerOptions JsonWriteOptions = new()
     {
         WriteIndented = true,
@@ -384,7 +382,7 @@ public static partial class ModAdoptService
 
         try
         {
-            doc = XDocument.Load(aboutPath);
+            doc = XmlHelpers.LoadSafe(aboutPath);
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -399,16 +397,16 @@ public static partial class ModAdoptService
             return false;
         }
 
-        var packageId = ElementText(root, "packageId");
+        var packageId = XmlHelpers.ElementText(root, "packageId", ignoreCase: true);
         if (string.IsNullOrWhiteSpace(packageId))
         {
             error = $"{aboutPath} has no packageId.";
             return false;
         }
 
-        var name = ElementText(root, "name") ?? packageId;
-        var author = ElementText(root, "author") ?? "Unknown";
-        var description = ElementText(root, "description") ?? string.Empty;
+        var name = TextHelpers.TrimOrNull(XmlHelpers.ElementText(root, "name", ignoreCase: true)) ?? packageId;
+        var author = TextHelpers.TrimOrNull(XmlHelpers.ElementText(root, "author", ignoreCase: true)) ?? "Unknown";
+        var description = XmlHelpers.ElementText(root, "description", ignoreCase: true) ?? string.Empty;
 
         metadata = new ModMetadata(packageId, name, author, description);
         return true;
@@ -426,24 +424,24 @@ public static partial class ModAdoptService
 
         if (supportedVersions is null)
         {
-            supportedVersions = new XElement("supportedVersions", new XElement("li", "1.7"));
+            supportedVersions = new XElement("supportedVersions", new XElement("li", ScaffoldDefaults.RimWorldVersion));
             root.Add(supportedVersions);
             SaveXml(aboutPath, aboutDoc);
             regeneratedFiles.Add("About/About.xml");
-            warnings.Add("Added <supportedVersions> with 1.7 to About/About.xml.");
+            warnings.Add($"Added <supportedVersions> with {ScaffoldDefaults.RimWorldVersion} to About/About.xml.");
             return;
         }
 
         var has17 = supportedVersions.Elements()
             .Any(e => e.Name.LocalName.Equals("li", StringComparison.OrdinalIgnoreCase)
-                && e.Value.Trim().Equals("1.7", StringComparison.Ordinal));
+                && e.Value.Trim().Equals(ScaffoldDefaults.RimWorldVersion, StringComparison.Ordinal));
 
         if (!has17)
         {
-            supportedVersions.Add(new XElement("li", "1.7"));
+            supportedVersions.Add(new XElement("li", ScaffoldDefaults.RimWorldVersion));
             SaveXml(aboutPath, aboutDoc);
             regeneratedFiles.Add("About/About.xml");
-            warnings.Add("Added <li>1.7</li> to About/About.xml <supportedVersions>.");
+            warnings.Add($"Added <li>{ScaffoldDefaults.RimWorldVersion}</li> to About/About.xml <supportedVersions>.");
         }
     }
 
@@ -457,10 +455,10 @@ public static partial class ModAdoptService
 
         if (!File.Exists(loadFoldersPath))
         {
-            var v17 = new XElement("v1.7");
+            var v17 = new XElement(ScaffoldDefaults.RimWorldVersionFolder);
             if (hasRootContent)
                 v17.Add(new XElement("li", "/"));
-            v17.Add(new XElement("li", "1.7"));
+            v17.Add(new XElement("li", ScaffoldDefaults.RimWorldVersion));
 
             var doc = new XDocument(new XElement("loadFolders", v17));
             SaveXml(loadFoldersPath, doc);
@@ -468,20 +466,20 @@ public static partial class ModAdoptService
             return;
         }
 
-        var existingDoc = XDocument.Load(loadFoldersPath);
+        var existingDoc = XmlHelpers.LoadSafe(loadFoldersPath);
         var root = existingDoc.Root ?? new XElement("loadFolders");
         if (existingDoc.Root is null)
             existingDoc.Add(root);
 
         var hasV17 = root.Elements()
-            .Any(e => e.Name.LocalName.Equals("v1.7", StringComparison.OrdinalIgnoreCase));
+            .Any(e => e.Name.LocalName.Equals(ScaffoldDefaults.RimWorldVersionFolder, StringComparison.OrdinalIgnoreCase));
 
         if (!hasV17)
         {
-            var v17 = new XElement("v1.7");
+            var v17 = new XElement(ScaffoldDefaults.RimWorldVersionFolder);
             if (hasRootContent)
                 v17.Add(new XElement("li", "/"));
-            v17.Add(new XElement("li", "1.7"));
+            v17.Add(new XElement("li", ScaffoldDefaults.RimWorldVersion));
 
             root.Add(v17);
             SaveXml(loadFoldersPath, existingDoc);
@@ -521,14 +519,14 @@ public static partial class ModAdoptService
         WriteTextFile(Path.Combine(repoRoot, "Directory.Build.props"), propsContent + "\n");
         regeneratedFiles.Add("Directory.Build.props");
 
-        var targetAssembliesDir = Path.Combine(repoRoot, "1.7", "Assemblies");
+        var targetAssembliesDir = Path.Combine(repoRoot, ScaffoldDefaults.RimWorldVersion, "Assemblies");
         foreach (var csproj in csprojFiles)
         {
             var relCsproj = Path.GetRelativePath(repoRoot, csproj).Replace('\\', '/');
             XDocument doc;
             try
             {
-                doc = XDocument.Load(csproj);
+                doc = XmlHelpers.LoadSafe(csproj);
             }
             catch (Exception ex) when (ex is XmlException or IOException)
             {
@@ -651,7 +649,7 @@ public static partial class ModAdoptService
         regeneratedFiles.Add(".github/workflows/ci.yml");
 
         var descriptionBlock = string.IsNullOrWhiteSpace(metadata.Description)
-            ? $"A RimWorld 1.7 mod (`{metadata.PackageId}`) by {metadata.Author}."
+            ? $"A RimWorld {ScaffoldDefaults.RimWorldVersion} mod (`{metadata.PackageId}`) by {metadata.Author}."
             : metadata.Description;
 
         var readme = $"""
@@ -661,7 +659,7 @@ public static partial class ModAdoptService
 
             - **Package ID:** `{metadata.PackageId}`
             - **Author:** {metadata.Author}
-            - **RimWorld Version:** 1.7
+            - **RimWorld Version:** {ScaffoldDefaults.RimWorldVersion}
 
             ## Disclaimer
 
@@ -682,7 +680,7 @@ public static partial class ModAdoptService
 
             ## Overview
 
-            {metadata.Name} (`{metadata.PackageId}`) is a RimWorld 1.7 mod by {metadata.Author}.
+            {metadata.Name} (`{metadata.PackageId}`) is a RimWorld {ScaffoldDefaults.RimWorldVersion} mod by {metadata.Author}.
             """;
         WriteTextFile(Path.Combine(repoRoot, "docs", "index.md"), docsIndex + "\n");
         regeneratedFiles.Add("docs/index.md");
@@ -756,40 +754,24 @@ public static partial class ModAdoptService
         return $"\"{escaped}\"";
     }
 
-    private static string? ElementText(XElement root, string name)
-    {
-        var el = root.Elements()
-            .FirstOrDefault(e => e.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
-        var value = el?.Value.Trim();
-        return string.IsNullOrEmpty(value) ? null : value;
-    }
-
     private static void SaveXml(string path, XDocument doc)
     {
         var settings = new XmlWriterSettings
         {
-            Encoding = Utf8NoBom,
+            Encoding = AtomicFile.Utf8NoBom,
             Indent = true,
             NewLineChars = "\n",
             OmitXmlDeclaration = false,
         };
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
+        using var ms = new MemoryStream();
+        using (var writer = XmlWriter.Create(ms, settings))
+            doc.Save(writer);
 
-        using var writer = XmlWriter.Create(path, settings);
-        doc.Save(writer);
+        AtomicFile.WriteBytes(path, ms.ToArray());
     }
 
-    private static void WriteTextFile(string path, string content)
-    {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        var normalized = content.Replace("\r\n", "\n");
-        File.WriteAllText(path, normalized, Utf8NoBom);
-    }
+    private static void WriteTextFile(string path, string content) =>
+        AtomicFile.WriteText(path, content.Replace("\r\n", "\n"));
 
     private static GitResult RunGit(string workingDir, params string[] args)
     {

@@ -39,7 +39,12 @@ public static class SubcoreServer
         var path = SubcoreConfig.FilePath(host);
         var text = Instructions;
 
-        var parallel = ReadOrNull(() => ParallelWork.Resolve(SubcoreConfig.LoadParallel(path)));
+        var parallel = ReadOrNull(() =>
+        {
+            var raw = SubcoreConfig.LoadUnvalidated(path).Models?.Parallel;
+            ParallelWork.Validate(raw, path);
+            return ParallelWork.Resolve(raw);
+        });
         if (parallel is { Enabled: true })
             text += "\n" + ParallelWork.Summary(parallel);
 

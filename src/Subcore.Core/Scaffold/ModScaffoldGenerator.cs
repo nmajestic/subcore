@@ -9,13 +9,11 @@ namespace Subcore.Core.Scaffold;
 
 public static partial class ModScaffoldGenerator
 {
-    public const string DefaultRimWorldRefVersion = "1.7.5028";
-    public const string DefaultHarmonyRefVersion = "3.0.0-rc.11";
-    public const string HarmonyPackageId = "brrainz.harmony";
+    public const string DefaultRimWorldRefVersion = ScaffoldDefaults.RimWorldRefVersion;
+    public const string DefaultHarmonyRefVersion = ScaffoldDefaults.HarmonyRefVersion;
+    public const string HarmonyPackageId = ScaffoldDefaults.HarmonyPackageId;
     public const string LudeonEulaDisclaimer =
         "RimWorld is a trademark of Ludeon Studios. This mod is an unofficial community creation and is not endorsed by or affiliated with Ludeon Studios.";
-
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     public static ModScaffoldResult Generate(ModScaffoldRequest request)
     {
@@ -38,13 +36,13 @@ public static partial class ModScaffoldGenerator
         var warnings = new List<string>();
 
         Directory.CreateDirectory(modRoot);
-        Directory.CreateDirectory(Path.Combine(modRoot, "1.7", "Patches"));
-        Directory.CreateDirectory(Path.Combine(modRoot, "1.7", "Textures"));
+        Directory.CreateDirectory(Path.Combine(modRoot, ScaffoldDefaults.RimWorldVersion, "Patches"));
+        Directory.CreateDirectory(Path.Combine(modRoot, ScaffoldDefaults.RimWorldVersion, "Textures"));
 
         WriteXml(modRoot, "About/About.xml", BuildAboutXml(request, description), createdFiles);
         WriteXml(modRoot, "LoadFolders.xml", BuildLoadFoldersXml(), createdFiles);
-        WriteXml(modRoot, "1.7/Defs/ThingDefs_Items/ExampleItem.xml", BuildExampleItemXml(id), createdFiles);
-        WriteXml(modRoot, "1.7/Languages/English/Keyed/Keys.xml", BuildKeysXml(id, request.Name.Trim()), createdFiles);
+        WriteXml(modRoot, $"{ScaffoldDefaults.RimWorldVersion}/Defs/ThingDefs_Items/ExampleItem.xml", BuildExampleItemXml(id), createdFiles);
+        WriteXml(modRoot, $"{ScaffoldDefaults.RimWorldVersion}/Languages/English/Keyed/Keys.xml", BuildKeysXml(id, request.Name.Trim()), createdFiles);
 
         WriteText(modRoot, ".gitignore", BuildGitIgnore(), createdFiles);
         WriteText(modRoot, "README.md", BuildReadme(request.Name.Trim(), description), createdFiles);
@@ -185,7 +183,7 @@ public static partial class ModScaffoldGenerator
             new XElement("author", request.Author.Trim()),
             new XElement("modVersion", "0.1.0"),
             new XElement("supportedVersions",
-                new XElement("li", "1.7")),
+                new XElement("li", ScaffoldDefaults.RimWorldVersion)),
             new XElement("description", description));
 
         if (request.Template == ModTemplateKind.Harmony)
@@ -207,9 +205,9 @@ public static partial class ModScaffoldGenerator
         new(
             new XDeclaration("1.0", "utf-8", null),
             new XElement("loadFolders",
-                new XElement("v1.7",
+                new XElement(ScaffoldDefaults.RimWorldVersionFolder,
                     new XElement("li", "/"),
-                    new XElement("li", "1.7"))));
+                    new XElement("li", ScaffoldDefaults.RimWorldVersion))));
 
     private static XDocument BuildExampleItemXml(string id) =>
         new(
@@ -274,7 +272,7 @@ public static partial class ModScaffoldGenerator
     private static string BuildDocsGettingStarted(string name, ModTemplateKind template)
     {
         var harmonyReq = template == ModTemplateKind.Harmony
-            ? "\n- Harmony (`brrainz.harmony`)"
+            ? $"\n- Harmony (`{ScaffoldDefaults.HarmonyPackageId}`)"
             : string.Empty;
 
         return $"""
@@ -285,7 +283,7 @@ public static partial class ModScaffoldGenerator
 
         ## Requirements
 
-        - RimWorld 1.7{harmonyReq}
+        - RimWorld {ScaffoldDefaults.RimWorldVersion}{harmonyReq}
 
         ## Installation
 
@@ -319,7 +317,7 @@ public static partial class ModScaffoldGenerator
                 </ItemGroup>
 
                 <ItemGroup Condition="'$(HarmonyDir)' != ''">
-                  <Reference Include="0Harmony" HintPath="$(HarmonyDir)/1.7/Assemblies/0Harmony.dll" Private="false" />
+                  <Reference Include="0Harmony" HintPath="$(HarmonyDir)/{ScaffoldDefaults.RimWorldVersion}/Assemblies/0Harmony.dll" Private="false" />
                 </ItemGroup>
               """
             : string.Empty;
@@ -330,7 +328,7 @@ public static partial class ModScaffoldGenerator
           <PropertyGroup>
             <AssemblyName>{id}</AssemblyName>
             <RootNamespace>{id}</RootNamespace>
-            <OutputPath>../../1.7/Assemblies/</OutputPath>
+            <OutputPath>../../{ScaffoldDefaults.RimWorldVersion}/Assemblies/</OutputPath>
             <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
             <GenerateDependencyFile>false</GenerateDependencyFile>
           </PropertyGroup>
@@ -405,29 +403,28 @@ public static partial class ModScaffoldGenerator
     private static void WriteXml(string modRoot, string relativePath, XDocument doc, List<string> createdFiles)
     {
         var fullPath = Path.Combine(modRoot, relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-
         var settings = new XmlWriterSettings
         {
-            Encoding = Utf8NoBom,
+            Encoding = AtomicFile.Utf8NoBom,
             Indent = true,
             IndentChars = "  ",
             NewLineChars = "\n",
             OmitXmlDeclaration = false,
         };
 
-        using (var writer = XmlWriter.Create(fullPath, settings))
+        using var ms = new MemoryStream();
+        using (var writer = XmlWriter.Create(ms, settings))
             doc.Save(writer);
+        ms.WriteByte((byte)'\n');
 
-        File.AppendAllText(fullPath, "\n", Utf8NoBom);
+        AtomicFile.WriteBytes(fullPath, ms.ToArray());
         createdFiles.Add(relativePath);
     }
 
     private static void WriteText(string modRoot, string relativePath, string content, List<string> createdFiles)
     {
         var fullPath = Path.Combine(modRoot, relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        File.WriteAllText(fullPath, content, Utf8NoBom);
+        AtomicFile.WriteText(fullPath, content);
         createdFiles.Add(relativePath);
     }
 

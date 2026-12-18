@@ -13,7 +13,7 @@ public sealed record ProviderAvailabilitySnapshot(
         if (string.IsNullOrWhiteSpace(provider))
             return true;
 
-        var canonical = T3CodeSettings.CanonicalProviderKey(provider);
+        var canonical = Providers.CanonicalProviderKey(provider);
         return string.IsNullOrEmpty(canonical)
             || string.Equals(canonical, "inherit", StringComparison.Ordinal)
             || AvailableProviders.Contains(canonical);
@@ -24,7 +24,7 @@ public sealed record ProviderAvailabilitySnapshot(
         if (IsProviderAvailable(provider))
             return null;
 
-        var canonical = T3CodeSettings.CanonicalProviderKey(provider!);
+        var canonical = Providers.CanonicalProviderKey(provider!);
         if (DisabledInT3.Contains(canonical))
             return "disabled in T3 Code settings.json";
         if (DisabledInHost.TryGetValue(canonical, out var reason))

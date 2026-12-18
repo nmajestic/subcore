@@ -89,7 +89,7 @@ public sealed class ModRepo
     {
         try
         {
-            return XDocument.Load(path).Root!;
+            return XmlHelpers.LoadSafe(path).Root!;
         }
         catch (Exception e) when (e is XmlException or IOException or UnauthorizedAccessException)
         {

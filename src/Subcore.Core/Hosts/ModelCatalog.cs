@@ -66,7 +66,7 @@ public sealed class ModelCatalog
         if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(id))
             return null;
 
-        var key = T3CodeSettings.CanonicalProviderKey(provider);
+        var key = Configuration.Providers.CanonicalProviderKey(provider);
         return Models.FirstOrDefault(m =>
             string.Equals(m.Provider, key, StringComparison.Ordinal)
             && string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -89,17 +89,7 @@ public sealed class ModelCatalog
         return new ModelCatalog([.. unique.OrderBy(m => providerOrder.IndexOf(m.Provider))], problems);
     }
 
-    public static string ProviderLabel(string? provider) =>
-        T3CodeSettings.CanonicalProviderKey(provider ?? string.Empty) switch
-        {
-            "claude" => "Claude",
-            "codex" => "Codex",
-            "antigravity" => "Antigravity",
-            "opencode" => "OpenCode",
-            "cursor" => "Cursor",
-            "" => "Any",
-            var other => other,
-        };
+    public static string ProviderLabel(string? provider) => Configuration.Providers.ProviderLabel(provider);
 
     /// <summary>The speed class of a model ID. Antigravity and tier-only hosts route by it.</summary>
     public static string GuessTier(string modelId)
@@ -191,7 +181,7 @@ public sealed class ModelCatalog
 
     private static void AddSlugs(List<CatalogModel> found, string driver, IEnumerable<JsonNode?> models)
     {
-        var provider = T3CodeSettings.CanonicalProviderKey(driver);
+        var provider = Configuration.Providers.CanonicalProviderKey(driver);
         foreach (var model in models.OfType<JsonObject>())
             Add(found, provider, Text(model, "slug"), Text(model, "name"));
     }
@@ -230,7 +220,7 @@ public sealed class ModelCatalog
         {
             using var document = JsonDocument.Parse(File.ReadAllText(path), ReadJsonOptions);
             return document.RootElement.ValueKind == JsonValueKind.Object
-                ? MaterializeObject(document.RootElement)
+                ? (JsonObject?)Materialize(document.RootElement)
                 : null;
         }
         catch (JsonException e)
@@ -256,39 +246,31 @@ public sealed class ModelCatalog
         }
     }
 
-    private static JsonNode? Materialize(JsonElement element) => element.ValueKind switch
+    private static JsonNode? Materialize(JsonElement element)
     {
-        JsonValueKind.Object => MaterializeObject(element),
-        JsonValueKind.Array => MaterializeArray(element),
-        JsonValueKind.String => TryGetString(element) is { } text ? JsonValue.Create(text) : null,
-        _ => null,
-    };
-
-    private static JsonObject MaterializeObject(JsonElement element)
-    {
-        var obj = new JsonObject();
-        foreach (var prop in element.EnumerateObject())
-            obj[prop.Name] = Materialize(prop.Value);
-        return obj;
-    }
-
-    private static JsonArray MaterializeArray(JsonElement element)
-    {
-        var arr = new JsonArray();
-        foreach (var item in element.EnumerateArray())
-            arr.Add(Materialize(item));
-        return arr;
-    }
-
-    private static string? TryGetString(JsonElement element)
-    {
-        try
+        switch (element.ValueKind)
         {
-            return element.GetString();
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
+            case JsonValueKind.Object:
+                var obj = new JsonObject();
+                foreach (var prop in element.EnumerateObject())
+                    obj[prop.Name] = Materialize(prop.Value);
+                return obj;
+            case JsonValueKind.Array:
+                var arr = new JsonArray();
+                foreach (var item in element.EnumerateArray())
+                    arr.Add(Materialize(item));
+                return arr;
+            case JsonValueKind.String:
+                try
+                {
+                    return JsonValue.Create(element.GetString());
+                }
+                catch (InvalidOperationException)
+                {
+                    return null;
+                }
+            default:
+                return null;
         }
     }
 }

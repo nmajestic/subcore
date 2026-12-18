@@ -143,7 +143,7 @@ internal sealed class TestProfilesTab : IConfigTuiTab
 
         return h.VStack(v =>
         [
-            v.Border(b => widgets.Select(w => w).ToArray())
+            v.Border(_ => [.. widgets])
                 .Title($"Profiles ({profileNames.Length})")
                 .FillHeight(),
         ]).FixedWidth(44).FillHeight();

@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
@@ -7,8 +6,6 @@ namespace Subcore.Core.Hosts;
 
 public static class HostInstaller
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static IReadOnlyList<HostInstallResult> InstallAll(
         HostEnvironment host,
         SubcoreConfig config,
@@ -28,10 +25,7 @@ public static class HostInstaller
         {
             t3BaseDir = T3CodeSettings.ResolveBaseDir(host, t3Detected.TargetPath);
             (t3AgProvider, t3ClaudeProvider, t3CodexProvider) =
-                T3CodeBundleSync.DetectActiveT3Providers(host, t3BaseDir, t3Detected.TargetPath);
-            t3AgProvider |= detected.Any(h => h.Found && h.Kind is HostKind.AntigravityApp or HostKind.AntigravityCli);
-            t3ClaudeProvider |= detected.Any(h => h.Found && h.Kind is HostKind.ClaudeCode or HostKind.ClaudeDesktop);
-            t3CodexProvider |= detected.Any(h => h.Found && h.Kind == HostKind.CodexCli);
+                T3CodeBundleSync.DetectEffectiveProviders(host, t3BaseDir, t3Detected.TargetPath, detected);
             if (t3CodexProvider && !string.IsNullOrWhiteSpace(t3Detected.SecondaryTargetPath))
                 t3CodexAgentsMdPath = Path.GetFullPath(Path.Combine(host.Home, ".codex", "AGENTS.md"));
         }
@@ -209,7 +203,7 @@ public static class HostInstaller
         var tomlUpToDate = false;
         if (File.Exists(configPath))
         {
-            existingText = File.ReadAllText(configPath, Utf8NoBom);
+            existingText = File.ReadAllText(configPath, AtomicFile.Utf8NoBom);
             tomlUpToDate = CodexToml.HasServer(configPath, mcp);
         }
 
@@ -236,7 +230,7 @@ public static class HostInstaller
                 File.Copy(configPath, backupPath);
             }
 
-            WriteAtomic(configPath, updatedText);
+            AtomicFile.WriteText(configPath, updatedText);
         }
 
         var agentsChanged = false;
@@ -270,65 +264,18 @@ public static class HostInstaller
             Detail: null);
     }
 
-    private static HostInstallResult InstallOpenCode(DetectedHost host, McpServerCommand mcp, ModelsConfig? models)
+    private static HostInstallResult InstallOpenCode(DetectedHost host, McpServerCommand mcp, ModelsConfig? models) =>
+        InstallJsonConfigHost(
+            host,
+            mcp,
+            containerKey: "mcp",
+            (path, expected) => PluginBundle.OpenCodeHasServer(path, expected)
+                && PluginBundle.OpenCodeMatchesRouting(path, models),
+            PluginBundle.CreateOpenCodeServerNode,
+            configureExtra: root => SyncOpenCodeAgents(root, models));
+
+    private static bool SyncOpenCodeAgents(JsonObject root, ModelsConfig? models)
     {
-        var configPath = host.TargetPath;
-        const string containerKey = "mcp";
-
-        JsonObject root;
-        string? existingText = null;
-        if (File.Exists(configPath))
-        {
-            existingText = File.ReadAllText(configPath, Utf8NoBom);
-            try
-            {
-                if (JsonNode.Parse(existingText) is not JsonObject parsed)
-                    return ManualJsonHost(host, mcp, containerKey);
-
-                root = parsed;
-            }
-            catch (JsonException)
-            {
-                return ManualJsonHost(host, mcp, containerKey);
-            }
-
-            if (PluginBundle.OpenCodeHasServer(configPath, mcp)
-                && PluginBundle.OpenCodeMatchesRouting(configPath, models))
-            {
-                return new HostInstallResult(
-                    host.Kind,
-                    host.Id,
-                    host.DisplayName,
-                    Found: true,
-                    host.InstallMethod,
-                    InstallStatus.UpToDate,
-                    configPath,
-                    BackupPath: null,
-                    Detail: null);
-            }
-        }
-        else
-        {
-            root = new JsonObject();
-        }
-
-        JsonObject servers;
-        if (root[containerKey] is null)
-        {
-            servers = new JsonObject();
-            root[containerKey] = servers;
-        }
-        else if (root[containerKey] is JsonObject existingServers)
-        {
-            servers = existingServers;
-        }
-        else
-        {
-            return ManualJsonHost(host, mcp, containerKey);
-        }
-
-        servers["subcore"] = PluginBundle.CreateOpenCodeServerNode(mcp);
-
         var expectedAgents = PluginBundle.BuildOpenCodeAgentsNode(models);
         if (expectedAgents is null)
         {
@@ -343,54 +290,36 @@ public static class HostInstaller
                 if (existingAgents.Count == 0)
                     root.Remove("agent");
             }
+
+            return true;
+        }
+
+        JsonObject agentObj;
+        if (root["agent"] is null)
+        {
+            agentObj = new JsonObject();
+            root["agent"] = agentObj;
+        }
+        else if (root["agent"] is JsonObject existingAgents)
+        {
+            agentObj = existingAgents;
         }
         else
         {
-            JsonObject agentObj;
-            if (root["agent"] is null)
-            {
-                agentObj = new JsonObject();
-                root["agent"] = agentObj;
-            }
-            else if (root["agent"] is JsonObject existingAgents)
-            {
-                agentObj = existingAgents;
-            }
-            else
-            {
-                return ManualJsonHost(host, mcp, containerKey);
-            }
-
-            var staleKeys = agentObj
-                .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal) && !expectedAgents.ContainsKey(kv.Key))
-                .Select(kv => kv.Key)
-                .ToList();
-            foreach (var key in staleKeys)
-                agentObj.Remove(key);
-
-            foreach (var (key, val) in expectedAgents)
-                agentObj[key] = val!.DeepClone();
+            return false;
         }
 
-        string? backupPath = null;
-        if (existingText is not null)
-        {
-            backupPath = NextBackupPath(configPath);
-            File.Copy(configPath, backupPath);
-        }
+        var staleKeys = agentObj
+            .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal) && !expectedAgents.ContainsKey(kv.Key))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in staleKeys)
+            agentObj.Remove(key);
 
-        WriteAtomic(configPath, PluginBundle.Serialize(root));
+        foreach (var (key, val) in expectedAgents)
+            agentObj[key] = val!.DeepClone();
 
-        return new HostInstallResult(
-            host.Kind,
-            host.Id,
-            host.DisplayName,
-            Found: true,
-            host.InstallMethod,
-            InstallStatus.Installed,
-            configPath,
-            backupPath,
-            Detail: null);
+        return true;
     }
 
     private static HostInstallResult InstallJsonConfigHost(
@@ -400,7 +329,8 @@ public static class HostInstaller
         Func<string, McpServerCommand, bool> hasExpectedServer,
         Func<McpServerCommand, JsonObject> createServerNode,
         string? detail = null,
-        InstallStatus? secondaryStatus = null)
+        InstallStatus? secondaryStatus = null,
+        Func<JsonObject, bool>? configureExtra = null)
     {
         var configPath = host.TargetPath;
 
@@ -408,7 +338,7 @@ public static class HostInstaller
         string? existingText = null;
         if (File.Exists(configPath))
         {
-            existingText = File.ReadAllText(configPath, Utf8NoBom);
+            existingText = File.ReadAllText(configPath, AtomicFile.Utf8NoBom);
             try
             {
                 if (JsonNode.Parse(existingText) is not JsonObject parsed)
@@ -460,6 +390,10 @@ public static class HostInstaller
             return ManualJsonHost(host, mcp, containerKey);
         }
 
+        servers["subcore"] = createServerNode(mcp);
+        if (configureExtra is not null && !configureExtra(root))
+            return ManualJsonHost(host, mcp, containerKey);
+
         string? backupPath = null;
         if (existingText is not null)
         {
@@ -467,8 +401,7 @@ public static class HostInstaller
             File.Copy(configPath, backupPath);
         }
 
-        servers["subcore"] = createServerNode(mcp);
-        WriteAtomic(configPath, PluginBundle.Serialize(root));
+        AtomicFile.WriteText(configPath, PluginBundle.Serialize(root));
 
         return new HostInstallResult(
             host.Kind,
@@ -496,61 +429,8 @@ public static class HostInstaller
             $"Fix invalid JSON in {host.TargetPath}, then add {containerKey}.subcore pointing to {mcp.Command}.");
     }
 
-    private static InstallStatus SyncDirectory(string dir, PluginLayout layout)
-    {
-        var relComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-
-        var expectedFiles = new HashSet<string>(
-            layout.Files.Keys.Select(RelativePathHelpers.NormalizeRel),
-            relComparer);
-        var expectedDirs = new HashSet<string>(relComparer);
-        foreach (var emptyDir in layout.EmptyDirs)
-            RelativePathHelpers.AddDirAndParents(expectedDirs, RelativePathHelpers.NormalizeRel(emptyDir));
-        foreach (var rel in expectedFiles)
-        {
-            var parent = Path.GetDirectoryName(rel);
-            if (!string.IsNullOrEmpty(parent))
-                RelativePathHelpers.AddDirAndParents(expectedDirs, parent);
-        }
-
-        T3CodeBundleSync.EnsureNotReparsePointTree(dir, expectedDirs);
-
-        if (PluginBundle.Matches(dir, layout))
-            return InstallStatus.UpToDate;
-
-        Directory.CreateDirectory(dir);
-
-        foreach (var (rel, content) in layout.Files)
-        {
-            var target = Path.Combine(dir, rel);
-            WriteAtomic(target, content);
-        }
-
-        foreach (var emptyDir in layout.EmptyDirs)
-            Directory.CreateDirectory(Path.Combine(dir, emptyDir));
-
-        var (existingFiles, existingDirs) = T3CodeBundleSync.WalkWithoutFollowingReparsePoints(dir);
-        foreach (var file in existingFiles)
-        {
-            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, file));
-            if (!expectedFiles.Contains(rel))
-                T3CodeBundleSync.DeleteFileClearingReadOnly(file);
-        }
-
-        var allDirs = existingDirs
-            .OrderByDescending(d => d.Length)
-            .ToList();
-        foreach (var subDir in allDirs)
-        {
-            var rel = RelativePathHelpers.NormalizeRel(Path.GetRelativePath(dir, subDir));
-            if (!expectedDirs.Contains(rel))
-                T3CodeBundleSync.DeleteDirectoryClearingReadOnly(subDir);
-        }
-
-        return InstallStatus.Installed;
-    }
+    private static InstallStatus SyncDirectory(string dir, PluginLayout layout) =>
+        T3CodeBundleSync.SyncLayout(dir, layout) ? InstallStatus.Installed : InstallStatus.UpToDate;
 
     internal static string NextBackupPath(string path)
     {
@@ -563,44 +443,5 @@ public static class HostInstaller
         while (File.Exists($"{candidate}.{counter}"))
             counter++;
         return $"{candidate}.{counter}";
-    }
-
-    internal static void WriteAtomic(string path, string content)
-    {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        var tmp = $"{path}.tmp.{Guid.NewGuid():N}";
-        try
-        {
-            File.WriteAllText(tmp, content, Utf8NoBom);
-            const int maxMoveAttempts = 5;
-            for (var attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    File.Move(tmp, path, overwrite: true);
-                    break;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < maxMoveAttempts)
-                {
-                    Thread.Sleep(15);
-                }
-            }
-        }
-        catch
-        {
-            try
-            {
-                if (File.Exists(tmp))
-                    File.Delete(tmp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-
-            throw;
-        }
     }
 }

@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using Subcore.Core.Mods;
 
 namespace Subcore.Core.Docs;
@@ -10,7 +9,6 @@ public static partial class ModDocsService
 {
     private const string MetaStartMarker = "<!-- subcore:meta:start -->";
     private const string MetaEndMarker = "<!-- subcore:meta:end -->";
-    private static readonly Encoding Utf8NoBom = AtomicFile.Utf8NoBom;
 
     public static ModDocsResult ProcessMod(string modRoot, ModDocsOptions? options = null)
     {
@@ -233,9 +231,9 @@ public static partial class ModDocsService
         try
         {
             var about = ModRepo.ReadXml(aboutPath);
-            var packageId = ElementText(about, "packageId") ?? fallbackName;
-            var name = ElementText(about, "name") ?? packageId;
-            var version = ElementText(about, "modVersion");
+            var packageId = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "packageId")) ?? fallbackName;
+            var name = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "name")) ?? packageId;
+            var version = TextHelpers.TrimOrNull(XmlHelpers.ElementText(about, "modVersion"));
             var supportedVersions = about.Element("supportedVersions")?
                 .Elements("li")
                 .Select(x => x.Value.Trim())
@@ -276,7 +274,7 @@ public static partial class ModDocsService
             var updated = string.Join(newline, lines);
             if (endsWithNewline)
                 updated += newline;
-            File.WriteAllText(filePath, updated, Utf8NoBom);
+            AtomicFile.WriteText(filePath, updated);
         }
 
         ValidateBody(docsDir, filePath, relPath, lines, bodyStartIndex, issues);
@@ -618,7 +616,7 @@ public static partial class ModDocsService
         }
 
         var resolved = Path.GetFullPath(Path.Combine(fileDir, target));
-        if (!IsInsideDirectory(resolved, docsDir))
+        if (!PathHelpers.IsPathWithinRoot(docsDir, resolved, allowEqual: true))
         {
             issues.Add(new DocsIssue(
                 DocsIssueSeverity.Error,
@@ -661,7 +659,7 @@ public static partial class ModDocsService
             return true;
 
         var trimmed = resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!IsInsideDirectory(trimmed, docsDir))
+        if (!PathHelpers.IsPathWithinRoot(docsDir, trimmed, allowEqual: true))
             return false;
 
         if (string.IsNullOrEmpty(Path.GetExtension(trimmed)) &&
@@ -845,16 +843,6 @@ public static partial class ModDocsService
         return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
     }
 
-    private static bool IsInsideDirectory(string candidatePath, string rootDir)
-    {
-        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath));
-        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDir));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-        return fullCandidate.Equals(fullRoot, comparison) ||
-            fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison);
-    }
-
     private static string ToKebabCase(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -891,9 +879,6 @@ public static partial class ModDocsService
     }
 
     private static string NormalizeRelativePath(string path) => path.Replace('\\', '/');
-
-    private static string? ElementText(XElement parent, string name) =>
-        parent.Element(name)?.Value.Trim() is { Length: > 0 } value ? value : null;
 
     private static List<string> SplitLines(string text)
     {

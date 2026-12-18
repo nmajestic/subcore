@@ -61,7 +61,7 @@ internal static class AgentsRepoInspector
         XDocument aboutDoc;
         try
         {
-            aboutDoc = XDocument.Load(aboutPath);
+            aboutDoc = XmlHelpers.LoadSafe(aboutPath);
         }
         catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -76,15 +76,15 @@ internal static class AgentsRepoInspector
             return false;
         }
 
-        var packageId = ElementText(aboutRoot, "packageId");
+        var packageId = XmlHelpers.ElementText(aboutRoot, "packageId", ignoreCase: true);
         if (string.IsNullOrWhiteSpace(packageId))
         {
             error = $"{aboutPath} has no packageId.";
             return false;
         }
 
-        var name = ElementText(aboutRoot, "name") ?? packageId;
-        var author = ElementText(aboutRoot, "author");
+        var name = TextHelpers.TrimOrNull(XmlHelpers.ElementText(aboutRoot, "name", ignoreCase: true)) ?? packageId;
+        var author = TextHelpers.TrimOrNull(XmlHelpers.ElementText(aboutRoot, "author", ignoreCase: true));
         var supportedVersions = ReadListValues(aboutRoot, "supportedVersions");
         var deps = ReadDependencies(aboutRoot);
 
@@ -100,7 +100,7 @@ internal static class AgentsRepoInspector
 
         var csprojRelPaths = new List<string>(csprojFullPaths.Count);
         var assemblyNames = new List<string>(csprojFullPaths.Count);
-        var hasHarmonyRef = deps.Any(d => d.Equals(ModScaffoldGenerator.HarmonyPackageId, StringComparison.OrdinalIgnoreCase));
+        var hasHarmonyRef = deps.Any(d => d.Equals(ScaffoldDefaults.HarmonyPackageId, StringComparison.OrdinalIgnoreCase));
 
         foreach (var csproj in csprojFullPaths)
         {
@@ -119,8 +119,8 @@ internal static class AgentsRepoInspector
                 ? ModTemplateKind.CSharp
                 : ModTemplateKind.Xml;
 
-        var hasDefs = Directory.Exists(Path.Combine(root, "1.7", "Defs")) || Directory.Exists(Path.Combine(root, "Defs"));
-        var hasPatches = Directory.Exists(Path.Combine(root, "1.7", "Patches")) || Directory.Exists(Path.Combine(root, "Patches"));
+        var hasDefs = Directory.Exists(Path.Combine(root, ScaffoldDefaults.RimWorldVersion, "Defs")) || Directory.Exists(Path.Combine(root, "Defs"));
+        var hasPatches = Directory.Exists(Path.Combine(root, ScaffoldDefaults.RimWorldVersion, "Patches")) || Directory.Exists(Path.Combine(root, "Patches"));
         var hasScenarios = Directory.Exists(Path.Combine(root, "Scenarios"));
         var hasDocs = Directory.Exists(Path.Combine(root, "docs"));
         var testsDir = Path.Combine(root, "Tests");
@@ -174,7 +174,7 @@ internal static class AgentsRepoInspector
 
         try
         {
-            var doc = XDocument.Load(csprojPath);
+            var doc = XmlHelpers.LoadSafe(csprojPath);
             var root = doc.Root;
             if (root is null)
                 return;
@@ -214,9 +214,9 @@ internal static class AgentsRepoInspector
     {
         try
         {
-            var doc = XDocument.Load(loadFoldersPath);
+            var doc = XmlHelpers.LoadSafe(loadFoldersPath);
             var v17 = doc.Root?.Elements()
-                .FirstOrDefault(e => e.Name.LocalName.Equals("v1.7", StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(e => e.Name.LocalName.Equals(ScaffoldDefaults.RimWorldVersionFolder, StringComparison.OrdinalIgnoreCase));
             if (v17 is null)
                 return [];
 
@@ -242,7 +242,7 @@ internal static class AgentsRepoInspector
         {
             foreach (var li in modDeps.Elements().Where(e => e.Name.LocalName.Equals("li", StringComparison.OrdinalIgnoreCase)))
             {
-                var pkg = ElementText(li, "packageId");
+                var pkg = XmlHelpers.ElementText(li, "packageId", ignoreCase: true);
                 if (!string.IsNullOrWhiteSpace(pkg) && !deps.Contains(pkg, StringComparer.OrdinalIgnoreCase))
                     deps.Add(pkg);
             }
@@ -273,13 +273,5 @@ internal static class AgentsRepoInspector
                 .Where(dir => !Path.GetFileName(dir).StartsWith('.')
                     && !SkippedSourceFolders.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase))
                 .SelectMany(FindProjects));
-    }
-
-    private static string? ElementText(XElement root, string name)
-    {
-        var el = root.Elements()
-            .FirstOrDefault(e => e.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase));
-        var value = el?.Value.Trim();
-        return string.IsNullOrEmpty(value) ? null : value;
     }
 }

@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Subcore.Core.Configuration;
@@ -7,8 +6,6 @@ namespace Subcore.Core.Hosts;
 
 public static class HostUninstaller
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static IReadOnlyList<UninstallEntry> UninstallAll(
         HostEnvironment host,
         SubcoreConfig config,
@@ -112,7 +109,7 @@ public static class HostUninstaller
                 Detail: null);
         }
 
-        var existingText = File.ReadAllText(configPath, Utf8NoBom);
+        var existingText = File.ReadAllText(configPath, AtomicFile.Utf8NoBom);
         var status = CodexToml.TryRemoveServer(existingText, out var updatedText);
         if (status == TomlRemoveStatus.NotFound)
         {
@@ -137,71 +134,40 @@ public static class HostUninstaller
         var backupPath = HostInstaller.NextBackupPath(configPath);
         File.Copy(configPath, backupPath);
 
-        HostInstaller.WriteAtomic(configPath, updatedText);
+        AtomicFile.WriteText(configPath, updatedText);
         return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
     }
 
-    private static UninstallEntry RemoveOpenCodeEntry(string configPath)
+    private static UninstallEntry RemoveOpenCodeEntry(string configPath) =>
+        RemoveJsonServerEntry("opencode-mcp", configPath, "mcp", RemoveOpenCodeAgents);
+
+    private static bool RemoveOpenCodeAgents(JsonObject root)
     {
-        const string target = "opencode-mcp";
-        if (!File.Exists(configPath))
-            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
+        if (root["agent"] is not JsonObject agentsObj)
+            return false;
 
-        JsonObject root;
-        try
+        var removed = false;
+        var subcoreKeys = agentsObj
+            .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in subcoreKeys)
         {
-            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject parsed)
-            {
-                return new UninstallEntry(
-                    target,
-                    configPath,
-                    UninstallStatus.Manual,
-                    BackupPath: null,
-                    $"Fix invalid JSON in {configPath} and remove mcp.subcore manually.");
-            }
-
-            root = parsed;
-        }
-        catch (JsonException)
-        {
-            return new UninstallEntry(
-                target,
-                configPath,
-                UninstallStatus.Manual,
-                BackupPath: null,
-                $"Fix invalid JSON in {configPath} and remove mcp.subcore manually.");
+            if (agentsObj.Remove(key))
+                removed = true;
         }
 
-        var removedMcp = root["mcp"] is JsonObject servers && servers.Remove("subcore");
-        var removedAgents = false;
-        if (root["agent"] is JsonObject agentsObj)
-        {
-            var subcoreKeys = agentsObj
-                .Where(kv => kv.Key.StartsWith("subcore-", StringComparison.Ordinal))
-                .Select(kv => kv.Key)
-                .ToList();
-            foreach (var key in subcoreKeys)
-            {
-                if (agentsObj.Remove(key))
-                    removedAgents = true;
-            }
+        if (agentsObj.Count == 0)
+            root.Remove("agent");
 
-            if (agentsObj.Count == 0)
-                root.Remove("agent");
-        }
-
-        if (!removedMcp && !removedAgents)
-            return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
-
-        var backupPath = HostInstaller.NextBackupPath(configPath);
-        File.Copy(configPath, backupPath);
-
-        HostInstaller.WriteAtomic(configPath, PluginBundle.Serialize(root));
-
-        return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
+        return removed;
     }
 
-    private static UninstallEntry RemoveJsonServerEntry(string target, string configPath, string containerKey)
+    private static UninstallEntry RemoveJsonServerEntry(
+        string target,
+        string configPath,
+        string containerKey,
+        Func<JsonObject, bool>? removeExtra = null)
     {
         if (!File.Exists(configPath))
             return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
@@ -209,7 +175,7 @@ public static class HostUninstaller
         JsonObject root;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(configPath, Utf8NoBom)) is not JsonObject parsed)
+            if (JsonNode.Parse(File.ReadAllText(configPath, AtomicFile.Utf8NoBom)) is not JsonObject parsed)
             {
                 return new UninstallEntry(
                     target,
@@ -231,14 +197,15 @@ public static class HostUninstaller
                 $"Fix invalid JSON in {configPath} and remove {containerKey}.subcore manually.");
         }
 
-        if (root[containerKey] is not JsonObject servers || !servers.ContainsKey("subcore"))
+        var removedServer = root[containerKey] is JsonObject servers && servers.Remove("subcore");
+        var removedExtra = removeExtra is not null && removeExtra(root);
+        if (!removedServer && !removedExtra)
             return new UninstallEntry(target, configPath, UninstallStatus.NotInstalled, BackupPath: null, Detail: null);
 
         var backupPath = HostInstaller.NextBackupPath(configPath);
         File.Copy(configPath, backupPath);
 
-        servers.Remove("subcore");
-        HostInstaller.WriteAtomic(configPath, PluginBundle.Serialize(root));
+        AtomicFile.WriteText(configPath, PluginBundle.Serialize(root));
 
         return new UninstallEntry(target, configPath, UninstallStatus.Removed, backupPath, Detail: null);
     }
