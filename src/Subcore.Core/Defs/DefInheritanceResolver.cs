@@ -66,20 +66,39 @@ public static class DefInheritanceResolver
         IReadOnlySet<string> activeModNames,
         DefResolutionMode mode = DefResolutionMode.AsLoaded,
         IPatchApplicator? patchApplicator = null,
-        IReadOnlySet<string>? officialPackageIds = null)
+        IReadOnlySet<string>? officialPackageIds = null) =>
+        ResolveAllWithRaw(rawDefs, patchFiles, activePackageIds, activeModNames, mode, patchApplicator, officialPackageIds, out _);
+
+    internal static IReadOnlyList<ResolvedDef> ResolveAllWithRaw(
+        IReadOnlyList<RawDefRow> rawDefs,
+        IReadOnlyList<DefPatchFileRow> patchFiles,
+        IReadOnlySet<string> activePackageIds,
+        IReadOnlySet<string> activeModNames,
+        DefResolutionMode mode,
+        IPatchApplicator? patchApplicator,
+        IReadOnlySet<string>? officialPackageIds,
+        out Dictionary<string, XElement> postPatchRawByKey)
     {
         ArgumentNullException.ThrowIfNull(rawDefs);
         ArgumentNullException.ThrowIfNull(patchFiles);
         ArgumentNullException.ThrowIfNull(activePackageIds);
         ArgumentNullException.ThrowIfNull(activeModNames);
 
+        postPatchRawByKey = new Dictionary<string, XElement>(StringComparer.Ordinal);
         var activePkgSet = new HashSet<string>(activePackageIds, StringComparer.OrdinalIgnoreCase);
         var rawDoc = BuildRawDefsDocument(rawDefs, activePkgSet, out var keyToRow);
         if (rawDoc.Root is null)
             return [];
 
         if (mode == DefResolutionMode.Raw)
+        {
+            foreach (var el in rawDoc.Root.Elements())
+            {
+                if (el.Annotation<string>() is { } key)
+                    postPatchRawByKey[key] = el;
+            }
             return ResolveRawMode(rawDoc.Root, keyToRow);
+        }
 
         var selectedPatches = SelectPatches(patchFiles, activePkgSet, mode, officialPackageIds);
         if (patchApplicator is not null && selectedPatches.Count > 0)
@@ -95,6 +114,12 @@ public static class DefInheritanceResolver
                 return [];
 
             FilterDocumentMayRequire(rawDoc.Root, activePkgSet);
+        }
+
+        foreach (var el in rawDoc.Root.Elements())
+        {
+            if (el.Annotation<string>() is { } key)
+                postPatchRawByKey[key] = el;
         }
 
         var parentByExactName = new Dictionary<string, (XElement Element, RawDefRow? Row)>(StringComparer.Ordinal);
@@ -214,6 +239,9 @@ public static class DefInheritanceResolver
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(activePackageIds);
+
+        if (!element.HasAttributes)
+            return true;
 
         var mayRequire = GetAttributeValue(element, "MayRequire");
         if (!string.IsNullOrWhiteSpace(mayRequire))
@@ -680,6 +708,13 @@ public static class DefInheritanceResolver
         if (set.Contains(value))
             return true;
 
+        if (set is HashSet<string> hashSet &&
+            (ReferenceEquals(hashSet.Comparer, StringComparer.OrdinalIgnoreCase) ||
+             hashSet.Comparer.Equals(StringComparer.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
         foreach (var item in set)
         {
             if (string.Equals(item, value, StringComparison.OrdinalIgnoreCase))
@@ -710,69 +745,6 @@ public static class DefInheritanceResolver
         string dbPath,
         HashSet<string> activePackageIds,
         List<RawDefRow> rawDefs,
-        List<DefPatchFileRow> patchFiles)
-    {
-        using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
-
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                       may_require, may_require_any_of, label, mod_package_id, mod_name,
-                       source_file, full_file_path, start_line, end_line, raw_xml
-                FROM defs;
-                """;
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var modPkg = reader.GetString(10);
-                if (!activePackageIds.Contains(modPkg))
-                    continue;
-
-                rawDefs.Add(new RawDefRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetInt32(5) != 0,
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    modPkg,
-                    reader.GetString(11),
-                    reader.GetString(12),
-                    reader.GetString(13),
-                    reader.GetInt32(14),
-                    reader.GetInt32(15),
-                    reader.GetString(16)));
-            }
-        }
-
-        using (var patchCmd = conn.CreateCommand())
-        {
-            patchCmd.CommandText = """
-                SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
-                FROM def_patches;
-                """;
-
-            using var reader = patchCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var modPkg = reader.GetString(1);
-                if (!activePackageIds.Contains(modPkg))
-                    continue;
-
-                patchFiles.Add(new DefPatchFileRow(
-                    reader.GetString(0),
-                    modPkg,
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5)));
-            }
-        }
-    }
+        List<DefPatchFileRow> patchFiles) =>
+        DefDatabaseSchema.ReadRawDefsAndPatches(dbPath, activePackageIds, rawDefs, patchFiles);
 }

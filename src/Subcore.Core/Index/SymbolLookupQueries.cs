@@ -467,8 +467,12 @@ internal static class SymbolLookupQueries
     {
         if (string.IsNullOrWhiteSpace(sourceFile))
             return null;
-        return Path.IsPathRooted(sourceFile)
+
+        var candidate = Path.IsPathRooted(sourceFile)
             ? sourceFile
             : Path.Combine(sourceDir, sourceFile);
+        return PathHelpers.IsPathWithinRoot(sourceDir, candidate, allowEqual: false)
+            ? Path.GetFullPath(candidate)
+            : null;
     }
 }

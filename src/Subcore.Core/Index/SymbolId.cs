@@ -161,7 +161,7 @@ public static class SymbolId
         return lastSep >= 0 ? name[(lastSep + 1)..] : name;
     }
 
-    private static string StripArity(string name)
+    internal static string StripArity(string name)
     {
         var tick = name.LastIndexOf('`');
         if (tick > 0 && tick < name.Length - 1 && name[(tick + 1)..].All(char.IsDigit))

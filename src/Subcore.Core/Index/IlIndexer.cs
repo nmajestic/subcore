@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -30,194 +29,6 @@ public sealed record IndexAssemblyResult(
     double Seconds,
     IReadOnlyList<SkippedAssembly> SkippedAssemblies);
 
-internal sealed class IndexAssemblyResolver : IAssemblyResolver, IDisposable
-{
-    private readonly AssemblyRedirects _redirects;
-    private readonly List<string> _searchDirs;
-    private readonly UniversalAssemblyResolver _fallback;
-    private readonly ConcurrentDictionary<string, MetadataFile?> _cache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<PEFile> _ownedFiles = [];
-    private readonly Lock _ownedLock = new();
-    private readonly List<SkippedAssembly> _skipped = [];
-    private readonly HashSet<(string Assembly, string Path, string Reason)> _skippedKeys = [];
-    private readonly Lock _skippedLock = new();
-
-    public IndexAssemblyResolver(
-        string mainAssemblyPath,
-        AssemblyRedirects? redirects,
-        IEnumerable<string>? additionalSearchDirs)
-    {
-        _redirects = redirects ?? AssemblyRedirects.Empty;
-        _searchDirs = [];
-
-        var mainDir = Path.GetDirectoryName(Path.GetFullPath(mainAssemblyPath));
-        if (!string.IsNullOrEmpty(mainDir) && Directory.Exists(mainDir))
-            _searchDirs.Add(mainDir);
-
-        if (additionalSearchDirs is not null)
-        {
-            foreach (var dir in additionalSearchDirs)
-            {
-                if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
-                {
-                    var full = Path.GetFullPath(dir);
-                    if (!_searchDirs.Contains(full, StringComparer.OrdinalIgnoreCase))
-                        _searchDirs.Add(full);
-                }
-            }
-        }
-
-        _fallback = new UniversalAssemblyResolver(mainAssemblyPath, throwOnError: false, targetFramework: null);
-    }
-
-    public MetadataFile? Resolve(IAssemblyReference reference)
-    {
-        ArgumentNullException.ThrowIfNull(reference);
-
-        var targetName = _redirects.ResolveName(reference.Name);
-        if (string.IsNullOrEmpty(targetName))
-            return null;
-
-        return _cache.GetOrAdd(targetName, name => LoadAssembly(name, reference));
-    }
-
-    public Task<MetadataFile?> ResolveAsync(IAssemblyReference reference) =>
-        Task.FromResult(Resolve(reference));
-
-    public MetadataFile? ResolveModule(MetadataFile mainModule, string moduleName)
-    {
-        try
-        {
-            return _fallback.ResolveModule(mainModule, moduleName);
-        }
-        catch (Exception ex) when (IsExpectedResolutionException(ex))
-        {
-            RecordSkipped(moduleName, path: null, ex);
-            return null;
-        }
-    }
-
-    public Task<MetadataFile?> ResolveModuleAsync(MetadataFile mainModule, string moduleName) =>
-        Task.FromResult(ResolveModule(mainModule, moduleName));
-
-    public IDisposable BeginSnapshot() => NoOpDisposable.Instance;
-
-    public IReadOnlyList<SkippedAssembly> GetSkippedAssemblies()
-    {
-        lock (_skippedLock)
-            return [.. _skipped];
-    }
-
-    private MetadataFile? LoadAssembly(string targetName, IAssemblyReference originalRef)
-    {
-        var fileName = targetName + ".dll";
-        foreach (var dir in _searchDirs)
-        {
-            var exact = Path.Combine(dir, fileName);
-            if (File.Exists(exact))
-                return TrackFile(targetName, exact);
-
-            // Case-insensitive filename fallback on Linux.
-            string? match = null;
-            try
-            {
-                match = Directory.EnumerateFiles(dir, "*.dll")
-                    .FirstOrDefault(p => string.Equals(
-                        Path.GetFileName(p),
-                        fileName,
-                        StringComparison.OrdinalIgnoreCase));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                RecordSkipped(targetName, dir, ex);
-            }
-
-            if (match is not null)
-                return TrackFile(targetName, match);
-        }
-
-        try
-        {
-            var effectiveRef = string.Equals(targetName, originalRef.Name, StringComparison.OrdinalIgnoreCase)
-                ? originalRef
-                : new RedirectedAssemblyReference(originalRef, targetName);
-            return _fallback.Resolve(effectiveRef);
-        }
-        catch (Exception ex) when (IsExpectedResolutionException(ex))
-        {
-            RecordSkipped(targetName, path: null, ex);
-            return null;
-        }
-    }
-
-    private PEFile? TrackFile(string assemblyName, string path)
-    {
-        try
-        {
-            var pe = PeFiles.Open(path);
-            lock (_ownedLock)
-                _ownedFiles.Add(pe);
-            return pe;
-        }
-        catch (Exception ex) when (IsExpectedPeLoadException(ex))
-        {
-            RecordSkipped(assemblyName, path, ex);
-            return null;
-        }
-    }
-
-    private void RecordSkipped(string assembly, string? path, Exception ex)
-    {
-        var reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
-        var key = (assembly.ToLowerInvariant(), (path ?? string.Empty).ToLowerInvariant(), reason);
-        lock (_skippedLock)
-        {
-            if (_skippedKeys.Add(key))
-                _skipped.Add(new SkippedAssembly(assembly, path, reason));
-        }
-    }
-
-    private static bool IsExpectedPeLoadException(Exception ex) =>
-        ex is BadImageFormatException
-            or MetadataFileNotSupportedException
-            or IOException
-            or UnauthorizedAccessException;
-
-    private static bool IsExpectedResolutionException(Exception ex) =>
-        ex is ResolutionException
-            or BadImageFormatException
-            or MetadataFileNotSupportedException
-            or IOException
-            or UnauthorizedAccessException;
-
-    public void Dispose()
-    {
-        lock (_ownedLock)
-        {
-            foreach (var pe in _ownedFiles)
-                pe.Dispose();
-            _ownedFiles.Clear();
-        }
-    }
-
-    private sealed class NoOpDisposable : IDisposable
-    {
-        public static readonly NoOpDisposable Instance = new();
-        public void Dispose() { }
-    }
-
-    private sealed class RedirectedAssemblyReference(IAssemblyReference inner, string name) : IAssemblyReference
-    {
-        public string Name => name;
-        public string FullName => name;
-        public Version? Version => inner.Version;
-        public string? Culture => inner.Culture;
-        public byte[]? PublicKeyToken => inner.PublicKeyToken;
-        public bool IsWindowsRuntime => inner.IsWindowsRuntime;
-        public bool IsRetargetable => inner.IsRetargetable;
-    }
-}
-
 public static class IlIndexer
 {
     public static IndexAssemblyResult IndexAssembly(
@@ -235,7 +46,7 @@ public static class IlIndexer
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fullPath)));
 
         using var peFile = PeFiles.Open(fullPath);
-        using var resolver = new IndexAssemblyResolver(fullPath, redirects, additionalSearchDirs);
+        using var resolver = new DecompileResolver(fullPath, redirects, additionalSearchDirs);
         var typeSystem = new DecompilerTypeSystem(peFile, resolver);
         var mainModule = typeSystem.MainModule;
         var metadata = peFile.Metadata;
@@ -261,6 +72,7 @@ public static class IlIndexer
         var attributes = new List<AttributeRow>();
         var edgeMap = new Dictionary<(string SourceId, string TargetId, string Kind), string?>();
 
+        var decodedCache = new Dictionary<MethodDefinitionHandle, (MethodBodyBlock Body, List<IlBodyHasher.DecodedInstruction> Instructions, int IlLength)>();
         var userMethods = new List<(IMethod Method, string MemberId)>();
         var allTypeDefs = mainModule.TypeDefinitions.ToList();
 
@@ -340,7 +152,11 @@ public static class IlIndexer
                 {
                     if (method.MetadataToken is { IsNil: false } mh && mh.Kind == HandleKind.MethodDefinition)
                     {
-                        ilHash = IlBodyHasher.ComputeHash(peFile, mainModule, (MethodDefinitionHandle)mh, method);
+                        var mdh = (MethodDefinitionHandle)mh;
+                        if (TryGetDecodedBody(peFile, mdh, decodedCache, out var decoded))
+                        {
+                            ilHash = IlBodyHasher.ComputeHash(peFile, mainModule, decoded.Body, decoded.Instructions, decoded.IlLength, method);
+                        }
                         userMethods.Add((method, memberId));
                     }
                 }
@@ -404,16 +220,16 @@ public static class IlIndexer
             }
         }
 
-        var compilerGeneratedOwners = ResolveCompilerGeneratedOwners(peFile, mainModule, allTypeDefs);
+        var compilerGeneratedOwners = ResolveCompilerGeneratedOwners(peFile, mainModule, allTypeDefs, decodedCache);
 
         foreach (var (method, memberId) in userMethods)
         {
-            ExtractMethodBodyEdges(peFile, mainModule, method, memberId, null, edgeMap);
+            ExtractMethodBodyEdges(peFile, mainModule, method, memberId, null, edgeMap, decodedCache);
         }
 
         foreach (var (genMethod, ownerId, viaLabel) in compilerGeneratedOwners)
         {
-            ExtractMethodBodyEdges(peFile, mainModule, genMethod, ownerId, viaLabel, edgeMap);
+            ExtractMethodBodyEdges(peFile, mainModule, genMethod, ownerId, viaLabel, edgeMap, decodedCache);
         }
 
         var edgeList = edgeMap.Select(kvp =>
@@ -440,10 +256,31 @@ public static class IlIndexer
             resolver.GetSkippedAssemblies());
     }
 
+    private static bool TryGetDecodedBody(
+        PEFile peFile,
+        MethodDefinitionHandle handle,
+        Dictionary<MethodDefinitionHandle, (MethodBodyBlock Body, List<IlBodyHasher.DecodedInstruction> Instructions, int IlLength)> cache,
+        out (MethodBodyBlock Body, List<IlBodyHasher.DecodedInstruction> Instructions, int IlLength) decoded)
+    {
+        if (cache.TryGetValue(handle, out decoded))
+            return true;
+
+        if (IlBodyHasher.TryDecodeBody(peFile, handle, out var body, out var instructions, out var ilLength) && body is not null)
+        {
+            decoded = (body, instructions, ilLength);
+            cache[handle] = decoded;
+            return true;
+        }
+
+        decoded = default;
+        return false;
+    }
+
     private static List<(IMethod Method, string OwnerMethodId, string ViaLabel)> ResolveCompilerGeneratedOwners(
         PEFile peFile,
         MetadataModule mainModule,
-        List<ITypeDefinition> allTypeDefs)
+        List<ITypeDefinition> allTypeDefs,
+        Dictionary<MethodDefinitionHandle, (MethodBodyBlock Body, List<IlBodyHasher.DecodedInstruction> Instructions, int IlLength)> decodedCache)
     {
         var typeOwners = new Dictionary<ITypeDefinition, IMethod>();
         var methodOwners = new Dictionary<IMethod, IMethod>();
@@ -483,8 +320,10 @@ public static class IlIndexer
             if (caller.MetadataToken is not { IsNil: false } mh || mh.Kind != HandleKind.MethodDefinition)
                 continue;
 
-            if (!IlBodyHasher.TryDecodeBody(peFile, (MethodDefinitionHandle)mh, out _, out var instructions, out _))
+            if (!TryGetDecodedBody(peFile, (MethodDefinitionHandle)mh, decodedCache, out var decoded))
                 continue;
+
+            var instructions = decoded.Instructions;
 
             var genericContext = new GenericContext(caller.DeclaringType?.TypeParameters, caller.TypeParameters);
             foreach (var instr in instructions)
@@ -695,13 +534,17 @@ public static class IlIndexer
         IMethod method,
         string sourceId,
         string? via,
-        Dictionary<(string SourceId, string TargetId, string Kind), string?> edgeMap)
+        Dictionary<(string SourceId, string TargetId, string Kind), string?> edgeMap,
+        Dictionary<MethodDefinitionHandle, (MethodBodyBlock Body, List<IlBodyHasher.DecodedInstruction> Instructions, int IlLength)> decodedCache)
     {
         if (method.MetadataToken is not { IsNil: false } mh || mh.Kind != HandleKind.MethodDefinition)
             return;
 
-        if (!IlBodyHasher.TryDecodeBody(peFile, (MethodDefinitionHandle)mh, out var body, out var instructions, out _) || body is null)
+        if (!TryGetDecodedBody(peFile, (MethodDefinitionHandle)mh, decodedCache, out var decoded))
             return;
+
+        var body = decoded.Body;
+        var instructions = decoded.Instructions;
 
         var genericContext = new GenericContext(method.DeclaringType?.TypeParameters, method.TypeParameters);
 
@@ -1125,7 +968,7 @@ public static class IlIndexer
 
             return JsonSerializer.Serialize(new { @fixed = fixedList, named = namedDict });
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
         {
             return "{}";
         }

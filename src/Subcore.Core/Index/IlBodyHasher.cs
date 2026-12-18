@@ -58,6 +58,23 @@ public static class IlBodyHasher
         if (!TryDecodeBody(peFile, methodHandle, out var body, out var instructions, out var ilLength) || body is null)
             return null;
 
+        return ComputeHash(peFile, metadataModule, body, instructions, ilLength, resolvedMethod);
+    }
+
+    internal static string ComputeHash(
+        PEFile peFile,
+        MetadataModule metadataModule,
+        MethodBodyBlock body,
+        IReadOnlyList<DecodedInstruction> instructions,
+        int ilLength,
+        IMethod resolvedMethod)
+    {
+        ArgumentNullException.ThrowIfNull(peFile);
+        ArgumentNullException.ThrowIfNull(metadataModule);
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(instructions);
+        ArgumentNullException.ThrowIfNull(resolvedMethod);
+
         var offsetToIndex = new Dictionary<int, int>(instructions.Count + 1);
         for (var i = 0; i < instructions.Count; i++)
             offsetToIndex[instructions[i].ByteOffset] = i;

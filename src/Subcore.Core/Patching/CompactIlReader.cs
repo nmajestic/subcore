@@ -111,7 +111,7 @@ public static class CompactIlReader
             var searchDirs = CollectAssemblySearchDirs(connections, targetRow.AssemblyPath);
 
             using var peFile = PeFiles.Open(targetRow.AssemblyPath);
-            using var resolver = new IndexAssemblyResolver(targetRow.AssemblyPath, redirects, searchDirs);
+            using var resolver = new DecompileResolver(targetRow.AssemblyPath, redirects, searchDirs);
             var typeSystem = new DecompilerTypeSystem(peFile, resolver);
             var mainModule = typeSystem.MainModule;
 

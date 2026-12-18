@@ -534,4 +534,52 @@ public class ModImpactTests
             startLine + 5,
             rawXml);
     }
+
+    [Test]
+    public void AnalyzeMod_does_not_truncate_member_changes_when_over_200_types_change()
+    {
+        var oldDbPath = Path.Combine(_rootTempDir, "big-old.db");
+        var newDbPath = Path.Combine(_rootTempDir, "big-new.db");
+        var asm = new AssemblyRow("Assembly-CSharp", "1.0.0.0", "mvid-big", "sha-big", "/fake/Assembly-CSharp.dll", null, DateTimeOffset.UtcNow);
+
+        var oldTypes = new List<TypeRow>();
+        var newTypes = new List<TypeRow>();
+        for (var i = 0; i < 210; i++)
+        {
+            var id = $"T:Game.Type{i:D3}";
+            oldTypes.Add(new TypeRow(id, "Assembly-CSharp", "Game", $"Type{i:D3}", $"Game.Type{i:D3}", "class", "public", false, false, false, null, "", null, i + 1, null, null, null));
+        }
+
+        var targetType = new TypeRow("T:Game.Target", "Assembly-CSharp", "Game", "Target", "Game.Target", "class", "public", false, false, false, null, "", null, 999, null, null, null);
+        oldTypes.Add(targetType);
+        newTypes.Add(targetType);
+
+        using (var oldDb = SymbolGraphSchema.Open(oldDbPath))
+        {
+            SymbolGraphSchema.Initialize(oldDb);
+            SymbolGraphSchema.InsertBatch(oldDb, asm, oldTypes, [],
+            [
+                new MemberRow("M:Game.Target.Removed()", targetType.Id, "Assembly-CSharp", MemberKinds.Method, "Removed", "Removed()", "T:System.Void", "void", "public", false, false, false, false, 1, "h1", null, null, null)
+            ], [], []);
+        }
+
+        using (var newDb = SymbolGraphSchema.Open(newDbPath))
+        {
+            SymbolGraphSchema.Initialize(newDb);
+            SymbolGraphSchema.InsertBatch(newDb, asm, newTypes, [], [], [], []);
+        }
+
+        var diff = CodeDiffService.Diff(
+            new SourceIndexHandle("old", oldDbPath, _rootTempDir, null, null),
+            new SourceIndexHandle("new", newDbPath, _rootTempDir, null, null),
+            new CodeDiffRequest(IncludeDetails: true, Unbounded: true));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(diff.Ok, Is.True);
+            Assert.That(diff.TypeChanges, Has.Count.EqualTo(210));
+            Assert.That(diff.MemberChanges, Has.Count.EqualTo(1));
+            Assert.That(diff.MemberChanges[0].OldId, Is.EqualTo("M:Game.Target.Removed()"));
+        }
+    }
 }

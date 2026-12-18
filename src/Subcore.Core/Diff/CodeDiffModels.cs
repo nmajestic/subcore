@@ -16,7 +16,8 @@ public sealed record CodeDiffRequest(
     bool IncludeDetails = false,
     bool IncludeSourceDiff = false,
     int Limit = 50,
-    string? ModsSymbolsDbPath = null);
+    string? ModsSymbolsDbPath = null,
+    bool Unbounded = false);
 
 public sealed record NamespaceDiffCount(
     string Namespace,

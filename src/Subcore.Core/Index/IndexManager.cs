@@ -380,7 +380,11 @@ public sealed class IndexManager : ISourceIndexProvider
             if (target is null)
                 throw new SubcoreException($"Indexed build '{removeBuildKey}' was not found.");
 
-            Directory.Delete(target.RootPath, recursive: true);
+            using (var buildLock = FileLock.WaitForFile(BuildCache.ForBuild(_host, target.BuildKey).LockPath))
+            {
+                if (Directory.Exists(target.RootPath))
+                    Directory.Delete(target.RootPath, recursive: true);
+            }
             var others = builds
                 .Where(b => !string.Equals(b.BuildKey, target.BuildKey, StringComparison.Ordinal))
                 .Select(b => b.BuildKey)
@@ -405,7 +409,11 @@ public sealed class IndexManager : ISourceIndexProvider
             }
             else
             {
-                Directory.Delete(build.RootPath, recursive: true);
+                using (var buildLock = FileLock.WaitForFile(BuildCache.ForBuild(_host, build.BuildKey).LockPath))
+                {
+                    if (Directory.Exists(build.RootPath))
+                        Directory.Delete(build.RootPath, recursive: true);
+                }
                 removed.Add(build.BuildKey);
                 bytesFreed += build.DiskBytes;
             }

@@ -9,23 +9,6 @@ public static class DefDiffService
     private const int MinLimit = 1;
     private const int MaxLimit = 200;
 
-    private static readonly HashSet<string> RootMetaAttributes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Name",
-        "ParentName",
-        "Abstract",
-        "Inherit",
-        "MayRequire",
-        "MayRequireAnyOf"
-    };
-
-    private static readonly HashSet<string> DescendantMetaAttributes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Inherit",
-        "MayRequire",
-        "MayRequireAnyOf"
-    };
-
     private sealed record BuildDefEntry(
         string DefType,
         string DefKeyName,
@@ -184,6 +167,12 @@ public static class DefDiffService
             hint = filtered.Count > 0
                 ? "Set IncludeDetails = true to inspect per-def field changes and XPath impact notes."
                 : null;
+        }
+        else if (request.Unbounded)
+        {
+            changes = filtered;
+            leftOut = 0;
+            hint = null;
         }
         else
         {
@@ -384,42 +373,15 @@ public static class DefDiffService
         rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
         patchFiles.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
-        var resolvedDefs = DefInheritanceResolver.ResolveAll(
+        var resolvedDefs = DefInheritanceResolver.ResolveAllWithRaw(
             rawDefs,
             patchFiles,
             activePackageIds,
             activeModNames,
             DefResolutionMode.AsLoaded,
             applicator,
-            activePackageIds);
-
-        // Build post-patch, pre-inheritance raw XML elements so we can detect parent-child field moves.
-        var rawDoc = DefInheritanceResolver.BuildRawDefsDocument(rawDefs, activePackageIds, out var keyToRow);
-        if (rawDoc.Root is not null && patchFiles.Count > 0)
-        {
-            rawDoc = applicator.ApplyPatches(
-                rawDoc,
-                patchFiles,
-                activePackageIds,
-                activeModNames,
-                out _);
-
-            if (rawDoc.Root is not null)
-                FilterDocumentMayRequire(rawDoc.Root, activePackageIds);
-        }
-
-        var rawByKey = new Dictionary<string, XElement>(StringComparer.Ordinal);
-        if (rawDoc.Root is not null)
-        {
-            foreach (var el in rawDoc.Root.Elements())
-            {
-                var key = el.Annotation<string>();
-                if (key is not null)
-                    rawByKey[key] = el;
-                else if (keyToRow.Count == 0)
-                    continue;
-            }
-        }
+            activePackageIds,
+            out var rawByKey);
 
         var result = new Dictionary<(string DefType, string DefKeyName), BuildDefEntry>();
         foreach (var resolved in resolvedDefs)
@@ -529,9 +491,6 @@ public static class DefDiffService
 
     private static string? GetNonMetaAttribute(XElement element, string attributeName)
     {
-        if (RootMetaAttributes.Contains(attributeName) || DescendantMetaAttributes.Contains(attributeName))
-            return null;
-
         var attr = element.Attributes().FirstOrDefault(a =>
             string.Equals(a.Name.LocalName, attributeName, StringComparison.OrdinalIgnoreCase));
         return TextHelpers.TrimOrNull(attr?.Value);
@@ -545,97 +504,12 @@ public static class DefDiffService
         return string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static void FilterDocumentMayRequire(XElement root, IReadOnlySet<string> activePackageIds)
-    {
-        foreach (var el in root.Elements().ToList())
-        {
-            if (!DefInheritanceResolver.PassesMayRequire(el, activePackageIds))
-            {
-                el.Remove();
-                continue;
-            }
-
-            var failing = el.Descendants()
-                .Where(d => !DefInheritanceResolver.PassesMayRequire(d, activePackageIds))
-                .ToList();
-
-            foreach (var d in failing)
-            {
-                if (d.Parent is not null)
-                    d.Remove();
-            }
-        }
-    }
-
     private static void ReadOfficialDatabaseRows(
         string dbPath,
         HashSet<string> activePackageIds,
         List<RawDefRow> rawDefs,
-        List<DefPatchFileRow> patchFiles)
-    {
-        using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
-
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                       may_require, may_require_any_of, label, mod_package_id, mod_name,
-                       source_file, full_file_path, start_line, end_line, raw_xml
-                FROM defs;
-                """;
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var modPkg = reader.GetString(10);
-                if (!activePackageIds.Contains(modPkg))
-                    continue;
-
-                rawDefs.Add(new RawDefRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetInt32(5) != 0,
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    modPkg,
-                    reader.GetString(11),
-                    reader.GetString(12),
-                    reader.GetString(13),
-                    reader.GetInt32(14),
-                    reader.GetInt32(15),
-                    reader.GetString(16)));
-            }
-        }
-
-        using (var patchCmd = conn.CreateCommand())
-        {
-            patchCmd.CommandText = """
-                SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
-                FROM def_patches;
-                """;
-
-            using var reader = patchCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var modPkg = reader.GetString(1);
-                if (!activePackageIds.Contains(modPkg))
-                    continue;
-
-                patchFiles.Add(new DefPatchFileRow(
-                    reader.GetString(0),
-                    modPkg,
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5)));
-            }
-        }
-    }
+        List<DefPatchFileRow> patchFiles) =>
+        DefDatabaseSchema.ReadRawDefsAndPatches(dbPath, activePackageIds, rawDefs, patchFiles);
 
     private static DefDiffResult ErrorResult(string oldBuildKey, string newBuildKey, string error)
     {

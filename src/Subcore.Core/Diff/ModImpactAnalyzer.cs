@@ -273,7 +273,7 @@ public static class ModImpactAnalyzer
         var codeDiff = CodeDiffService.Diff(
             oldCode,
             newCode,
-            new CodeDiffRequest(IncludeDetails: true, Limit: int.MaxValue));
+            new CodeDiffRequest(IncludeDetails: true, Unbounded: true));
 
         if (!codeDiff.Ok)
             return (null, codeDiff.Error ?? "Code diff failed.");
@@ -365,7 +365,7 @@ public static class ModImpactAnalyzer
             defDiff = DefDiffService.Diff(
                 oldDefs,
                 newDefs,
-                new DefDiffRequest(IncludeDetails: true, Limit: int.MaxValue));
+                new DefDiffRequest(IncludeDetails: true, Unbounded: true));
 
             if (!defDiff.Ok)
                 return (null, defDiff.Error ?? "Def diff failed.");
@@ -635,7 +635,20 @@ public static class ModImpactAnalyzer
 
         foreach (var dll in assemblyPaths)
         {
-            IlIndexer.IndexAssembly(dll, modDb, redirects, searchDirs, packageId);
+            try
+            {
+                IlIndexer.IndexAssembly(dll, modDb, redirects, searchDirs, packageId);
+            }
+            catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException or ICSharpCode.Decompiler.Metadata.MetadataFileNotSupportedException)
+            {
+                addItem(new ModImpactItem(
+                    ModImpactSeverity.AtRisk,
+                    "csharp_assembly",
+                    Path.GetFileName(dll),
+                    dll,
+                    $"Could not index mod assembly: {ex.Message}",
+                    "Check that the assembly is a valid managed DLL."));
+            }
         }
 
         using (var typeCmd = modDb.CreateCommand())
@@ -887,7 +900,7 @@ public static class ModImpactAnalyzer
             var engine = new PatchEngine();
             var dryRun = engine.DryRun(
                 context.NewRawDefsDoc,
-                context.NewOfficialPatches ?? [],
+                [],
                 loaded.Patches,
                 packageId,
                 activePackageIds,
@@ -1083,93 +1096,27 @@ public static class ModImpactAnalyzer
 
         using var conn = DefDatabaseSchema.Open(newDefs.GameDefsDbPath, readOnly: true);
 
-        using (var srcCmd = conn.CreateCommand())
+        foreach (var source in DefDatabaseSchema.ReadSources(conn))
         {
-            srcCmd.CommandText = "SELECT mod_package_id, mod_name, load_order FROM sources ORDER BY load_order;";
-            using var reader = srcCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var pkg = reader.GetString(0);
-                var name = reader.GetString(1);
-                var order = reader.GetInt32(2);
-                pkgIds.Add(pkg);
-                modNames.Add(name);
-                loadOrderByPkg[pkg] = order;
-            }
+            pkgIds.Add(source.ModPackageId);
+            modNames.Add(source.ModName);
+            loadOrderByPkg[source.ModPackageId] = source.LoadOrder;
         }
 
-        using (var defCmd = conn.CreateCommand())
-        {
-            defCmd.CommandText = """
-                SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                       may_require, may_require_any_of, label, mod_package_id, mod_name,
-                       source_file, full_file_path, start_line, end_line, raw_xml
-                FROM defs;
-                """;
-            using var reader = defCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                rawDefs.Add(new RawDefRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetInt32(5) != 0,
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    reader.GetString(10),
-                    reader.GetString(11),
-                    reader.GetString(12),
-                    reader.GetString(13),
-                    reader.GetInt32(14),
-                    reader.GetInt32(15),
-                    reader.GetString(16)));
-            }
-        }
+        rawDefs.AddRange(DefDatabaseSchema.ReadRawDefs(conn));
+        patches.AddRange(DefDatabaseSchema.ReadPatches(conn));
 
-        using (var patchCmd = conn.CreateCommand())
-        {
-            patchCmd.CommandText = """
-                SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
-                FROM def_patches;
-                """;
-            using var reader = patchCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                patches.Add(new DefPatchFileRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5)));
-            }
-        }
-
-        rawDefs.Sort((a, b) =>
-        {
-            var oa = loadOrderByPkg.TryGetValue(a.ModPackageId, out var va) ? va : int.MaxValue;
-            var ob = loadOrderByPkg.TryGetValue(b.ModPackageId, out var vb) ? vb : int.MaxValue;
-            var cmp = oa.CompareTo(ob);
-            if (cmp != 0)
-                return cmp;
-            cmp = StringComparer.OrdinalIgnoreCase.Compare(a.SourceFile, b.SourceFile);
-            return cmp != 0 ? cmp : a.StartLine.CompareTo(b.StartLine);
-        });
-
-        patches.Sort((a, b) =>
-        {
-            var oa = loadOrderByPkg.TryGetValue(a.ModPackageId, out var va) ? va : int.MaxValue;
-            var ob = loadOrderByPkg.TryGetValue(b.ModPackageId, out var vb) ? vb : int.MaxValue;
-            var cmp = oa.CompareTo(ob);
-            return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.SourceFile, b.SourceFile);
-        });
+        rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
+        patches.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, 0, b.ModPackageId, b.SourceFile, 0, loadOrderByPkg));
 
         var rawDoc = DefInheritanceResolver.BuildRawDefsDocument(rawDefs, pkgIds, out _);
-        return (rawDoc, patches, pkgIds, modNames);
+        if (patches.Count > 0 && rawDoc.Root is not null)
+        {
+            var applicator = new PatchEngine();
+            rawDoc = applicator.ApplyPatches(rawDoc, patches, pkgIds, modNames, out _);
+        }
+
+        return (rawDoc, [], pkgIds, modNames);
     }
 
     private sealed class DefKeyComparer : IEqualityComparer<(string DefType, string DefName)>

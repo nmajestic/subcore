@@ -11,7 +11,8 @@ public sealed record DefDiffRequest(
     string? DefTypeFilter = null,
     string? DefNameFilter = null,
     bool IncludeDetails = false,
-    int Limit = 50);
+    int Limit = 50,
+    bool Unbounded = false);
 
 public sealed record DefFieldChange(
     string FieldPath,

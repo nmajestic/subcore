@@ -46,7 +46,7 @@ public static class HarmonyPatchReader
         var fullPath = Path.GetFullPath(assemblyPath);
         var effectiveSearchDirs = BuildEffectiveSearchDirs(additionalSearchDirs);
         using var peFile = PeFiles.Open(fullPath);
-        using var resolver = new IndexAssemblyResolver(fullPath, redirects, effectiveSearchDirs);
+        using var resolver = new DecompileResolver(fullPath, redirects, effectiveSearchDirs);
         var typeSystem = new DecompilerTypeSystem(peFile, resolver);
         var mainModule = typeSystem.MainModule;
         var assemblyName = peFile.Name;

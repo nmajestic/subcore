@@ -329,19 +329,27 @@ internal static class SymbolQueryStore
 
         while (visited.Add(current))
         {
-            var map = LoadTypesByIds(conns, [current]);
-            if (!map.TryGetValue(current, out var info) || string.IsNullOrEmpty(info.DeclaringTypeId))
+            string? declaringTypeId = null;
+            foreach (var conn in conns)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT declaring_type_id FROM types WHERE id = $id LIMIT 1;";
+                cmd.Parameters.AddWithValue("$id", current);
+                declaringTypeId = cmd.ExecuteScalar() as string;
+                if (declaringTypeId is not null)
+                    break;
+            }
+
+            if (string.IsNullOrEmpty(declaringTypeId))
                 return current;
-            current = info.DeclaringTypeId;
+            current = declaringTypeId;
         }
 
         return current;
     }
 
     internal static string EscapeLike(string value) =>
-        value.Replace(@"\", @"\\", StringComparison.Ordinal)
-             .Replace("%", @"\%", StringComparison.Ordinal)
-             .Replace("_", @"\_", StringComparison.Ordinal);
+        SqliteSchemaHelper.EscapeLike(value);
 
     private static string BuildInClause(string prefix, int count) =>
         string.Join(", ", Enumerable.Range(0, count).Select(i => $"{prefix}{i}"));

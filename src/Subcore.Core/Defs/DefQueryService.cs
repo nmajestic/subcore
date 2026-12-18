@@ -515,8 +515,12 @@ public static class DefQueryService
             if (!loadOrderByPkg.ContainsKey(effectiveTargetPkg))
             {
                 loadOrderByPkg[effectiveTargetPkg] = relevantSources.Count;
-                rawDefs.AddRange(loadedTarget.Defs);
             }
+            else
+            {
+                rawDefs.RemoveAll(d => string.Equals(d.ModPackageId, effectiveTargetPkg, StringComparison.OrdinalIgnoreCase));
+            }
+            rawDefs.AddRange(loadedTarget.Defs);
         }
 
         rawDefs.Sort((a, b) => DefLoadOrder.CompareByLoadOrder(a.ModPackageId, a.SourceFile, a.StartLine, b.ModPackageId, b.SourceFile, b.StartLine, loadOrderByPkg));
@@ -746,28 +750,14 @@ public static class DefQueryService
     {
         using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
 
-        var defDisplayByKey = new Dictionary<string, string>(StringComparer.Ordinal);
-        using (var defsCmd = conn.CreateCommand())
-        {
-            defsCmd.CommandText = "SELECT key, def_type, def_name, xml_name, mod_package_id FROM defs;";
-            using var reader = defsCmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var key = reader.GetString(0);
-                var rowType = reader.GetString(1);
-                var dName = reader.IsDBNull(2) ? null : reader.GetString(2);
-                var xName = reader.IsDBNull(3) ? null : reader.GetString(3);
-                var pkg = reader.GetString(4);
-                defDisplayByKey[key] = $"{rowType} | {dName ?? xName ?? "(unnamed)"} [{pkg}]";
-            }
-        }
-
         using (var inCmd = conn.CreateCommand())
         {
             inCmd.CommandText = """
-                SELECT source_id, source_mod, target_def_type, kind, field_path
-                FROM def_refs
-                WHERE target_def_name = $target COLLATE NOCASE;
+                SELECT r.source_id, r.source_mod, r.target_def_type, r.kind, r.field_path,
+                       d.def_type, d.def_name, d.xml_name, d.mod_package_id
+                FROM def_refs r
+                LEFT JOIN defs d ON r.source_id = d.key
+                WHERE r.target_def_name = $target COLLATE NOCASE;
                 """;
             inCmd.Parameters.AddWithValue("$target", target);
 
@@ -786,9 +776,23 @@ public static class DefQueryService
                     continue;
                 }
 
-                var sourceDisplay = string.Equals(kind, DefRefKinds.DefOf, StringComparison.Ordinal)
-                    ? $"{SymbolId.StripPrefix(sourceId)} [{sourceMod}]"
-                    : defDisplayByKey.TryGetValue(sourceId, out var d) ? d : sourceId;
+                string sourceDisplay;
+                if (string.Equals(kind, DefRefKinds.DefOf, StringComparison.Ordinal))
+                {
+                    sourceDisplay = $"{SymbolId.StripPrefix(sourceId)} [{sourceMod}]";
+                }
+                else if (!reader.IsDBNull(5))
+                {
+                    var rowType = reader.GetString(5);
+                    var dName = reader.IsDBNull(6) ? null : reader.GetString(6);
+                    var xName = reader.IsDBNull(7) ? null : reader.GetString(7);
+                    var pkg = reader.GetString(8);
+                    sourceDisplay = $"{rowType} | {dName ?? xName ?? "(unnamed)"} [{pkg}]";
+                }
+                else
+                {
+                    sourceDisplay = sourceId;
+                }
 
                 var pathPart = fieldPath is not null ? $" ({fieldPath})" : string.Empty;
                 incoming.Add($"in:{kind} | {sourceDisplay}{pathPart}");
@@ -836,67 +840,6 @@ public static class DefQueryService
         string dbPath,
         HashSet<string> activePackageIds,
         List<RawDefRow> rawDefs,
-        List<DefPatchFileRow> patchFiles)
-    {
-        using var conn = DefDatabaseSchema.Open(dbPath, readOnly: true);
-
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT key, def_type, def_name, xml_name, parent_name, is_abstract, class_attr,
-                       may_require, may_require_any_of, label, mod_package_id, mod_name,
-                       source_file, full_file_path, start_line, end_line, raw_xml
-                FROM defs;
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var pkgId = reader.GetString(10);
-                if (!activePackageIds.Contains(pkgId))
-                    continue;
-
-                rawDefs.Add(new RawDefRow(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.IsDBNull(4) ? null : reader.GetString(4),
-                    reader.GetInt32(5) != 0,
-                    reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
-                    reader.IsDBNull(9) ? null : reader.GetString(9),
-                    pkgId,
-                    reader.GetString(11),
-                    reader.GetString(12),
-                    reader.GetString(13),
-                    reader.GetInt32(14),
-                    reader.GetInt32(15),
-                    reader.GetString(16)));
-            }
-        }
-
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT key, mod_package_id, mod_name, source_file, full_file_path, raw_xml
-                FROM def_patches;
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var pkgId = reader.GetString(1);
-                if (!activePackageIds.Contains(pkgId))
-                    continue;
-
-                patchFiles.Add(new DefPatchFileRow(
-                    reader.GetString(0),
-                    pkgId,
-                    reader.GetString(2),
-                    reader.GetString(3),
-                    reader.GetString(4),
-                    reader.GetString(5)));
-            }
-        }
-    }
+        List<DefPatchFileRow> patchFiles) =>
+        DefDatabaseSchema.ReadRawDefsAndPatches(dbPath, activePackageIds, rawDefs, patchFiles);
 }
