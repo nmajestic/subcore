@@ -74,7 +74,7 @@ jobs:
       - name: Build
         run: dotnet build --no-restore -c Release -warnaserror
       - name: Test
-        run: dotnet test --no-build -c Release
+        run: dotnet test --no-build -c Release --blame-hang-timeout 5m --blame-hang-dump-type none
       - name: Eval harness self-test
         run: dotnet run --project evals/Subcore.Evals -c Release --no-build -- --self-test
       - name: Publish self-contained ${{ matrix.rid }} binaries

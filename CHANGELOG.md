@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-18
+
+Reliability, safety, and maintainability release. No new CLI commands, MCP tools, or wire formats were added.
+
+**After updating:** restart running assistants and any running test game.
+
+### Fixed
+
+- **File and SQLite safety:** Added SQLite busy timeout, hardened `subcore docs` slug validation and `subcore publish` output checks, made `subcore update` roll back cleanly on failure, prevented `git` stdout/stderr deadlocks during `adopt` and `new`, and switched host, config, scaffold, docs, PNG, and changelog writes to shared atomic UTF-8 file helpers.
+- **Diff, impact, and defs accuracy:** Fixed greedy rename pairing and `protected internal` formatting in code diffs, removed truncation from `subcore impact`, stopped historical `defs.db` databases from being overwritten, and fixed `loadedFromDb` handling in mod compatibility checks.
+- **Harmony, transpiler, and hot reload:** Fixed trailing `...` wildcard out-of-range indexing and added memoized backtracking in transpiler matching, preserved cached conflict scan warnings, qualified `[HarmonyInfix]` keys with the outer target, prevented mod `Console.WriteLine` output from corrupting transpiler dry-run JSON, kept PE metadata readers alive across C# hot-reload deltas, caught field type and `static` modifier changes as rude edits, and checked `gamePid` before diffing files in smart sync.
+- **Live Link and runtime lifecycle:** Fixed recursive call tracing by switching `LiveTraceEngine` to per-invocation Harmony `__state`, attached event handlers before `LinkClient` starts reading, stopped `GameProcesses.Find` from acquiring the profile lock during PID scans, switched `GameStopper` to incremental crash-log scanning with async stop support, drained queued Link commands on destroy, restored screen size when `OffscreenRenderer` is destroyed early, and cleaned up `XmlHotReloadOperation` and `ScreenshotCaptureOperation` on cancellation.
+- **Scenarios, CLI, and MCP error handling:** Surfaced `ReadLogCounts` failures instead of reporting zero errors, stopped `subcore diff` from swallowing `SubcoreException` on missing def databases, handled cancellation and timeouts cleanly across `capture`, `scenario`, and `save`, wrapped `subcore_status` in `McpErrors.IsExpected`, fixed the `Dispose()` vs `StartWorker()` race in `BackgroundOperations`, and unsubscribed `CancelKeyPress` handlers cleanly.
+
+### Internal
+
+- Reduced `src/` from 99,870 to 99,001 LOC (-869 net lines) across 187 files by extracting shared helpers (`AtomicFile`, `PathHelpers`, `XmlHelpers`, `DefDatabaseSchema`, `DecompileResolver`, `HarmonySymbolHelpers`, `HarmonyConflictEvaluator`, `HarmonyWorkflowHelpers`, `HarmonyReflectionBridge`, `McpPathValidation`, `Providers`, `ManagedBlockFile`, `ScaffoldDefaults`, `ConfigSyncService`), collapsing JSON scenario parsing onto the YAML path, switching `SaveInspector` trimming to binary search, and removing dead code.
+- Enabled `CA1869`, `IDE0051`, `IDE0052`, and `IDE0059` as Release `-warnaserror` guardrails in `.editorconfig`, isolated `SemanticLintTests` with `[NonParallelizable]`, matched release CI to main CI with the eval harness self-test and test hang-timeout flags, and cleaned prose across skills, agents, and eval docs.
+- Added regression tests covering file safety, diff/impact/defs, Harmony conflicts and transpilers, C# hot reload, recursive tracing, scenario parsing/log errors, CLI cancellation, `StatusTool` errors, and `BackgroundOperations` disposal.
+
 ## [1.9.1] - 2026-12-17
 
 Fixes for live game actions and for screenshots of hidden test games. Version 1.9.0 was never released on its own, so this update also brings everything listed under 1.9.0.
@@ -239,7 +259,8 @@ First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating mile
 - **Skills, Specialist Subagents & Eval Suite (`v0.9.0`, `v1.0.0`):** 24 RimWorld modding skills, 7 specialist subagents, and a 15-task modding evaluation suite with headless CLI harness and GUI host runbook.
 - **Licensing, Safety & Release Governance (`v1.0.0`):** MIT License, full git-history IP and untrusted-mod safety audit, GitHub issue forms, and public documentation (`docs/`).
 
-[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.2...HEAD
+[1.9.2]: https://github.com/nmajestic/subcore/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/nmajestic/subcore/compare/v1.8.2...v1.9.1
 [1.9.0]: https://github.com/nmajestic/subcore/commit/dffdfe6
 [1.8.2]: https://github.com/nmajestic/subcore/compare/v1.8.1...v1.8.2

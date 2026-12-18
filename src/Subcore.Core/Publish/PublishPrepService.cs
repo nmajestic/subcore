@@ -432,7 +432,7 @@ public static class PublishPrepService
 
         if (!File.Exists(changelogPath))
         {
-            File.WriteAllText(changelogPath, $"# Changelog\n\n{section}", AtomicFile.Utf8NoBom);
+            AtomicFile.WriteText(changelogPath, $"# Changelog\n\n{section}");
             return;
         }
 
@@ -462,7 +462,7 @@ public static class PublishPrepService
                 : $"{section}\n{trimmed}";
         }
 
-        File.WriteAllText(changelogPath, updated, AtomicFile.Utf8NoBom);
+        AtomicFile.WriteText(changelogPath, updated);
     }
 
     private static IReadOnlyList<PlayerFile> CollectReleaseFiles(ModRepo mod)

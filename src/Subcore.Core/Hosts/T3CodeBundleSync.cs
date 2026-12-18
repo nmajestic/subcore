@@ -679,26 +679,7 @@ public static class T3CodeBundleSync
         }
     }
 
-    internal static bool IsReparsePoint(string path)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(path);
-        if (string.IsNullOrEmpty(normalized))
-            return false;
-
-        try
-        {
-            var fi = new FileInfo(normalized);
-            if (fi.LinkTarget is not null)
-                return true;
-
-            var attrs = File.GetAttributes(normalized);
-            return (attrs & FileAttributes.ReparsePoint) != 0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    internal static bool IsReparsePoint(string path) => AtomicFile.IsReparsePoint(path);
 
     internal static (List<string> Files, List<string> Directories) WalkWithoutFollowingReparsePoints(string rootDir)
     {
@@ -745,52 +726,6 @@ public static class T3CodeBundleSync
         File.Delete(normalized);
     }
 
-    internal static void DeleteDirectoryClearingReadOnly(string path)
-    {
-        var normalized = Path.TrimEndingDirectorySeparator(path);
-        var isReparse = IsReparsePoint(normalized);
-        if (!isReparse && !Directory.Exists(normalized))
-            return;
-
-        if (isReparse)
-        {
-            try
-            {
-                var attrs = File.GetAttributes(normalized);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(normalized, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-
-            Directory.Delete(normalized, recursive: false);
-            return;
-        }
-
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            IgnoreInaccessible = true,
-        };
-        foreach (var entry in Directory.EnumerateFileSystemEntries(normalized, "*", options))
-        {
-            try
-            {
-                var attrs = File.GetAttributes(entry);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-
-        var rootAttrs = File.GetAttributes(normalized);
-        if ((rootAttrs & FileAttributes.ReadOnly) != 0)
-            File.SetAttributes(normalized, rootAttrs & ~FileAttributes.ReadOnly);
-
-        Directory.Delete(normalized, recursive: true);
-    }
+    internal static void DeleteDirectoryClearingReadOnly(string path) =>
+        AtomicFile.DeleteDirectoryClearingReadOnly(path);
 }

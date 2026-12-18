@@ -44,50 +44,43 @@ internal static class AtomicFile
     public static void DeleteDirectoryClearingReadOnly(string path)
     {
         var normalized = Path.TrimEndingDirectorySeparator(path);
-        if (string.IsNullOrEmpty(normalized) || !Directory.Exists(normalized))
+        if (string.IsNullOrEmpty(normalized))
             return;
 
-        if (IsReparsePoint(normalized))
+        var isReparse = IsReparsePoint(normalized);
+        if (!isReparse && !Directory.Exists(normalized))
+            return;
+
+        if (isReparse)
         {
+            ClearReadOnly(normalized);
             Directory.Delete(normalized, recursive: false);
             return;
         }
 
-        ClearReadOnlyRecursive(normalized);
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+        };
+        foreach (var entry in Directory.EnumerateFileSystemEntries(normalized, "*", options))
+            ClearReadOnly(entry);
+
+        ClearReadOnly(normalized);
         Directory.Delete(normalized, recursive: true);
     }
 
-    private static void ClearReadOnlyRecursive(string dir)
+    private static void ClearReadOnly(string path)
     {
-        foreach (var file in Directory.EnumerateFiles(dir))
+        try
         {
-            try
-            {
-                var attrs = File.GetAttributes(file);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
+            var attrs = File.GetAttributes(path);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
         }
-
-        foreach (var subDir in Directory.EnumerateDirectories(dir))
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (IsReparsePoint(subDir))
-                continue;
-
-            try
-            {
-                var attrs = File.GetAttributes(subDir);
-                if ((attrs & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(subDir, attrs & ~FileAttributes.ReadOnly);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-
-            ClearReadOnlyRecursive(subDir);
         }
     }
 
