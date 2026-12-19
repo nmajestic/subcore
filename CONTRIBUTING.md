@@ -20,6 +20,12 @@ dotnet test -c Release
 
 All warnings are treated as errors in Release builds, and `dotnet format --verify-no-changes` must pass cleanly.
 
+If you change `scripts/generate-logo.py` or any brand asset under `docs/assets/` or `src/Subcore.Link/About/Preview.png`, verify deterministic output (requires `rsvg-convert`):
+
+```bash
+python3 scripts/generate-logo.py --verify
+```
+
 ## EULA & IP Rules (Strict)
 
 Under Ludeon Studios' EULA:

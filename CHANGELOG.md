@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-18
+
+Visual identity release adding the Link Bridge logo package, `Subcore.Link` mod preview image, and refreshed README and docs branding. No CLI commands, MCP tools, or wire formats changed.
+
+### Added
+
+- **Link Bridge logo package (`docs/assets/`):** Added transparent dark, light, and `currentColor` monochrome SVG emblems, horizontal and stacked lockups, a `512x512` PNG icon, and the deterministic `scripts/generate-logo.py` generator with `--verify`.
+- **`Subcore.Link` preview image:** Shipped a 16:9 `About/Preview.png` inside `Subcore.Link` (`link/About/Preview.png`) so the bundled helper mod displays a clean preview in RimWorld's mod manager.
+
+### Changed
+
+- **README and documentation headers:** Updated `README.md` and `docs/01-getting-started.md` with theme-aware dark and light Subcore logo headers, and documented `scripts/generate-logo.py --verify` in `CONTRIBUTING.md`.
+
 ## [1.9.2] - 2026-12-18
 
 Reliability, safety, and maintainability release. No new CLI commands, MCP tools, or wire formats were added.
@@ -259,7 +272,8 @@ First public Linux x86_64 release for RimWorld 1.7 (Waylith), consolidating mile
 - **Skills, Specialist Subagents & Eval Suite (`v0.9.0`, `v1.0.0`):** 24 RimWorld modding skills, 7 specialist subagents, and a 15-task modding evaluation suite with headless CLI harness and GUI host runbook.
 - **Licensing, Safety & Release Governance (`v1.0.0`):** MIT License, full git-history IP and untrusted-mod safety audit, GitHub issue forms, and public documentation (`docs/`).
 
-[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.2...HEAD
+[Unreleased]: https://github.com/nmajestic/subcore/compare/v1.9.3...HEAD
+[1.9.3]: https://github.com/nmajestic/subcore/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/nmajestic/subcore/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/nmajestic/subcore/compare/v1.8.2...v1.9.1
 [1.9.0]: https://github.com/nmajestic/subcore/commit/dffdfe6

@@ -1,4 +1,10 @@
-# Subcore
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/subcore-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/subcore-logo-light.svg" />
+    <img alt="Subcore" src="docs/assets/subcore-logo-light.svg" height="56" />
+  </picture>
+</p>
 
 Subcore is a RimWorld 1.7 modding toolkit built for both you and your AI coding assistant. Instead of guessing at vanilla XML tags, scrolling through massive log files, or waiting through full game restarts after every small tweak, you can inspect the real game on your machine, test changes in an isolated sandbox, and reload them while RimWorld is running.
 

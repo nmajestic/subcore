@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="../Subcore.Link/Subcore.Link.csproj" ReferenceOutputAssembly="false" />
     <Content Include="../Subcore.Link/About/About.xml" Link="link/About/About.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../Subcore.Link/About/Preview.png" Link="link/About/Preview.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Subcore.Link/LoadFolders.xml" Link="link/LoadFolders.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Subcore.Link/1.7/Assemblies/Subcore.Link.dll" Link="link/1.7/Assemblies/Subcore.Link.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
